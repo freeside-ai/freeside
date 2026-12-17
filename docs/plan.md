@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 171
+revision: 172
 status: active
 updated: 2026-12-16
 ---
@@ -1222,15 +1222,15 @@ alone.
   credential file travels with the launch and is removed when its run ends,
   while the daemon keeps and refreshes the store on its own host under the
   identity lease, so no extra host holds a Codex store or a refresh token.
-  Unmeasured until #4394 reports: whether a command a cordoned run starts can
-  read the file, and which rule would deny that without denying the CLI. A
-  cordoned Codex launch also still needs its conformance record (Admission,
-  step 3).
+  Under the cordon's default rules, a command the run starts can open the
+  file; on the measured build, a rule naming the CLI's binary denied the
+  command and not the CLI (#4394). The port needs that rule and its
+  conformance record (Admission, step 3).
 - **Antigravity.** No credential travels, because the daemon never handles
   this one. The owner signs in at each host's console, and that sign-in is
   the one provider credential an extra host stores. Antigravity runs only once
-  #4394 reports and a cordoned launch passes conformance (#4638; Antigravity:
-  A Sign-In the CLI Holds).
+  a cordoned launch passes conformance (#4638; Antigravity: A Sign-In the CLI
+  Holds).
 
 A call launch's one credential reaches an extra host as its harness's launch
 credential does (Roles and Launch Shapes).
@@ -1448,8 +1448,10 @@ one on its usage pool. The records that carry them, `AuthIdentity`,
    generation, exact store locator, and store manifest digest. An execution never holds this lease for its
    whole run, because the parallelism limit below could then never admit a
    second execution. A mutation still excludes or fences every running
-   execution (#1585). An Antigravity enrollment's only store mutation is its
-   sign-in, which the lease keeps apart from every run (Antigravity: A Sign-In the CLI Holds).
+   execution (#1585). An Antigravity enrollment's only store mutation is a
+   sign-in on one host, which that host's own lease keeps apart from every run
+   there and from nothing on another host (Antigravity: A Sign-In the CLI
+   Holds).
 2. Each usage pool has an optional launch cap. New pools start with
    Unlimited launches. Existing caps stand (revision 169). The provider enforces quota and
    rate limits on the pool, not on one credential, so two credentials on one
@@ -1765,8 +1767,9 @@ The enrollment, the tree's fragments, and the discovered catalog:
   binding, token expiry) under the enrollment and changes no selection; admission
   records the generation it mounted. The stage receives a daemon-owned,
   single-route store, never a harness's multi-provider home. An Antigravity
-  generation carries no manifest digest or expiry, and its stage gets the
-  CLI's own home, read-only (Antigravity: A Sign-In the CLI Holds). The identity
+  generation names the one host it signed in, carries no manifest digest or
+  expiry, and is current for that host alone; its stage runs there and gets
+  the CLI's own home, read-only (Antigravity: A Sign-In the CLI Holds). The identity
   keeps the account binding, the usage pool, the budget, the mutation lease,
   and the operator's `enabled` and `cost_owner`; client facts belong to the
   enrollment and its generations
@@ -1967,7 +1970,7 @@ required runner class or egress profile has no built-in proved backend:
    [7](#7-review-policy) allows and records visibly on every card and record
    under revision 65); Codex review is not served once Ward's credential store
    and review parsers are removed (#4631) until its deferred port; and
-   cordoned Antigravity and Claude cross-review on #3937, gated on #4394,
+   cordoned Antigravity and Claude cross-review on #3937, gated on #4638,
    comes first (revision 163).
 4. *Credentialed.* The enrollment has a valid generation: its current one, not
    retired, revoked, or marked by the credential-integrity probe. The
@@ -1980,7 +1983,8 @@ required runner class or egress profile has no built-in proved backend:
    expiry is not observable, the generation records no
    expiry and no refresh exists; an authentication failure at use fails the
    attempt closed and raises the existing revoked-identity marker. An
-   Antigravity enrollment always takes this branch.
+   Antigravity enrollment always takes this branch, and its valid generation
+   is the one the launch's own host is signed in with, with no recorded lapse.
 5. *Snapshot.* `ExecutionAdmission` records the selection digest, the launch digest,
    the lineup revision, the selection source (the lineup, a task line, or the
    alternate-agent card, with the id of the task line or card record that
@@ -2260,8 +2264,8 @@ invariant holds: the daemon never chooses to read the credential. A sign-in
 the reviewer prints into its output (or returns through that read) is
 untrusted agent output, in the view as in the output kept after the run.
 
-**A home per host** (revisions 155 and 163; held until #4394 and #4638, Where
-it runs, below). The home is a host's own. To run Antigravity on any host, the
+**A home per host** (revisions 155, 163, and 172; held until #4638, Where it
+runs, below). The home is a host's own. To run Antigravity on any host, the
 owner signs in at that host's console, as fleet setup, into a home Freeside
 owns there, never the owner's, the way the owner already signs in by hand on
 each host for T3 Code, another agent tool the fleet runs (owner decisions of
@@ -2270,17 +2274,32 @@ refreshes, copies, stages, or substitutes a sign-in, so it never carries one
 from host to host, and a host's home is written only by a sign-in made on that
 host. Every run on a host gets that host's home read-only, and a sign-in and a
 run exclude each other per host: no sign-in starts on a host while a run there
-holds its home, and no run starts there while a sign-in holds it. Today's
-records can't say that yet: a generation is appended at each sign-in, the
-standing approval ends when the owner signs in again, and one identity lease
-keeps a sign-in apart from every run (below). Read as written, a sign-in on
-one host would stop or supersede the runs on every other. So how an
-enrollment's generations, its standing approval, and its lease record a
-sign-in per host is open, and the per-host sign-in's unit settles it, in a
-plan revision if those rules change, before an Antigravity launch runs across
-hosts. The same unit settles which host's home the usage reading and the
-sign-in check's model list are taken on (Usage and Approval, below), which
-today assume one home.
+holds its home, and no run starts there while a sign-in holds it.
+
+The records are kept per host too, so nothing done on one host stops or
+supersedes a run on another (revision 172):
+
+- *The account's records* are its enrollment, its usage pool, and its model
+  catalog. A pool cap counts its launches on every host together.
+- *A sign-in is one generation, and names the one host it signed in.* A
+  host's current sign-in is its latest generation there. An Antigravity
+  launch runs on the host its generation names, and a reader that names no
+  host is refused rather than given one.
+- *Exclusion outlives the daemon.* A sign-in and a run still exclude each
+  other after a restart. A run's hold on the home may name no end; it then
+  ends only when the run's end is proved, however long that takes.
+- *One check decides use and recovery.* It asks for the exact host and
+  sign-in, a live approval for the kind of call, no integrity mark, and no
+  recorded lapse. A record alone never grants a host anything.
+- *A lapse is recorded on the sign-in it ended.* It closes that host to
+  Antigravity launches until the owner signs in there again.
+- *Removing a host* is refused while the owner is signing in there or a
+  launch or check still holds a place there. Otherwise it ends that host's
+  approval and releases the holds ended runs left on its home, and history
+  keeps the host's id.
+- *A sign-in recorded before revision 172 names no host.* It stays in the
+  history, is current on no host, and authorizes nothing, so the owner signs
+  in and approves again.
 
 **What doesn't apply, and what stands in its place.** An Antigravity
 enrollment keeps the records of Admitted Agents: an identity, an enrollment,
@@ -2292,12 +2311,14 @@ apply to it:
   replaces the credential.
 - *Store mutation under the lease, beyond the sign-in* (concurrency item 1,
   above). No run and no daemon operation writes the home. The sign-in is the
-  one mutation, and the identity's lease keeps it apart from every run, as it
-  does any mutation elsewhere.
+  one mutation, and a lease on that host's home, not the identity's lease,
+  keeps it apart from every run there.
 - *The account binding read from the credential* (Admitted Agents). No
   supported interface names the account; only the plan tier is visible. The
   operator names the account at enrollment, revision 36's rule holds on that
   statement, and one account per deployment is a count of enrollments.
+- *One current generation for the enrollment.* Each host has its own (A home
+  per host, above).
 - *Generations with a manifest digest and expiry.* A generation is appended
   at each sign-in and carries the operator's account binding, with no store
   manifest digest and no expiry, because the CLI rewrites what it stores and
@@ -2317,7 +2338,8 @@ apply to it:
   name for the account, never a provider value.
 - *The credential-integrity probe.* A sign-in check stands in its place: the
   CLI's own answer to a call that needs a sign-in, which reads no
-  credential.
+  credential. It runs on the host it checks and changes that host's
+  eligibility alone.
 
 **One account.** A deployment holds at most one Antigravity account: one
 identity, with no pool of accounts, no rotation, and no routing across
@@ -2367,15 +2389,17 @@ project whose owner chose that; without the choice, no Antigravity selection
 runs on the project. Fixture and public repository content need no choice.
 
 **Approval.** Every real sign-in waits for the owner's explicit approval
-(owner decision, 2026-12-01). Each enrollment then carries one standing
-approval, which the owner gives when signing in and enrolling. It names each
-kind of call the daemon may make without a person: in the reviewer phase,
-a review, a model list, a usage reading, and a proof launch. The daemon makes
-no Antigravity call the approval doesn't name, and checks it at each launch.
-The approval ends when the owner withdraws it or signs in again. The sign-in
-check is the model list, and the plan tier is read at sign-in, with the owner
-present; the account probe records that value and makes no call of its
-own. This is the shape Claude
+(owner decision, 2026-12-01). Each sign-in then carries one standing
+approval, which the owner gives when signing in, so it covers one host. It
+names each kind of call the daemon may make there without a person: in the
+reviewer phase, a review, a model list, a usage reading, and a proof launch.
+The daemon makes no Antigravity call the approval doesn't name, and checks it
+at each launch. Starting a new sign-in on a host ends that host's approval
+and no other. Withdrawing ends the approval on every host, unless the owner
+names one. The sign-in check is the model list; whichever host it runs on, it
+refreshes the account's one catalog. The plan tier is read at sign-in, with
+the owner present; the account probe records that value and makes no call of
+its own. This is the shape Claude
 and Codex enrollments have, where enrolling is the approval (Admission,
 above). A spike or exit proof that uses the plan outside the standing
 approval keeps approval per sign-in and per listed use.
@@ -2406,33 +2430,32 @@ which share the review launch. The writer phase runs the writer (below). These s
 - *Review steering.* The owner left it out; `-p` takes no mid-turn input.
 
 **Where it runs (revision 163).** Only under the cordon on an eligible host
-that holds a current sign-in, once #4394 reports and a cordoned launch passes
-conformance (#4638); no built-in VM runner runs it after Ward's retirement.
-The cordon is unproved for this harness today: Google's install page puts the
-macOS sign-in in the keychain, which the cordon denies, and whether the CLI
-then falls back to a file in a Freeside-owned home needs a macOS sign-in.
-#4394 measures that, and whether a command a run starts can read the sign-in.
-Until #4394 reports and a cordoned launch passes conformance (Admission, step
-3), selecting an Antigravity reviewer is refused under a visible hold.
-Bringing cordoned Antigravity (Neon) and Claude cross-review online on #3937,
-gated on #4394, is the top cross-provider review priority (Section
+that holds a current sign-in, once a cordoned launch passes conformance
+(#4638); no built-in VM runner runs it after Ward's retirement. The spike
+under the cordon (#4394, [report](spikes/cordoned-credentials.md)) settled two
+questions on one build. With the keychain denied, the CLI keeps its sign-in in
+a file in the Freeside-owned home and renews it in memory. A read-only home
+alone lets a command or hook a run starts open that file; a rule naming the
+CLI's binary denied both and not the CLI. The production cordon has no such
+rule yet. Until a cordoned launch passes conformance (Admission, step 3),
+selecting an Antigravity reviewer is refused under a visible hold. Bringing
+cordoned Antigravity (Neon) and Claude cross-review online on #3937, gated on
+#4638, is the top cross-provider review priority (Section
 [7](#7-review-policy)).
 
 **What lifts that** (revisions 155 and 163). No placement rule keeps this
-harness off a host: once #4394 reports and a cordoned launch passes
-conformance (#4638), Antigravity runs cordoned on any eligible host that holds
-a current sign-in (Section
-[5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
-Hosts, Host states). Those two lift the hold wherever this plan names it. Two
-more things are settled first, each by its unit: for any cordoned launch, how
-it treats the telemetry and update hosts under `host_open`, and for a launch
-across hosts, the per-host records (A home per host, above). The conformance
-record must show under the cordon: the home read-only to the run, the reviewed
+harness off a host: once a cordoned launch passes conformance (#4638),
+Antigravity runs cordoned on any eligible host that holds a current sign-in
+(Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
+Execution Hosts, Host states). That lifts the hold wherever this plan names
+it. #4638 also settles how a cordoned launch treats the telemetry and update
+hosts under `host_open`. The per-host records it needs are revision 172's (A
+home per host, above). The conformance record must show under the cordon: the home read-only to the run, the reviewed
 repository's configuration files absent, and no command a run starts able to
 read the stored sign-in. Whether a command can open the CLI's memory stays
-unproved (Section [14](#14-risks)). If #4394 finds that a run's commands can
-read the sign-in and no cordon rule denies it, Antigravity stays held until a
-rule or owner decision resolves it.
+unproved (Section [14](#14-risks)). If a run's commands can still read the
+sign-in there, Antigravity stays held until a rule or owner decision resolves
+it.
 
 **Shared points.** Both routes depend on the one sign-in, the one home, the
 one pinned binary, the one quota, the account's telemetry setting, and the
@@ -2445,6 +2468,11 @@ shared by every host.
 
 **Usage.** A usage reading is the CLI's own usage read over the headless
 route, an account call that spends no tokens, taken on the read-only home.
+The account's usage is the same from every host, so each sample uses one: the
+daemon's host when it is eligible, else the eligible host with the lowest id.
+An eligible host is open and has a current, unlapsed sign-in whose approval
+names a usage reading. A reading counts only while the sign-in that took it
+is still its host's current one.
 It never goes over ACP, where the same words reach the model. Whether that
 read renews an expired sign-in is unmeasured; on a read-only home any renewal
 stays in memory. *A ceiling, proposed for the owner to accept or drop in
@@ -2567,7 +2595,7 @@ shown to the operator and never redeemed by Freeside on its own), and run
 consumption (what one invocation drew, Section [8](#8-observability-and-optimization-telemetry)). Unknown stays unknown.
 Collection and refresh are operations (Section [10](#10-operations-and-onboarding)); delivery to the clients
 follows Section [5.14](#514-client-synchronization-and-conversations). An
-Antigravity reading is the CLI's own usage read on the read-only home, and
+Antigravity reading is the CLI's own usage read on one host's read-only home, and
 the proposed ceiling marks a window exhausted at a floor on its remaining
 share (Antigravity: A Sign-In the CLI Holds).
 
@@ -3759,12 +3787,12 @@ never puts on an extra host:** a stored provider credential, a GitHub
 credential, the App key, or daemon state, all of which stay on the daemon's
 host. A Codex launch's access-only credential file travels with its launch as
 a Claude token does and is removed when its run ends, so no host holds a
-Codex store or a refresh token; whether a run's commands can read that file
-is unmeasured (#4394), and a host lost mid-run keeps it until the host is
-recovered or the file expires. The one provider credential a host stores is
+Codex store or a refresh token; a run's commands can read that file until the
+cordon gains a rule that denies them (#4394), and a host lost mid-run keeps it
+until the host is recovered or the file expires. The one provider credential a host stores is
 one Freeside doesn't put there: the Antigravity sign-in the owner makes at
-that host's console, held until #4394 reports and a cordoned launch passes
-conformance (Section
+that host's console, held until a cordoned launch passes conformance (#4638;
+Section
 [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
 Sign-In the CLI Holds). A host still holds other credentials: the owner's own
 sit on the run account, behind the cordon's denials (Cordoned Runs).
@@ -3869,7 +3897,8 @@ admission on another. Missing or lapsed screen-recording and accessibility
 approvals, or a run account that doesn't hold the console, make a host
 ineligible for desktop-control work. Two more states close a host to one kind
 of launch only (revision 155): a missing or lapsed Antigravity sign-in closes
-it to Antigravity launches, and an administrator policy file for a harness
+it to Antigravity launches (a sign-in without a live approval counts as
+missing; revision 172), and an administrator policy file for a harness
 closes it to that harness's call launches. Either leaves the host eligible
 for everything else, and doctor reports both. A launch that either leaves
 with no eligible host waits under a visible hold that names why, except a
@@ -6531,7 +6560,7 @@ a stalled or exhausted loop to durable attention. The first production
 ReviewSource was a local Codex invocation that Freeside invoked; after
 revision 163's retirement of Ward, Claude review is the built-in binding
 while porting Codex review off Ward is deferred and cordoned Antigravity and
-Claude cross-review on #3937, gated on #4394, comes first. When
+Claude cross-review on #3937, gated on #4638, comes first. When
 GitHub-native Codex review is observed, it is recorded as best-effort extra
 evidence; it never satisfies the review requirement. The trigger falsification
 behind this is recorded in Sections [5.3](#53-execution-stagedriver-and-reviewsource) and [13](#13-decisions-log) and on #427.
@@ -6776,7 +6805,7 @@ temporarily so Ward deletion is not blocked, shown as a same-lineage pairing
 on every card and record when Claude also writes; Codex review is not served
 once Ward's credential store and review parsers are removed (#4631) until its
 deferred port off Ward; and cordoned Antigravity (Neon) and Claude
-cross-review on #3937, gated on #4394, comes first (Section
+cross-review on #3937, gated on #4638, comes first (Section
 [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission).
 Shadow findings stay recorded and never routed under the shadow routing
 policy; that policy no longer gates #397.
@@ -7764,9 +7793,10 @@ refuses a mismatch. Where it does not (the Claude floor), the operator attests
 same-account and the attestation is recorded. Every re-enrollment appends a
 generation, so later records show the credential changed. A different account is
 a new identity, never a re-enrollment. An Antigravity re-enrollment is a new
-sign-in through the CLI's own flow, with the operator attesting the same
-account; no daemon transaction replaces the credential, and the sign-in ends
-the enrollment's standing approval (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+sign-in on one host through the CLI's own flow, with the operator attesting
+the same account; no daemon transaction replaces the credential, and the
+sign-in ends that host's standing approval, leaving every other host's sign-in
+and runs alone (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
 Sign-In the CLI Holds).
 
 `disable` sets the identity's `enabled` off, withdrawing every agent on it from
@@ -8434,7 +8464,7 @@ all tasks (requiring #3686 before cutover and keeping #3476/#3477 fenced as
 optional later hardening), preserves six structural VM seams, and accepts
 Claude-only review temporarily while deferring a Codex review port and
 prioritizing cordoned Antigravity (Neon) and Claude cross-review on #3937
-(gated on #4394). The removal work runs on ad hoc tracker #4634 in safety
+(gated on #4638). The removal work runs on ad hoc tracker #4634 in safety
 order: `prod` leaves project images (#4617, after #3686 and #4616) before
 admission refuses `ward` mode (#4624); Claude tokens move to a cordon-denied,
 conformance-probed host store and match their recorded digests on `prod`
@@ -9010,45 +9040,41 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 171 ("End Active Work When the Pull Request Closes")
+Revision 172 ("Antigravity Signs In per Host")
 
-1. **PR closure ends the current task after teardown.** Only the existing
-   completion gate grants credit for a verified merge.
+1. **A sign-in, its approval, and its home's lease belong to one host**
+   (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), A home per
+   host). The enrollment, usage pool, pool cap, and model catalog stay the
+   account's. Signing in again, withdrawing, or losing a sign-in on one host
+   leaves every other host's runs valid. Admission runs a launch on the host
+   its sign-in names.
+2. **One check decides use and recovery:** the exact host and sign-in, a live
+   approval for the kind of call, no integrity mark, and no recorded lapse.
+   Starting a sign-in ends that host's approval. Withdrawing ends every
+   host's, unless the owner names one.
+3. **Holds survive a restart.** A run's hold on a home may name no end, and
+   then ends only when the run's end is proved.
+4. **A sign-in from before this revision authorizes nothing.** It migrates
+   with no host and stays readable, and the owner signs in and approves again.
+5. **Each usage sample uses one eligible host:** the daemon's, else the
+   lowest id.
+6. **The spike's result replaces the wait for it.** #4394 reported, so #4638's
+   cordoned conformance is the one thing that still holds Antigravity
+   launches.
 
-(Owner decision, 2026-12-16, #4805, accepted on merge.
-[Decision note](../devlog/2026-12-16-0918-closed-pr-lifecycle.md).)
+Rejected: an enrollment per host, which would split one account's quota; and
+assigning a stored sign-in to the daemon's host, because the old record
+doesn't show which home it wrote in a way the new check can trust.
 
-**Publication policy carried forward unchanged** from
-Revision 170 ("Publication Checks CI Privilege Limits"):
-
-1. **Publication checks the profile's limits, not the workflow files**
-   (Section [5.5](#55-the-ci-trust-boundary)). A default-branch workflow
-   change that stays inside every limit publishes with no profile review.
-   Four narrow checks replace the digest where a limit can't say what the
-   owner accepted: a platform `dynamic/` workflow turned on, an environment
-   change while environment secrets are allowed, an unreviewed runner while
-   self-hosted CI is allowed, and a newly required ruleset workflow. The
-   limits now cover every job a Freeside branch can start, including `push`,
-   `create`, deployments, and `workflow_run`. A refusal names the limit, the workflow
-   and job or the setting, and the commit. `workflow_audit_digest` now names
-   the audit the owner reviewed, so no stored profile needs re-approval.
-2. **The `issue_comment` and `issues` sets keep their content digests.**
-   Whether those workflows act on Freeside's text is a property of their
-   scripts, which no limit describes.
-
-Rejected: accepting only workflow changes a merged Freeside pull request
-carried (#3140's acceptance half), because most CI changes come from
-sessions the owner runs by hand, and the default branch can't freeze for
-Freeside.
-
-(Owner decision, 2026-12-15, #4790; the owner accepts the revision by merging
-its pull request; [decision note](../devlog/2026-12-15-1706-ci-privilege-limits.md).)
+(Contract #4720, 2026-12-16, which the owner approved splitting from #4638;
+the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-16-2200-antigravity-sign-in-per-host.md).)
 
 ## 14. Risks
 
 | Risk | Current response |
 | --- | --- |
-| Provider credentials in `subscription_contained` | Document the residual; every stage role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs cordoned on an eligible host under `host_open` with the Claude setup token passed to the CLI alone on an inherited descriptor and never placed in argv, environment, or worktree (the token store sits in the daemon's state directory, which the cordon denies as a protected root and the conformance suite probes, #4621; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency); revisions 134, 137, 150, and 163). `subscription_injected`, held by owner decision (revision 103) and requiring a VM-class backend, would remove the token from the writer and bound a leak to the run's own provider use on declared paths. An Antigravity run's CLI holds and renews its own sign-in in a Freeside-owned home read-only to runs, whose credential no Freeside code reads; its residuals have their own row (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). On an extra host a Claude token travels with each launch on an inherited pipe and is stored on none, and the one credential a host stores is an Antigravity sign-in the owner makes there, held until #4394 reports and a cordoned launch passes conformance (Execution host trust, below; revisions 155 and 163). |
+| Provider credentials in `subscription_contained` | Document the residual; every stage role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs cordoned on an eligible host under `host_open` with the Claude setup token passed to the CLI alone on an inherited descriptor and never placed in argv, environment, or worktree (the token store sits in the daemon's state directory, which the cordon denies as a protected root and the conformance suite probes, #4621; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency); revisions 134, 137, 150, and 163). `subscription_injected`, held by owner decision (revision 103) and requiring a VM-class backend, would remove the token from the writer and bound a leak to the run's own provider use on declared paths. An Antigravity run's CLI holds and renews its own sign-in in a Freeside-owned home read-only to runs, whose credential no Freeside code reads; its residuals have their own row (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). On an extra host a Claude token travels with each launch on an inherited pipe and is stored on none, and the one credential a host stores is an Antigravity sign-in the owner makes there, held until a cordoned launch passes conformance (#4638; Execution host trust, below; revisions 155 and 163). |
 | Provider traffic terminated at the control plane under `subscription_injected` | Held by owner decision (revision 103) and requires a VM-class runner backend that no built-in runner provides after revision 163: nothing runs this design until a revision lifts the hold and adds such a backend, and the rest of this row is the held design's response. The proxy holds no durable key: a per-run CA, discarded at teardown; the identity's token stays in the daemon's host store and in the run's proxy memory. It substitutes the placeholder on the declared provider authorities and paths only, refuses credential shape anywhere else and every refresh or account path, verifies the provider's certificate against the system roots with the server name pinned, admits only the run's network, and records every substitution without bodies. The owner accepts what the provider now sees: the daemon's TLS and HTTP client in place of the vendor CLI's, which a provider's bot defence may treat differently; the egress address is unchanged, since the daemon host already originates every tunnel. Residual: a compromised writer still spends the run's identity, request by request, visibly. The subscription-terms judgment on a substituting proxy is the owner's, per vendor. For Claude it is one reason for the hold: with a subscription token, Anthropic would see the daemon's TLS and HTTP client sending Claude Code's requests, close to the Usage Policy's bar on services that "route requests through consumer subscriptions or misrepresent the product or client being used" (effective 2026-11-12). |
 | Registry egress under `subscription_contained` | Retained policy vocabulary for a later VM-class backend or optional `host_web_read` hardening (#3477); no built-in runner enforces registry egress after revision 163, because every role and check runs on `host_open` (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). When a backend proves `supports_enforced_provider_egress`, admit `provider_registry` only per project policy through the per-authority proxy allowlist with TLS server-name pinning and no DNS, to public package registries consumed read-only, with any other authority routed to the `provider_web_read` record. Residual for that design: the tunnel cannot constrain method or path, so a registry that co-hosts a write endpoint accepts an attacker-credentialed publish; exclude such hosts per project where the residual is not acceptable. |
 | Live view of a running writer or reviewer | Show a running writer's transcript, or a running reviewer's own output, only under the conditions in Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it with a fixed read of its own that runs nothing the agent can change, follows no link, and never reads the run's credential or a reviewer's home (for a reviewer, no link at any path component; the Ward reviewer's read excepted below), scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132 for a writer): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Residual for a reviewer, accepted by the owner (revision 152): the same reaches the operator's clients while the reviewer runs, and the reviewer's output can carry the review credential its run holds, an Antigravity sign-in included; a credential whose shape no rule names, such as a Codex sign-in today, passes the scan even in plain form. For a shadow reviewer, and for a routed one whose output isn't kept, such as one stopped or lost mid-run, no client would otherwise see that raw output, so the exposure is new. A routed reviewer's kept output is screened by the same credential rules on read and withheld whole on a match (revision 157), so a credential the rules match in the kept events or result never reaches clients from the kept copy; the same best-effort limits remain, so shapes no rule names and raw-byte misses such as JSON-escaped tokens still pass. Residual for the Ward reviewer's read, accepted by the owner (revision 161) and kept until that read's removal unit lands (revision 163): the read runs as root inside the reviewer's own container, so a program the reviewer replaced, a directory it linked, or a file it swapped after the link check can change what the read returns, the reviewer's credential or home included; that is only what the reviewer could already print into its own output, and the scan still screens it. No cordoned reviewer has a live view yet. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, changes none of these conditions, and never reaches a reviewer. |
@@ -9060,16 +9086,16 @@ its pull request; [decision note](../devlog/2026-12-15-1706-ci-privilege-limits.
 | **Cordoned runs on a shared account** | Every agent role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs on an eligible host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job (revisions 134, 137, 150, 155, and 163). The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; no read or write of another run's checkout or its CLI configuration and saved sessions (whether on the same task or another); and, for a cordoned reviewer, a checkout it can't write and no read of its task's writer worktree or any writer run's saved session, shown by both the host's proof and the adapter build's conformance record before any cordoned review runs (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). The daemon-owned host Claude token store (`#4621`) sits inside the daemon's state directory, so the existing denial of daemon state covers it and the conformance suite probes it. One pending denial extends this list: `#3686` must prove and enforce `launchctl setenv` containment before the `prod` cutover (`#4617`). The Claude token reaches the CLI alone on an inherited descriptor and travels to an extra host with each launch on an inherited pipe, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; import and publication are unchanged, and a specifier's, researcher's, and reviewer's outputs cross to the daemon through the same gates. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134, 137, 150, and 163), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and every role and check runs on the host's open network (`host_open`), which the owner accepts for all tasks under the personal-leverage model with `#3476`/`#3477` fenced as optional later hardening, so anything a tool can read, it can send. Specifier, researcher, and reviewer residuals on any host under `host_open`: a cordoned specifier reads untrusted issue and task text while holding the repository and its token on a host with no network wall (its launch withholds web tools under #1657, but nothing keeps it off the web), so an injected specifier can reach the web through its shell or any other tool and send anything it reads outside the denials anywhere; a cordoned researcher reads untrusted open-web search results on a host with no VM and no network wall (only its launch shape keeps it to questions and search), so an injected researcher can likewise reach the web through any tool that sends traffic, read whatever the run account can read outside the denials, and send it anywhere; and a cordoned reviewer or shadow reviewer reads untrusted candidate code and attachments on a host under `host_open`, so an injected reviewer can read and send anything outside the denials. What sits outside the denials differs by host: on the daemon's host the App key and the owner's credentials are on the same account, behind the denials alone, and on an extra host the owner's unconfined sessions share `agent`, so such a run reads their environment and whatever else on `agent` the list doesn't name. The shared-host review residual: a reviewer may run on the host that wrote the candidate it judges, the daemon's or an extra one, and no placement rule separates them (owner decision of 2026-12-09, revision 155; as the owner accepted for cordoned checks, revision 137). It shares that host's caches and tools with the writers, so a writer, an earlier run, or an owner's session there could plant what a review's tools run. On a host that honors the Simulator or desktop-control setting the reach is wider: what an uncordoned run starts outside the rule file reaches everything `agent` can, under no denial, so an injected uncordoned writer can plant what the later review of its own candidate runs, or reach another candidate's review running beside it and the credential that review holds, with no host compromised. Before revision 155 every review ran on the daemon's host, which never honors those settings. A rule that kept each review off the hosts that wrote and checked its candidate would block those, and would keep one compromised host from supplying both a candidate's checks and its review (Execution host trust, below), but not a candidate steering its own reviewer through what it wrote, so the repository's CI and the owner's merge on GitHub stay the independent checks. In addition, what a cordoned specifier or reviewer reads outside the denials can also leave through text Freeside publishes for it, such as a specification or a review reply, whose screens catch credential shapes but not other private data, and this channel survives even if optional `#3477` lands. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's run directories; the clipboard is open, and so are the screen and input to a run started plainly by a program that holds their approvals, which is why an approved host runs only projects with the setting until its own current proof shows that its cordoned runs are kept from them, and why the daemon's host runs no cordoned work while the program that starts runs there holds either, whatever a proof shows; a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting covering writers and checks only and honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run it starts plainly, and an approved host's cordoned pass shows only that the routes it tries, which rest on those approvals, are refused to its cordoned runs, not System Events, which acts with its own approvals and was refused when #3602 measured it; two Simulator launchd services outlive each Simulator run's device shutdown; a stopped Simulator device without its run's prefix stays, with whatever the run put in it, and a device already running when a run started isn't covered, so a run could use one of the owner's and leave its app there (revision 141); and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). Cordoned work on an approved host carries two more accepted risks, beside the limits the [#3602 note](../devlog/2026-11-29-1648-approval-reach-measurement.md) records, such as a desktop-control run that helps a cordoned one. First, a cordoned run there can leave code, in the version-manager directories for one, that a later desktop-control run on that host executes with the approvals, and no pass sees it; the owner accepted this on 2026-11-30, as that note records. Second, a cordoned run there is charged to its own program, so a screen-recording or accessibility approval given to the agent CLI, a shell, or another program a run can start, such as an older approved copy of the program that starts runs, would reach cordoned runs, and answering Allow to a prompt in such a program's name would give one. Allowing one to control System Events may open that route the same way. That is inferred from how macOS charges a program started this way, not measured. Neither the pass nor the probe before each unattended job is shown to find such an approval, the shell's included, since macOS charges the probe to itself, and no rule refuses it. So the operator approves none of those programs, and the owner accepts this risk by merging revision 145, while #3912 is open. #3912 is to measure it for the agent CLI, `sh`, `bash`, and `zsh`, and to refuse a launch while one of them holds an approval that reaches it; what it doesn't cover, such as any other program, an approval given during a run, or System Events, stays accepted after it. On any host, approved or not, a run can start a program charged to itself, which #3602's planning measured that the rules allow. Started that way by a run on an approved host, the program that starts runs gave the run its approvals when #3602 measured it, which is why cordoned runs there are denied it; what any other approved program would give a run, and what a run on an unapproved host would get, is unmeasured. Both risks assume that a host is approved while it runs nothing and that the program that starts runs is restarted after: a run already started plainly gains the approvals, and whether that program sees an approval given while it runs is unmeasured. |
 | **Cordoned checks on a host** | Every candidate (including an adopted hand-back head that no Freeside run wrote) is checked after import on an eligible host with no local clean room: a fresh checkout of the imported commit, under the cordon as the run account, with no credential and no agent, a fresh workspace per command, the recipe read from the daemon-observed default-branch commit that anchors the cycle (or the audited tip for a handoff merge check), and a verdict bound to that commit and recipe digest (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Verification; revisions 137, 150, 160, and 163). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's open network (`host_open`), so a writer, an earlier run, or an owner's session could plant what a check runs. An adopted hand-back head carries code no Freeside run wrote and is checked on the host, not in a clean room. A failed required command still blocks publication at the re-gate, and a default-branch commit whose recipe is absent, not a regular file, or over the size limit stops without retrying or publishing (an unparseable default-branch recipe instead fails verification with a parse refusal without running checks or publishing). The repository's CI and the owner's merge on GitHub are the independent check; a project with no CI gets the same host checks, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). The owner accepts the residual (revisions 137, 150, 160, and 163). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; in a private repository without branch protection, direct pushes to the default branch can alter the cordoned recipe without pull request review (accepted under the personal-leverage model, Reviewer-instruction poisoning above); and no check has run on an extra host yet, since #3596 used stand-ins. |
 | **Authority-only no-image onboarding** | A no-image onboarding approval binds authority only (the trust profile, installation, and project identity, base ref, and allowed paths), never the commit or `.freeside/verify.json`, and seeds the project's unset settings (`repository`, `allowed_paths`, `approved_recipe`, `recipe_binding`, and `enabled` after activation) without touching `simulator` or `desktop_control` (Sections [5.5](#55-the-ci-trust-boundary) and [10](#10-operations-and-onboarding); revision 164). Residual: an approval no longer pins the first verification recipe, so a recipe change on the default branch between review and approval, or after approval, takes effect without a fresh onboarding approval; this follows revision 160's rule that the default branch is the cordoned recipe authority (Cordoned checks on a host, above), while approval still refuses a missing, unreadable, or unparseable tip recipe when `recipe_binding` must be written (when `recipe_binding` is already stored, an unset `approved_recipe` takes the stored binding's digest without reading the tip). Also residual: once stored, `allowed_paths` can change through `freesided settings set` without a new onboarding approval, and a later review carries forward against the stored value. |
-| **Retired Ward guarantees (accepted residuals)** | Retiring Ward, project images, and `macverify` in revision 163 ends every guarantee only Ward gave, and the owner explicitly accepts each as a residual under the personal-leverage model: (1) **no local clean-room verification** (local checks run under the cordon on a host with shared caches and `host_open`; the repository's CI and the owner's merge on GitHub are the independent checks); (2) **no VM wall for a task whose material the owner doesn't trust** (Freeside has no built-in place to run untrusted material; admission refuses `ward` mode and any VM-class request until a cleaner VM runner slots into the six preserved seams); (3) **no network wall or enforced egress allowlist for any role or check** (every role and check runs on `host_open`, with `#3476` and `#3477` fenced as optional later hardening and `#3686` required before cutover `#4617`); (4) **no read-only container root filesystem or proved read-only volume remount at handoff** (handoff rests on the cordon's run-end process proof, per-run directory isolation, and never following links out of the worktree); and (5) **no cross-provider review of any kind until cordoned Antigravity review (`#4638`, gated on `#4394`) or the deferred Codex port** (Antigravity runs only in a ward today and Codex review depends on Ward's credential store and review parsers, so Claude-only review is accepted temporarily, visibly marked same-lineage under revision 65 when Claude also writes, while cordoned Antigravity and Claude cross-review on `#3937`, gated on `#4394`, comes first). |
+| **Retired Ward guarantees (accepted residuals)** | Retiring Ward, project images, and `macverify` in revision 163 ends every guarantee only Ward gave, and the owner explicitly accepts each as a residual under the personal-leverage model: (1) **no local clean-room verification** (local checks run under the cordon on a host with shared caches and `host_open`; the repository's CI and the owner's merge on GitHub are the independent checks); (2) **no VM wall for a task whose material the owner doesn't trust** (Freeside has no built-in place to run untrusted material; admission refuses `ward` mode and any VM-class request until a cleaner VM runner slots into the six preserved seams); (3) **no network wall or enforced egress allowlist for any role or check** (every role and check runs on `host_open`, with `#3476` and `#3477` fenced as optional later hardening and `#3686` required before cutover `#4617`); (4) **no read-only container root filesystem or proved read-only volume remount at handoff** (handoff rests on the cordon's run-end process proof, per-run directory isolation, and never following links out of the worktree); and (5) **no cross-provider review of any kind until cordoned Antigravity review (`#4638`) or the deferred Codex port** (Antigravity runs only in a ward today and Codex review depends on Ward's credential store and review parsers, so Claude-only review is accepted temporarily, visibly marked same-lineage under revision 65 when Claude also writes, while cordoned Antigravity and Claude cross-review on `#3937`, gated on `#4394`, comes first). |
 | **Codex cloud review as a load-bearing dependency** | Realized 2026-07-31: the live-run trigger falsification (#427) showed no App-visible trigger path. The dependency is removed. Review is Freeside-invoked (Section [7](#7-review-policy)), and native review is best-effort extra evidence. |
 | Host capacity | One count per instance and per host bounds every cordoned launch (every role and every cordoned check) together, with a built-in default the operator may override, waiting launches go oldest task first, and a host whose memory pressure isn't normal takes no new launch (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity; revisions 134, 137, 150, and 163). Residual: the count can't see what each run's builds use, and instances that share a host add their counts, with the host's memory-pressure hold holding them together. |
-| Execution host trust | Freeside stores no provider credential on an extra host: each Claude launch's token travels with its launch on an inherited pipe and lives on the host only while the launch does, and Freeside puts no GitHub credential, App key, or daemon state on an extra host (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts; revisions 137, 155, and 163). Codex review is unserved once Ward's credential store is removed until its deferred port off Ward; if ported, its access-only file would travel with each launch and wait on #4394. The one provider credential a host stores is an Antigravity sign-in the owner makes at its console, once that harness's hold lifts (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). The daemon sends a launch only to a host it has authenticated, and every host is owner-held. Residual: a host holds each running launch's credential, so a compromised host can spend it; a host's report of a run's end and of a cordoned check's verdict is trusted as far as the host is; from revision 155 a host also supplies a specification, a research report, a reviewer's findings, and a judgment answer, which the daemon validates on its own host but can't tell from an honest one, so a compromised host can report a clean review or return any answer inside its site's bounds; a check's verdict is already the host's, so one compromised host can pass a candidate through both its checks and its review, with import's gates on the daemon's host, the repository's CI, and the owner's merge on GitHub behind them; a host that stores an Antigravity sign-in exposes it to everything inside the host's trust for as long as it lasts, not only while a run lives, and one account signed in on every host is exposed by any one compromised host; the owner's own credentials sit on the run account behind the denials; and the owner's unconfined sessions on the run account are inside the host's trust, and so is code a cordoned run plants for them, such as a shell startup file, which can spend a later run's token, read a stored sign-in, or forge a host's report, a review, or an answer. A host the owner does not hold would need `subscription_injected` (revision 95), which is held (revision 103) and needs a VM-class backend, so no such host is enrolled (#3421). |
+| Execution host trust | Freeside stores no provider credential on an extra host: each Claude launch's token travels with its launch on an inherited pipe and lives on the host only while the launch does, and Freeside puts no GitHub credential, App key, or daemon state on an extra host (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts; revisions 137, 155, and 163). Codex review is unserved once Ward's credential store is removed until its deferred port off Ward; if ported, its access-only file would travel with each launch, and the cordon would need a rule that keeps a run's commands from reading it (#4394). The one provider credential a host stores is an Antigravity sign-in the owner makes at its console, once that harness's hold lifts (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). The daemon sends a launch only to a host it has authenticated, and every host is owner-held. Residual: a host holds each running launch's credential, so a compromised host can spend it; a host's report of a run's end and of a cordoned check's verdict is trusted as far as the host is; from revision 155 a host also supplies a specification, a research report, a reviewer's findings, and a judgment answer, which the daemon validates on its own host but can't tell from an honest one, so a compromised host can report a clean review or return any answer inside its site's bounds; a check's verdict is already the host's, so one compromised host can pass a candidate through both its checks and its review, with import's gates on the daemon's host, the repository's CI, and the owner's merge on GitHub behind them; a host that stores an Antigravity sign-in exposes it to everything inside the host's trust for as long as it lasts, not only while a run lives, and one account signed in on every host is exposed by any one compromised host; the owner's own credentials sit on the run account behind the denials; and the owner's unconfined sessions on the run account are inside the host's trust, and so is code a cordoned run plants for them, such as a shell startup file, which can spend a later run's token, read a stored sign-in, or forge a host's report, a review, or an answer. A host the owner does not hold would need `subscription_injected` (revision 95), which is held (revision 103) and needs a VM-class backend, so no such host is enrolled (#3421). |
 | **A `submit_only` device credential** | A `submit_only` device (Section [5.14](#514-client-synchronization-and-conversations), Devices, Commands, and Caches) reads the revision and submits tasks, and nothing else: it can't decide a card, stop a task, read a transcript or conversation, list or revoke a device, or receive a notification. On a Mac its token lives only in the login keychain, which the cordon denies a cordoned run (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). Residual, accepted by the owner (revision 154): any process that can read the token can submit tasks as that device. That includes the owner's own unconfined agent sessions on a paired machine, and code a cordoned run plants for them to run later, such as a shell startup file (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts); an uncordoned run on an extra host whose run account holds the token, since its device processes and typed commands reach what that account can (Cordoned Runs); and, on Linux, any process running as the user, since #4498 keeps the token there in a file only the user can read. With duplicate refusal it can also learn whether an unfinished task holds a given source, and that task's id. Such a process may be steered by issue or repository text, and the task lines it may send choose which admitted credential runs (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents). A submitted task is an ordinary operator task: before a person acts, and as far as the project's gates allow, it spends provider allowance, runs its roles, opens a pull request, and, where the gates for them are off, files follow-up issues or comments on issues. It posts no specification comment, because a submitted task binds no issue, but a same-repository issue URL as its source can become a `Closes` reference under the default policy (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). Merging still needs a person. An operator device can revoke the device to end its access. |
 | Single-provider execution capacity | Claude usage limits can stall real work. From revision 99 the hedge is a second Claude subscription under a routing policy (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), routing policy), not the Codex execution driver, which moved to Phase 2. Two subscriptions hedge a quota window, not a Claude outage or a Claude policy change; the owner accepts that residual while the Codex plan is downgraded. The router picks a subscription only at a new task's first admission, records the selection with its policy revision, and keeps every role of the task with a selection on that pool there; a quota failure parks the task until its window resets instead of moving it (Section [4](#4-the-attention-model); revision 103). A task in flight moves to another subscription only by the operator's explicit choice on the alternate-agent card or a task line change (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents), never silently and never automatically. Usage remains observed telemetry (Section [8](#8-observability-and-optimization-telemetry)); an allowance observation shows the stall coming (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), usage observation) and may mark a window exhausted or report its weekly reset, which the router reads to rank and pick a new task's pool and the quota park reads to time a parked task's next attempt; admission never reads one. |
 | Classifier mislabeling | Preserve immutable raw findings; require second adjudication for the safety case; enforce ceilings. |
 | Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. Antigravity's terms have their own row. |
 | Antigravity terms change or suspension | Google's Antigravity terms, as read on 2026-12-02, permit the unmodified CLI through its supported interfaces, headless `-p` and ACP among them, forbid using its credentials outside the official runtime, and sanction a breach with suspension of Antigravity access, with an appeal path (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). They don't address unattended use: agents may act "in a supervised or autonomous manner", and the docs describe CI use. Freeside proceeds on that silence as the owner's reading, not as Google's answer, and keeps one account per deployment, stricter than the terms' text. Signing that one account in on each of the owner's hosts (revision 155) is the owner's reading too, on the precedent of T3 Code's sign-in on each host; the terms weren't re-read for it. Residual: no supported interface names the signed-in account, so nothing but the owner's statement at each sign-in shows that every host holds the same one, and a host signed in to another account would route launches across accounts unseen. Response (revision 146): the owner re-reads the terms and FAQ at each sign-in, and a change that contradicts revision 146's decisions stops Antigravity launches until a revision answers it. A suspension stops both routes at once, and its work moves to another line only by the operator's choice. |
-| Antigravity's CLI-held sign-in | Freeside never reads the sign-in on its own, so once #4394 reports and a cordoned launch passes conformance (#4638), what protects it is the read-only home, the removal of the reviewed repository's configuration files, and the cordon's denials (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds; revision 163). A sign-in a reviewer prints into its output is screened by the credential rules (Google's access and refresh token shapes are among them) both while the reviewer runs through the live view and after the run when a client reads a routed reviewer's kept output, under the same scan and residual (the live-view row above, including raw-byte misses such as JSON-escaped tokens; revision 157), and that row's revision 161 residual covers a Ward reviewer's live read until its removal unit lands. Residuals: a configuration surface the removal misses runs beside the sign-in; Google's employees and contractors may read what a run sends; provider-side search can carry outside text into a review's findings; a review whose commands the CLI denies can still answer with an empty finding set that reads as a clean pass, which the launch's read allowance keeps away but no check of the answer catches; under `host_open` no network wall blocks telemetry or update hosts; and a host's home is readable by whatever is inside that host's trust for as long as the sign-in lasts (Execution host trust, above). Unproved after the spike, each with what settles it: how long the stored refresh token lasts unused and whether Google rotates it, which a read-only run would lose (a read-only run days after the last sign-in); whether a model command can open the CLI's memory; whether a configuration file a writer creates mid-run takes effect (a case in the writer's units, before the writer runs); the refusal when the quota runs out (the first real exhaustion, unless the proposed ceiling keeps it away); and whether the cordon can hold the sign-in so a run's commands cannot read it (#4394; until #4394 reports and a cordoned launch passes conformance, Antigravity launches stay held). |
+| Antigravity's CLI-held sign-in | Freeside never reads the sign-in on its own, so once a cordoned launch passes conformance (#4638), what protects it is the read-only home, the removal of the reviewed repository's configuration files, and the cordon's denials (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds; revision 163). A sign-in a reviewer prints into its output is screened by the credential rules (Google's access and refresh token shapes are among them) both while the reviewer runs through the live view and after the run when a client reads a routed reviewer's kept output, under the same scan and residual (the live-view row above, including raw-byte misses such as JSON-escaped tokens; revision 157), and that row's revision 161 residual covers a Ward reviewer's live read until its removal unit lands. Residuals: a configuration surface the removal misses runs beside the sign-in; Google's employees and contractors may read what a run sends; provider-side search can carry outside text into a review's findings; a review whose commands the CLI denies can still answer with an empty finding set that reads as a clean pass, which the launch's read allowance keeps away but no check of the answer catches; under `host_open` no network wall blocks telemetry or update hosts; and a host's home is readable by whatever is inside that host's trust for as long as the sign-in lasts (Execution host trust, above). Unproved after the spike, each with what settles it: how long the stored refresh token lasts unused and whether Google rotates it, which a read-only run would lose (a read-only run days after the last sign-in); whether a model command can open the CLI's memory; whether a configuration file a writer creates mid-run takes effect (a case in the writer's units, before the writer runs); the refusal when the quota runs out (the first real exhaustion, unless the proposed ceiling keeps it away); and whether the production cordon keeps a run's commands from reading the sign-in, which a spike rule did on one build (#4394; until a cordoned launch passes conformance, #4638, Antigravity launches stay held). |
 | Vendor CLI churn | Pin host CLI builds by version and digest, and re-prove adapter conformance and empirical CLI contracts on each version bump (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency) and [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes)). |
 | Review saturation | Bound work by review bandwidth and use yield policy; the Section [7](#7-review-policy) drift audit stops a loop that converges finding by finding into an over-built change. |
 | Interruption creep | Measure exceptional interruptions and treat a rising rate as a defect. |
