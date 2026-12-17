@@ -11,22 +11,6 @@ private typealias CardScale = DecisionCardComposition.Scale
 #endif
 
 extension DecisionDetailView {
-    func proposedIssueTextSection(
-        _ title: String,
-        text: String,
-        unverified: UnverifiedRegister
-    ) -> some View {
-        cardSection(title: sectionTitle(title, unverified: unverified), dashed: true) {
-            Text(AttentionDisplay.screenedIssueTextExplanation)
-                .foregroundStyle(Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: text)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
     @ViewBuilder
     func agentSummary(
         _ item: Components.Schemas.AttentionItem, register: UnverifiedRegister
@@ -239,6 +223,7 @@ extension DecisionDetailView {
             let rows = placement.visible.filter {
                 (change == nil || $0.label != AttentionDisplay.diffFactLabel)
                     && !DecisionHeadline.states($0, for: item)
+                    && !AttentionDisplay.hostLossRows(item, hosts: hosts).dropFirst().contains($0)
             }
             if let change, placement.visible.contains(where: { $0.label == AttentionDisplay.diffFactLabel }) {
                 DecisionChangeRow(diff: change)

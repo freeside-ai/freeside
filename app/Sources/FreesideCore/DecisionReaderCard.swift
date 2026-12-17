@@ -57,12 +57,19 @@ extension DecisionDetailView {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReaderScale.groupGap))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 20))
         return layout {
-            Text(DecisionHeadline.text(for: item, effectProposalFacts: modules.effectProposalFacts))
-                .font(FreesideFont.readerTitle)
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                Text(DecisionHeadline.text(for: item, effectProposalFacts: modules.effectProposalFacts))
+                    .font(FreesideFont.readerTitle)
+                    .foregroundStyle(Color.ink)
+                    .accessibilityAddTraits(.isHeader)
+                if let attribution = DecisionHeadline.attribution(for: item) {
+                    Text(attribution)
+                        .font(FreesideFont.readerContext)
+                        .foregroundStyle(Color.inkDim)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             cardHeadingTrailing(item, foot: foot)
         }
         .copyMenu { eyebrowCopyMenu(item) }
@@ -96,7 +103,7 @@ extension DecisionDetailView {
         SentenceDisclosure(label: "Original Request", isExpanded: disclosure(.originalRequest)) {
             VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
                 VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
-                    Text(DecisionHeadline.originalRequest(item))
+                    Text(DecisionHeadline.originalRequest(item, effectProposalFacts: modules.effectProposalFacts))
                         .font(FreesideFont.readerQuestion)
                         .foregroundStyle(Color.ink)
                         .fixedSize(horizontal: false, vertical: true)

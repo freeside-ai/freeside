@@ -281,13 +281,13 @@ package enum AttentionDisplay {
         case .ready_for_final_review:
             return "Is this change ready for final GitHub review?"
         case .publish_blocked:
-            return "How should publication recover from this trust failure?"
+            return publishBlockSentence(item)
         case .task_proposal:
-            return "Start this proposed run?"
+            return proposedTaskName(item).map { "Start \u{201C}\($0)\u{201D}?" } ?? "Start this proposed task?"
         case .effect_proposal:
             return "Approve this proposed effect?"
         case .system_health:
-            return "How should this system-health condition be handled?"
+            return findingName(item)
         case .blocked:
             return blockedWaitSentence(item) ?? "What is keeping this run blocked?"
         case .unknown:
@@ -302,6 +302,65 @@ package enum AttentionDisplay {
         guard let ask = currentEffectFacts(item, effectProposalFacts).flatMap(effectApprovalAsk)
         else { return ask(item) }
         return ask
+    }
+
+    private static func publishBlockSentence(_ item: Components.Schemas.AttentionItem) -> String {
+        let block = item.publish_block?.value1
+        let isHeld = block?.hold_reason != nil
+        if let pull = item.pr_reference?.value1 {
+            let published = "PR #\(pull.number) is open, but"
+            if isHeld { return "\(published) publication is on hold." }
+            return block?.trust_rule?.value1 == .verification_failed
+                ? "\(published) verification failed." : "\(published) a trust check failed."
+        }
+        if isHeld { return "Publication is on hold." }
+        switch block?.trust_rule?.value1 {
+        case .recipe_unapproved: return "The verification recipe isn't approved."
+        case .verification_failed: return "The candidate branch failed verification."
+        case .trust_profile_drift: return "The trust profile changed before publication."
+        case .target_base_advanced: return "The target branch moved before publication."
+        case .unknown: return "A trust check blocked publication."
+        case nil: return "Publication is blocked."
+        }
+    }
+
+    package static func publishBlockNote(_ item: Components.Schemas.AttentionItem) -> String? {
+        guard item._type == .publish_blocked, item.status == .open else { return nil }
+        let isPublished = item.pr_reference != nil
+        guard item.requested_decision.contains(.rerun_trust_evaluation) else {
+            return isPublished ? "The PR is already open. No action here publishes it again." : nil
+        }
+        return "\(label(.rerun_trust_evaluation, for: item)) checks this candidate against current policy."
+            + (isPublished ? " The PR is already open." : " If it passes, Freeside can publish it.")
+    }
+
+    package static let acknowledgmentNote =
+        "Acknowledging records that you saw this notice. It doesn't fix the condition, and the notice stays open."
+
+    package static func taskStartNote(_ item: Components.Schemas.AttentionItem) -> String? {
+        guard item._type == .task_proposal, item.status == .open, item.requested_decision.contains(.start)
+        else { return nil }
+        return "Starting begins this task's workflow from the exact proposal on this card."
+    }
+
+    package static func proposedProject(_ item: Components.Schemas.AttentionItem) -> FactRow {
+        let project = rowContext(item).project
+        return .init("Project", project.value, monospaced: project.isIdentifier)
+    }
+
+    package static func label(_ intent: Components.Schemas.TaskProposalIntent) -> String {
+        switch intent {
+        case .implement_subject: "Implement the subject"
+        }
+    }
+
+    private static func proposedTaskName(_ item: Components.Schemas.AttentionItem) -> String? {
+        rowContext(item).workUnit.flatMap { $0.isIdentifier ? nil : $0.value }
+    }
+
+    package static func proposedTaskNameIsAgentWritten(_ item: Components.Schemas.AttentionItem) -> Bool {
+        item._type == .task_proposal && proposedTaskName(item) != nil
+            && rowContext(item).workUnit?.isAgentClaim == true
     }
 
     private static func currentEffectFacts(
@@ -481,14 +540,18 @@ package enum AttentionDisplay {
             rows.append(contentsOf: (item.elapsed_deadlines ?? []).compactMap { elapsedDeadlineFact($0, now: now) })
             return rows
         case .publish_blocked:
-            guard let block = item.publish_block?.value1 else { return [] }
-            if let rule = block.trust_rule?.value1 {
-                return [.init("Failed trust rule", label(rule))]
-            }
-            if let hold = block.hold_reason?.value1 {
-                return [.init("Hold reason", label(hold))]
-            }
-            return []
+            let block = item.publish_block?.value1
+            return [
+                block?.trust_rule.map {
+                    .init($0.value1 == .verification_failed ? "Failed Check" : "Failed Trust Rule", label($0.value1))
+                },
+                block?.hold_reason.map { .init("Hold Reason", label($0.value1)) },
+                item.pr_reference.map {
+                    .init(
+                        "Published PR", "\($0.value1.repo)#\($0.value1.number)",
+                        linking: DecisionModel.pullRequestURL(for: $0.value1))
+                },
+            ].compactMap(\.self)
         case .system_health:
             var rows: [FactRow] = []
             if let diagnostic = item.health_diagnostic?.value1 {
@@ -562,6 +625,7 @@ package enum AttentionDisplay {
         var rows: [FactRow] = [
             .init(effectFactLabel, effectKindLabel(.image_policy_adoption)),
             .init("Repository", adoption.repository.repo, monospaced: true),
+            .init("Source", "Image upkeep refusal"),
             .init(
                 "Recipe",
                 adoption.recipe_digest.map { shortDigest($0.value1) } ?? "Unchanged",
@@ -587,7 +651,8 @@ package enum AttentionDisplay {
         return algorithm + shortRevision(String(digest.dropFirst(algorithm.count)))
     }
 
-    static let effectFactLabel = "Effect"
+    package static let effectFactLabel = "Effect"
+    package static let referenceFactLabel = "Reference"
     static let onMergeFactLabel = "On Merge"
 
     static func issueName(_ issue: Components.Schemas.IssueSubjectRef) -> String {
@@ -712,7 +777,7 @@ package enum AttentionDisplay {
             .init(
                 onMergeFactLabel,
                 closure.resolves ? "Closes the issue" : "Doesn't close the issue"),
-            .init("Reference", closureProvenanceExplanation(closure.provenance)),
+            .init(referenceFactLabel, closureProvenanceExplanation(closure.provenance)),
             .init("Closure Flag", closureOriginLabel(closure.origin)),
             .init(
                 "Bound to",
@@ -897,6 +962,22 @@ package enum AttentionDisplay {
             return "The daemon reports this reference's source in a way this app doesn't "
                 + "recognize; treat it as unconfirmed."
         }
+    }
+
+    package struct ClosureReference: Equatable {
+        package let title: String
+        package let explanation: String
+    }
+
+    package static func closureReference(
+        _ facts: Components.Schemas.EffectProposalFactsSnapshot
+    ) -> ClosureReference? {
+        guard facts.effect_kind == .source_issue_closure, let closure = facts.source_issue_closure?.value1 else {
+            return nil
+        }
+        return .init(
+            title: closure.provenance == .verified ? "Verified Reference" : "Unconfirmed Reference",
+            explanation: closureProvenanceExplanation(closure.provenance))
     }
 
     static func closureOriginLabel(_ origin: Components.Schemas.ClosureFlagOrigin) -> String {
@@ -1892,6 +1973,38 @@ package enum AttentionDisplay {
             BindingRow(label: "Repository", value: binding.repo),
             BindingRow(label: "Superseded Profile", value: binding.superseded_profile_digest),
         ]
+    }
+
+    package struct HostLoss: Equatable {
+        package struct Launch: Equatable {
+            package let invocationID: String
+            package let signIn: String
+        }
+
+        package let host: String
+        package let launches: [Launch]
+        package let signInLabel: String
+        package let signIns: String
+        package let guidance: String?
+    }
+
+    package static func hostLoss(
+        _ item: Components.Schemas.AttentionItem, hosts: ExecutionHostNames
+    ) -> HostLoss? {
+        guard let host = hostLossName(item, hosts: hosts), let signInRow = hostLossSignInRow(item) else { return nil }
+        let guidance: String? =
+            if item.conclusion?.value1.decision?.value1.action == .declare_host_lost {
+                "A writer may still be running on \(host)."
+                    + (hostLossSignIns(item).isEmpty ? "" : " Rotate each sign-in named here.")
+            } else if item.status == .open, item.requested_decision.contains(.declare_host_lost) {
+                confirmationConsequence(.declare_host_lost, for: item)
+            } else {
+                nil
+            }
+        return .init(
+            host: host,
+            launches: hostLossLaunchRows(item).map { .init(invocationID: $0.label, signIn: $0.value) },
+            signInLabel: signInRow.label, signIns: signInRow.value, guidance: guidance)
     }
 
     package static func hostLossRows(

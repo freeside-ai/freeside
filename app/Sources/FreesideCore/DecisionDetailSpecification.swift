@@ -320,7 +320,7 @@ extension DecisionDetailView {
 
     @ViewBuilder
     func proposalRows(_ facts: Components.Schemas.TaskProposalFactsSnapshot) -> some View {
-        factRow("Intent", value: facts.intent.rawValue)
+        factRow("Intent", value: AttentionDisplay.label(facts.intent))
         factRow("Expected Cost", value: "\(facts.expected_cost_units) units")
         factRow("Components", value: "\(facts.scope.component_count)")
         factRow("Declared Paths", value: "\(facts.scope.declared_path_count)")

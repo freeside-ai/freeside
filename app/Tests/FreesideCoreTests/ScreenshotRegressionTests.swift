@@ -2801,7 +2801,8 @@
                                     answerableDetail.screenshotCard(
                                         snapshot.item,
                                         at: dynamicTypeSize,
-                                        effectProposalFacts: effectProposalFacts))))
+                                        effectProposalFacts: effectProposalFacts,
+                                        compactLayout: width != canvasWidth))))
                     }
                 }
 
@@ -4705,7 +4706,8 @@
                             recommendedEffectDetail.screenshotCard(
                                 recommendedEffect.item,
                                 at: dynamicTypeSize,
-                                effectProposalFacts: recommendedEffectFacts))))
+                                effectProposalFacts: recommendedEffectFacts,
+                                compactLayout: width != canvasWidth))))
             }
 
             let filingEffect = AttentionFixtures.followUpFilingEffectProposal()
@@ -4734,7 +4736,8 @@
                             filingEffectDetail.screenshotCard(
                                 filingEffect.item,
                                 at: dynamicTypeSize,
-                                effectProposalFacts: filingEffectFacts))))
+                                effectProposalFacts: filingEffectFacts,
+                                compactLayout: width != canvasWidth))))
             }
             let adoptionEffect = AttentionFixtures.imagePolicyAdoptionEffectProposal()
             let adoptionEffectStore = InboxStore(client: client)
@@ -4762,7 +4765,8 @@
                             adoptionEffectDetail.screenshotCard(
                                 adoptionEffect.item,
                                 at: dynamicTypeSize,
-                                effectProposalFacts: adoptionEffectFacts))))
+                                effectProposalFacts: adoptionEffectFacts,
+                                compactLayout: width != canvasWidth))))
             }
             let commentEffect = AttentionFixtures.issueCommentEffectProposal()
             let commentEffectStore = InboxStore(client: client)
@@ -4790,7 +4794,8 @@
                             commentEffectDetail.screenshotCard(
                                 commentEffect.item,
                                 at: dynamicTypeSize,
-                                effectProposalFacts: commentEffectFacts))))
+                                effectProposalFacts: commentEffectFacts,
+                                compactLayout: width != canvasWidth))))
             }
             surfaces.append(
                 Surface(
@@ -4866,6 +4871,7 @@
                             bannerDetail.screenshotRetryableReceipt(expanded: false))))
             }
             surfaces += try await makeRecordedAcknowledgeSurfaces(at: dynamicTypeSize)
+            surfaces += try await makeConsequenceSurfaces(at: dynamicTypeSize)
             surfaces.append(
                 Surface(
                     name: "unavailable-state",
@@ -6828,6 +6834,132 @@
                 value1: .init(kind: .remediation, invocation_id: remediatorID, remediates_round: 1))
             timeline.review = .init(value1: .init(rounds: [findings, reReview]))
             return timeline
+        }
+
+        private func makeConsequenceSurfaces(at dynamicTypeSize: DynamicTypeSize) async throws -> [Surface] {
+            var surfaces: [Surface] = []
+            func add(
+                _ name: String, _ snapshot: Components.Schemas.AttentionItemSnapshot,
+                proposalFacts: Components.Schemas.TaskProposalFactsSnapshot? = nil,
+                effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot? = nil,
+                model: DecisionModel? = nil, store: InboxStore? = nil,
+                disclosures: Set<DecisionDisclosure> = [],
+                variants: [(suffix: String, width: CGFloat, scheme: ColorScheme)]
+            ) {
+                let cardStore = store ?? InboxStore(client: APIClientFactory.mock(server: MockServer()))
+                if store == nil { cardStore.replaceAll(with: [snapshot]) }
+                for variant in variants {
+                    surfaces.append(
+                        Surface(
+                            name: "decision-\(name)\(variant.suffix)", width: variant.width,
+                            colorScheme: variant.scheme, nativeAppearance: true,
+                            view: AnyView(
+                                DecisionDetailView(
+                                    store: cardStore, itemID: snapshot.item.id, expandedDisclosures: disclosures,
+                                    loadsAttachments: false, showsValidationProgress: false, now: screenshotNow,
+                                    model: model
+                                )
+                                .screenshotCard(
+                                    snapshot.item, at: dynamicTypeSize, proposalFacts: proposalFacts,
+                                    effectProposalFacts: effectProposalFacts,
+                                    compactLayout: variant.width != canvasWidth))))
+                }
+            }
+            let canvas = ("", canvasWidth, ColorScheme.light)
+            let dark = ("-dark", canvasWidth, ColorScheme.dark)
+            let phone = ("-phone", CGFloat(390), ColorScheme.light)
+            let phoneDark = ("-phone-dark", CGFloat(390), ColorScheme.dark)
+            let narrow = ("-narrow", CGFloat(320), ColorScheme.light)
+
+            var titled = AttentionFixtures.fixture(type: .task_proposal)
+            titled.item.id = "item-task_proposal-agent-title"
+            titled.item.interruption_class = .planned_gate
+            titled.item.display_names?.value1.task = .init(
+                text: "Bound how long the delivery scheduler retries a receiver that keeps refusing", source: .agent)
+            let titledDecision = await validatedDecision(titled)
+            add(
+                "task_proposal-agent_title", titled, proposalFacts: titledDecision.model.proposalFacts,
+                model: titledDecision.model, store: titledDecision.store, variants: [dark, phone, phoneDark, narrow])
+
+            let long = AttentionFixtures.followUpFilingEffectProposal()
+            var longFacts = try #require(AttentionFixtures.effectProposalFacts(for: long))
+            let paragraph = try #require(longFacts.follow_up_filing?.value1.body.text)
+            longFacts.follow_up_filing?.value1.title.text =
+                "Bound the delivery retry budget for receivers that answer 503 for the whole retry window"
+            longFacts.follow_up_filing?.value1.body.text =
+                Array(repeating: paragraph, count: 3).joined(separator: "\n\n")
+                + "\n\nhttps://example.com/deliveries/with-a-path-that-has-no-place-to-break/0123456789abcdef0123456789"
+            longFacts.follow_up_filing?.value1.labels = ["deferred-finding", "reliability", "delivery-scheduler"]
+            add("effect_proposal-filing-long", long, effectProposalFacts: longFacts, variants: [canvas, narrow])
+
+            let closedEffect = AttentionFixtures.supersededEffectProposal()
+            add(
+                "effect_proposal-superseded-request", closedEffect,
+                effectProposalFacts: AttentionFixtures.effectProposalFacts(for: closedEffect),
+                disclosures: [.originalRequest], variants: [canvas, phoneDark])
+
+            var held = AttentionFixtures.fixture(type: .publish_blocked)
+            held.item.id = "item-publish_blocked-held"
+            held.item.reason = "publication waits for the repository's trust profile"
+            held.item.publish_block = .init(
+                value1: .init(hold_reason: .init(value1: .admission_policy_refused)))
+            add("publish_blocked-held", held, variants: [canvas, phoneDark])
+
+            var publishedRerun = AttentionFixtures.publishBlockedAfterPublication()
+            publishedRerun.item.id = "item-publish_blocked-published-rerun"
+            publishedRerun.item.publish_block = .init(
+                value1: .init(trust_rule: .init(value1: .target_base_advanced)))
+            publishedRerun.item.requested_decision = [
+                .open_pr, .rerun_trust_evaluation, .inspect_trust_failure, .stop,
+            ]
+            let rerun = await validatedDecision(publishedRerun)
+            add(
+                "publish_blocked-published-rerun", publishedRerun, model: rerun.model, store: rerun.store,
+                variants: [canvas, dark, phone, phoneDark, narrow])
+
+            add("publish_blocked-expired", AttentionFixtures.expiredPublishBlocked(), variants: [phoneDark])
+
+            let filing = AttentionFixtures.followUpFilingEffectProposal()
+            let outage = MockServer(items: [filing])
+            let outageStore = InboxStore(client: APIClientFactory.mock(server: outage))
+            outageStore.replaceAll(with: [filing])
+            let unconfirmed = DecisionModel(store: outageStore, itemID: filing.item.id)
+            await unconfirmed.validate()
+            await outage.setBeforeRespond { operation in
+                if operation == "submitCommand" { throw URLError(.networkConnectionLost) }
+            }
+            await unconfirmed.submit(.approve)
+            #expect(unconfirmed.canRetryLostResponse && !unconfirmed.actionsEnabled)
+            let waiting = try #require(unconfirmed.snapshot)
+            #expect(waiting.item.status == .open)
+            add(
+                "effect_proposal-unconfirmed_submission", waiting,
+                effectProposalFacts: unconfirmed.effectProposalFacts, model: unconfirmed, store: outageStore,
+                variants: [canvas, phoneDark])
+
+            let refusing = MockServer(items: [filing], authMode: .enforcing)
+            await refusing.seedPairingCode("483911")
+            let grant = try await APIClientFactory.mock(server: refusing).pairDevice(
+                body: .json(.init(pairing_code: "483911", display_name: "Example iPhone"))
+            ).created.body.json
+            guard case .active(let device) = grant.device.device else {
+                Issue.record("expected an active device")
+                return surfaces
+            }
+            let refusedStore = InboxStore(
+                client: APIClientFactory.mock(server: refusing) { grant.device_token },
+                device: DeviceIdentity(deviceID: device.id))
+            await refusedStore.refresh()
+            let refused = DecisionModel(store: refusedStore, itemID: filing.item.id)
+            await refused.validate()
+            #expect(refused.actionsEnabled)
+            _ = try await refusedStore.client.revokeDevice(path: .init(device_id: device.id)).ok
+            await refused.submit(.approve)
+            #expect(refused.submissionError != nil && !refused.actionsEnabled && refused.appliedRecord == nil)
+            add(
+                "effect_proposal-permission_refused", filing, effectProposalFacts: refused.effectProposalFacts,
+                model: refused, store: refusedStore, variants: [canvas, phoneDark])
+            return surfaces
         }
 
         private func makeRecordedAcknowledgeSurfaces(

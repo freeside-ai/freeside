@@ -64,7 +64,7 @@ public final class DecisionModel {
         self.onConclusion = onConclusion
     }
 
-    package static func pullRequestURL(for reference: Components.Schemas.PRReference) -> URL? {
+    package nonisolated static func pullRequestURL(for reference: Components.Schemas.PRReference) -> URL? {
         forgeURL(repo: reference.repo, kind: "pull", number: reference.number)
     }
 

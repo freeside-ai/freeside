@@ -368,7 +368,7 @@ import Testing
             .review_diminishing_returns: ["Cost so Far", "Diff Growth"],
             .review_dispute: ["Run", "Round", "Disputed findings", "Completion evidence"],
             .ready_for_final_review: ["Diff"],
-            .publish_blocked: ["Failed trust rule"],
+            .publish_blocked: ["Failed Trust Rule"],
             .system_health: ["Diagnostic", "Impairs", "Posture"],
             .blocked: ["Waiting", "Blocked on"],
             .agent_question: ["Stage", "Blocked on"],
@@ -1260,6 +1260,7 @@ import Testing
             rows == [
                 .init("Effect", "Image policy adoption"),
                 .init("Repository", "owner/repo", monospaced: true),
+                .init("Source", "Image upkeep refusal"),
                 .init("Recipe", "sha256:dddddddd", monospaced: true),
                 .init("Registry Hosts", "proxy.golang.org", monospaced: true),
                 .init("Swift Manifests", "app/Package.resolved", monospaced: true),
@@ -1277,7 +1278,7 @@ import Testing
                     outcome: " to the repository's image policy, so upkeep can rebuild the image."))
         #expect(
             AttentionDisplay.effectProposalCardRows(facts).map(\.label)
-                == ["Repository", "Recipe", "Registry Hosts", "Swift Manifests"])
+                == ["Repository", "Source", "Recipe", "Registry Hosts", "Swift Manifests"])
     }
 
     @Test func imagePolicyAdoptionSentenceNamesOnlyWhatTheAdoptionAdds() throws {
@@ -1296,7 +1297,8 @@ import Testing
                 == "Approving adds the tip's recipe and registry host proxy.golang.org "
                 + "to the repository's image policy, so upkeep can rebuild the image.")
         #expect(
-            AttentionDisplay.effectProposalCardRows(facts).map(\.label) == ["Repository", "Recipe", "Registry Hosts"])
+            AttentionDisplay.effectProposalCardRows(facts).map(\.label)
+                == ["Repository", "Source", "Recipe", "Registry Hosts"])
 
         facts.image_policy_adoption?.value1.recipe_digest = nil
         facts.image_policy_adoption?.value1.registry_authorities = ["proxy.golang.org", "registry.npmjs.org"]

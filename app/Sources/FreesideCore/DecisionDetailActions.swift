@@ -686,10 +686,17 @@ extension DecisionDetailView {
                 linkedButton(action, item: item, expands: expands, stacks: accessibilityLayout) {
                     actionButton(
                         action, item: item, effectProposalFacts: effectProposalFacts,
-                        tone: action == filled ? .primary : .secondary, showsIcon: false, expands: expands)
+                        tone: action == filled ? .primary : readerSecondaryTone(action, item: item),
+                        showsIcon: false, expands: expands)
                 }
             }
         }
+    }
+
+    private func readerSecondaryTone(
+        _ action: Components.Schemas.Action, item: Components.Schemas.AttentionItem
+    ) -> FreesideActionButtonStyle.Tone {
+        AttentionDisplay.confirmationConsequence(action, for: item) == nil ? .secondary : .destructive
     }
 
     @ViewBuilder

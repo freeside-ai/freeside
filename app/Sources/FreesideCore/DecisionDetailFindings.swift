@@ -635,7 +635,7 @@ extension DecisionDetailView {
     func proposalRevisionRows(
         _ prior: Components.Schemas.TaskProposalRevisionFacts
     ) -> some View {
-        factRow("Prior Intent", value: prior.intent.rawValue)
+        factRow("Prior Intent", value: AttentionDisplay.label(prior.intent))
         factRow("Prior Cost", value: "\(prior.expected_cost_units) units")
         factRow(
             "Prior Scope",
