@@ -841,6 +841,9 @@ func (tx *ReadTx) provenWorkUnitHead(
 	if err != nil {
 		return "", err
 	}
+	if review.Outcome != domain.ReviewClean {
+		return "", nil
+	}
 	proven := ""
 	for _, proof := range proofs {
 		if proof.Proven && proof.RepositoryID == published.RepositoryID &&

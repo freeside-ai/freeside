@@ -757,11 +757,11 @@
 // pair is evidence about the head and never replaces the reviewed base.
 //
 // A proven row only moves the head the completion evaluator compares against.
-// It re-earns no readiness, admits no remediation, and applies only while its
-// reviewed pair is the latest review's and its reviewed head is still the
-// published head. A refused row records why so merging that head forecloses
-// the unit. Because its detail can quote commit subjects from anyone with push
-// access, it is truncated before storage.
+// It re-earns no readiness, admits no remediation, and applies only while the
+// latest review is clean, its reviewed pair is that review's, and its reviewed
+// head is still the published head. A refused row records why so merging that
+// head forecloses the unit. Because its detail can quote commit subjects from
+// anyone with push access, it is truncated before storage.
 //
 // WorkflowAuditEvidence is bounded so live audits fail closed rather than
 // persisting an unbounded repository body. Because it can hold complete
