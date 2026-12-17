@@ -55,6 +55,7 @@ struct TaskPageView: View {
     @State private var showsStopExplanation = false
     @State private var documentRequest: TaskDocumentRequest?
     @State private var openedTranscript: CurrentRunTranscriptSheet.Opened?
+    @Environment(\.poolNavigation) private var navigation
     @State private var openAttachmentFolders: Set<String> = []
     private let memory: TaskPageMemory?
     @State private var place = PlaceTracker()
@@ -192,7 +193,7 @@ struct TaskPageView: View {
                     }
                 sections(timeline)
                     .padding(.top, Self.contentGap)
-                    .sheet(item: $openedTranscript) { opened in
+                    .sheet(item: $openedTranscript, onDismiss: { navigation?.showHeldLink() }) { opened in
                         CurrentRunTranscriptSheet(coordinator: coordinator, opened: opened)
                             .dynamicTypeSize(dynamicTypeSize)
                     }

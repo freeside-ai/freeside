@@ -35,23 +35,38 @@ struct TranscriptExitGuard: ViewModifier {
         }
     }
 
+    static let heldLinkNote = "The notification you opened shows once you close this transcript."
+
     let messages: WriterMessageModel
     let hasEnded: Bool
     @Binding var isRequested: Bool
 
     @State private var warning: Warning?
     @State private var showsWarning = false
+    @State private var sheet = UUID()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.poolNavigation) private var navigation
 
     func body(content: Content) -> some View {
         content
             .interactiveDismissDisabled(messages.exit != .close)
             .onDismissAttempt { isRequested = true }
+            .onAppear { navigation?.holdLinks(for: sheet) { [messages] in messages.exit != .close } }
+            .onDisappear {
+                navigation?.stopHoldingLinks(for: sheet)
+                navigation?.showHeldLink()
+            }
+            .onChange(of: navigation?.holdsLink == true) { _, holdsLink in
+                if holdsLink { AccessibilityNotification.Announcement(Self.heldLinkNote).post() }
+            }
             .onChange(of: isRequested) { decide() }
             .onChange(of: messages.sending) { decide() }
             .alert(warning?.title ?? "", isPresented: $showsWarning, presenting: warning) { warning in
                 Button(warning.stay(hasEnded: hasEnded), role: .cancel) {}
-                Button(warning.leave, role: .destructive) { dismiss() }
+                Button(warning.leave, role: .destructive) {
+                    navigation?.stopHoldingLinks(for: sheet)
+                    dismiss()
+                }
             } message: { warning in
                 Text(warning.explanation(hasEnded: hasEnded))
             }

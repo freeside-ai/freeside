@@ -58,6 +58,7 @@ struct RunningTranscriptSheet: View {
 
     @State private var wasOffered = false
     @State private var closeRequested = false
+    @Environment(\.poolNavigation) private var navigation
 
     var body: some View {
         AgentTranscriptSheet(
@@ -74,6 +75,10 @@ struct RunningTranscriptSheet: View {
             if isOffered { wasOffered = true }
         }
         .task(id: endedOutcome) { await follow() }
+    }
+
+    private var heldLinkNote: String? {
+        navigation?.holdsLink == true ? TranscriptExitGuard.heldLinkNote : nil
     }
 
     private var hasEnded: Bool { kept != nil || endedOutcome != nil }
@@ -94,7 +99,7 @@ struct RunningTranscriptSheet: View {
         return WriterMessageComposer(
             draft: Bindable(model).draft, canSend: takesMessages && model.canSend, showsRetry: model.hasUnanswered,
             canRetry: takesMessages && model.canRetry, sending: model.sending, closesWhenAnswered: closeRequested,
-            notice: notice.isEmpty ? nil : notice,
+            notice: notice.isEmpty ? nil : notice, footnote: heldLinkNote,
             send: { Task { await model.send() } }, retry: { Task { await model.retry() } })
     }
 
@@ -102,7 +107,7 @@ struct RunningTranscriptSheet: View {
         guard hasEnded else { return nil }
         let reason: String
         switch messages.exit {
-        case .close: return nil
+        case .close: return heldLinkNote.map { UnsentWriterMessage(text: "", reason: $0, isPending: true) }
         case .awaitAnswer: reason = "Sending…"
         case .abandonUnanswered where messages.hasUnanswered:
             reason = "The agent stopped before this message was confirmed. It may have arrived."
@@ -111,7 +116,8 @@ struct RunningTranscriptSheet: View {
         case .discardDraft: reason = messages.failure ?? "The agent stopped before this message was sent."
         }
         return UnsentWriterMessage(
-            text: messages.hasText ? messages.draft : "", reason: reason, isPending: messages.sending)
+            text: messages.hasText ? messages.draft : "", reason: reason, footnote: heldLinkNote,
+            isPending: messages.sending)
     }
 
     private func follow() async {

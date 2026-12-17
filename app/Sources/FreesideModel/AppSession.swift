@@ -141,10 +141,13 @@ public final class AppSession {
         guard case .ready(let coordinator) = phase, let client = connection?.client else { return }
         opens?.record(deviceID: coordinator.store.device.deviceID)
         navigation.recordOperatorNavigation()
-        let arrival = navigation.operatorNavigationRevision
+        let arrival = navigation.linkArrived()
         switch link {
         case .inbox:
-            if !navigation.holdsCard(in: coordinator.unifiedList) { navigation.setPath([]) }
+            navigation.showLink(arrival) { [weak self] in
+                guard self?.isReady(coordinator) == true else { return }
+                if !navigation.holdsCard(in: coordinator.unifiedList) { navigation.setPath([]) }
+            }
         case .attentionItem(let itemID, let channel, let attempt):
             let (finished, signal) = AsyncStream.makeStream(of: Void.self)
             let receipt = Task {
@@ -160,14 +163,20 @@ public final class AppSession {
             await signals.next()
             receipt.cancel()
             deadline.cancel()
-            guard navigation.operatorNavigationRevision == arrival else { return }
-            guard case .ready(let current) = phase, current === coordinator else { return }
-            if coordinator.store.snapshotsByID[itemID]?.item._type == .system_health {
-                navigation.openSystemHealth(finding: itemID)
-            } else {
-                navigation.route(toLinkedItem: itemID)
+            navigation.showLink(arrival) { [weak self] in
+                guard self?.isReady(coordinator) == true else { return }
+                if coordinator.store.snapshotsByID[itemID]?.item._type == .system_health {
+                    navigation.openSystemHealth(finding: itemID)
+                } else {
+                    navigation.route(toLinkedItem: itemID)
+                }
             }
         }
+    }
+
+    private func isReady(_ coordinator: SyncCoordinator) -> Bool {
+        guard case .ready(let current) = phase else { return false }
+        return current === coordinator
     }
 
     private init(

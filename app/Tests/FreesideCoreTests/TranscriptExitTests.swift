@@ -10,7 +10,7 @@
     @testable import FreesideCore
     @testable import FreesideModel
 
-    @Suite(.serialized, .needsWindowServerSession) @MainActor struct TranscriptExitTests {
+    @Suite(.serialized, .needsWindowServerSession) @MainActor struct TranscriptExitTests: HostedWindowReading {
         private static let runID = RunFixtures.activeRunID
         private static let running = "inv-\(RunFixtures.activeRunID)-2"
         private static let text = "Run the rig tests before you finish."
@@ -208,98 +208,136 @@
             #expect(stage.window.firstResponder === launcher)
         }
 
-        private func escape(_ window: NSWindow) {
-            guard
-                let event = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
-                    charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)
-            else { return }
-            window.makeKey()
-            NSApplication.shared.sendEvent(event)
+        enum TranscriptLauncher: CaseIterable {
+            case taskPage, runPage
         }
 
-        private func write(_ text: String, in sheet: NSWindow) async throws -> NSTextView {
-            await settle { textView(in: sheet) != nil }
-            let editor = try #require(textView(in: sheet))
-            sheet.makeFirstResponder(editor)
-            editor.insertText(text, replacementRange: NSRange(location: 0, length: 0))
-            await settle { isEnabled(WriterMessageComposer.sendLabel, in: sheet) == true }
-            return editor
+        @Test(arguments: TranscriptLauncher.allCases)
+        func aLinkOverADraftWaitsUntilTheTranscriptCloses(from launcher: TranscriptLauncher) async throws {
+            let stage = try await RootStage()
+            defer { stage.window.close() }
+            let sheet = try await openTranscript(from: launcher, in: stage)
+            let editor = try await write(Self.text, in: sheet)
+            let page = stage.navigation.path
+
+            await stage.openLink()
+            await settle { labels(in: sheet).contains(TranscriptExitGuard.heldLinkNote) }
+            #expect(labels(in: sheet).contains(TranscriptExitGuard.heldLinkNote))
+            #expect(stage.window.attachedSheet === sheet && editor.string == Self.text)
+            #expect(stage.navigation.path == page)
+
+            escape(sheet)
+            try await press("Keep Writing", in: try await warning(over: sheet))
+            await settle { sheet.attachedSheet == nil }
+            #expect(stage.window.attachedSheet === sheet && editor.string == Self.text)
+            #expect(stage.navigation.path == page)
+
+            escape(sheet)
+            try await press("Discard Draft", in: try await warning(over: sheet))
+            await settle { stage.navigation.path == [.attentionItem(RootStage.linkedItem)] }
+            #expect(stage.navigation.path == [.attentionItem(RootStage.linkedItem)])
+            #expect(stage.window.attachedSheet == nil)
+            #expect(await stage.held().isEmpty)
         }
 
-        private func warning(over sheet: NSWindow) async throws -> NSWindow {
-            await settle { sheet.attachedSheet != nil }
-            return try #require(sheet.attachedSheet)
-        }
-
-        private func textView(in window: NSWindow) -> NSTextView? {
-            func find(_ view: NSView) -> NSTextView? {
-                if let text = view as? NSTextView, text.isEditable { return text }
-                return view.subviews.lazy.compactMap(find).first
+        @Test func aLinkDuringASendAndItsRetryKeepsTheOneCommandUntilTheTranscriptCloses() async throws {
+            let stage = try await RootStage()
+            defer { stage.window.close() }
+            let gate = AsyncGate()
+            let lost = InjectedFailures(times: 1)
+            await stage.server.setBeforeRespond { if $0 == "submitCommand" { await gate.wait() } }
+            await stage.server.setAfterRespond { operation in
+                if operation == "submitCommand" { try await lost.consume() }
+                if operation == "getInvocationTranscript" { throw InjectedFailure() }
             }
-            return window.contentView.flatMap(find)
+            let sheet = try await openTranscript(from: .taskPage, in: stage)
+            let editor = try await write(Self.text, in: sheet)
+            let page = stage.navigation.path
+            try await press(WriterMessageComposer.sendLabel, in: sheet)
+            await settle { labels(in: sheet).contains("Sending…") }
+
+            await stage.openLink()
+            #expect(stage.navigation.path == page && stage.window.attachedSheet === sheet)
+            await gate.open()
+            try await press(WriterMessageComposer.retryLabel, in: sheet)
+            await settle { editor.string.isEmpty }
+            #expect(editor.string.isEmpty && stage.window.attachedSheet === sheet)
+            #expect(stage.navigation.path == page)
+
+            escape(sheet)
+            await settle { stage.navigation.path == [.attentionItem(RootStage.linkedItem)] }
+            #expect(stage.navigation.path == [.attentionItem(RootStage.linkedItem)])
+            #expect(await stage.held().map(\.text) == [Self.text])
         }
 
-        private func value(_ attribute: NSAccessibility.Attribute, of element: NSObject) -> Any? {
-            let read = NSSelectorFromString("_accessibilityValueForAttribute:clientError:")
-            guard element.responds(to: read), let implementation = element.method(for: read) else { return nil }
-            typealias ClientRead =
-                @convention(c) (AnyObject, Selector, NSString, UnsafeMutablePointer<Int32>?) -> Unmanaged<AnyObject>?
-            var clientError: Int32 = 0
-            return unsafeBitCast(implementation, to: ClientRead.self)(
-                element, read, attribute.rawValue as NSString, &clientError)?.takeUnretainedValue()
+        @Test func aLinkOverACleanTranscriptOpensAtOnce() async throws {
+            let stage = try await RootStage()
+            defer { stage.window.close() }
+            _ = try await openTranscript(from: .taskPage, in: stage)
+
+            await stage.openLink()
+            #expect(stage.navigation.path == [.attentionItem(RootStage.linkedItem)])
         }
 
-        private func turnOnAssistiveClientThatOtherSuitesTurnOff() {
-            for name in ["AXEnhancedUserInterface", "AXManualAccessibility"] {
-                NSApplication.shared.accessibilitySetValue(
-                    true, forAttribute: NSAccessibility.Attribute(rawValue: name))
+        private func openTranscript(from launcher: TranscriptLauncher, in stage: RootStage) async throws -> NSWindow {
+            let taskID = try #require(stage.coordinator.runs.first { $0.run.id == Self.runID }?.run.task_id)
+            let label: String
+            switch launcher {
+            case .taskPage:
+                stage.navigation.route(to: .task(taskID))
+                label = "Transcript, "
+            case .runPage:
+                stage.navigation.route(to: .run(taskID: taskID, runID: Self.runID))
+                label = "Open Transcript"
             }
-        }
-
-        private func elements(in window: NSWindow) -> [NSObject] {
-            turnOnAssistiveClientThatOtherSuitesTurnOff()
-            var seen = Set<ObjectIdentifier>()
-            func visit(_ object: AnyObject) -> [NSObject] {
-                guard seen.insert(ObjectIdentifier(object)).inserted, seen.count < 5_000,
-                    let element = object as? NSObject
-                else { return [] }
-                return [element] + (value(.children, of: element) as? [AnyObject] ?? []).flatMap(visit)
+            func opener() -> String? {
+                labels(in: stage.window).first { $0.hasPrefix(label) }
             }
-            return window.contentView.map(visit) ?? []
+            await settle { opener() != nil }
+            try await press(try #require(opener(), "\(labels(in: stage.window))"), in: stage.window)
+            await settle { stage.window.attachedSheet != nil }
+            return try #require(stage.window.attachedSheet)
         }
 
-        private func labels(of element: NSObject) -> [String] {
-            [NSAccessibility.Attribute.description, .title, .value]
-                .compactMap { value($0, of: element) as? String }
-        }
+        @MainActor private final class RootStage {
+            static let linkedItem = "item-agent_question"
+            let server = MockServer()
+            let session: AppSession
+            let coordinator: SyncCoordinator
+            let navigation = NavigationModel(launchInputs: .standard())
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 1_200, height: 1_000), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
 
-        private func labels(in window: NSWindow) -> [String] {
-            elements(in: window).flatMap(labels(of:))
-        }
-
-        private func button(_ label: String, in window: NSWindow) -> NSObject? {
-            elements(in: window).first {
-                value(.role, of: $0) as? String == NSAccessibility.Role.button.rawValue
-                    && labels(of: $0).contains(label)
+            init() async throws {
+                _ = FreesideFont.registration
+                let credentials = InMemoryCredentialStore()
+                try credentials.save(
+                    #require(
+                        DeviceCredential(
+                            deviceID: "device-mock", token: testDeviceToken(for: "device-mock"),
+                            ntfySubscription: .mock)))
+                session = AppSession(
+                    client: APIClientFactory.mock(server: server), credentials: credentials,
+                    cache: InMemoryCacheStore(), cacheRoot: nil)
+                guard case .ready(let ready) = session.phase else { throw InjectedFailure() }
+                coordinator = ready
+                await coordinator.refresh()
+                await coordinator.refreshTimeline(for: runID)
+                window.isReleasedWhenClosed = false
+                window.contentView = NSHostingView(
+                    rootView: FreesideRootView(session: session, navigation: navigation))
+                window.makeKeyAndOrderFront(nil)
             }
-        }
 
-        private func isEnabled(_ label: String, in window: NSWindow) -> Bool? {
-            button(label, in: window).flatMap { value(.enabled, of: $0) as? Bool }
-        }
+            func openLink() async {
+                await session.open(
+                    .attentionItem(itemID: Self.linkedItem, channel: "mock", attempt: 1), in: navigation)
+            }
 
-        private func press(_ label: String, in window: NSWindow) async throws {
-            await settle { button(label, in: window) != nil }
-            let button = try #require(button(label, in: window), "\(label) in \(labels(in: window))")
-            let action = NSSelectorFromString("accessibilityPerformPress")
-            typealias Press = @convention(c) (AnyObject, Selector) -> Bool
-            _ = unsafeBitCast(button.method(for: action), to: Press.self)(button, action)
-        }
-
-        private func settle(until condition: () -> Bool) async {
-            for _ in 0..<100 where !condition() { try? await Task.sleep(for: .milliseconds(30)) }
+            func held() async -> [Components.Schemas.OperatorMessage] {
+                await server.operatorMessages(runID: runID, invocationID: running)
+            }
         }
 
         @MainActor private final class Stage {

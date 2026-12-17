@@ -41,6 +41,7 @@ struct InvocationTranscriptLink: View {
     @State private var followsRunning = false
     @State private var isOpening = false
     @State private var notice: Notice?
+    @Environment(\.poolNavigation) private var navigation
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -68,7 +69,7 @@ struct InvocationTranscriptLink: View {
             }
             .font(FreesideFont.noticeAction)
             .foregroundStyle(Color.accentText)
-            .sheet(isPresented: $followsRunning) {
+            .sheet(isPresented: $followsRunning, onDismiss: { navigation?.showHeldLink() }) {
                 RunningTranscriptSheet(
                     coordinator: coordinator, runID: runID, invocationID: invocationID, title: title,
                     startedAt: startedAt, endedOutcome: outcome == .running ? nil : outcome,

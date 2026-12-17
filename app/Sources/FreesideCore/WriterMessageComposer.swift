@@ -9,6 +9,7 @@ struct WriterMessageComposer: View {
     let sending: Bool
     var closesWhenAnswered = false
     let notice: String?
+    var footnote: String? = nil
     let send: () -> Void
     let retry: () -> Void
     var rendersInteractiveControls = true
@@ -144,6 +145,7 @@ struct WriterMessageComposer: View {
                 "\(byteCount.formatted()) of \(WriterMessageModel.maxTextBytes.formatted()) bytes. Shorten the message to send it.",
                 color: .waxText)
         }
+        if let footnote { line(footnote, color: .inkDim) }
     }
 
     private func line(_ text: String, color: Color) -> some View {
@@ -208,6 +210,7 @@ private struct SendArrow<Label: View>: View {
 struct UnsentWriterMessage: View {
     let text: String
     let reason: String
+    var footnote: String? = nil
     var isPending = false
     var rendersInteractiveControls = true
 
@@ -219,6 +222,12 @@ struct UnsentWriterMessage: View {
                 .font(FreesideFont.readerContext)
                 .foregroundStyle(isPending ? Color.inkDim : Color.waxText)
                 .fixedSize(horizontal: false, vertical: true)
+            if let footnote {
+                Text(footnote)
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !text.isEmpty {
                 HStack(alignment: .top, spacing: 12) {
                     message
