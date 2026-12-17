@@ -9,15 +9,21 @@
 # decision-system_health; supplemental fixtures are not probe inputs.
 # FREESIDE_RENDER_SIZES is a comma-separated list of the suite's text sizes
 # (xsmall, large, xxxlarge, ax1, ax3, ax5) and defaults to large.
+# A non-empty APP_MACVERIFY turns SwiftPM's own sandbox off, which a cordoned
+# writer needs (scripts/check.sh). Such a run builds in swift-scratch.sh's
+# path; name an OUTPUT_DIR outside the checkout too.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=app/scripts/swift-scratch.sh
+source "$ROOT/app/scripts/swift-scratch.sh"
 if [[ $# -lt 2 ]]; then
   echo 'usage: render-surfaces.sh OUTPUT_DIR SURFACE...' >&2
   exit 2
 fi
 [[ $(uname -s) == Darwin ]] || { echo 'screenshot rendering requires macOS' >&2; exit 2; }
 [[ ${FREESIDE_RECORD_SCREENSHOTS:-0} != 1 ]] || { echo 'recording is forbidden for a selected render' >&2; exit 2; }
+scratch=$(swift_scratch_path "$ROOT" app)
 mkdir -p "$1"
 OUTPUT=$(cd "$1" && pwd -P)
 shift
@@ -37,6 +43,7 @@ env -u FREESIDE_SCREENSHOT_PROBE_CONTRAST \
   FREESIDE_SCREENSHOT_PROBE_KEYS="$KEYS" FREESIDE_SCREENSHOT_PROBE_MODE=selected \
   FREESIDE_SCREENSHOT_PROBE_REPETITIONS=1 FREESIDE_SCREENSHOT_OUTPUT="$OUTPUT" \
   swift test --package-path "$ROOT/app" --only-use-versions-from-resolved-file \
+  ${APP_MACVERIFY:+--disable-sandbox} ${scratch:+--scratch-path "$scratch"} \
   --filter ScreenshotRegressionTests/probeScreenshotDeterminism > "$LOG" 2>&1 || status=$?
 
 # The probe prints one result line per capture and then writes its image.

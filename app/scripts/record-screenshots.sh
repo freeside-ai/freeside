@@ -10,6 +10,10 @@
 #   record-screenshots.sh --resolve
 #
 # Never force-pushes, stashes, resets, or resolves non-digest conflicts.
+#
+# A non-empty APP_MACVERIFY turns SwiftPM's own sandbox off, which a cordoned
+# writer needs (scripts/check.sh). Such a run builds in swift-scratch.sh's
+# path.
 set -euo pipefail
 
 PROG=record-screenshots
@@ -18,6 +22,8 @@ SCRIPT_ABS=$SCRIPT_DIR/$(basename "$0")
 ROOT=$(cd "$SCRIPT_DIR/../.." && pwd -P)
 RESOURCES_REL=app/Tests/FreesideCoreTests/Resources
 DIGEST_PREFIX=ScreenshotDigests-
+# shellcheck source=app/scripts/swift-scratch.sh
+source "$SCRIPT_DIR/swift-scratch.sh"
 
 usage() {
   cat >&2 <<'EOF'
@@ -74,7 +80,8 @@ any_git_op_in_progress() {
 run_screenshot_pass() {
   local action=$1 all_flag=$2
   shift 2
-  local families=("$@")
+  local families=("$@") scratch
+  scratch=$(swift_scratch_path "$ROOT" app)
   (
     unset FREESIDE_SCREENSHOT_SHARD FREESIDE_RECORD_SCREENSHOTS FREESIDE_SCREENSHOT_FAMILY
     if [[ $action == record ]]; then
@@ -87,6 +94,7 @@ run_screenshot_pass() {
     fi
     exec swift test --package-path "$ROOT/app" \
       --only-use-versions-from-resolved-file \
+      ${APP_MACVERIFY:+--disable-sandbox} ${scratch:+--scratch-path "$scratch"} \
       --filter ScreenshotRegressionTests/surfacesMatchRecordedPixels
   )
 }

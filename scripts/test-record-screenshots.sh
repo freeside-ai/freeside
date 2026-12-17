@@ -156,6 +156,7 @@ new_repo() {
     "$REPO/app/Tests/FreesideCoreTests/Resources"
   cp "$SCRIPT_UNDER_TEST" "$REPO/app/scripts/record-screenshots.sh"
   chmod +x "$REPO/app/scripts/record-screenshots.sh"
+  cp "$SCRIPT_DIR/../app/scripts/swift-scratch.sh" "$REPO/app/scripts/swift-scratch.sh"
   printf 'v1\n' >"$REPO/app/Sources/surface-alpha.txt"
   printf 'v1\n' >"$REPO/app/Sources/surface-beta.txt"
   printf '{\n  "alpha-large" : "digest-v1"\n}\n' \

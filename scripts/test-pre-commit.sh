@@ -137,6 +137,7 @@ setup_repo() {
   cp "$ROOT/app/scripts/generate-api-client.sh" \
     "$REPO/app/scripts/generate-api-client.sh"
   chmod +x "$REPO/app/scripts/generate-api-client.sh"
+  cp "$ROOT/app/scripts/swift-scratch.sh" "$REPO/app/scripts/swift-scratch.sh"
   # generate-api-client.sh regenerates the compatibility constants and the
   # daemon spec copy through this helper, so the fixture needs it and its
   # output dirs (created above) for a schema-changing case to reach the

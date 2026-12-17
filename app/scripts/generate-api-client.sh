@@ -20,7 +20,8 @@ set -euo pipefail
 # A non-empty APP_MACVERIFY passes --disable-sandbox to `swift package`, for a
 # run inside another sandbox such as a cordoned check, where SwiftPM's own
 # sandbox-exec can't nest (scripts/check.sh documents the switch). Unset or
-# empty, the call is the one CI makes.
+# empty, the call is the one CI makes. In a cordoned run's worktree the plugin
+# also builds in swift-scratch.sh's path.
 mode=default
 case "${1-}" in
     "") ;;
@@ -38,6 +39,9 @@ fi
 app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo_dir="$(cd "$app_dir/.." && pwd)"
 schema_mirror="$app_dir/Sources/FreesideAPI/openapi.yaml"
+# shellcheck source=app/scripts/swift-scratch.sh
+source "$app_dir/scripts/swift-scratch.sh"
+scratch=$(swift_scratch_path "$repo_dir" app)
 
 outputs=(
     app/Sources/FreesideAPI/openapi.yaml
@@ -98,6 +102,7 @@ swift package \
     --package-path "$app_dir" \
     --only-use-versions-from-resolved-file \
     ${sandbox_args[@]+"${sandbox_args[@]}"} \
+    ${scratch:+--scratch-path "$scratch"} \
     plugin --allow-writing-to-package-directory \
     generate-code-from-openapi --target FreesideAPI
 # Make every generated enum that lists unknown decode an undeclared value as
