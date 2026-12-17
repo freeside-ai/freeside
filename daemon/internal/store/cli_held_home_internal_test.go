@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -142,6 +144,117 @@ func TestAntigravitySignInGateClosesOnlyTheHostThatLostItsSignIn(t *testing.T) {
 				t.Errorf("the other host's sign-in = %v, want it valid", err)
 			}
 		})
+	}
+}
+
+func antigravityLaunches(t *testing.T, names ...string) *Store {
+	t.Helper()
+	s := cordonedCapStore(t, names...)
+	recordCLIHeldFixtures(t, s)
+	addCapHost(t, s, signInStudio)
+	return s
+}
+
+func antigravityOffers(
+	t *testing.T, name string, signedIn map[domain.ExecutionHostID]int,
+) AdmissionOffers {
+	t.Helper()
+	var offers AdmissionOffers
+	for _, host := range slices.Sorted(maps.Keys(signedIn)) {
+		admission := cordonedCapAdmission(t, name, domain.BackendCordonedHostProcess, host)
+		inputs, identity := agentStageInputs(t), domain.AuthIdentityID("auth-1")
+		admission.StageInputs, admission.AuthIdentityID = &inputs, &identity
+		admission.AgentBinding = &domain.AdmissionAgentBinding{
+			AgentDigest: agentSpecDigest, LaunchDigest: agentPolicyDigest, TreatmentDigest: agentInputDigest,
+			PricingRevision: "pricing-2026-01", LineupRevision: agentSpecDigest,
+			EnrollmentID: "enroll-1", EnrollmentGeneration: signedIn[host], AuthStoreVolume: "codex-store",
+			EffectiveEgress: []string{"antigravity.example"},
+		}
+		id, err := admission.ComputeID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		admission.ID = id
+		offers.Admissions = append(offers.Admissions, admission)
+	}
+	return offers
+}
+
+func TestPlacementPassesOverTheHostThatLostItsSignIn(t *testing.T) {
+	t.Parallel()
+	s := antigravityLaunches(t, "1-a", "2-b")
+	signInAntigravityOn(t, s, domain.DaemonHostID, 1)
+	signInAntigravityOn(t, s, signInStudio, 2)
+	for generation := 1; generation <= 2; generation++ {
+		if err := recordApproval(s, generation, domain.AntigravityCallProofLaunch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signedIn := map[domain.ExecutionHostID]int{domain.DaemonHostID: 1, signInStudio: 2}
+	endSignIn := func(host domain.ExecutionHostID) {
+		t.Helper()
+		inSignInTx(t, s, func(ctx context.Context, tx *InternalTx) error {
+			return tx.RecordSignInLapse(ctx, domain.SignInLapse{
+				EnrollmentID: "enroll-1", Generation: signedIn[host], ObservedAt: cordonedCapAt,
+			})
+		})
+	}
+	endSignIn(domain.DaemonHostID)
+	wantPlaced(t, s, antigravityOffers(t, "1-a", signedIn), signInStudio)
+	endSignIn(signInStudio)
+	_, err := placeCordoned(t, s, antigravityOffers(t, "2-b", signedIn))
+	wantCordonedCapRefusal(t, err, "signed in nowhere", domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{
+		closedHost(domain.DaemonHostID, domain.ExecutionHostNoAntigravitySignIn),
+		closedHost(signInStudio, domain.ExecutionHostNoAntigravitySignIn),
+	}})
+	if !errors.Is(err, ErrUncordonedUnplaced) {
+		t.Errorf("signed in nowhere = %v, want a wait that blocks no launch behind it", err)
+	}
+	if err := s.Read(t.Context(), func(tx *ReadTx) error {
+		_, err := tx.GetExecutionAdmission(t.Context(), "inv-1-a")
+		return err
+	}); err != nil {
+		t.Errorf("the launch admitted before its sign-in lapsed = %v, want it still readable", err)
+	}
+}
+
+func TestAdmissionRefusesTheSignInOfAnotherHost(t *testing.T) {
+	t.Parallel()
+	s := antigravityLaunches(t, "1-a")
+	signInAntigravityOn(t, s, signInStudio, 1)
+	if err := recordApproval(s, 1, domain.AllAntigravityCallKinds...); err != nil {
+		t.Fatal(err)
+	}
+	onDaemon := antigravityOffers(t, "1-a", map[domain.ExecutionHostID]int{domain.DaemonHostID: 1}).Admissions[0]
+	if err := admitCordonedCap(t, s, onDaemon); !errors.Is(err, domain.ErrAdmissionDerivationMismatch) {
+		t.Fatalf("admit on the daemon's host with studio's sign-in = %v, want ErrAdmissionDerivationMismatch", err)
+	}
+}
+
+func TestOneAccountsLimitCoversItsLaunchesOnEveryHost(t *testing.T) {
+	t.Parallel()
+	s := antigravityLaunches(t, "1-a", "2-b", "3-c")
+	two := 2
+	if err := s.Write(t.Context(), func(tx *WriteTx) error {
+		_, err := tx.SetUsagePoolLimits(t.Context(), "pool-1", &two, nil, cordonedCapAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	signInAntigravityOn(t, s, domain.DaemonHostID, 1)
+	signInAntigravityOn(t, s, signInStudio, 2)
+	for generation := 1; generation <= 2; generation++ {
+		if err := recordApproval(s, generation, domain.AllAntigravityCallKinds...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signedIn := map[domain.ExecutionHostID]int{domain.DaemonHostID: 1, signInStudio: 2}
+	wantPlaced(t, s, antigravityOffers(t, "1-a", signedIn), domain.DaemonHostID)
+	wantPlaced(t, s, antigravityOffers(t, "2-b", signedIn), signInStudio)
+	var exhausted *domain.UsagePoolExhaustedError
+	if _, err := placeCordoned(t, s, antigravityOffers(t, "3-c", signedIn)); !errors.As(err, &exhausted) ||
+		exhausted.Active != 2 || exhausted.Limit != 2 {
+		t.Fatalf("third launch on the account = %v, want its two-place pool exhausted", err)
 	}
 }
 
@@ -283,7 +396,13 @@ func TestAnOpenHomeHoldRefusesASignInUntilItIsReleasedAcrossRestarts(t *testing.
 func TestSignInBeforeHostsMigratesReadableAndCurrentNowhere(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
+	s := antigravityLaunches(t, "1-a")
+	signInAntigravity(t, s, 1)
+	if err := recordApproval(s, 1, domain.AllAntigravityCallKinds...); err != nil {
+		t.Fatal(err)
+	}
+	admitted := antigravityOffers(t, "1-a", map[domain.ExecutionHostID]int{domain.DaemonHostID: 1})
+	wantPlaced(t, s, admitted, domain.DaemonHostID)
 	rewindHostBoundSignIns(t, ctx, s.db)
 	if err := migrate(ctx, s.db, migrations.FS); err != nil {
 		t.Fatal(err)
@@ -299,6 +418,13 @@ func TestSignInBeforeHostsMigratesReadableAndCurrentNowhere(t *testing.T) {
 		}
 		if generation.ExecutionHostID != "" {
 			t.Errorf("migrated generation names host %q", generation.ExecutionHostID)
+		}
+		admission, err := tx.GetExecutionAdmission(ctx, "inv-1-a")
+		if err != nil {
+			return err
+		}
+		if err := tx.RequireHostSignIn(ctx, admission); !errors.Is(err, domain.ErrNoAntigravitySignIn) {
+			t.Errorf("recovering a launch admitted before hosts = %v, want ErrNoAntigravitySignIn", err)
 		}
 		current, err := tx.CurrentEnrollmentGenerations(ctx, "enroll-1")
 		if err != nil {

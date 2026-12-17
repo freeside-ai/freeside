@@ -18,14 +18,15 @@ const admissionConfigurationChangedPrefix = "admission-configuration-changed-"
 func (e *Engine) readmitStaleAdmission(
 	ctx context.Context, binding invocationBinding, stage domain.Stage, invocationID domain.InvocationID,
 ) (reserved, held bool, err error) {
-	if e.admission == nil || e.admission.environment.OperatingMode != domain.ModeUnattended {
+	if e.admission == nil {
 		return false, false, nil
 	}
 	var (
-		stale domain.ExecutionAdmission
-		found bool
-		away  []domain.ExecutionHostCondition
-		lost  bool
+		stale     domain.ExecutionAdmission
+		found     bool
+		away      []domain.ExecutionHostCondition
+		lost      bool
+		signedOut bool
 	)
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -37,17 +38,30 @@ func (e *Engine) readmitStaleAdmission(
 			return err
 		}
 		found = true
-		away, lost, err = awayConditions(ctx, tx, stale)
+		if away, lost, err = awayConditions(ctx, tx, stale); err != nil {
+			return err
+		}
+		err = tx.RequireHostSignIn(ctx, stale)
+		if signedOut = errors.Is(err, domain.ErrNoAntigravitySignIn); signedOut {
+			return nil
+		}
 		return err
 	}); err != nil {
 		return false, false, fmt.Errorf("read admission of invocation %q: %w", invocationID, err)
 	}
-	if !found || stale.OperatingMode != domain.ModeUnattended {
+	if !found {
 		return false, false, nil
+	}
+	if e.admission.environment.OperatingMode != domain.ModeUnattended || stale.OperatingMode != domain.ModeUnattended {
+		if !signedOut {
+			return false, false, nil
+		}
+		reserved, err := e.refuseSignedOutReplay(ctx, stale)
+		return reserved, false, err
 	}
 	running := e.admission.runningConfigurationDigest(stale.Host(), stale.Backend, stale.ImageRef)
 	moved := running != stale.BackendConfigurationDigest
-	if !moved && len(away) == 0 {
+	if !moved && len(away) == 0 && !signedOut {
 		return false, false, nil
 	}
 	reserved = stale.AuthIdentityID != nil
@@ -82,7 +96,8 @@ func (e *Engine) readmitStaleAdmission(
 		}
 	}
 	if slices.ContainsFunc(fresh.Admissions, func(offer domain.ExecutionAdmission) bool {
-		return offer.Host() == stale.Host() && offer.BackendConfigurationDigest == stale.BackendConfigurationDigest
+		return !signedOut && offer.Host() == stale.Host() &&
+			offer.BackendConfigurationDigest == stale.BackendConfigurationDigest
 	}) {
 		return false, false, nil
 	}
@@ -107,6 +122,19 @@ func (e *Engine) readmitStaleAdmission(
 		_, err = tx.SupersedeUnstartedExecutionAdmission(ctx, stale, fresh, memory)
 		return err
 	}), fresh.Admissions...)
+}
+
+func (e *Engine) refuseSignedOutReplay(
+	ctx context.Context, stale domain.ExecutionAdmission,
+) (reserved bool, err error) {
+	if _, err := e.driver.Inspect(ctx, stale.InvocationID); err == nil {
+		return false, nil
+	} else if !errors.Is(err, exec.ErrUnknownInvocation) {
+		return false, fmt.Errorf("inspect invocation %q before its sign-in check: %w", stale.InvocationID, err)
+	}
+	return stale.AuthIdentityID != nil, fmt.Errorf("invocation %q never started and its sign-in ended: %w",
+		stale.InvocationID, errors.Join(domain.ErrNoAntigravitySignIn,
+			closedHosts(stale.Host(), domain.ExecutionHostNoAntigravitySignIn)))
 }
 
 func awayConditions(

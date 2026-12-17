@@ -107,6 +107,10 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 			offer, _ := offers.offerOn(host)
 			return tx.requireBackendConformant(ctx, offer, backendConformanceMint)
 		},
+		signIn: func(host domain.ExecutionHostID) error {
+			offer, _ := offers.offerOn(host)
+			return tx.RequireHostSignIn(ctx, offer)
+		},
 	})
 	if err != nil {
 		return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
@@ -126,6 +130,7 @@ type hostCandidates struct {
 	hosts      []domain.ExecutionHostID
 	closed     map[domain.ExecutionHostID][]domain.ExecutionHostCondition
 	proof      func(domain.ExecutionHostID) error
+	signIn     func(domain.ExecutionHostID) error
 
 	daemonHostOnly bool
 }
@@ -181,6 +186,7 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 		considered = make([]domain.CordonedLaunchHost, 0, len(hosts))
 		open       []domain.ExecutionHostID
 		proven     domain.ExecutionHostID
+		signedOut  bool
 	)
 	uncordoned := launch.class.Uncordoned()
 	for _, host := range hosts {
@@ -216,7 +222,15 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 			default:
 				return hostChoice{}, err
 			}
+			if launch.signIn != nil {
+				if err := launch.signIn(host.ID); errors.Is(err, domain.ErrNoAntigravitySignIn) {
+					closed[domain.ExecutionHostNoAntigravitySignIn] = true
+				} else if err != nil {
+					return hostChoice{}, err
+				}
+			}
 		}
+		signedOut = signedOut || closed[domain.ExecutionHostNoAntigravitySignIn]
 		entry := domain.CordonedLaunchHost{HostID: host.ID, Conditions: []domain.ExecutionHostCondition{}}
 		if launch.class.NeedsSimulator() {
 			holder, err := tx.simulatorHolder(ctx, host.ID, launch.invocation)
@@ -279,7 +293,7 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 		var refusal error = &domain.CordonedLaunchCapError{
 			Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead},
 		}
-		if uncordoned {
+		if uncordoned || signedOut {
 			refusal = errors.Join(ErrUncordonedUnplaced, refusal)
 		}
 		return hostChoice{host: proven, refusal: fmt.Errorf(
@@ -344,13 +358,47 @@ func (tx *WriteTx) RequireReplayPlace(ctx context.Context, admission domain.Exec
 		entry.Conditions = append(entry.Conditions, domain.ExecutionHostMemoryPressure)
 	}
 	if len(entry.Conditions) == 0 {
-		return nil
+		return tx.requireSignInPlace(ctx, admission)
 	}
 	return fmt.Errorf("replay cordoned launch %q on host %q, closed by %v: %w",
 		admission.InvocationID, host.ID, entry.Conditions,
 		errors.Join(ErrUncordonedUnplaced, &domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{
 			Hosts: []domain.CordonedLaunchHost{entry},
 		}}))
+}
+
+func (tx *ReadTx) RequireHostSignIn(ctx context.Context, admission domain.ExecutionAdmission) error {
+	perHost, err := tx.admittedPerHost(ctx, admission)
+	if err != nil || !perHost {
+		return err
+	}
+	binding := admission.AgentBinding
+	return tx.RequireAntigravitySignIn(ctx, binding.EnrollmentID, admission.Host(), binding.EnrollmentGeneration)
+}
+
+func (tx *ReadTx) admittedPerHost(ctx context.Context, admission domain.ExecutionAdmission) (bool, error) {
+	if admission.AgentBinding == nil {
+		return false, nil
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, admission.AgentBinding.EnrollmentID)
+	if err != nil {
+		return false, err
+	}
+	return enrollment.AuthMethod.SignsInPerHost(), nil
+}
+
+func (tx *ReadTx) requireSignInPlace(ctx context.Context, admission domain.ExecutionAdmission) error {
+	err := tx.RequireHostSignIn(ctx, admission)
+	if !errors.Is(err, domain.ErrNoAntigravitySignIn) {
+		return err
+	}
+	return fmt.Errorf("launch %q: %w", admission.InvocationID,
+		errors.Join(ErrUncordonedUnplaced, &domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{
+			Hosts: []domain.CordonedLaunchHost{{
+				HostID:     admission.Host(),
+				Conditions: []domain.ExecutionHostCondition{domain.ExecutionHostNoAntigravitySignIn},
+			}},
+		}}, err))
 }
 
 func (tx *WriteTx) requireCordonedPlace(ctx context.Context, placement cordonedPlacement) error {

@@ -59,9 +59,9 @@ func CheckReviewRole(
 			}
 		}
 		if found {
-			agent.RoleAgent, err = resolveLineAgent(ctx, tx, tree, role, line)
+			agent.RoleAgent, err = resolveLineAgent(ctx, tx, tree, role, line, domain.DaemonHostID)
 		} else {
-			agent.RoleAgent, err = resolveRoleLine(ctx, tx, tree, role)
+			agent.RoleAgent, err = resolveRoleLine(ctx, tx, tree, role, domain.DaemonHostID)
 		}
 		if err != nil {
 			return fmt.Errorf("role %s: %w", role, err)

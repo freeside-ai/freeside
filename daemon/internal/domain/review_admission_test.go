@@ -15,6 +15,15 @@ func reviewAdmissionClosure(t *testing.T) (
 ) {
 	t.Helper()
 	execution, selection, adapter, route, _, enrollment, generationEntry, _ := selectionClosure(t)
+	admission, launch := reviewAdmissionOf(t, execution, selection, adapter, route, enrollment)
+	return admission, selection, adapter, route, launch, enrollment, generationEntry
+}
+
+func reviewAdmissionOf(
+	t *testing.T, execution domain.ExecutionAdmission, selection domain.AgentSelection,
+	adapter domain.AdapterFragment, route domain.RouteFragment, enrollment domain.ClientEnrollment,
+) (domain.ReviewAdmission, domain.LaunchSpec) {
+	t.Helper()
 	launch := launchSpec(t)
 	binding := *execution.AgentBinding
 	binding.LaunchDigest = launch.Digest
@@ -32,7 +41,27 @@ func reviewAdmissionClosure(t *testing.T) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	return admission, selection, adapter, route, launch, enrollment, generationEntry
+	return admission, launch
+}
+
+func TestReviewAdmissionDerivationsRefuseAnotherHostsSignIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		signedIn domain.ExecutionHostID
+		want     error
+	}{
+		{domain.DaemonHostID, nil},
+		{"studio", domain.ErrAdmissionDerivationMismatch},
+		{"", domain.ErrGenerationHostInconsistent},
+	} {
+		execution, selection, adapter, route, _, enrollment, generationEntry, identity := cliHeldClosure(t, tc.signedIn)
+		admission, launch := reviewAdmissionOf(t, execution, selection, adapter, route, enrollment)
+		if err := domain.ValidateReviewAdmissionDerivations(
+			admission, selection, adapter, route, launch, enrollment, generationEntry, identity,
+		); !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+			t.Errorf("review on the daemon's host with host %q's sign-in = %v, want %v", tc.signedIn, err, tc.want)
+		}
+	}
 }
 
 func TestReviewAdmissionValidate(t *testing.T) {

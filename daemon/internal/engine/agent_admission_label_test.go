@@ -20,7 +20,8 @@ func TestAgentAdmissionLabelHidesALinesNamesUntilACatalogMatches(t *testing.T) {
 		var agent RoleAgent
 		if err := f.store.Read(context.Background(), func(tx *store.ReadTx) error {
 			var err error
-			agent, err = resolveAttemptRole(context.Background(), tx, f.selection.Tree, f.run.ID, domain.RoleImplementer)
+			agent, err = resolveAttemptRole(
+				context.Background(), tx, f.selection.Tree, f.run.ID, domain.RoleImplementer, domain.DaemonHostID)
 			return err
 		}); err != nil {
 			t.Fatal(err)

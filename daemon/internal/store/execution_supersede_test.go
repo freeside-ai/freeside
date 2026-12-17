@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,7 +156,8 @@ func (f supersedeFixture) requireAdmissions(
 		if err != nil {
 			return err
 		}
-		if len(every) != len(superseded)+1 || every[0].ID != f.stale.ID || every[len(every)-1].ID != current.ID {
+		want := append(slices.Clone(superseded), current)
+		if !slices.EqualFunc(every, want, func(a, b domain.ExecutionAdmission) bool { return a.ID == b.ID }) {
 			t.Errorf("run admission history = %+v, want the superseded admissions and then the current one", every)
 		}
 		return nil
@@ -189,6 +192,103 @@ func TestSupersedeUnstartedExecutionAdmission(t *testing.T) {
 	if err := recordAdmission(t, f.store, f.stale); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("replay of the superseded admission = %v, want %v", err, store.ErrImmutableConflict)
 	}
+}
+
+func TestAnEndedSignInIsReplacedOnlyByItsHostsNewOne(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	digest := func(fill string) domain.Digest { return domain.Digest("sha256:" + strings.Repeat(fill, 64)) }
+	identity := domain.AuthIdentity{
+		ID: "agy", Provider: domain.AuthProviderGoogle, AccountBinding: "acct-agy",
+		AuthStoreMutationLease: true, Enabled: true,
+	}
+	enrollment := domain.ClientEnrollment{
+		ID: "agy/antigravity_cli", AuthIdentityID: identity.ID, HarnessClient: domain.HarnessClientAntigravityCLI,
+		Route: "google-antigravity", AuthMethod: domain.AuthMethodCLIHeld,
+		CredentialMode: domain.CredentialSubscriptionContained, RefreshStrategy: domain.RefreshExternal,
+		AccountBinding: identity.AccountBinding,
+	}
+	profile := testTrustProfile(t, "owner/repo", 424242)
+	signedIn := func(generation int) admissionFixture {
+		f := newAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) {
+			inputs, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
+				InputDigest: digest("1"), SpecificationDigest: digest("2"),
+				PromptPackageDigest: digest("3"), PolicyDigest: digest("4"),
+				VendorInstructions: &domain.VendorInstructionSnapshot{
+					Vendor: domain.AgentVendorAntigravity, Delivery: domain.VendorInstructionDeliveryAppendFile,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.InputDigest, in.SpecDigest, in.PolicyDigest, in.StageInputs = digest("1"), digest("2"), digest("4"), &inputs
+			in.OperatingMode, in.Capabilities = domain.ModeUnattended, conformantCapabilities(t)
+			in.TrustProfileDigest, in.AuthIdentityID = &profile.ProfileDigest, &identity.ID
+			in.AdmittedAt = admissionEpoch.Add(time.Duration(generation) * time.Hour)
+			in.AgentBinding = &domain.AdmissionAgentBinding{
+				AgentDigest: digest("a"), LaunchDigest: digest("b"), LineupRevision: digest("c"), TreatmentDigest: digest("d"),
+				PricingRevision: "pricing-2026-01", EnrollmentID: enrollment.ID, EnrollmentGeneration: generation,
+				AuthStoreVolume: "agy-home", EffectiveEgress: []string{"antigravity.example"},
+			}
+		})
+		f.run.SpecDigest, f.run.PolicyDigest = digest("2"), digest("4")
+		return f
+	}
+	first, second := signedIn(1), signedIn(2)
+	f := supersedeFixture{path: tempDBPath(t), stale: first.admission, fresh: second.admission}
+	f.store = openWithFixtureAt(t, f.path, first, unattendedSupersedeOptions())
+	recordTrustProfileRevision(t, f.store, profile, admissionEpoch)
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, identity, admissionEpoch); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, enrollment, admissionEpoch)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(at time.Time) {
+		storetest.SignInAntigravity(
+			t, f.store, enrollment.ID, domain.DaemonHostID, "agy-home", at, domain.AllAntigravityCallKinds...)
+	}
+	signIn(admissionEpoch)
+	if err := recordAdmission(t, f.store, first.admission); err != nil {
+		t.Fatalf("admit on the first sign-in: %v", err)
+	}
+	sameSignIn := f
+	again := signedIn(1).admission
+	again.AdmittedAt = admissionEpoch.Add(90 * time.Minute)
+	id, err := again.ComputeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.ID = id
+	sameSignIn.fresh = again
+	if err := sameSignIn.supersede(t); !errors.Is(err, store.ErrAdmissionNotSupersedable) {
+		t.Fatalf("supersede under the same sign-in = %v, want ErrAdmissionNotSupersedable", err)
+	}
+	signIn(admissionEpoch.Add(time.Hour))
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		return tx.RequireHostSignIn(ctx, f.stale)
+	}); !errors.Is(err, domain.ErrNoAntigravitySignIn) {
+		t.Fatalf("recovery check of the ended sign-in = %v, want ErrNoAntigravitySignIn", err)
+	}
+	if err := f.supersede(t); err != nil {
+		t.Fatalf("supersede under the new sign-in: %v", err)
+	}
+	f.requireAdmissions(t, f.fresh, f.stale)
+
+	signIn(admissionEpoch.Add(3 * time.Hour))
+	offAntigravity := signedIn(4).admission
+	offAntigravity.AgentBinding = nil
+	if offAntigravity.ID, err = offAntigravity.ComputeID(); err != nil {
+		t.Fatal(err)
+	}
+	moved := f
+	moved.stale, moved.fresh = f.fresh, offAntigravity
+	if err := moved.supersede(t); err != nil {
+		t.Fatalf("supersede off an ended sign-in onto another credential: %v", err)
+	}
+	moved.requireAdmissions(t, offAntigravity, f.stale, f.fresh)
 }
 
 func TestSupersedeRefusesWaiverOnLaterOffer(t *testing.T) {

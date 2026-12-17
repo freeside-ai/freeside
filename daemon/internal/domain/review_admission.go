@@ -175,6 +175,9 @@ func ValidateReviewAdmissionDerivations(
 	); err != nil {
 		return err
 	}
+	if enrollment.AuthMethod.SignsInPerHost() && generation.ExecutionHostID != a.Host() {
+		return fail("it runs on host %q, the sign-in is host %q's", a.Host(), generation.ExecutionHostID)
+	}
 	if a.AuthIdentityID != enrollment.AuthIdentityID {
 		return fail("admitted identity disagrees with enrollment identity %s", enrollment.AuthIdentityID)
 	}

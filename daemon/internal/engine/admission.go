@@ -972,7 +972,6 @@ func (e *Engine) admitAttemptIn(
 			)
 		}
 	}
-	var agent *agentAdmission
 	var admittedAt time.Time
 	if env.Agents != nil {
 		role, ok := wardRole(binding.run, stage, invocationID)
@@ -1005,21 +1004,15 @@ func (e *Engine) admitAttemptIn(
 		if launchClass == "" {
 			launchClass = domain.BackendFreshVMReadOnlyVolumeHandoff
 		}
-		resolved, err := resolveAgentAdmission(
-			ctx, e.store, *env.Agents, binding.run.ID, role, launchClass, promptPackageDigest, admittedAt,
-		)
+		hosts, closed, err = signedInHosts(hosts, closed, func(host domain.ExecutionHostID) (agentAdmission, error) {
+			return resolveAgentAdmissionOn(ctx, e.store, *env.Agents, binding.run.ID, role,
+				launchClass, promptPackageDigest, admittedAt, host)
+		})
 		if err != nil {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
-		agent = &resolved
-		identity := resolved.enrollment.AuthIdentityID
-		env.AuthIdentityID, env.CredentialMode = &identity, resolved.enrollment.CredentialMode
 	} else {
 		admittedAt = e.admission.now()
-	}
-	var agentBinding *domain.AdmissionAgentBinding
-	if agent != nil {
-		agentBinding = &agent.binding
 	}
 	settings, err := admissionSettingsRevisions(env.InstanceSettingsRevision, project.SettingsRevision)
 	if err != nil {
@@ -1027,6 +1020,12 @@ func (e *Engine) admitAttemptIn(
 	}
 	offers := store.AdmissionOffers{Closed: closed}
 	for _, host := range hosts {
+		identity, credentialMode := env.AuthIdentityID, env.CredentialMode
+		var agentBinding *domain.AdmissionAgentBinding
+		if agent := host.agent; agent != nil {
+			identity, credentialMode = &agent.enrollment.AuthIdentityID, agent.enrollment.CredentialMode
+			agentBinding = &agent.binding
+		}
 		admission, err := e.buildAdmission(ctx, domain.ExecutionAdmissionInput{
 			InvocationID:               invocationID,
 			RunID:                      binding.run.ID,
@@ -1036,7 +1035,7 @@ func (e *Engine) admitAttemptIn(
 			Capabilities:               host.snapshot.Declared.Snapshot(),
 			BackendConfigurationDigest: host.configurationDigest,
 			OperatingMode:              env.OperatingMode,
-			CredentialMode:             env.CredentialMode,
+			CredentialMode:             credentialMode,
 			EgressProfile:              env.EgressProfile,
 			CapabilityManifestDigest:   capabilityManifestDigest,
 			ImageRef:                   env.ImageRef,
@@ -1046,7 +1045,7 @@ func (e *Engine) admitAttemptIn(
 			StageInputs:                &stageInputs,
 			Base:                       env.Base,
 			Workspace:                  env.Workspace,
-			AuthIdentityID:             env.AuthIdentityID,
+			AuthIdentityID:             identity,
 			TrustProfileDigest:         profileDigest,
 			BackupEncryptionWaiver:     env.BackupEncryptionWaiver,
 			AgentBinding:               agentBinding,
@@ -1056,7 +1055,7 @@ func (e *Engine) admitAttemptIn(
 			ExecutionMode:              answer.mode,
 			ExecutionHostID:            host.host,
 			AdmittedAt:                 admittedAt,
-		}, agent, isProduction)
+		}, host.agent, isProduction)
 		if err != nil {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
@@ -1069,6 +1068,49 @@ type hostAdmission struct {
 	host                domain.ExecutionHostID
 	snapshot            exec.Admission
 	configurationDigest domain.Digest
+	agent               *agentAdmission
+}
+
+func signedInHosts(
+	hosts []hostAdmission, closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition,
+	resolve func(domain.ExecutionHostID) (agentAdmission, error),
+) ([]hostAdmission, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
+	var signedIn []hostAdmission
+	closedBy := make(map[domain.ExecutionHostID][]domain.ExecutionHostCondition, len(hosts)+len(closed))
+	for _, host := range hosts {
+		agent, err := resolve(host.host)
+		if errors.Is(err, domain.ErrNoAntigravitySignIn) {
+			closedBy[host.host] = []domain.ExecutionHostCondition{domain.ExecutionHostNoAntigravitySignIn}
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if !agent.enrollment.AuthMethod.SignsInPerHost() {
+			for i := range hosts {
+				hosts[i].agent = &agent
+			}
+			return hosts, closed, nil
+		}
+		host.agent = &agent
+		signedIn = append(signedIn, host)
+	}
+	for host, conditions := range closed {
+		closedBy[host] = slices.Clone(conditions)
+		if _, err := resolve(host); errors.Is(err, domain.ErrNoAntigravitySignIn) {
+			closedBy[host] = append(closedBy[host], domain.ExecutionHostNoAntigravitySignIn)
+		} else if err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(signedIn) > 0 {
+		return signedIn, closedBy, nil
+	}
+	var hold domain.CordonedLaunchHold
+	for _, host := range slices.Sorted(maps.Keys(closedBy)) {
+		hold.Hosts = append(hold.Hosts, domain.CordonedLaunchHost{HostID: host, Conditions: closedBy[host]})
+	}
+	return nil, nil, errors.Join(errHostsClosed, &domain.CordonedLaunchCapError{Hold: hold})
 }
 
 func (e *Engine) buildAdmission(

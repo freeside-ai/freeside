@@ -179,18 +179,15 @@ func (s AgentSelection) alternateOffer(
 	if !lineupServes(enrollment, catalog, line, client) {
 		return domain.AlternateAgentOffer{}, false, nil
 	}
-	generation, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
+	generations, err := usableGenerations(ctx, tx, enrollment)
 	if err != nil {
-		return domain.AlternateAgentOffer{}, false, nil
-	}
-	if err := tx.RequireGenerationUnmarked(
-		ctx, enrollment.ID, generation.Ordinal,
-	); errors.Is(err, domain.ErrGenerationIntegrityMarked) {
-		return domain.AlternateAgentOffer{}, false, nil
-	} else if err != nil {
 		return domain.AlternateAgentOffer{}, false, err
 	}
-	if domain.ValidateGenerationExpiryMargin(enrollment, generation, now.Add(s.AttemptBudget), s.ExpiryMargin) != nil {
+	generations = slices.DeleteFunc(generations, func(generation domain.EnrollmentGeneration) bool {
+		return domain.ValidateGenerationExpiryMargin(
+			enrollment, generation, now.Add(s.AttemptBudget), s.ExpiryMargin) != nil
+	})
+	if len(generations) == 0 {
 		return domain.AlternateAgentOffer{}, false, nil
 	}
 	route, ok := s.Tree.Route(enrollment.Route)
@@ -212,7 +209,9 @@ func (s AgentSelection) alternateOffer(
 	}
 	qualification, ok := domain.QualifyAlternate(cause, failed.facts, domain.FailureAlternate{
 		Route: enrollment.Route, UsagePool: string(pool),
-		GenerationValid: failed.freshCredential(enrollment.ID, generation),
+		GenerationValid: slices.ContainsFunc(generations, func(generation domain.EnrollmentGeneration) bool {
+			return failed.freshCredential(enrollment.ID, generation)
+		}),
 	})
 	if !ok {
 		return domain.AlternateAgentOffer{}, false, nil
@@ -225,6 +224,33 @@ func (s AgentSelection) alternateOffer(
 		return domain.AlternateAgentOffer{}, false, fmt.Errorf("alternate enrollment %s: %w", enrollment.ID, err)
 	}
 	return offer, true, nil
+}
+
+func usableGenerations(
+	ctx context.Context, tx *store.ReadTx, enrollment domain.ClientEnrollment,
+) ([]domain.EnrollmentGeneration, error) {
+	current, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
+	if err != nil {
+		return nil, err
+	}
+	var usable []domain.EnrollmentGeneration
+	for _, generation := range current {
+		refusal := domain.ErrGenerationIntegrityMarked
+		if enrollment.AuthMethod.SignsInPerHost() {
+			refusal = domain.ErrNoAntigravitySignIn
+			err = tx.RequireAntigravitySignIn(ctx, enrollment.ID, generation.ExecutionHostID, generation.Ordinal)
+		} else {
+			err = tx.RequireGenerationUnmarked(ctx, enrollment.ID, generation.Ordinal)
+		}
+		if errors.Is(err, refusal) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		usable = append(usable, generation)
+	}
+	return usable, nil
 }
 
 func (s AgentSelection) requalifyAlternate(
@@ -314,7 +340,11 @@ func regateCardAgent(
 		return fmt.Errorf("its failed invocation's outcome: %w", err)
 	}
 	if !failed.freshCredential(agent.Enrollment.ID, agent.Generation) {
-		return errors.New("it chose the credential that failed")
+		refused := errors.New("it chose the credential that failed")
+		if agent.Enrollment.AuthMethod.SignsInPerHost() {
+			return fmt.Errorf("host %s: %w: %w", agent.Generation.ExecutionHostID, domain.ErrNoAntigravitySignIn, refused)
+		}
+		return refused
 	}
 	pool := agent.Identity.EffectiveUsagePool()
 	if pool != record.Pool {

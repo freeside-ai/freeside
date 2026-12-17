@@ -1046,6 +1046,9 @@ func ValidateAdmissionSelectionDerivations(
 	); err != nil {
 		return err
 	}
+	if enrollment.AuthMethod.SignsInPerHost() && generation.ExecutionHostID != a.Host() {
+		return fail("it runs on host %q, the sign-in is host %q's", a.Host(), generation.ExecutionHostID)
+	}
 	if missing := MissingLaunchCapabilities(adapter.LaunchCapabilities, launch.RequiredCapabilities()); len(missing) > 0 {
 		return fail("launch requires %v beyond the adapter's declared capabilities", missing)
 	}

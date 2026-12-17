@@ -178,7 +178,7 @@ func ResolveRole(
 	var agent RoleAgent
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		agent, err = resolveRole(ctx, tx, tree, role)
+		agent, err = resolveRole(ctx, tx, tree, role, domain.DaemonHostID)
 		return err
 	})
 	if err != nil {
@@ -193,7 +193,7 @@ func RoleHarnessClient(
 	var agent RoleAgent
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		agent, err = resolveRoleLine(ctx, tx, tree, role)
+		agent, err = resolveRoleLine(ctx, tx, tree, role, domain.DaemonHostID)
 		return err
 	})
 	if err != nil {
@@ -309,9 +309,9 @@ func lineupText(line domain.LineupSelection) *string {
 }
 
 func resolveRole(
-	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, role domain.RoleName,
+	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, role domain.RoleName, host domain.ExecutionHostID,
 ) (RoleAgent, error) {
-	agent, err := resolveRoleLine(ctx, tx, tree, role)
+	agent, err := resolveRoleLine(ctx, tx, tree, role, host)
 	if err != nil {
 		return RoleAgent{}, err
 	}
@@ -322,7 +322,7 @@ func resolveRole(
 }
 
 func resolveRoleLine(
-	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, role domain.RoleName,
+	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, role domain.RoleName, host domain.ExecutionHostID,
 ) (RoleAgent, error) {
 	line, err := lineupLine(tree, role)
 	if err != nil {
@@ -333,7 +333,7 @@ func resolveRoleLine(
 		return RoleAgent{}, err
 	}
 	agent.Line = line
-	if err := agent.readGeneration(ctx, tx); err != nil {
+	if err := agent.readGeneration(ctx, tx, host); err != nil {
 		return RoleAgent{}, err
 	}
 	return agent, nil
@@ -341,13 +341,14 @@ func resolveRoleLine(
 
 func resolveAttemptRole(
 	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, runID domain.RunID, role domain.RoleName,
+	host domain.ExecutionHostID,
 ) (RoleAgent, error) {
 	card, carded, err := attemptCard(ctx, tx, runID, role)
 	if err != nil {
 		return RoleAgent{}, err
 	}
 	if carded {
-		agent, err := resolveCardAgent(ctx, tx, tree, role, card)
+		agent, err := resolveCardAgent(ctx, tx, tree, role, card, host)
 		if err != nil {
 			return RoleAgent{}, cardRefusal{err: err}
 		}
@@ -361,9 +362,9 @@ func resolveAttemptRole(
 		return RoleAgent{}, err
 	}
 	if !found {
-		return resolveRole(ctx, tx, tree, role)
+		return resolveRole(ctx, tx, tree, role, host)
 	}
-	agent, err := resolveLineAgent(ctx, tx, tree, role, taskLine)
+	agent, err := resolveLineAgent(ctx, tx, tree, role, taskLine, host)
 	if err != nil {
 		return RoleAgent{}, err
 	}
@@ -390,6 +391,7 @@ func legacyTaskLine(line domain.TaskLine) error {
 
 func resolveLineAgent(
 	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, role domain.RoleName, taskLine domain.TaskLine,
+	host domain.ExecutionHostID,
 ) (RoleAgent, error) {
 	line, err := lineupLine(tree, role)
 	if err != nil {
@@ -417,7 +419,7 @@ func resolveLineAgent(
 	}
 	line.Names = names
 	agent.Line, agent.TaskLine = line, &taskLine
-	if err := agent.readGeneration(ctx, tx); err != nil {
+	if err := agent.readGeneration(ctx, tx, host); err != nil {
 		return RoleAgent{}, err
 	}
 	return agent, nil
@@ -425,6 +427,7 @@ func resolveLineAgent(
 
 func resolveCardAgent(
 	ctx context.Context, tx *store.ReadTx, tree agenttree.Tree, role domain.RoleName, card domain.AlternateAgentRetry,
+	host domain.ExecutionHostID,
 ) (RoleAgent, error) {
 	line, err := lineupLine(tree, role)
 	if err != nil {
@@ -438,7 +441,7 @@ func resolveCardAgent(
 	if err != nil {
 		return RoleAgent{}, fmt.Errorf("card record %s: %w", card.ID, err)
 	}
-	if err := agent.readGeneration(ctx, tx); err != nil {
+	if err := agent.readGeneration(ctx, tx, host); err != nil {
 		return RoleAgent{}, err
 	}
 	if err := regateCardAgent(ctx, tx, card, agent); err != nil {
@@ -572,16 +575,25 @@ func resolveNames(
 	return agent, nil
 }
 
-func (a *RoleAgent) readGeneration(ctx context.Context, tx *store.ReadTx) error {
+func (a *RoleAgent) readGeneration(ctx context.Context, tx *store.ReadTx, host domain.ExecutionHostID) error {
 	var err error
-	if a.Generation, err = tx.CurrentEnrollmentGenerationOn(ctx, a.Enrollment.ID, domain.DaemonHostID); err != nil {
+	a.Generation, err = tx.CurrentEnrollmentGenerationOn(ctx, a.Enrollment.ID, host)
+	if a.Enrollment.AuthMethod.SignsInPerHost() && errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("enrollment %s on host %s: %w: %w", a.Enrollment.ID, host, domain.ErrNoAntigravitySignIn, err)
+	}
+	if err != nil {
 		return fmt.Errorf("enrollment %s holds no store generation: %w", a.Enrollment.ID, err)
 	}
 	return nil
 }
 
 func (a *RoleAgent) requireUnmarked(ctx context.Context, tx *store.ReadTx) error {
-	return tx.RequireGenerationUnmarked(ctx, a.Enrollment.ID, a.Generation.Ordinal)
+	err := tx.RequireGenerationUnmarked(ctx, a.Enrollment.ID, a.Generation.Ordinal)
+	if a.Enrollment.AuthMethod.SignsInPerHost() && errors.Is(err, domain.ErrGenerationIntegrityMarked) {
+		return fmt.Errorf("enrollment %s on host %s: %w: %w",
+			a.Enrollment.ID, a.Generation.ExecutionHostID, domain.ErrNoAntigravitySignIn, err)
+	}
+	return err
 }
 
 func RunTaskLine(
@@ -979,6 +991,14 @@ func resolveAgentAdmission(
 	ctx context.Context, st *store.Store, selection AgentSelection, runID domain.RunID, role domain.RoleName,
 	class domain.RunnerBackendClass, promptDigest domain.Digest, admittedAt time.Time,
 ) (agentAdmission, error) {
+	return resolveAgentAdmissionOn(
+		ctx, st, selection, runID, role, class, promptDigest, admittedAt, domain.DaemonHostID)
+}
+
+func resolveAgentAdmissionOn(
+	ctx context.Context, st *store.Store, selection AgentSelection, runID domain.RunID, role domain.RoleName,
+	class domain.RunnerBackendClass, promptDigest domain.Digest, admittedAt time.Time, host domain.ExecutionHostID,
+) (agentAdmission, error) {
 	var refused domain.AdmissionRefusal
 	refuse := func(check domain.AdmissionCheck, format string, args ...any) (agentAdmission, error) {
 		refused.Check = check
@@ -1012,12 +1032,18 @@ func resolveAgentAdmission(
 	err = st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		if runID == "" {
-			agent, err = resolveRole(ctx, tx, selection.Tree, role)
+			agent, err = resolveRole(ctx, tx, selection.Tree, role, host)
 		} else {
-			agent, err = resolveAttemptRole(ctx, tx, selection.Tree, runID, role)
+			agent, err = resolveAttemptRole(ctx, tx, selection.Tree, runID, role, host)
 		}
 		if err != nil {
 			return err
+		}
+		if agent.Enrollment.AuthMethod.SignsInPerHost() {
+			if err := tx.RequireAntigravitySignIn(
+				ctx, agent.Enrollment.ID, host, agent.Generation.Ordinal); err != nil {
+				return err
+			}
 		}
 		if adapter, err = selection.Tree.AdapterForLaunch(
 			agent.Enrollment.HarnessClient, launch, agent.Line.Names.Effort,
