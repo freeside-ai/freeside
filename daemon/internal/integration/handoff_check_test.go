@@ -877,7 +877,7 @@ func productionHandoffClaimsFastForwardBaseToHead(t *testing.T, p *productionPub
 
 func TestHandoffAtATipThatAlreadyIsTheHeadBlocksWithoutAMerge(t *testing.T) {
 	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
+	p := newProductionPublicationHarnessFromBase(t, newProductionPublicationBase(t), "", nil, nil, nil)
 	p.startAndRecordExport(t)
 	productionHandoffClaimsFastForwardBaseToHead(t, p)
 	p.audit.AuditedCommitSHA = p.replay.HeadSHA

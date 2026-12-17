@@ -31,7 +31,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	fakeforge "github.com/freeside-ai/freeside/daemon/internal/exec/fake/forge"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/observe"
@@ -286,6 +285,12 @@ func newProductionPublicationHarness(t *testing.T, resultHead string) *productio
 	return newProductionPublicationHarnessWithPolicyKeys(t, resultHead, nil)
 }
 
+func newProductionPublicationBase(t *testing.T) *publicationHarness {
+	t.Helper()
+	return newPublicationHarnessWithBaseFiles(
+		t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), productionBaseManifests())
+}
+
 func newProductionPublicationHarnessWithBoundIssue(
 	t *testing.T, resultHead string, boundIssue int,
 ) *productionPublicationHarness {
@@ -319,9 +324,9 @@ func newProductionPublicationHarnessWithFiles(
 	extraFiles map[string]string,
 ) *productionPublicationHarness {
 	t.Helper()
-	h := newPublicationHarnessWithBaseFiles(
-		t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), productionBaseManifests())
-	return newProductionPublicationHarnessFromBase(t, h, resultHead, extraKeys, boundIssue, extraFiles)
+	return newProductionPublicationHarnessCore(
+		t, newProductionPublicationBase(t), resultHead, extraKeys, boundIssue, extraFiles, productionPublicationMetadata(), nil, true,
+	)
 }
 
 func newProductionPublicationHarnessFromBase(
@@ -334,6 +339,15 @@ func newProductionPublicationHarnessFromBase(
 func newProductionPublicationHarnessWithMetadata(
 	t *testing.T, h *publicationHarness, resultHead string, extraKeys []domain.PolicyKey,
 	boundIssue *int, extraFiles map[string]string, publication engine.ProductionPublication, prior *productionPublicationHarness, clientName ...string,
+) *productionPublicationHarness {
+	return newProductionPublicationHarnessCore(
+		t, h, resultHead, extraKeys, boundIssue, extraFiles, publication, prior, false, clientName...,
+	)
+}
+
+func newProductionPublicationHarnessCore(
+	t *testing.T, h *publicationHarness, resultHead string, extraKeys []domain.PolicyKey,
+	boundIssue *int, extraFiles map[string]string, publication engine.ProductionPublication, prior *productionPublicationHarness, useReplayTemplate bool, clientName ...string,
 ) *productionPublicationHarness {
 	t.Helper()
 	candidateFiles := map[string]string{"README.md": "production change\n"}
@@ -446,7 +460,11 @@ func newProductionPublicationHarnessWithMetadata(
 		}
 		declaration = &captured
 	}
-	replay := buildProductionReplayWithFilesAt(
+	buildReplay := buildProductionReplayWithFilesAt
+	if useReplayTemplate {
+		buildReplay = buildCachedProductionReplayWithFilesAt
+	}
+	replay := buildReplay(
 		t, h, runID, spec.Digest, specBody, boundIssue,
 		domain.InvocationID("inv-implement-"+string(runID)), fakePublicationTime,
 		candidateFiles, candidatePaths,
@@ -527,15 +545,7 @@ func buildProductionReplayWithFilesAt(
 	allowlist []string,
 ) engine.ProductionReplay {
 	t.Helper()
-	workspace := t.TempDir()
-	for _, name := range append(slices.Collect(maps.Keys(productionBaseManifests())), verify.DefaultRecipePath) {
-		if content, ok := h.baseFiles[name]; ok {
-			writeFile(t, workspace, name, content)
-		}
-	}
-	for name, content := range files {
-		writeFile(t, workspace, name, content)
-	}
+	workspace := writeProductionReplayWorkspace(t, buildProductionReplayWorkspaceFiles(h.baseFiles, files))
 	return exportProductionReplay(
 		t, h, h.baseSHA, workspace, runID, specDigest, specBody, boundIssue, invocationID, commitDate, allowlist,
 	)
@@ -554,67 +564,11 @@ func exportProductionReplay(
 	allowlist []string,
 ) engine.ProductionReplay {
 	t.Helper()
-	handoff := filepath.Join(t.TempDir(), "handoff")
-	manifest, err := export.Export(os.DirFS(workspace), handoff, export.Options{MaxBlobs: h.exportMaxBlobs})
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestBody, err := manifest.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestDigest := productionDigest(manifestBody)
-	putProductionBlob(t, h, manifestDigest, manifestBody)
-	for _, entry := range manifest.Entries {
-		if entry.Kind != export.EntryRegular || entry.BlobOmitted || entry.Digest == nil {
-			continue
-		}
-		digest := domain.Digest(*entry.Digest)
-		hexDigits := strings.TrimPrefix(string(digest), "sha256:")
-		body, err := os.ReadFile(filepath.Join(handoff, "blobs", "sha256", hexDigits)) //nolint:gosec // test-owned export path and digest
-		if err != nil {
-			t.Fatal(err)
-		}
-		putProductionBlob(t, h, digest, body)
-	}
-	checkout := filepath.Join(t.TempDir(), "checkout")
-	runGit(t, h.baseDir, "clone", "-q", "--no-hardlinks", ".", checkout)
-	policy, err := (importer.Policy{Allowlist: allowlist}).WithProtectedPaths(h.profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h.replayStanceClaim != "" {
-		policy.CandidateAutomationChanges = h.replayStanceClaim
-	}
-	options := importer.Options{
-		BaseSHA: base, CommitDate: commitDate,
-		AuthorName:  productionPublicationMetadata().CommitAuthor.Name(),
-		AuthorEmail: productionPublicationMetadata().CommitAuthor.Email(),
-		Policy:      policy,
-	}
-	options.CommitMessage = engine.FallbackCommitMessage(engine.FallbackCommitMessageInput{
-		Spec: specBody, BoundIssue: boundIssue, RunID: runID,
-		SpecDigest: specDigest, Policy: policy,
-	})
-	imported, err := importer.Import(t.Context(), handoff, checkout, options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !importer.AllAdvisory(imported.Findings, policy.CandidateAutomationChanges) || imported.CommitSHA == "" {
-		t.Fatalf("production replay import = %#v", imported)
-	}
-	author := strings.TrimSpace(runGit(
-		t, checkout, "show", "-s", "--format=%an <%ae>", imported.CommitSHA,
-	))
-	wantAuthor := productionPublicationMetadata().CommitAuthor
-	if author != wantAuthor.Name()+" <"+wantAuthor.Email()+">" {
-		t.Fatalf("production commit author = %q, want App bot attribution", author)
-	}
-	return engine.ProductionReplay{
-		InvocationID:    invocationID,
-		ObservedBaseSHA: base, HeadSHA: imported.CommitSHA,
-		Manifest: manifest, ManifestDigest: manifestDigest, ImportOptions: options,
-	}
+	options := productionReplayImportOptions(
+		t, h, base, runID, specDigest, specBody, boundIssue, commitDate, allowlist,
+	)
+	handoff, meta := exportProductionReplayHandoff(t, h, workspace, options)
+	return materializeProductionReplay(t, h, handoff, meta, invocationID, options)
 }
 
 func withRemediatorPushback(
