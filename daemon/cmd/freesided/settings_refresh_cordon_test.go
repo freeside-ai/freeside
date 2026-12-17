@@ -285,6 +285,47 @@ func TestRefreshCordonPausesProdInTheSaveWrite(t *testing.T) {
 		}
 	})
 
+	t.Run("an owner's refresh ends an automatic update that is settling", func(t *testing.T) {
+		st, fake, old := setup(t)
+		digest := domain.Digest("sha256:" + strings.Repeat("d", 64))
+		at := time.Now().UTC()
+		_, source := savedCordon(t, st)
+		adoption, err := domain.NewCordonAdoption(domain.CordonAdoptionCandidate{
+			Vendor: domain.AgentVendorClaude, Prior: domain.CordonPin{Path: "/opt/claude", SHA256: strings.Repeat("e", 64)},
+			ProposedPath: old.AgentCLI, ProposedSHA256: old.AgentCLISHA256,
+			PolicyRevision: source, SourceRevision: source, DaemonBuild: digest,
+		}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adoption.State, adoption.ConfigurationDigest, adoption.ProvedAt = domain.CordonAdoptionCommitted, digest, &at
+		adoption.PriorVersion, adoption.ProposedVersion = &domain.CLIVersion{Major: 1}, &domain.CLIVersion{Major: 2}
+		adoption.ActivatedRevision = source
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			_, err := tx.AddCordonAdoption(ctx, adoption)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		status := refreshStatus(true, old)
+		proposal, err := proposeCordonRefresh(ctx, st, fake.sources, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := saveCordonRefresh(ctx, st, fake.sources, t.TempDir(), proposal, status, "cli:operator", at); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			_, active, err := tx.ActiveCordonAdoption(ctx)
+			if active {
+				t.Error("the automatic update is still active")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("a pause it did not take saves nothing", func(t *testing.T) {
 		for _, executes := range []bool{true, false} {
 			st, fake, old := setup(t)

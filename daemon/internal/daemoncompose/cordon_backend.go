@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"sync"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -11,12 +13,33 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 )
 
-const cordonScanDir = "cordon-scan"
+const (
+	cordonScanDir   = "cordon-scan"
+	cordonHostCheck = "cordon"
+)
 
 func proveCordon(ctx context.Context, suite *cordon.Suite) error { return suite.Full(ctx) }
 
 type ComposedCordon struct {
 	Backend *cordon.Backend
+
+	mu       sync.Mutex
+	versions map[domain.AgentVendor]domain.CLIVersion
+}
+
+func (c *ComposedCordon) reportVersion(vendor domain.AgentVendor, version domain.CLIVersion) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.versions == nil {
+		c.versions = map[domain.AgentVendor]domain.CLIVersion{}
+	}
+	c.versions[vendor] = version
+}
+
+func (c *ComposedCordon) runningVersions() map[domain.AgentVendor]domain.CLIVersion {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.versions)
 }
 
 func ComposeCordonBackend(
@@ -70,17 +93,9 @@ func composeConfiguredCordon(
 func composeCordonForAccount(
 	ctx context.Context, proofs *cordonProofs, cfg ClaudeDriverConfig, account cordon.Account, seeder cordon.Seeder,
 ) (*ComposedCordon, error) {
-	var ports []int
-	if cfg.HostVerification.Root != "" {
-		ports = macverify.Config{Slots: cfg.HostVerification.Slots, PortBase: cfg.HostVerification.PortBase}.ReservedPortList()
-	}
-	config, err := cordon.NewDaemonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
+	config, secrets, err := daemonCordonConfig(cfg, account)
 	if err != nil {
-		return nil, cordonCheckError(err)
-	}
-	secrets, err := daemonSecrets(cfg.StateDir)
-	if err != nil {
-		return nil, fmt.Errorf("configure the cordon: %w", err)
+		return nil, err
 	}
 	composed, err := ComposeCordonBackend(ctx, proofs, config, seeder, proveCordon, cordon.WithDaemonSecrets(secrets))
 	if errors.Is(err, cordon.ErrInvalidConfig) {
@@ -89,9 +104,61 @@ func composeCordonForAccount(
 	return composed, err
 }
 
+func daemonCordonConfig(cfg ClaudeDriverConfig, account cordon.Account) (cordon.Config, cordon.DaemonSecrets, error) {
+	var ports []int
+	if cfg.HostVerification.Root != "" {
+		ports = macverify.Config{Slots: cfg.HostVerification.Slots, PortBase: cfg.HostVerification.PortBase}.ReservedPortList()
+	}
+	config, err := cordon.NewDaemonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
+	if err != nil {
+		return cordon.Config{}, cordon.DaemonSecrets{}, cordonCheckError(err)
+	}
+	secrets, err := daemonSecrets(cfg.StateDir)
+	if err != nil {
+		return cordon.Config{}, cordon.DaemonSecrets{}, fmt.Errorf("configure the cordon: %w", err)
+	}
+	return config, secrets, nil
+}
+
+func composeCandidateCordon(
+	cfg ClaudeDriverConfig, account cordon.Account, seeder cordon.Seeder, settings domain.CordonSettings,
+	recorder cordon.ConformanceRecorder,
+) (*cordon.Backend, *cordon.Suite, error) {
+	database := cfg.Cordon.Database
+	cfg.Cordon = newCordonBackendConfig(&settings)
+	cfg.Cordon.Database = database
+	config, secrets, err := daemonCordonConfig(cfg, account)
+	if err != nil {
+		return nil, nil, err
+	}
+	backend, err := cordon.New(config, seeder)
+	if err != nil {
+		return nil, nil, err
+	}
+	suite, err := cordon.NewSuite(backend, cordon.WithConformanceRecorder(recorder), cordon.WithDaemonSecrets(secrets))
+	return backend, suite, err
+}
+
+func newCordonCandidateProver(
+	cfg ClaudeDriverConfig, live *CordonAdapterProof, serving *ComposedCordon, desktop *hostDesktop, seeder cordon.Seeder,
+) (*cordonCandidateProver, error) {
+	account, err := cordon.LookupAccount()
+	if err != nil {
+		return nil, cordonCheckError(fmt.Errorf("configure the cordon: %w", err))
+	}
+	return &cordonCandidateProver{
+		live: live, serving: serving, desktop: desktop, home: account.Home, stateDir: cfg.StateDir,
+		compose: func(
+			settings domain.CordonSettings, recorder cordon.ConformanceRecorder,
+		) (*cordon.Backend, *cordon.Suite, error) {
+			return composeCandidateCordon(cfg, account, seeder, settings, recorder)
+		},
+	}, nil
+}
+
 func cordonCheckError(err error) *HostCheckError {
 	return &HostCheckError{
-		Check: "cordon", Evidence: err.Error(),
+		Check: cordonHostCheck, Evidence: err.Error(),
 		Fix: "correct the path the evidence names: a cordon field with freesided settings set -section cordon " +
 			"(the -cordon-* flags on a daemon started by hand), or the daemon directory it names",
 		Err: err,

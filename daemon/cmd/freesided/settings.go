@@ -796,6 +796,11 @@ func saveCordonRefresh(
 			saved.Revision = revision.Revision
 		}
 		saved.Restart = cordonRefreshRestarts(status, changed, installed)
+		if changed || saved.Restart {
+			if err := tx.SupersedeCordonAdoption(ctx, at); err != nil {
+				return err
+			}
+		}
 		if saved.Restart && status.Executes {
 			saved.OwnedPause, err = daemoncompose.RequestCordonRefreshPause(ctx, tx, setBy, at)
 		} else {

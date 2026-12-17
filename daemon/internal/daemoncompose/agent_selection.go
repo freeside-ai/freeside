@@ -80,6 +80,8 @@ type AdapterProof struct {
 	Class   domain.RunnerBackendClass
 	Launch  *domain.StageName
 	adapter func() (domain.AdapterFragment, error)
+
+	candidate *candidateAdapterProofs
 }
 
 var WardAdapterProof = AdapterProof{
@@ -228,6 +230,9 @@ func recordObservedAdapterConformance(
 	record, err := domain.NewAdapterConformance(input)
 	if err != nil {
 		return domain.AdapterConformance{}, err
+	}
+	if proof.candidate != nil {
+		return proof.candidate.record(proof, record), nil
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

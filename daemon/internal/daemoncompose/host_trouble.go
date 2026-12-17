@@ -141,7 +141,26 @@ func (h *hostTrouble) plan(ctx context.Context, tx *store.ReadTx) (hostTroublePl
 			open[key] = append(open[key], item)
 		}
 	}
+	adoption, active, err := tx.ActiveCordonAdoption(ctx)
+	if err != nil {
+		return hostTroublePlan{}, err
+	}
+	settling := active && adoption.State.Saved()
 	var plan hostTroublePlan
+	show := func(notice hostTroubleNotice, mayRaise bool) {
+		shown := open[notice.key]
+		if len(shown) == 0 {
+			if mayRaise {
+				plan.raise = append(plan.raise, notice)
+			}
+			return
+		}
+		if !notice.shows(shown[0]) {
+			plan.rewrite = append(plan.rewrite, notice.show(shown[0]))
+		}
+		open[notice.key] = shown[1:]
+	}
+	unprovedHere := false
 	for _, host := range hosts {
 		for _, condition := range hostTroubleConditions {
 			if !hostIn(host, condition) {
@@ -151,16 +170,17 @@ func (h *hostTrouble) plan(ctx context.Context, tx *store.ReadTx) (hostTroublePl
 			if err != nil {
 				return hostTroublePlan{}, err
 			}
-			shown := open[notice.key]
-			if len(shown) == 0 {
-				plan.raise = append(plan.raise, notice)
-				continue
-			}
-			if !notice.shows(shown[0]) {
-				plan.rewrite = append(plan.rewrite, notice.show(shown[0]))
-			}
-			open[notice.key] = shown[1:]
+			here := host.ID == domain.DaemonHostID && condition == domain.ExecutionHostProofNotCurrent
+			unprovedHere = unprovedHere || here
+			show(notice, !here || !settling)
 		}
+	}
+	update, unserved, err := unservedCordonUpdate(ctx, tx)
+	if err != nil {
+		return hostTroublePlan{}, err
+	}
+	if unserved && !update.writers && !unprovedHere {
+		show(update.reviewNotice(), !settling)
 	}
 	for _, left := range items {
 		key, ok := hostTroubleItemKey(left.ID)
@@ -259,10 +279,79 @@ func (h *hostTrouble) noticeFor(
 		reason:     h.reason(host, condition, launches, launcherBuild),
 		keepReason: condition == domain.ExecutionHostOtherBuild && !heard,
 	}
+	if host.ID == domain.DaemonHostID && condition == domain.ExecutionHostProofNotCurrent {
+		unserved, found, err := unservedCordonUpdate(ctx, tx)
+		if err != nil {
+			return hostTroubleNotice{}, err
+		}
+		if found {
+			notice.reason += unserved.sentence()
+		}
+	}
 	if !hostIn(host, domain.ExecutionHostLost) {
 		notice.loss = domain.NewHostLossBinding(host.ID, launches)
 	}
 	return notice, nil
+}
+
+type unservedCLIUpdate struct {
+	adoption domain.CordonAdoption
+	writers  bool
+	reviews  []domain.AgentVendor
+}
+
+func (u unservedCLIUpdate) sentence() string {
+	return fmt.Sprintf(" The daemon updated the %s CLI from %s to %s and couldn't go back to a proved build on its "+
+		"own. `freesided execution status` says why.",
+		u.adoption.Vendor, u.adoption.PriorVersion, u.adoption.ProposedVersion)
+}
+
+func (u unservedCLIUpdate) reviewNotice() hostTroubleNotice {
+	return hostTroubleNotice{
+		key:       hostTroubleItemPrefix + "unproved-reviews-" + string(domain.DaemonHostID),
+		condition: domain.ExecutionHostProofNotCurrent,
+		reason: fmt.Sprintf("The daemon holds reviews that run the %v CLI, because their launch isn't proved on the "+
+			"running builds.%s Fix what it names, then restart the daemon with `freesided execution pause` and "+
+			"`freesided execution resume` to prove it again. This closes once the launch proves.", u.reviews, u.sentence()),
+	}
+}
+
+func unservedCordonUpdate(ctx context.Context, tx *store.ReadTx) (update unservedCLIUpdate, found bool, err error) {
+	policy, saved, err := tx.CordonAdoptionPolicy(ctx)
+	if err != nil || !saved {
+		return update, false, err
+	}
+	adoptions, err := tx.CordonAdoptions(ctx)
+	if err != nil {
+		return update, false, err
+	}
+	for _, adoption := range adoptions {
+		pin := policy.Settings.Pin(adoption.Vendor)
+		if adoption.State == domain.CordonAdoptionUnserved && (pin == adoption.Proposed() || pin == adoption.Prior) &&
+			(!found || adoption.UpdatedAt.After(update.adoption.UpdatedAt)) {
+			update.adoption, found = adoption, true
+		}
+	}
+	if !found {
+		return update, false, nil
+	}
+	for _, launch := range cordonedLaunchProofs {
+		adapter, err := launch.proof.adapter()
+		if err != nil {
+			return update, false, err
+		}
+		record, recorded, err := tx.LatestAdapterConformance(ctx, adapter.Digest, launch.proof.Class, launch.proof.Launch)
+		switch {
+		case err != nil:
+			return update, false, err
+		case !recorded || record.Outcome == domain.ConformancePassed || record.ProvedAt.Before(update.adoption.CreatedAt):
+		case launch.launch() == domain.StageNameReview:
+			update.reviews = append(update.reviews, launch.vendor)
+		default:
+			update.writers = true
+		}
+	}
+	return update, update.writers || len(update.reviews) > 0, nil
 }
 
 func (h *hostTrouble) reason(

@@ -181,6 +181,7 @@ type CordonAdapterProof struct {
 	Reviewer     cordonReviewer
 	CodexAccess  func(context.Context, domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error)
 
+	candidate  *candidateAdapterProofs
 	unfinished map[cordonedProofKey]bool
 	unreleased map[domain.ExecutionHostID]bool
 	ranOn      map[cordonedProofKey]map[cordonProofObservation]struct{}
@@ -216,7 +217,9 @@ func latestAdapterProof(
 	if err != nil {
 		return domain.AdapterConformance{}, false, nil, err
 	}
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+	if proof.candidate != nil {
+		record, found = proof.candidate.latest(proof)
+	} else if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		record, found, err = tx.LatestAdapterConformance(ctx, adapter.Digest, proof.Class, proof.Launch)
 		return err
@@ -478,7 +481,11 @@ func (p *CordonAdapterProof) Prove(ctx context.Context) error {
 }
 
 func (p *CordonAdapterProof) launchProofs() []cordonedLaunchProof {
-	return slices.DeleteFunc(slices.Clone(cordonedLaunchProofs), func(launch cordonedLaunchProof) bool {
+	launches := slices.Clone(cordonedLaunchProofs)
+	for i := range launches {
+		launches[i].proof.candidate = p.candidate
+	}
+	return slices.DeleteFunc(launches, func(launch cordonedLaunchProof) bool {
 		switch {
 		case launch.vendor == domain.AgentVendorCodex:
 			return p.Reviewer == nil || p.CodexAccess == nil || !p.Reviewer.HasCodexCLI()
@@ -514,7 +521,9 @@ func (p *CordonAdapterProof) proveRecovered(ctx context.Context, launches []cord
 			errs = append(errs, fmt.Errorf("the %s %s launch's proof: %w", launch.vendor, launch.launch(), err))
 			continue
 		}
-		p.recordStandingBinding(ctx, launch)
+		if p.candidate == nil {
+			p.recordStandingBinding(ctx, launch)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -783,6 +792,7 @@ func (p *CordonAdapterProof) recover(ctx context.Context) error {
 		if !known || !p.ownIntent(intent, entry.Name()) {
 			return fmt.Errorf("invalid cordoned adapter proof recovery record %s", path)
 		}
+		launch.proof.candidate = p.candidate
 		if !intent.Recorded {
 			if err := RecordObservedAdapterConformance(ctx, p.Store, launch.proof, nil,
 				errors.New("interrupted cordoned adapter proof"), time.Now().UTC()); err != nil {
