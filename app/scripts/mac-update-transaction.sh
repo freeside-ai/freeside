@@ -678,6 +678,7 @@ drain_daemon() {
 }
 
 undo_update() {
+    trap '' INT TERM
     if [[ "$checkpoint_taken" == true ]]; then
         checkpoint_taken=false
         discard_checkpoint
