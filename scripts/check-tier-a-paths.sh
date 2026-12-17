@@ -3,8 +3,8 @@
 #
 # Usage: check-tier-a-paths.sh [<repo-root>]
 #
-# AGENTS.md's `### Tier A Paths` section lists the daemon files that carry
-# the full assurance bar. A rename or deletion in daemon/ leaves a stale
+# AGENTS.md's `### Tier A Paths` section lists the files that carry the full
+# assurance bar, relative to daemon/. A rename or deletion leaves a stale
 # entry behind and silently drops the moved code from that bar, so this
 # check resolves every entry against the tree (#2757). It reads the
 # section through tier-a-entries.sh, which tier-a-lookup.sh shares: list

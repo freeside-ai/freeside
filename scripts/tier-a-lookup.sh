@@ -25,8 +25,9 @@
 #
 # The section is read through tier-a-entries.sh, the parser
 # check-tier-a-paths.sh uses. Matching is lexical, against the entries' text
-# and not the filesystem, so a deleted path still classifies. Only a path
-# under daemon/ can match. A directory entry lists everything under it,
+# and not the filesystem, so a deleted path still classifies. Entries are
+# relative to daemon/, so one for a file elsewhere starts with `../`, as in
+# `../scripts/mac-release.py`. A directory entry lists everything under it,
 # unless its bullet's bare names resolve against it (as in "in
 # `cmd/freesided/` the files `auth*.go`"), when it lists nothing itself; a
 # file entry lists itself; in a pattern, * matches within one path segment,
@@ -114,19 +115,18 @@ classify() { # <repo-relative-path>
     *_test.go|*/testdata/*) test_only=1 ;;
   esac
   case $path in
-    daemon/*)
-      rel=${path#daemon/}
-      while IFS=$'\t' read -r _bullet label kind entry; do
-        lists "$rel" "$kind" "$entry" || continue
-        matched=1
-        if [ -n "$test_only" ]; then
-          echo "$path: not Tier A by path: test-only file under entry $entry ($label); a gate test or live-credential change stays Tier A $CLASSIFICATION"
-        else
-          echo "$path: Tier A: entry $entry ($label)"
-        fi
-      done <<<"$entries"
-      ;;
+    daemon/*) rel=${path#daemon/} ;;
+    *) rel=../$path ;;
   esac
+  while IFS=$'\t' read -r _bullet label kind entry; do
+    lists "$rel" "$kind" "$entry" || continue
+    matched=1
+    if [ -n "$test_only" ]; then
+      echo "$path: not Tier A by path: test-only file under entry $entry ($label); a gate test or live-credential change stays Tier A $CLASSIFICATION"
+    else
+      echo "$path: Tier A: entry $entry ($label)"
+    fi
+  done <<<"$entries"
   [ -n "$matched" ] ||
     echo "$path: no Tier A entry matches; decide the tier by category $CLASSIFICATION"
 }

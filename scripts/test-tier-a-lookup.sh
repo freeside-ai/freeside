@@ -45,6 +45,8 @@ All under `daemon/`:
 - **Migrations that rewrite data:** any `migrations/*.sql` file that
   rewrites rows.
 - **Live writer transcript:** `internal/importer/` again.
+- **Signed Mac releases:** `../scripts/mac-release.py` and
+  `../app/Sources/Release*.swift`.
 
 ### Worked Examples
 
@@ -137,6 +139,15 @@ run_lookup --root "$ROOT" daemon/internal/importer/x_test.go \
 assert_contains 'daemon/internal/importer/x_test.go: not Tier A by path: test-only file under entry internal/importer/ (Import and handoff); a gate test or live-credential change stays Tier A (AGENTS.md, Assurance Tiers, Classification)'
 assert_contains 'daemon/internal/importer/testdata/f.json: not Tier A by path: test-only file under entry internal/importer/ (Import and handoff)'
 assert_not_contains 'x_test.go: Tier A'
+
+begin_case "an entry outside daemon/ lists only its own path"
+run_lookup --root "$ROOT" scripts/mac-release.py app/Sources/ReleaseUpdate.swift \
+  daemon/scripts/mac-release.py app/Sources/Other.swift internal/importer/x.go
+assert_contains 'scripts/mac-release.py: Tier A: entry ../scripts/mac-release.py (Signed Mac releases)'
+assert_contains 'app/Sources/ReleaseUpdate.swift: Tier A: entry ../app/Sources/Release*.swift (Signed Mac releases)'
+assert_contains "daemon/scripts/mac-release.py: $NO_MATCH"
+assert_contains "app/Sources/Other.swift: $NO_MATCH"
+assert_contains "internal/importer/x.go: $NO_MATCH"
 
 begin_case "an unlisted path, and one outside the section, match nothing"
 run_lookup --root "$ROOT" app/x.swift daemon/internal/other/x.go daemon/internal/after_section/x.go
