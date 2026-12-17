@@ -16,6 +16,8 @@ type WorkUnitRebaseProof struct {
 	ReviewedHeadSHA string     `json:"reviewed_head_sha"`
 	ProvenHeadSHA   string     `json:"proven_head_sha"`
 	ReviewedTreeSHA string     `json:"reviewed_tree_sha,omitempty"`
+	LandingBaseSHA  string     `json:"landing_base_sha,omitempty"`
+	LandingTreeSHA  string     `json:"landing_tree_sha,omitempty"`
 	Proven          bool       `json:"proven"`
 	Detail          string     `json:"detail,omitempty"`
 	RecordedAt      time.Time  `json:"recorded_at"`
@@ -47,6 +49,15 @@ func (p WorkUnitRebaseProof) Validate() error {
 	if p.Proven && (p.ReviewedTreeSHA == "" || p.Detail != "") {
 		return fmt.Errorf("work unit rebase proof %s proven with tree %q and detail %q: %w",
 			p.UnitID, p.ReviewedTreeSHA, p.Detail, ErrRebaseProofInconsistent)
+	}
+	if (p.LandingBaseSHA == "") != (p.LandingTreeSHA == "") {
+		return fmt.Errorf("work unit rebase proof %s names landing base %q with tree %q: %w",
+			p.UnitID, p.LandingBaseSHA, p.LandingTreeSHA, ErrRebaseProofInconsistent)
+	}
+	if p.LandingBaseSHA != "" && (p.ReviewedTreeSHA == "" || p.LandingBaseSHA == p.ReviewedBaseSHA ||
+		p.LandingBaseSHA == p.ReviewedHeadSHA || p.LandingBaseSHA == p.ProvenHeadSHA) {
+		return fmt.Errorf("work unit rebase proof %s landing base %q is not a newer base: %w",
+			p.UnitID, p.LandingBaseSHA, ErrRebaseProofInconsistent)
 	}
 	if !p.Proven && p.Detail == "" {
 		return fmt.Errorf("work unit rebase proof %s refused without a detail: %w",

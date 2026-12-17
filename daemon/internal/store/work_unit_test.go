@@ -568,7 +568,8 @@ func TestWorkUnitRebaseProofRoundTrip(t *testing.T) {
 		t.Fatalf("divergent verdict = %v, want %v", err, store.ErrImmutableConflict)
 	}
 	other := refused
-	other.ProvenHeadSHA = "0badc0de"
+	other.ProvenHeadSHA, other.ReviewedTreeSHA = "0badc0de", proof.ReviewedTreeSHA
+	other.LandingBaseSHA, other.LandingTreeSHA = "ba5eba11", "7ee7ee77"
 	if err := put(other); err != nil {
 		t.Fatalf("refusal of another head: %v", err)
 	}

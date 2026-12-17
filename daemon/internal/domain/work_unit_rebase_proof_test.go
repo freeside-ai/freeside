@@ -33,6 +33,22 @@ func TestWorkUnitRebaseProofValidate(t *testing.T) {
 		{"oversized detail", func(p *domain.WorkUnitRebaseProof) {
 			p.Proven, p.Detail = false, strings.Repeat("x", domain.WorkUnitRebaseProofDetailLimit+1)
 		}, domain.ErrRebaseProofInconsistent},
+		{"landing base without its tree", func(p *domain.WorkUnitRebaseProof) {
+			p.LandingBaseSHA = "ba5eba11"
+		}, domain.ErrRebaseProofInconsistent},
+		{"landing tree without its base", func(p *domain.WorkUnitRebaseProof) {
+			p.LandingTreeSHA = "7ee7ee77"
+		}, domain.ErrRebaseProofInconsistent},
+		{"landing base is the reviewed base", func(p *domain.WorkUnitRebaseProof) {
+			p.LandingBaseSHA, p.LandingTreeSHA = p.ReviewedBaseSHA, "7ee7ee77"
+		}, domain.ErrRebaseProofInconsistent},
+		{"landing base is the proven head", func(p *domain.WorkUnitRebaseProof) {
+			p.LandingBaseSHA, p.LandingTreeSHA = p.ProvenHeadSHA, "7ee7ee77"
+		}, domain.ErrRebaseProofInconsistent},
+		{"landing base without the reviewed tree", func(p *domain.WorkUnitRebaseProof) {
+			p.Proven, p.ReviewedTreeSHA, p.Detail = false, "", "refused"
+			p.LandingBaseSHA, p.LandingTreeSHA = "ba5eba11", "7ee7ee77"
+		}, domain.ErrRebaseProofInconsistent},
 		{"detail not UTF-8", func(p *domain.WorkUnitRebaseProof) {
 			p.Proven, p.Detail = false, "\xff"
 		}, domain.ErrRebaseProofInconsistent},
@@ -51,6 +67,17 @@ func TestWorkUnitRebaseProofValidate(t *testing.T) {
 		proof.Proven, proof.ReviewedTreeSHA, proof.Detail = false, "", "the reviewed head is unavailable"
 		if err := proof.Validate(); err != nil {
 			t.Fatalf("Validate() = %v, want nil", err)
+		}
+	})
+	t.Run("a newer landing base is valid proven or refused", func(t *testing.T) {
+		proof := validRebaseProof()
+		proof.LandingBaseSHA, proof.LandingTreeSHA = "ba5eba11", "7ee7ee77"
+		if err := proof.Validate(); err != nil {
+			t.Fatalf("proven: Validate() = %v, want nil", err)
+		}
+		proof.Proven, proof.Detail = false, "range-diff does not pair the reviewed commits as identical"
+		if err := proof.Validate(); err != nil {
+			t.Fatalf("refused: Validate() = %v, want nil", err)
 		}
 	})
 }
