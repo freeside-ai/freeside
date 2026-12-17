@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 174
+revision: 175
 status: active
 updated: 2026-12-17
 ---
@@ -6330,9 +6330,18 @@ binding remains history; it cannot complete the current task, release its WIP
 slot, or unblock dependents through task completion.
 The per-run work-unit declaration carries the task's recorded scope,
 dependencies, and completion criterion. Partial, stacked, or related merges
-do not complete tasks. The frontier projection uses only explicit declarations:
-dependency edges, declared
-path scopes, and merge state. It binds to a
+do not complete tasks.
+
+**A rebased head completes its task only on proof.** A lander may rebase the
+published head before it merges. That merge completes the task when the daemon
+proves the merged head is the published, cleanly reviewed pull request,
+commit for commit, on the reviewed base or on a newer commit that the target
+branch's first-parent line held, as the daemon's own fetch shows it. Everything
+else the completion criterion asks still applies, issue closure included. A
+head the daemon can't prove completes nothing.
+
+The frontier projection uses only explicit declarations: dependency edges,
+declared path scopes, and merge state. It binds to a
 per-resource freshness vector (reconciliation is per-resource; there is no
 global cursor to wait on). It renders per-resource staleness and incomplete
 coverage explicitly. "No declared mechanical conflict detected" is the
@@ -6645,9 +6654,19 @@ Sign-In the CLI Holds).
 **Review covers the head; handoff checks it against the current tip**
 (decider: user, 2026-11-04; revision 110; #2629). Each review pass binds the
 exact candidate head it reviewed and records the base it ran against as
-evidence. A new candidate head invalidates the pass and requires re-review. A
-later advance of the target branch never invalidates a pass, a verification
-proof, or a ready state (Section [6](#6-verification)).
+evidence. A new candidate head invalidates the pass and requires re-review,
+with one exception for completion below. A later advance of the target branch
+never invalidates a pass, a verification proof, or a ready state (Section
+[6](#6-verification)).
+
+**An unchanged rebase needs no new review to complete its task** (revision
+175). When the daemon proves that a pushed head is the reviewed commits,
+unchanged, on the reviewed base or a newer target-branch commit (Section
+[5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)), the
+re-entry cycle ends without reviewing it, and a merge of it can complete the
+task. The proof carries nothing else over: the rebased head earns no review
+pass, readiness, verification, publication, or approval. A head that fails the
+proof is reviewed like any other new head.
 
 Handoff is publication of the candidate head to the pull request: the first
 publication and every successor publication, such as a feedback return or a
@@ -9183,22 +9202,27 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 174 ("Keep Cordoned Runs Only Across a Matching Intent Format")
+Revision 175 ("Complete a Rebase onto a Newer Target Commit")
 
-1. **An update leaves cordoned writer launches running only when the launcher
-   build and the stage intent format both match** (Sections
-   [5.2](#52-the-daemon-and-its-supervisor), Update drain, and
-   [10](#10-operations-and-onboarding), Optional Signed Distribution and
-   Environments; narrows revisions 162 and 173).
-   The new build must read the stage driver's record of a run it keeps, and
-   that record's format lies outside the launcher build. A missing stamp, or a
-   daemon too old to compare both, waits for every launch.
+1. **A merge of an unchanged rebase onto a newer target-branch commit completes
+   the task without a new review** (Sections
+   [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)
+   and [7](#7-review-policy)). Until now only a rebase onto the reviewed base
+   did, so a pull request that waited behind another merge never completed.
+   The daemon finds the newer base on the target branch's own first-parent
+   line, from a fetch it makes itself, and compares the pull request's commits
+   one by one.
+2. **The exception is for completion only.** It earns no review, readiness,
+   verification, publication, or approval, and it applies only while the
+   latest review is clean and covers the published head.
 
-Rejected: adding the stage driver to the launcher build, which would make
-every execution host update on unrelated stage changes.
+Rejected: trusting the rebased head's own parent as the new base, which would
+let anyone who can push hide commits beneath it; comparing final trees only,
+which hides an edit a later commit undoes; and a new review, which can't
+finish before the merge it is needed for.
 
-(Planned in #4664; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-17-0823-intent-format-stamp.md).)
+(Planned in #4807; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-17-1053-rebase-onto-newer-base.md).)
 
 ## 14. Risks
 
