@@ -1368,7 +1368,7 @@ import Testing
         return snapshot
     }
 
-    @Test func aWaitingStatusLineLeadsWithTheWaitingAndStageChips() {
+    @Test func aWaitingStatusLineLeadsWithTheWaitThenTheDecisionsAndStage() {
         let page = TaskStageFixtures.page(.review)
         let review = TaskDisplay.CurrentStage(stage: .review, round: "Round 1")
         let line = { (open: [Components.Schemas.AttentionItemSnapshot]) in
@@ -1385,12 +1385,14 @@ import Testing
                 == .init(
                     state: "Waiting on You", cut: .attention, stage: "Review · Round 1", remaining: "for 6h",
                     decisions: "2 decisions"))
-        #expect(several.chipLabel == "Waiting on You · 2 decisions")
+        #expect(several.lead == "Waiting on You for 6h")
+        #expect(several.facts == ["2 decisions", "Review · Round 1"])
         #expect(several.spoken == "Waiting on You, 2 decisions, Review · Round 1, for 6h")
 
         let one = line([question("only", hoursOld: 6)])
         #expect(one.decisions == nil)
-        #expect(one.chipLabel == "Waiting on You")
+        #expect(one.lead == "Waiting on You for 6h")
+        #expect(one.facts == ["Review · Round 1"])
         #expect(one.spoken == "Waiting on You, Review · Round 1, for 6h")
     }
 

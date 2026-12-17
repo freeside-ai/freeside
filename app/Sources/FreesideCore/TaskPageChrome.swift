@@ -1,39 +1,75 @@
 import FreesideAPI
 import SwiftUI
 
-struct PageHeader<Detail: View>: View {
+struct PageHeader<IssueLink: View, Actions: View, Documents: View, Detail: View>: View {
     let identity: TaskDisplay.ContextLine
     let title: TaskNameLabel
     let status: TaskTimelinePresentation.StatusLine
+    @ViewBuilder let issueLink: () -> IssueLink
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let documents: () -> Documents
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PageIdentityLine(identity: identity)
+        VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                WrappingHStack(horizontalSpacing: 14, verticalSpacing: 4) {
+                    PageIdentityLine(identity: identity)
+                    issueLink()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                actions()
+            }
             title
-            statusLine
+                .accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    PageStatusLine(status: status)
+                    Spacer(minLength: 0)
+                    documentRow
+                }
+                VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                    PageStatusLine(status: status)
+                        .fixedSize(horizontal: false, vertical: true)
+                    documentRow
+                }
+            }
             detail()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var statusLine: some View {
-        WrappingHStack(horizontalSpacing: 7, verticalSpacing: 6) {
-            StateChip(
-                label: status.chipLabel, cut: status.cut, fill: status.cut == .attention ? .accentWash : nil)
-            if let stage = status.stage {
-                StateChip(label: stage, color: .waterText, fill: .waterWash)
-            }
-            if let remaining = status.remaining {
-                Text(remaining)
-                    .font(FreesideFont.factLabel)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private var documentRow: some View {
+        WrappingHStack(horizontalSpacing: 16, verticalSpacing: 8) {
+            documents()
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel(status.spoken)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Task documents")
+    }
+}
+
+private struct PageStatusLine: View {
+    let status: TaskTimelinePresentation.StatusLine
+
+    var body: some View {
+        Text("\(Text(status.lead).font(FreesideFont.readerHeading).foregroundStyle(leadColor))\(facts)")
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(Color.inkDim)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(status.spoken)
+    }
+
+    private var facts: String {
+        status.facts.map { "  \u{00B7}  \($0)" }.joined()
+    }
+
+    private var leadColor: Color {
+        switch status.cut {
+        case .attention: .accentText
+        case .faint: .inkDim
+        default: .ink
+        }
     }
 }
 
@@ -44,20 +80,17 @@ private struct PageIdentityLine: View {
     init(identity: TaskDisplay.ContextLine) {
         self.identity = identity
         _glyphSize = ScaledMetric(
-            wrappedValue: screenshotMetricBase(FreesideFont.keywordSize, relativeTo: .caption2),
-            relativeTo: .caption2)
+            wrappedValue: screenshotMetricBase(FreesideFont.readerContextSize, relativeTo: .callout),
+            relativeTo: .callout)
     }
 
     var body: some View {
         identity.references.reduce(Text(identity.project)) { drawn, reference in
-            Text("\(drawn)  \(ForgeGlyph.text(reference, size: glyphSize))\u{2060}\(String(reference.number))")
+            Text("\(drawn)   \(ForgeGlyph.text(reference, size: glyphSize))\u{2060}\(String(reference.number))")
         }
-        .textCase(.uppercase)
-        .font(FreesideFont.keyword)
-        .tracking(FreesideFont.keywordTracking)
+        .font(FreesideFont.readerHeading)
         .foregroundStyle(Color.inkDim)
         .spokenAs(identity.spoken)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -67,30 +100,7 @@ enum TaskPageSection: Hashable {
     case timeline
 }
 
-struct OutlineRow<Documents: View, Trailing: View>: View {
-    @ViewBuilder let documents: () -> Documents
-    @ViewBuilder let trailing: () -> Trailing
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            WrappingHStack(horizontalSpacing: 7, verticalSpacing: 6) {
-                documents()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing()
-        }
-        .padding(.vertical, 6)
-        .overlay(alignment: .bottom) {
-            Color.rule.frame(height: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Task documents and actions")
-    }
-}
-
 struct PinnedRowButtonFrame: ViewModifier {
-    var isDisabled = false
-
     static let cornerRadius: CGFloat = 5
 
     func body(content: Content) -> some View {
@@ -101,7 +111,7 @@ struct PinnedRowButtonFrame: ViewModifier {
             .background(Color.ground2, in: RoundedRectangle(cornerRadius: Self.cornerRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: Self.cornerRadius)
-                    .strokeBorder(isDisabled ? Color.rule : Color.secondaryBorder, lineWidth: 1)
+                    .strokeBorder(Color.secondaryBorder, lineWidth: 1)
             )
             .contentShape(Rectangle())
     }
@@ -111,32 +121,36 @@ struct OneLineItemRow: View {
     let ask: String
     let type: String
     let action: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Text(ask)
-                    .font(FreesideFont.rowTitle)
-                    .foregroundStyle(Color.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(type)
+                        .font(FreesideFont.readerContext)
+                        .foregroundStyle(Color.inkDim)
+                    Text(ask)
+                        .font(FreesideFont.readerChoice)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 0)
-                StateChip(label: type, cut: .attention)
-                    .fixedSize()
                 Text("\u{203A}")
-                    .font(FreesideFont.noticeAction)
-                    .foregroundStyle(Color.accentText)
+                    .font(FreesideFont.readerHeading)
+                    .foregroundStyle(Color.inkDim)
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 9)
-            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.ground2, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+            .background(isHovered ? Color.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .freesideFocusRing(cornerRadius: 8)
+        .onHover { isHovered = $0 }
+        .freesideFocusRing(cornerRadius: 8, outset: -2)
         .accessibilityLabel("\(ask), \(type)")
         .accessibilityHint("Leads the page with this decision.")
     }

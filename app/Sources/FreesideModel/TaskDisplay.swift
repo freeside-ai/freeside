@@ -748,8 +748,14 @@ package enum TaskDisplay {
         return position.historical || heading.label == position.status ? heading.round : heading.text
     }
 
-    package static func pageIdentity(_ task: Components.Schemas.Task, pullRequest: Int?) -> ContextLine {
-        contextLine(task, pullRequest: pullRequest)
+    package static func pageIdentity(
+        _ task: Components.Schemas.Task, unlinkedPullRequest: Int?
+    ) -> ContextLine {
+        let project = projectName(task)
+        let references = [unlinkedPullRequest.map(ForgeReference.pullRequest)].compactMap { $0 }
+        return ContextLine(
+            project: project, references: references,
+            spoken: ([project] + references.map(\.spoken)).joined(separator: " · "))
     }
 
     package static func rowContext(

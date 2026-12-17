@@ -44,7 +44,7 @@ struct TaskTimeStripView: View {
             }
             .accessibilityHidden(true)
             if items.count > 1 || items.contains(where: { $0.stages.count > 1 }) {
-                SentenceDisclosure(label: "Stage times", isExpanded: $showsStageTimes) {
+                SentenceDisclosure(label: "Stage Times", isExpanded: $showsStageTimes) {
                     stageTimes(items)
                 }
                 .padding(.top, 6)

@@ -4,6 +4,7 @@ import SwiftUI
 struct CurrentRunTranscriptChip: View {
     let transcript: TaskTimelinePresentation.LiveTranscript
     var open: (() -> Void)?
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
         if let open {
@@ -23,12 +24,28 @@ struct CurrentRunTranscriptChip: View {
 
     var spokenLabel: String { "Transcript, \(transcript.title)" }
 
-    private var label: some View {
+    @ViewBuilder private var label: some View {
+        if readerTreatment {
+            HStack(spacing: 6) {
+                liveMark
+                ReaderLink(title: Text("Transcript"))
+            }
+            .readerTapTarget()
+        } else {
+            framedLabel
+        }
+    }
+
+    private var liveMark: some View {
+        Circle()
+            .fill(Color.waterText)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+    }
+
+    private var framedLabel: some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(Color.waterText)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
+            liveMark
             Text("Transcript")
                 .font(FreesideFont.factLabel)
                 .foregroundStyle(Color.ink)

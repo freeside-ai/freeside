@@ -3421,8 +3421,11 @@
                 return (
                     name,
                     AnyView(
-                        TaskPageView(coordinator: coordinator, snapshot: task, onOpenRun: { _ in })
-                            .header(fixture.history))
+                        TaskPageView(
+                            coordinator: coordinator, snapshot: task, onOpenRun: { _ in },
+                            screenshotTimeline: fixture.history
+                        )
+                        .header(fixture.history))
                 )
             }
             var reentry = TaskStageFixtures.page(TaskHistoryFixtures.externallyReviewed(requested: false))
@@ -3455,7 +3458,8 @@
                                     time: .listed(reentry.task, runs: reentry.runs, history: reentry.history),
                                     now: RunFixtures.screenshotInstant)
                                 TaskPageView(
-                                    coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in }
+                                    coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in },
+                                    screenshotTimeline: reentry.history
                                 ).header(reentry.history)
                             }
                             .padding(24)
@@ -3511,7 +3515,8 @@
                                             time: .listed(wait.task, runs: wait.runs, history: wait.history),
                                             now: RunFixtures.screenshotInstant)
                                         TaskPageView(
-                                            coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in }
+                                            coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in },
+                                            screenshotTimeline: wait.history
                                         ).header(wait.history)
                                     }
                                     .padding(24)
