@@ -7,15 +7,18 @@
     @MainActor protocol HostedWindowReading {}
 
     extension HostedWindowReading {
-        func escape(_ window: NSWindow) {
-            guard
-                let event = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
-                    charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)
-            else { return }
+        func escape(_ window: NSWindow, sourceLocation: SourceLocation = #_sourceLocation) throws {
             window.makeKey()
-            NSApplication.shared.sendEvent(event)
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try #require(
+                    NSEvent.keyEvent(
+                        with: type, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false,
+                        keyCode: 53),
+                    sourceLocation: sourceLocation)
+                window.sendEvent(event)
+            }
         }
 
         func write(_ text: String, in sheet: NSWindow) async throws -> NSTextView {
@@ -27,9 +30,12 @@
             return editor
         }
 
-        func warning(over sheet: NSWindow) async throws -> NSWindow {
+        func warning(
+            over sheet: NSWindow, sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws -> NSWindow {
             await settle { sheet.attachedSheet != nil }
-            return try #require(sheet.attachedSheet)
+            let warning = sheet.attachedSheet
+            return try #require(warning, "no warning over the sheet", sourceLocation: sourceLocation)
         }
 
         func textView(in window: NSWindow) -> NSTextView? {

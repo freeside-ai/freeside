@@ -19,7 +19,7 @@
             let stage = try await Stage()
             defer { stage.window.close() }
             let sheet = try await stage.open()
-            escape(sheet)
+            try escape(sheet)
             await settle { stage.window.attachedSheet == nil }
             #expect(stage.window.attachedSheet == nil)
 
@@ -35,7 +35,7 @@
             let sheet = try await stage.open()
             let editor = try await write(Self.text, in: sheet)
 
-            escape(sheet)
+            try escape(sheet)
             let warning = try await warning(over: sheet)
             #expect(labels(in: warning).contains("Discard this message?"))
             try await press("Keep Writing", in: warning)
@@ -67,8 +67,8 @@
             try await press(WriterMessageComposer.sendLabel, in: sheet)
             await settle { labels(in: sheet).contains("Sending…") }
 
-            escape(sheet)
-            escape(sheet)
+            try escape(sheet)
+            try escape(sheet)
             await settle { labels(in: sheet).contains { $0.hasPrefix("Sending… The transcript closes") } }
             #expect(stage.window.attachedSheet === sheet && sheet.attachedSheet == nil)
 
@@ -92,7 +92,7 @@
             let editor = try await write(Self.text, in: sheet)
             try await press(WriterMessageComposer.sendLabel, in: sheet)
             await settle { labels(in: sheet).contains("Sending…") }
-            escape(sheet)
+            try escape(sheet)
             await gate.open()
 
             let warning = try await warning(over: sheet)
@@ -106,7 +106,7 @@
             #expect(editor.string.isEmpty && sheet.firstResponder === editor)
             #expect(await stage.held().map(\.text) == [Self.text])
             #expect(stage.window.attachedSheet === sheet)
-            escape(sheet)
+            try escape(sheet)
             await settle { stage.window.attachedSheet == nil }
             #expect(stage.window.attachedSheet == nil)
         }
@@ -124,7 +124,7 @@
             #expect(shown.contains("The agent stopped before this message was sent."))
             #expect(!shown.contains(WriterMessageComposer.sendLabel))
 
-            escape(sheet)
+            try escape(sheet)
             let warning = try await warning(over: sheet)
             #expect(labels(in: warning).contains("Keep Open"))
             try await press("Discard Draft", in: warning)
@@ -201,7 +201,7 @@
             stage.window.performClose(nil)
             #expect(stage.window.isVisible && stage.window.attachedSheet === sheet)
 
-            escape(sheet)
+            try escape(sheet)
             try await press("Discard Draft", in: try await warning(over: sheet))
             await settle { stage.window.attachedSheet == nil }
             #expect(stage.launcher.isFocused)
@@ -226,13 +226,13 @@
             #expect(stage.window.attachedSheet === sheet && editor.string == Self.text)
             #expect(stage.navigation.path == page)
 
-            escape(sheet)
+            try escape(sheet)
             try await press("Keep Writing", in: try await warning(over: sheet))
             await settle { sheet.attachedSheet == nil }
             #expect(stage.window.attachedSheet === sheet && editor.string == Self.text)
             #expect(stage.navigation.path == page)
 
-            escape(sheet)
+            try escape(sheet)
             try await press("Discard Draft", in: try await warning(over: sheet))
             await settle { stage.navigation.path == [.attentionItem(RootStage.linkedItem)] }
             #expect(stage.navigation.path == [.attentionItem(RootStage.linkedItem)])
@@ -264,7 +264,7 @@
             #expect(editor.string.isEmpty && stage.window.attachedSheet === sheet)
             #expect(stage.navigation.path == page)
 
-            escape(sheet)
+            try escape(sheet)
             await settle { stage.navigation.path == [.attentionItem(RootStage.linkedItem)] }
             #expect(stage.navigation.path == [.attentionItem(RootStage.linkedItem)])
             #expect(await stage.held().map(\.text) == [Self.text])
