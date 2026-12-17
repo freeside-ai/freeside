@@ -2930,6 +2930,171 @@ The counts never see a skipped row, so a skipped first ready item or
 before-ready item can move a task's ready time or its share; check
 `skipped` before trusting a period that has any.
 
+### Measure Unattended Availability
+
+`freesided inspect availability` reports whether the daemon kept working
+without human repair over a period: the tasks submitted, the time it could
+not admit unattended work, how each infrastructure incident ended, and the
+avoidable operator repairs per 100 submissions
+(`freeside-availability-v1`). It is a read-only, advisory report; no model
+runs and nothing is written.
+
+```sh
+freesided inspect availability -db <db> [-period 168h] [-end 2026-11-16T00:00:00Z]
+```
+
+The period is `[end - period, end)` as for `freesided cause-counts`, and the
+control-socket and direct reads follow the stopped-root rules in
+[Read A Task's Record](#read-a-tasks-record). The output names the store
+`as_of_revision` and `as_of` it read. The method is in
+`internal/observe/availability/doc.go`; in short:
+
+- **Submissions** count each task once by creation time, whether or not it
+  ran, and split it into ready, cancelled, started but not ready, and never
+  started. A task with no submission command is counted and shown as
+  `without_submission_record`.
+- **Unavailable time** is the union of blocking system-health incidents in
+  the window, minus operator stops, execution pauses, disabled execution,
+  update drains, start-up checks, and the deliberate driverless states, each
+  reported under `downtime.excluded`. A pause lasts until it is ended, not
+  until the daemon releases the App authority. Disabled execution counts
+  from the start that finds it off, not from the settings write. A start
+  whose checks never finished, because it died or was refused, isn't planned
+  time: `unfinished_start_seconds_after_exclusions` reports it apart, up to
+  the next start, and an incident open during it still counts. Repeated
+  checks, replacement cards, and a card each start raises again join one
+  incident per cause. A blocking item that current policy may supersede,
+  such as a waived backup check, counts only in
+  `conditional_blocking_seconds`. With a past `-end`, an item created after
+  the window is left out and one concluded after it reads as unresolved.
+- **Hosts** are separate: an advisory host-trouble item is a host incident
+  under `downtime.hosts`, excluded time included, and never global time.
+  `capacity` reports loss of
+  every eligible host only as last observed (`observed_at`) on a current
+  cordoned-launch hold in which every host is unreachable, lost, on another
+  build, without a current proof, or without a desktop session; a full or
+  memory-pressed host is busy, not lost. A hold keeps only its latest host
+  detail, and a closed one keeps none, so the report claims no duration for
+  that loss and counts all the time runs waited under a
+  `cordoned_launch_cap` hold as `unknown_scope_wait_seconds`. The loss is
+  the run's, not the fleet's: an attempt already bound to a host may be held
+  on that host alone.
+- **Other holds** are in `other_holds` by reason, less excluded time, such as
+  `blocking_system_health` while a project isn't ready or
+  `backend_not_conformant` on an unproved cordon. They stay out of
+  unavailable time, because a hold names one run and another project may have
+  kept working. `may_be_fault` is `false` only for a planned state, a usage or
+  machine limit, or the run's own scope or candidate; `external_conflict` is
+  `true`, because lost GitHub App access is recorded under it too. A
+  wait of either kind ends when the run's task is stopped, abandoned, or
+  completed, even if the hold was never cleared.
+- **Repairs** are operator instance-settings writes, outside the pause and
+  execution sections, made while a global incident was open. Revisions
+  written together, as `freesided settings import` writes them, are one
+  action; a change made during host trouble alone is unlinked, and project
+  settings are never counted as repairs. The link is by time, not by section, so an unrelated
+  write made during an outage counts too, and the rate can read high.
+  `per_100_submissions` is `null` with no submissions. Resume Unattended on
+  an outage's own card, such as a durable stop, is a repair too
+  (`resumed_item`). A repair made before the window decides its incident's
+  outcome but isn't counted. Other decisions on system-health cards, planned
+  stops and their resumes, pauses, and unrelated settings changes are counted
+  under `not_counted`, never as repairs. A failed cordon proof raises only an
+  advisory notice, so the `refresh-cordon` that fixes it counts there too,
+  under `unlinked_settings_changes`.
+- **Outcomes:** a global incident recovered automatically only when the
+  daemon cleared it with no linked repair and no start during it, and a task
+  submitted in the window and never admitted before was then admitted
+  unattended. A start, an operator resume, a lifted update drain, a settings
+  write, a trust-profile activation, or a new credential generation between
+  the incident's start and that admission ends the credit, as does another
+  global incident still open. A cleared host incident always reads
+  `cleared_unverified`, because no record ties a task's progress to the host
+  that came back. Otherwise it is `operator_repair`, `operator_decision`,
+  `restarted`, `cleared_unverified`, `unresolved`, or `unknown`. `restarted`
+  covers any recorded start during the incident, `prod`'s own retry after a
+  missing container CLI or a mint hold included, because the records don't
+  say who started it. An execution-configuration incident, such as a failed
+  host check, always reads `restarted` once the daemon clears it, because
+  only a start closes one. In `recoveries_by_cause`, recovery time is the part
+  inside the window, less excluded time. Every incident, a host's too, gives
+  that as `in_window_seconds_after_exclusions` and its whole length as
+  `duration_seconds`.
+- **Coverage** lists what the records cannot show on every report: time the
+  daemon process was down, who restarted it, when a card was acknowledged,
+  which hosts were eligible before a hold's last observation or after it
+  cleared, which host a task's progress depended on, an operator action the
+  report doesn't read, such as a repair made outside Freeside, Run Doctor on
+  a card, or a decision on a task's own card, a held attempt that started again on its earlier admission (so
+  its incident reads `cleared_unverified`), a resume that changed no
+  setting, and whether a production rig lease was stale (it counts as
+  deliberate either way). It also flags a window that ends after the read or
+  starts before hold history, and `unplaced_items` lists the attention items
+  that could not be decoded, and the health and ready items with no creation
+  time, and the health items closed before conclusions were recorded.
+- **`uninterrupted_as_recorded`** is `true` only when part of the window was
+  outside the excluded time and nothing recorded in it shows that a fault may
+  have stopped unattended admission or publication: no incident, conditional block,
+  capacity wait, `may_be_fault` hold, advisory finding that impairs
+  unattended admission or an agent credential (such as `project_not_ready` or
+  `credential_integrity`), start whose checks never finished, or unplaced
+  item. `advisory_findings` lists the rest. It doesn't show that work
+  advanced; read `submissions` for that.
+
+#### Recovery Exercise
+
+`bash scripts/check-unattended-recovery.sh` runs the recovery scenarios as
+focused tests through `scripts/check.sh daemon test`, in temporary roots
+with fake executables and drivers, and prints each one's outcome. It exits
+0 when every scenario's tests pass, whatever outcome they confirm, and 1
+when a scenario is unconfirmed or the harness fails. A
+`needs_intervention` outcome is a finding about the revision.
+
+Baseline, run on 2026-12-16 on this section's commit (based on `main` at
+`fb84effc6`). These are fixture results only:
+
+| Scenario | Outcome | What the fixture showed |
+|---|---|---|
+| `package_removal` | `keeps_serving` | The cordon still accepts the approved Claude and Codex builds, from retained copies, after their vendor removes them; an unapproved replacement is refused. |
+| `failed_candidate` | `needs_intervention` | An agent CLI that is missing or changed, with no approved bytes left, fails the cordon's proof but not the start; `freesided settings refresh-cordon` saves the installed build. |
+| `restored_tool` | `retries_unaided` | A daemon refused for a missing container CLI starts again by itself once the CLI answers; the fixture then fails the next start check. |
+| `restored_host` | `recovers_unaided` | A held attempt starts on its own host once the condition clears, or moves to a healthy host; one notice per host condition. |
+| `stop_control` | `holds` | Nothing dispatches while stopped, including a held admission whose fault cleared; the held work starts after resume. |
+
+One scenario still needs an operator: `failed_candidate`. Outside the
+scenarios, any other failed host check, such as a container CLI that is
+there but not executable, waits for `freesided execution resume`.
+
+Gaps in the exercise:
+
+- **No unrelated control task.** No scenario runs a second, unaffected
+  task beside the faulted one, so the baseline doesn't show that unrelated
+  work kept moving, and `restored_host` isn't a full pass.
+- **No live return of a host.** `restored_host` sets and clears the host's
+  condition in the store, so it shows held work starting once the condition
+  clears, but not the daemon noticing that the host is back.
+- **No queued task after a restart.** The installed-daemon fixture has no
+  real container system, so `restored_tool` ends refused by the start check
+  after the container CLI's. It shows the daemon's own restart, but neither
+  execution coming back on nor a queued task being admitted, so it isn't a
+  full pass.
+- **No launch from a retained build.** `package_removal` checks that the
+  approved bytes are still there, approved, and executable. It launches no
+  agent, so it doesn't show a task finishing on them.
+- **No operational observations.** No installed daemon runs this build's
+  read yet.
+
+To rerun after a release, on the release commit:
+
+```sh
+bash scripts/check-unattended-recovery.sh
+freesided inspect availability -db <installed root>/daemon/freeside.db -period 168h
+```
+
+The second command reads the installed daemon through its control socket
+and changes nothing. Record its `downtime`, `interventions`, `incidents`,
+and `coverage.gaps` beside the fixture table, kept apart from it.
+
 ### Check A New Build Against The Live Database
 
 Before an update replaces a supervised daemon, `freesided check-database`
