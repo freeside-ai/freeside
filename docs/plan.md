@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 173
+revision: 174
 status: active
 updated: 2026-12-17
 ---
@@ -974,28 +974,30 @@ pause and the stop and restarts it again. The pause is not the update drain
 below, which stays reserved for swapping builds, so a new build's start never
 lifts a pause.
 
-**Update drain** (revisions 116 and 162;
+**Update drain** (revisions 116, 162, and 174;
 [decision note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md)).
 An update drains the daemon before it replaces
 the build: the daemon keeps accepting submissions, starts no new launch, and
 lets running launches finish. An update whose new build has the running
 daemon's launcher build (Section
 [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
-Hosts) doesn't wait for running cordoned writer launches, on the daemon's host
-or an execution host: they outlive the restart, and the new build collects
-them under the same records and recovery code. Every other kind of running
-work still holds the swap, and a different or missing launcher build waits
-for every launch. An update that leaves the daemon unchanged keeps it running
-and needs no drain. A drain is not the durable operator stop. It
-exists only so an update can swap builds, so the new build's start ends it:
-the drain lifts by itself when a different build starts, before that start's
-first launch and before any publication. A restart of the same build
-keeps the drain, so a crash in the middle of a drain can't resume launches in
-the middle of a swap. An update that is abandoned or undone (Section
-[10](#10-operations-and-onboarding), Environments) ends its own drain. Lifting
-a drain never lifts an operator stop or a system stop. Nor does it admit work
-on an extra host whose launcher build no longer matches: that host stays closed
-until its launcher is replaced and proven (Section
+Hosts) and its stage intent format (the form of the stage driver's durable
+record of a run) doesn't wait for running cordoned writer launches, on the
+daemon's host or an execution host: they outlive the restart, and the new
+build collects them under the same records and recovery code. Every other
+kind of running work still holds the swap. When either is different or
+missing, or either build can't compare both, the swap waits for every launch.
+An update that leaves the daemon unchanged keeps it running and needs no drain.
+A drain is not the durable operator stop. It exists only so an update can swap
+builds, so the new build's start ends it: the drain lifts by itself when a
+different build starts, before that start's first launch and before any
+publication. A restart of the same build keeps the drain, so a crash in the
+middle of a drain can't resume launches in the middle of a swap. An update
+that is abandoned or undone (Section [10](#10-operations-and-onboarding),
+Environments) ends its own drain. Lifting a drain never lifts an operator stop
+or a system stop. Nor does it admit work on an extra host whose launcher build
+no longer matches: that host stays closed until its launcher is replaced and
+proven (Section
 [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
 Hosts; revision 173).
 
@@ -7936,9 +7938,9 @@ stop rules (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain):
 2. If the daemon is unchanged, replace only the app, leave the daemon running,
    and skip to step 5.
 3. Drain, or force behind a separate confirmation. An operator or system stop
-   stays in force throughout. With a matching launcher build, running cordoned
-   writer launches continue through the swap; with a changed one, the swap
-   waits for every launch.
+   stays in force throughout. When the launcher build and the stage intent
+   format both match, running cordoned writer launches continue through the
+   swap; otherwise the swap waits for every launch.
 4. Checkpoint the database if a running daemon was drained, then swap the
    bundle. The new daemon lifts the drain when it starts serving.
 5. Leave alone every extra host whose launcher build matches the daemon's.
@@ -8181,10 +8183,10 @@ scopes are not the Workflow settings layers of Section
   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
   Execution Hosts; revisions 137, 159, and 173).
   The installer drains through the daemon before it swaps the bundle, and
-  when the new build has the running daemon's launcher build it swaps
-  without waiting for running cordoned writer launches (Section
-  [5.2](#52-the-daemon-and-its-supervisor), Update drain; revisions 116 and
-  162).
+  when the new build has the running daemon's launcher build and stage
+  intent format it swaps without waiting for running cordoned writer
+  launches (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain;
+  revisions 116, 162, and 174).
   The installed app's `daemon start|stop|status` command is the
   second, and it is the operator's, or a delegated proof session's (next
   rule). No procedure names it for a script: since #2080 a deputy run
@@ -9181,41 +9183,22 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 173 ("Optional Signed Distribution Before APNs")
+Revision 174 ("Keep Cordoned Runs Only Across a Matching Intent Format")
 
-1. **Signed distribution no longer waits for APNs** (Section
-   [10](#10-operations-and-onboarding)). Revision 26 tied the paid Apple
-   Developer Program to Phase 2's APNs. A publisher may now use it earlier, for
-   Developer ID signing and notarization. APNs stays in Phase 2. The source
-   installer stays the primary path, with free provisioning as its default, and
-   nobody needs a paid account to build, run, or download Freeside.
-2. **One signed feed has two channels,** `stable` and `main` (canary). Each
-   carries the Mac bundle with its daemon, and the execution-host launcher.
-3. **The operator starts an in-app update; the app and launchd carry it out**
-   (Sections [5.2](#52-the-daemon-and-its-supervisor) and
-   [10](#10-operations-and-onboarding)). This adds a production lifecycle path
-   that no proof delegation covers. The daemon still never replaces itself.
-4. **A root-owned applier may replace a host's launcher** (Section
-   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
-   Hosts). Until now only the fleet repository could. The applier trusts the
-   launcher's own Apple signature, notarization, and signed sequence, never the
-   feed. Hosts follow a control plane that has already reopened.
-5. **Recovery has two limits.** A checkpointed update that never reopened may
-   restore its bundle and database, as revision 116 set. A host may restore its
-   one prior launcher only after a failed local hello immediately after the
-   swap. That is a new, narrow exception to the no-downgrade rule.
+1. **An update leaves cordoned writer launches running only when the launcher
+   build and the stage intent format both match** (Sections
+   [5.2](#52-the-daemon-and-its-supervisor), Update drain, and
+   [10](#10-operations-and-onboarding), Optional Signed Distribution and
+   Environments; narrows revisions 162 and 173).
+   The new build must read the stage driver's record of a run it keeps, and
+   that record's format lies outside the launcher build. A missing stamp, or a
+   daemon too old to compare both, waits for every launch.
 
-Still the owner's to decide: who distributes releases, and who holds the
-signing keys. No signed release exists until both are recorded.
+Rejected: adding the stage driver to the launcher build, which would make
+every execution host update on unrelated stage changes.
 
-Rejected: keeping paid membership tied to APNs; a second, Freeside-specific
-signature for host launchers; updating hosts before the control plane; and
-restoring old data after the new build has lifted the drain.
-
-(Owner; contract #4859, 2026-12-17, following the owner's decisions of
-2026-12-10 on tracker #3113; the owner accepts the revision by merging its pull
-request;
-[decision note](../devlog/2026-12-17-0827-optional-signed-distribution.md).)
+(Planned in #4664; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-17-0823-intent-format-stamp.md).)
 
 ## 14. Risks
 
