@@ -133,11 +133,47 @@ The installer reads readiness with `jq`, which ships with macOS 15 and later.
 
 On the first launch after this change, an existing valid credential under the exact current deployment service is copied from the legacy file-based Keychain into the Data Protection Keychain, read back in full, and only then removed from the legacy store. That one-time legacy read or cleanup may present one final Keychain ACL password prompt. Once migration completes, ordinary launches and same-identity updates use the provisioned Data Protection Keychain silently. A separate `codesign wants to sign using key` prompt concerns access to the Apple Development private key during installation; it is not a Freeside credential prompt and this installer does not alter that key's ACL.
 
-Signing needs an `Apple Development` identity, which Xcode mints from the free personal team once an Apple ID is added under Settings > Accounts. `FREESIDE_MAC_SIGNING_IDENTITY` overrides the choice by certificate name or SHA-1 fingerprint. Ad-hoc signing (`-`) is rejected because it cannot carry the profile-authorized private Keychain access group. `FREESIDE_MAC_INSTALL_DIR` and `FREESIDE_MAC_BUILD_DIR` move the install root and derived-data path (default `DerivedData/mac-install-<tier>`). The daemon state directory is `<state root>/daemon`, matching the app's readiness reader; launchd captures its structured stderr at `freesided.log` in that protected directory. `FREESIDE_MAC_STATE_ROOT` replaces the derived state root with another absolute path; the app still reads the derived one, so the override is for the installer's tests, not for a daemon the app should find. The first `dev` install registers a new App ID on the personal team, which counts against its weekly App ID quota.
+Signing needs an `Apple Development` identity, which Xcode mints from the free personal team once an Apple ID is added under Settings > Accounts. The free team is enough; [Choosing a Signing Identity](#choosing-a-signing-identity) covers several identities and the optional paid team. Ad-hoc signing (`-`) is rejected because it cannot carry the profile-authorized private Keychain access group. `FREESIDE_MAC_INSTALL_DIR` and `FREESIDE_MAC_BUILD_DIR` move the install root and derived-data path (default `DerivedData/mac-install-<tier>`). The daemon state directory is `<state root>/daemon`, matching the app's readiness reader; launchd captures its structured stderr at `freesided.log` in that protected directory. `FREESIDE_MAC_STATE_ROOT` replaces the derived state root with another absolute path; the app still reads the derived one, so the override is for the installer's tests, not for a daemon the app should find. The first `dev` install registers a new App ID on the personal team, which counts against its weekly App ID quota.
+
+### Switching Signing Teams
+
+**Read this before you sign an installed client with a different team.** A switch that changes the app's Keychain access group costs one re-pairing on each client. The group is the App ID prefix plus the bundle ID, so a build under another prefix can't read the old credential and appears unpaired. Pair it once with a new code, then revoke the old device in Settings → Devices.
+
+The prefix [usually matches the Team ID but can differ](https://developer.apple.com/library/archive/technotes/tn2311/_index.html), so the prefix and the bundle ID decide whether a build is a switch or an update. An update that keeps both keeps the pairing.
+
+A switch can fail while Xcode provisions the build, or when the device refuses to replace the installed app; iOS in particular can refuse an update whose App ID prefix changed. Stop there and report the failure, leaving out account names and identifiers. Don't delete the app, its data, or its Keychain items to get past it.
+
+### Choosing a Signing Identity
+
+If a client is already installed, read [Switching Signing Teams](#switching-signing-teams) before you select a different team.
+
+With one valid `Apple Development` identity, the Mac installer uses it, whether it belongs to a personal or a paid team. With several, it stops and lists each one's SHA-1 fingerprint and name. `FREESIDE_MAC_SIGNING_IDENTITY` selects one:
+
+```sh
+FREESIDE_MAC_SIGNING_IDENTITY='<SHA-1 fingerprint>' \
+  ./scripts/install-mac-app.sh dev --launch
+```
+
+A certificate name works too when it matches exactly one certificate. Prefer the fingerprint: one Apple ID signed into several teams can give each certificate the same name. The installer prints `signing team: <Team ID>` before it builds, so interrupt it if that is the wrong team. Keep using the same team for later updates.
+
+**Optional paid team.** If you already belong to a paid Apple Developer Program team, you can sign either client with it, mainly to avoid the iPhone app's weekly reinstall. In Xcode > Settings > Accounts, select that team and create an `Apple Development` certificate under Manage Certificates. Then run the same install and update commands, selecting the identity as above when you have several. The bundle IDs don't change: each Mac tier keeps the one in the table above, and the iPhone app keeps `ai.freeside.app.ios`.
+
+Local installs always use `Apple Development` signing. Developer ID signing and notarization belong to whoever publishes a release. Building from source requires no membership, and if signed builds are ever published, neither will using one.
+
+**Profile expiry.** Every provisioning profile expires, including a paid team's. Read the date from the installed app instead of assuming a fixed term:
+
+```sh
+security cms -D -i "$HOME/Applications/Freeside Dev.app/Contents/embedded.provisionprofile" |
+  plutil -extract ExpirationDate raw -
+```
+
+For `prod`, read `Freeside.app` instead. Re-run the installer before that date, then check that the date moved, because Xcode can reuse a profile that is still valid.
+
+For the iPhone app, see [Paid-team expiry](#installing-on-an-ios-device).
 
 ## Installing on an iOS Device
 
-`scripts/install-ios-app.sh` builds, signs, and installs FreesideIOS on the operator's physical iPhone under free provisioning (plan §10). It uses the same free personal team as the Mac client, so no paid Apple Developer Program membership is required; APNs and push delivery stay deferred to Phase 2, and client correctness never depends on them.
+`scripts/install-ios-app.sh` builds, signs, and installs FreesideIOS on the operator's physical iPhone, by default under free provisioning (plan §10). It can use the same free personal team as the Mac client, so no paid Apple Developer Program membership is required; APNs and push delivery stay deferred to Phase 2, and client correctness never depends on them. Before you sign an installed app with a different team, read [Switching Signing Teams](#switching-signing-teams).
 
 ```sh
 ./scripts/install-ios-app.sh \
@@ -146,9 +182,27 @@ Signing needs an `Apple Development` identity, which Xcode mints from the free p
   --launch
 ```
 
-`--device` accepts a device name, UDID, ECID, or serial; list the connected devices with `xcrun devicectl list devices`. The script resolves that selector to the connected device's UDID and builds for that concrete destination (`platform=iOS,id=<udid>`), reusing the one UDID for the build, install, and launch. (`devicectl` also takes a DNS name, but this script resolves only the four forms above, so pass one of them rather than a hostname.) The build uses automatic signing with `-allowProvisioningUpdates` and `-allowProvisioningDeviceRegistration` so Xcode mints or renews the free-provisioning profile and registers this device without the paid program; because registration targets the concrete build destination rather than a generic one, that a first-seen phone is actually added to the profile is confirmed on the operator's on-device run, not by this repo's command stand-in tests. The Team ID is read from the sole `Apple Development` certificate's organizational unit; `FREESIDE_IOS_TEAM_ID` overrides it for a multi-team login, and `FREESIDE_IOS_BUILD_DIR` moves the derived-data path. A non-empty `FREESIDE_IOS_TEAM_ID` is checked to be 10 capital letters and digits, and a malformed value fails before device discovery and the build. With more than one signing identity the override is required, and its value is the certificate's `OU`, not the 10-character tag `security find-identity` prints in the identity name (that parenthetical looks like a Team ID but is a different identifier, and building against it fails with `No Account for Team`). The installer's multi-identity error lists each identity's real Team ID, resolved by each certificate's SHA-1 fingerprint so identities that share a name still show their own team; copy the value from there. With a single identity you can also read it directly: `security find-certificate -c '<identity-name>' -p | openssl x509 -noout -subject` (the `OU=`). That `-c` form shows only the first matching certificate, so it misreads the team when several identities share a name (one Apple ID signed into different teams prints the same name); in that case use the installer's list or read it from a minted profile, which is unambiguous per profile: `security cms -D -i <profile>.mobileprovision | plutil -extract TeamIdentifier.0 raw -`.
+`--device` accepts a device name, UDID, ECID, or serial; list the connected devices with `xcrun devicectl list devices`. The script resolves that selector to the connected device's UDID and builds for that concrete destination (`platform=iOS,id=<udid>`), reusing the one UDID for the build, install, and launch. (`devicectl` also takes a DNS name, but this script resolves only the four forms above, so pass one of them rather than a hostname.) The build uses automatic signing with `-allowProvisioningUpdates` and `-allowProvisioningDeviceRegistration` so Xcode mints or renews the provisioning profile and registers this device, with no paid program needed; because registration targets the concrete build destination rather than a generic one, that a first-seen phone is actually added to the profile is confirmed on the operator's on-device run, not by this repo's command stand-in tests. `FREESIDE_IOS_BUILD_DIR` moves the derived-data path.
+
+**Choosing a team.** The Team ID is read from the sole `Apple Development` certificate's organizational unit (`OU`), whether that team is personal or paid. `FREESIDE_IOS_TEAM_ID` overrides it for a multi-team login, such as a personal team beside an optional [paid one](#choosing-a-signing-identity):
+
+```sh
+FREESIDE_IOS_TEAM_ID='<TEAM_ID>' \
+  ./scripts/install-ios-app.sh --device 'My iPhone'
+```
+
+The script prints `signing team: <Team ID>` before it builds, so interrupt it if that is the wrong team. A non-empty `FREESIDE_IOS_TEAM_ID` is checked to be 10 capital letters and digits, and a malformed value fails before device discovery and the build. With more than one signing identity the override is required, and its value is the certificate's `OU`, not the 10-character tag `security find-identity` prints in the identity name (that parenthetical looks like a Team ID but is a different identifier, and building against it fails with `No Account for Team`). The installer's multi-identity error lists each identity's real Team ID, resolved by each certificate's SHA-1 fingerprint so identities that share a name still show their own team; copy the value from there. With a single identity you can also read it directly: `security find-certificate -c '<identity-name>' -p | openssl x509 -noout -subject` (the `OU=`). That `-c` form shows only the first matching certificate, so it misreads the team when several identities share a name (one Apple ID signed into different teams prints the same name); in that case use the installer's list or read it from a minted profile, which is unambiguous per profile: `security cms -D -i <profile>.mobileprovision | plutil -extract TeamIdentifier.0 raw -`.
 
 **Free-provisioning cadence.** A personal-team provisioning profile expires seven days after it is minted, so the installed app stops launching after a week until you re-run the script to re-sign and reinstall. A personal team is also capped at a small number of distinct app IDs registered per week; reinstalling the same `ai.freeside.app.ios` bundle does not consume that quota, but experimenting with new bundle IDs can exhaust it. The bundle identifier and team stay fixed across runs, so the on-device Keychain credential still names the same application and a reinstall (or a weekly re-sign) does not force a re-pair, the same stability the Mac installer holds.
+
+**Paid-team expiry.** A paid team's profile isn't on the weekly cadence, but it still expires and the app then stops launching. After each build, read the expiry from the profile embedded in the app, and re-run the script before that date. Then check that the date moved, because Xcode can reuse a profile that is still valid:
+
+```sh
+security cms -D -i DerivedData/ios-install/Build/Products/Release-iphoneos/FreesideIOS.app/embedded.mobileprovision |
+  plutil -extract ExpirationDate raw -
+```
+
+`CreationDate` and `TeamIdentifier.0` in place of `ExpirationDate` print when the profile was minted and which team it belongs to.
 
 **Device preconditions.** The iPhone must run iOS 18 or later with Developer Mode enabled (Settings > Privacy & Security > Developer Mode), be connected and unlocked, and trust this Mac. On the first install of a personal-team build you must also trust the developer certificate on the device (Settings > General > VPN & Device Management), which is a manual step Apple does not let the host script automate.
 
@@ -158,7 +212,7 @@ Signing needs an `Apple Development` identity, which Xcode mints from the free p
 
 **Pair a Device.** On the Mac, **Pair a Device…** in the menu-bar panel, or in Settings → Devices, opens a window with a one-time code, its expiry, and the address the phone enters. The panel row shows only when the app supervises a daemon (`prod` or `dev`) and is enabled only while that daemon runs. The app gets the code by running its bundled `freesided pairing-code` against the tier's state directory, so an Xcode build, which bundles no `freesided`, shows a failure instead. The address is the daemon's own when it listens on a Tailscale address. A loopback daemon shows `http://<this Mac's Tailscale IPv4>:<port>`, which assumes Tailscale forwards that port to the daemon; with no Tailscale address the window shows the loopback URL and says only this Mac can reach it. Under **Full operator** that notice comes first, under the scope picker and in place of the phone instructions, and tells the operator to connect this Mac to Tailscale and choose **New Code**, which resolves the address again. **New Code** gets another code, and an expired one shows as expired. The Mac's own pairing screen has **Get Code**, which fills the code field the same way; it appears only when the screen points at this Mac's supervised daemon. A scope picker above the code chooses **Full operator** (the default, for the Freeside app) or **Submit only** (for `freeside-submit`, which can only submit tasks); **Submit only** runs `freesided pairing-code` with `-scope submit_only`, and changing the scope gets a fresh code for it. With **Submit only** and an address another machine can reach, the window also shows the command to run there, `python3 -I freeside_submit.py pair --url <address>`, without the code in it; the operator types the code at that command's prompt. **Pair This Mac** pairs `freeside-submit` on this Mac with no terminal: the app gets a separate `submit_only` code, redeems it with `POST /pairing` at the daemon's `api_url`, refuses a grant that isn't `submit_only` or whose token or device id doesn't match `freeside_submit.py`'s patterns, and stores the token where the script reads it, through `/usr/bin/security -i` on stdin as the login keychain item `freeside-submit`/`default`, then writes `config.json` under `$XDG_CONFIG_HOME/freeside-submit` (when that is absolute in the app's environment) or `~/.config/freeside-submit`. The result names the device and the config path, and the earlier device when the config named another one; that device stays paired until revoked in Settings → Devices. A failure after the daemon enrolled the device names it for revocation. A code is held only in memory and dropped when its window closes: it never goes to logs, error text, preferences, the cache, or a file, and **Pair This Mac** never shows or copies its code or the token. The pairing command on the daemon host stays the way to pair with any other daemon.
 
-**Sync-contract churn.** An additive API change needs no reinstall. When a breaking one raises the daemon's floor above the installed app's level, the app shows the update screen and must be reinstalled; the weekly re-sign cadence makes that reinstall routine rather than a special step.
+**Sync-contract churn.** An additive API change needs no reinstall. When a breaking one raises the daemon's floor above the installed app's level, the app shows the update screen and must be reinstalled. On a personal team the weekly re-sign cadence makes that reinstall routine rather than a special step; on a paid team, reinstall when the update screen appears, whatever the profile's expiry.
 
 ## New Task Prompt History
 
