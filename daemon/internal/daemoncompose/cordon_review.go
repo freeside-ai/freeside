@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type cordonReviewer interface {
@@ -24,6 +25,9 @@ type cordonReviewer interface {
 	CodexReview(context.Context, cordon.CodexReviewRequest) (cordon.LaunchResult, error)
 	CodexReviewPaths(string) cordon.CodexReviewPaths
 	HasCodexCLI() bool
+	AntigravityReview(context.Context, cordon.AntigravityReviewRequest) (cordon.LaunchResult, error)
+	HasAntigravityCLI() bool
+	AntigravityReviewMarkerPaths(string) []string
 	RecoverReview(context.Context, string) (cordon.LaunchResult, error)
 	Started(context.Context, string) (bool, error)
 	RequestCancellation(context.Context, string) error
@@ -41,6 +45,7 @@ type cordonedReviewConfig struct {
 	readToken           func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
 	codexAccess         func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
 	codexIdentity       domain.AuthIdentityID
+	antigravity         *antigravityReviews
 	prove               func(context.Context) error
 	settle              func(context.Context, error) error
 	configurationDigest domain.Digest
@@ -181,6 +186,7 @@ type cordonedReviewVendor struct {
 	result       func([]byte) []byte
 	normalize    func(domain.InvocationID, exec.ReviewRequest, reviewjournal.CodexReviewCollection, func() time.Time) reviewjournal.CodexReviewSourceOutcome
 	verify       func(reviewjournal.CodexReviewSourceOutcome) error
+	confirm      func(context.Context, *cordonedReviewSource, domain.InvocationID, cordon.LaunchResult) error
 }
 
 var claudeCordonedReview = cordonedReviewVendor{
@@ -304,7 +310,12 @@ func (s *cordonedReviewSource) outcome(
 			res, launchErr = s.cfg.backend.RecoverReview(ctx, cordonedReviewRunID(id))
 		}
 		if launchErr != nil {
-			return failed(domain.ReviewFailureTransient, "the cordoned review didn't run to its end: %v", launchErr)
+			class := domain.ReviewFailureTransient
+			var refused *exec.ReviewSourceFailure
+			if errors.As(launchErr, &refused) {
+				class = refused.Class
+			}
+			return failed(class, "the cordoned review didn't run to its end: %v", launchErr)
 		}
 	}
 	events, err := readReviewTranscript(res.TranscriptPath)
@@ -312,6 +323,13 @@ func (s *cordonedReviewSource) outcome(
 		return failed(domain.ReviewFailureContradiction, "read the cordoned review's transcript: %v", err)
 	}
 	usage := s.cfg.vendor.usage(events, s.cfg.now().UTC())
+	if s.cfg.vendor.confirm != nil {
+		if err := s.cfg.vendor.confirm(ctx, s, id, res); err != nil {
+			outcome := failed(exec.ClassifyReviewSourceFailure(err), "the cordoned review's answer was discarded: %v", err)
+			outcome.Usage = usage
+			return outcome
+		}
+	}
 	if res.EndedBy != cordon.EndedByExited {
 		outcome := failed(domain.ReviewFailureTransient, "the cordoned review ended by %s", res.EndedBy)
 		outcome.Usage = usage
@@ -387,6 +405,11 @@ func (s *cordonedReviewSource) release(ctx context.Context, id domain.Invocation
 	}
 	if started {
 		return errCordonedReviewRunNotEnded
+	}
+	if s.cfg.antigravity != nil {
+		if err := s.cfg.antigravity.release(ctx, id); err != nil {
+			return err
+		}
 	}
 	return s.cfg.journal.MarkCodexReviewOutcomeReady(ctx, string(id))
 }
@@ -669,6 +692,70 @@ func (s *cordonedReviewSource) AbortRecoveredReview(ctx context.Context, id doma
 }
 
 func transientReviewFailure(err error) error {
+	return &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}
+}
+
+var cordonedReviewVendors = map[domain.AgentVendor]cordonedReviewVendor{
+	domain.AgentVendorClaude:      claudeCordonedReview,
+	domain.AgentVendorCodex:       codexCordonedReview,
+	domain.AgentVendorAntigravity: antigravityCordonedReview,
+}
+
+type noWardedReview struct {
+	harness domain.HarnessClientKind
+	intents wardedReviewIntents
+}
+
+type wardedReviewIntents interface {
+	GetCodexReviewIntent(context.Context, string) (ward.CodexReviewLaunchIntent, error)
+}
+
+var _ exec.ReviewSource = noWardedReview{}
+
+func (r noWardedReview) refusal() error {
+	return &exec.ReviewSourceFailure{
+		Class: domain.ReviewFailureConfiguration,
+		Err:   fmt.Errorf("harness client %s reviews only under the cordon, and the review wasn't admitted there", r.harness),
+	}
+}
+
+func (r noWardedReview) RequestReview(context.Context, domain.InvocationID, exec.ReviewRequest) error {
+	return r.refusal()
+}
+
+func (r noWardedReview) Inspect(context.Context, domain.InvocationID) (exec.Status, error) {
+	return "", r.refusal()
+}
+
+func (r noWardedReview) Poll(context.Context, domain.InvocationID) (exec.ReviewResult, error) {
+	return exec.ReviewResult{}, r.refusal()
+}
+
+func (r noWardedReview) Verify(context.Context, domain.InvocationID, string, string) error {
+	return r.refusal()
+}
+
+func (r noWardedReview) VerifyRequestAuthority(context.Context, domain.InvocationID, domain.Digest) error {
+	return r.refusal()
+}
+
+func (r noWardedReview) CancelReview(ctx context.Context, id domain.InvocationID) error {
+	return r.requireNoOpenWardReview(ctx, id)
+}
+
+func (r noWardedReview) AbortRecoveredReview(ctx context.Context, id domain.InvocationID) error {
+	return r.requireNoOpenWardReview(ctx, id)
+}
+
+func (r noWardedReview) requireNoOpenWardReview(ctx context.Context, id domain.InvocationID) error {
+	intent, err := r.intents.GetCodexReviewIntent(ctx, string(id))
+	if errors.Is(err, ward.ErrCodexReviewIntentNotFound) ||
+		(err == nil && intent.State == ward.CodexReviewIntentClosed) {
+		return nil
+	}
+	if err == nil {
+		err = fmt.Errorf("ward review %s from before this build hasn't ended; the daemon ends it at its next start", id)
+	}
 	return &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}
 }
 

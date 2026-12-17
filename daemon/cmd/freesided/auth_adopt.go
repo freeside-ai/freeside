@@ -29,7 +29,6 @@ const maxAdoptPromptBytes = 4 << 20
 
 type authAdoptDeps struct {
 	observeVolume func(containerBin, exporterImage string) func(context.Context, string) (domain.Digest, error)
-	runtime       func(containerBin string) ward.Runtime
 	now           func() time.Time
 }
 
@@ -38,8 +37,7 @@ func productionAuthAdoptDeps() authAdoptDeps {
 		observeVolume: func(bin, image string) func(context.Context, string) (domain.Digest, error) {
 			return ward.ObserveSetupTokenVolume(ward.NewCLIRuntime(bin), image, nil)
 		},
-		runtime: func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
-		now:     func() time.Time { return time.Now().UTC() },
+		now: func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -50,11 +48,9 @@ type authAdoptConfig struct {
 	AuthIdentityID, ReviewAuthIdentityID              string
 	CostOwner, ReviewCostOwner, ShadowReviewCostOwner string
 
-	ClaudeAccount, ContainerBin, ExporterImage                          string
-	AuthStoreRoot                                                       string
-	SecondAuthIdentityID, SecondCostOwner, SecondClaudeAccount          string
-	AntigravityAuthIdentityID, AntigravityCostOwner, AntigravityAccount string
-	AntigravityHomeVolume, AntigravityRoute                             string
+	ClaudeAccount, ContainerBin, ExporterImage                 string
+	AuthStoreRoot                                              string
+	SecondAuthIdentityID, SecondCostOwner, SecondClaudeAccount string
 
 	ClaudeRoute, CodexRoute, ReviewModel                                string
 	ReviewHarness                                                       domain.HarnessClientKind
@@ -168,16 +164,6 @@ func runAuthAdoptCommand(
 			return err
 		}
 	}
-	antigravityID := domain.AuthIdentityID(cfg.AntigravityAuthIdentityID)
-	var antigravityIdentity domain.AuthIdentity
-	if antigravityID != "" {
-		if antigravityIdentity, err = antigravityAdoptionIdentity(ctx, adapters, cfg); err != nil {
-			return err
-		}
-		if err := refuseClaimedHomeVolume(ctx, st, antigravityID, cfg.AntigravityHomeVolume); err != nil {
-			return err
-		}
-	}
 
 	shared := func(identity domain.AuthIdentity, client domain.HarnessClientKind, route, owner string) ward.AuthAdoptionConfig {
 		return ward.AuthAdoptionConfig{
@@ -265,21 +251,6 @@ func runAuthAdoptCommand(
 			secondEnrollment = &second.Enrollment
 		}
 	}
-	var antigravityErr error
-	if antigravityID != "" {
-		var antigravity ward.AuthAdoptionResult
-		antigravity, antigravityErr = ward.AdoptAntigravityAuth(ctx, ward.AntigravityAuthAdoptionConfig{
-			AuthAdoptionConfig: shared(antigravityIdentity, domain.HarnessClientAntigravityCLI,
-				cfg.AntigravityRoute, cfg.AntigravityCostOwner),
-			AccountBinding: cfg.AntigravityAccount, Volume: cfg.AntigravityHomeVolume,
-			Runtime: deps.runtime(cfg.ContainerBin), SignIns: adapters.Antigravity,
-		})
-		entry, err := adoptReportEntry(antigravityIdentity, domain.HarnessClientAntigravityCLI, antigravity, antigravityErr)
-		if err != nil {
-			return errors.Join(err, writeAdoptReport(reportOut, report))
-		}
-		report.Identities = append(report.Identities, entry)
-	}
 	if claudeErr != nil {
 		return errors.Join(
 			writeAdoptReport(reportOut, report),
@@ -290,12 +261,6 @@ func runAuthAdoptCommand(
 		return errors.Join(
 			writeAdoptReport(reportOut, report),
 			fmt.Errorf("auth identity %s is unadoptable, so no tree patch was emitted", secondID),
-		)
-	}
-	if antigravityErr != nil {
-		return errors.Join(
-			writeAdoptReport(reportOut, report),
-			fmt.Errorf("auth identity %s is unadoptable, so no tree patch was emitted", antigravityID),
 		)
 	}
 
@@ -417,56 +382,6 @@ func refuseSharedVolume(ctx context.Context, st *store.Store, identity domain.Au
 		}
 		return nil
 	})
-}
-
-func refuseClaimedHomeVolume(
-	ctx context.Context, st *store.Store, identity domain.AuthIdentityID, volume string,
-) error {
-	return st.Read(ctx, func(tx *store.ReadTx) error {
-		identities, err := tx.ListAuthIdentities(ctx)
-		if err != nil {
-			return err
-		}
-		for _, other := range identities {
-			if other.ID == identity {
-				continue
-			}
-			if other.Interim.AuthStoreVolume == volume {
-				return fmt.Errorf("auth identity %s records volume %s, so it can't be an Antigravity home", other.ID, volume)
-			}
-			enrollments, err := tx.ListClientEnrollments(ctx, other.ID)
-			if err != nil {
-				return err
-			}
-			for _, enrollment := range enrollments {
-				generations, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
-				if err != nil {
-					return err
-				}
-				if slices.ContainsFunc(generations, func(current domain.EnrollmentGeneration) bool {
-					return current.AuthStoreVolume == volume
-				}) {
-					return fmt.Errorf("client enrollment %s stores its credential in volume %s, "+
-						"so it can't be an Antigravity home", enrollment.ID, volume)
-				}
-			}
-		}
-		return nil
-	})
-}
-
-func antigravityAdoptionIdentity(
-	ctx context.Context, adapters *wardstore.Adapters, cfg authAdoptConfig,
-) (domain.AuthIdentity, error) {
-	id := domain.AuthIdentityID(cfg.AntigravityAuthIdentityID)
-	identity, err := adoptableIdentity(ctx, adapters, id, cfg.AntigravityCostOwner)
-	if errors.Is(err, store.ErrNotFound) {
-		return domain.AuthIdentity{
-			ID: id, Provider: domain.AuthProviderGoogle, AuthStoreMutationLease: true,
-			Enabled: true, CostOwner: cfg.AntigravityCostOwner,
-		}, nil
-	}
-	return identity, err
 }
 
 func adoptableIdentity(
@@ -592,16 +507,6 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 		"who pays for the second writer identity's usage; set with -second-auth-identity")
 	flags.StringVar(&cfg.SecondClaudeAccount, "second-claude-account", "",
 		"operator-attested subscription account the second identity's setup token belongs to; set with -second-auth-identity")
-	flags.StringVar(&cfg.AntigravityAuthIdentityID, "antigravity-auth-identity", "",
-		"a new Google identity to adopt an Antigravity home under (optional; set with the other -antigravity- flags)")
-	flags.StringVar(&cfg.AntigravityCostOwner, "antigravity-cost-owner", "",
-		"who pays for the Antigravity identity's usage; set with -antigravity-auth-identity")
-	flags.StringVar(&cfg.AntigravityAccount, "antigravity-account", "",
-		"operator's label for the Google account signed in on the home; set with -antigravity-auth-identity")
-	flags.StringVar(&cfg.AntigravityHomeVolume, "antigravity-home-volume", "",
-		"existing Antigravity home volume, already signed in; set with -antigravity-auth-identity")
-	flags.StringVar(&cfg.AntigravityRoute, "antigravity-route", "",
-		"route fragment id the Antigravity sign-in is valid for; set with -antigravity-auth-identity")
 	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
 	flags.StringVar(&cfg.ExporterImage, "exporter-image", "", "digest-pinned exporter image (required)")
 	flags.StringVar(&cfg.AuthStoreRoot, "auth-store-root", "",
@@ -694,9 +599,6 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 			"-shadow-review-cost-owner must equal -cost-owner: the shadow arm runs under the implementation identity")
 	}
 	if err := validateReviewHarness(cfg, oneIdentity); err != nil {
-		return authAdoptConfig{}, err
-	}
-	if err := validateAntigravityAdoption(cfg); err != nil {
 		return authAdoptConfig{}, err
 	}
 	if err := validateSecondWriter(cfg); err != nil {
@@ -798,30 +700,6 @@ func validateSecondWriter(cfg authAdoptConfig) error {
 		return errors.New("-second-auth-identity must differ from -review-auth-identity")
 	case cfg.SecondClaudeAccount == cfg.ClaudeAccount:
 		return errors.New("-second-claude-account must differ from -claude-account")
-	}
-	return nil
-}
-
-func validateAntigravityAdoption(cfg authAdoptConfig) error {
-	values := []string{
-		cfg.AntigravityAuthIdentityID, cfg.AntigravityCostOwner, cfg.AntigravityAccount,
-		cfg.AntigravityHomeVolume, cfg.AntigravityRoute,
-	}
-	set := 0
-	for _, value := range values {
-		if value != "" {
-			set++
-		}
-	}
-	switch {
-	case set == 0:
-		return nil
-	case set != len(values):
-		return errors.New("-antigravity-auth-identity, -antigravity-cost-owner, -antigravity-account, " +
-			"-antigravity-home-volume, and -antigravity-route are set together or not at all")
-	case slices.Contains([]string{cfg.AuthIdentityID, cfg.ReviewAuthIdentityID, cfg.SecondAuthIdentityID},
-		cfg.AntigravityAuthIdentityID):
-		return errors.New("-antigravity-auth-identity must differ from every other identity flag")
 	}
 	return nil
 }

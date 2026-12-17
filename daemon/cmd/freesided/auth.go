@@ -39,7 +39,7 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	case "prepare":
 		return runAuthPrepareCommand(ctx, args[1:], stdout, stderr, productionAuthPrepareDeps())
 	case "re-enroll":
-		return runAuthReEnrollCommand(ctx, args[1:], stdin, stdout, stderr, productionAuthReEnrollDeps())
+		return runAuthReEnrollCommand(ctx, args[1:], stdin, stdout, stderr, productionAntigravityDeps())
 	case "refresh-usage":
 		return runAuthRefreshUsageCommand(ctx, args[1:], stdout, stderr)
 	case "seed-exhausted":

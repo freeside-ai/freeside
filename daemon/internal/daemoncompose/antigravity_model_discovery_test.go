@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -18,12 +19,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-const antigravityModelDiscoveryTestImage = "registry.example/agent-agy@sha256:" +
-	"3333333333333333333333333333333333333333333333333333333333333333"
-
 func seedAntigravityEnrollment(
 	t *testing.T, st *store.Store, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID, at time.Time,
-) {
+	kinds ...domain.AntigravityCallKind,
+) cordon.AntigravityHome {
 	t.Helper()
 	ctx := t.Context()
 	account := "acct-" + string(identity)
@@ -43,7 +42,9 @@ func seedAntigravityEnrollment(
 	}); err != nil {
 		t.Fatal(err)
 	}
-	storetest.SignInAntigravity(t, st, enrollment, domain.DaemonHostID, "home-"+string(enrollment), at)
+	home := cordon.NewAntigravityHome()
+	storetest.SignInAntigravity(t, st, enrollment, domain.DaemonHostID, home.Locator(), at, kinds...)
+	return home
 }
 
 func antigravityDiscoveredReport(ids ...string) ward.ModelReport {
@@ -81,15 +82,12 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
-		antigravityImage: antigravityModelDiscoveryTestImage,
 		discoverAntigravity: func(
-			_ context.Context, image string, home ward.ReviewHome, identity domain.AuthIdentityID,
-		) (ward.ModelReport, error) {
-			order = append(order, string(home.EnrollmentID))
-			want := ward.ReviewHome{EnrollmentID: "enroll-agy", Generation: 1, Volume: "home-enroll-agy"}
-			if image != antigravityModelDiscoveryTestImage || home != want || identity != "auth-agy" {
-				t.Errorf("Antigravity discovery ran in %q on %+v for %q, want the review image on %+v for auth-agy",
-					image, home, identity, want)
+			_ context.Context, enrollment domain.ClientEnrollmentID, identity domain.AuthIdentityID,
+		) (runnerio.ModelReport, error) {
+			order = append(order, string(enrollment))
+			if enrollment != "enroll-agy" || identity != "auth-agy" {
+				t.Errorf("Antigravity discovery ran on %s for %s, want enroll-agy for auth-agy", enrollment, identity)
 			}
 			return answer()
 		},
@@ -113,11 +111,11 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 		logs []string
 	}{
 		"no approval": {
-			fmt.Errorf("%w: %w", ward.ErrAntigravityModelListNotApproved, domain.ErrAntigravityCallNotApproved),
+			fmt.Errorf("the model list: %w", domain.ErrAntigravityCallNotApproved),
 			[]string{"level=INFO", "model discovery skipped; the last catalog stands"},
 		},
 		"signed out": {
-			fmt.Errorf("%w; sign in again with `freesided auth re-enroll`", ward.ErrAntigravitySignedOut),
+			fmt.Errorf("%w; sign in again with `freesided auth re-enroll`", cordon.ErrAntigravitySignedOut),
 			[]string{"level=WARN", "model discovery failed; the last catalog stands", "freesided auth re-enroll"},
 		},
 		"no Google model": {domain.ErrNoDiscoveredModels, []string{"level=WARN", "model discovery failed"}},
@@ -140,34 +138,26 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 
 func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *testing.T) {
 	t.Parallel()
-	reviewer := ClaudeDriverConfig{
-		OperatingMode: domain.ModeUnattended, ReviewImage: antigravityModelDiscoveryTestImage,
-		ReviewAuthMode: runnerio.CodexAuthCLIHeld,
-	}
+	reviewer := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: runnerio.CodexAuthCLIHeld}
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	configured := newModelCatalogRefresh(st, reviewer, "container", "", nil, nil, nil, slog.New(slog.DiscardHandler))
-	if configured.antigravityImage != reviewer.ReviewImage || configured.discoverAntigravity == nil {
-		t.Fatalf("an Antigravity reviewer's refresh = image %q, discoverer set %t; want the review image and a discoverer",
-			configured.antigravityImage, configured.discoverAntigravity != nil)
+	if newModelCatalogRefresh(st, reviewer, "container", "", nil, nil, nil, nil, slog.New(slog.DiscardHandler)).discoverAntigravity == nil {
+		t.Fatal("an Antigravity reviewer's refresh has no Antigravity discoverer")
 	}
 	subscription := reviewer
 	subscription.ReviewAuthMode = runnerio.CodexAuthSubscription
 	attended := reviewer
 	attended.OperatingMode = domain.ModeAttendedDev
-	noImage := reviewer
-	noImage.ReviewImage = ""
 	for name, cfg := range map[string]ClaudeDriverConfig{
-		"subscription reviewer": subscription, "attended": attended, "no review image": noImage,
+		"subscription reviewer": subscription, "attended": attended,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			seedAntigravityEnrollment(t, st, "auth-agy", "enroll-agy", time.Now().UTC().Add(-time.Hour))
 			var logs bytes.Buffer
-			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
-			refresh.discoverAntigravity = func(context.Context, string, ward.ReviewHome, domain.AuthIdentityID) (ward.ModelReport, error) {
-				t.Error("Antigravity discovery ran")
-				return ward.ModelReport{}, nil
+			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+			if refresh.discoverAntigravity != nil {
+				t.Error("Antigravity discovery would run")
 			}
 			refresh.run(t.Context())
 			if strings.Count(logs.String(), "Antigravity model discovery skipped") != 1 {

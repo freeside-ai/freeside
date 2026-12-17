@@ -20,21 +20,21 @@ import (
 func TestUsageCollectorsForProduction(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	collectors, claude, err := usageCollectorsFor(st, StartOptions{})
-	if err != nil || claude == nil || len(collectors) != 2 ||
+	collectors, claude := usageCollectorsFor(st, StartOptions{}, nil)
+	if claude == nil || len(collectors) != 2 ||
 		collectors[domain.HarnessClientCodexCLI] == nil ||
 		collectors[domain.HarnessClientClaudeCode] != ward.UsageCollector(claude) {
-		t.Fatalf("usageCollectorsFor = %v, %v, %v; want Claude and Codex", collectors, claude, err)
+		t.Fatalf("usageCollectorsFor = %v, %v; want Claude and Codex", collectors, claude)
 	}
 	answer, err := collectors[domain.HarnessClientCodexCLI].CollectUsage(t.Context(), runnerio.UsageCollectionRequest{})
 	if err != nil || answer.Availability != domain.AvailabilityUnsupported || !strings.Contains(answer.Detail, "pinned") {
 		t.Fatalf("unconfigured Codex = %+v, %v", answer, err)
 	}
 	injected := map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientCodexCLI: &blockingUsageCollector{}}
-	collectors, claude, err = usageCollectorsFor(st, StartOptions{UsageCollectors: injected})
-	if err != nil || claude != nil || !reflect.DeepEqual(collectors, injected) {
-		t.Fatalf("usageCollectorsFor(injected) = %v, %v, %v; want the injected collectors and no Claude collector",
-			collectors, claude, err)
+	collectors, claude = usageCollectorsFor(st, StartOptions{UsageCollectors: injected}, nil)
+	if claude != nil || !reflect.DeepEqual(collectors, injected) {
+		t.Fatalf("usageCollectorsFor(injected) = %v, %v; want the injected collectors and no Claude collector",
+			collectors, claude)
 	}
 }
 
@@ -43,8 +43,7 @@ func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	reviewer := func(mode domain.OperatingMode, auth runnerio.CodexAuthMode) *ClaudeDriverConfig {
 		return &ClaudeDriverConfig{
-			OperatingMode: mode, ReviewAuthMode: auth, ContainerBin: "/usr/local/bin/container",
-			ReviewImage: "registry.example/agent-agy@sha256:" + strings.Repeat("3", 64),
+			OperatingMode: mode, ReviewAuthMode: auth,
 		}
 	}
 	for _, tc := range []struct {
@@ -58,16 +57,13 @@ func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			collectors, claude, err := usageCollectorsFor(st, StartOptions{Claude: tc.claude})
-			if err != nil || claude == nil || collectors[domain.HarnessClientClaudeCode] != ward.UsageCollector(claude) {
-				t.Fatalf("usageCollectorsFor = %v, %v, %v; want the Claude collector", collectors, claude, err)
+			collectors, claude := usageCollectorsFor(st, StartOptions{Claude: tc.claude}, nil)
+			if claude == nil || collectors[domain.HarnessClientClaudeCode] != ward.UsageCollector(claude) {
+				t.Fatalf("usageCollectorsFor = %v, %v; want the Claude collector", collectors, claude)
 			}
-			antigravity, ok := collectors[domain.HarnessClientAntigravityCLI].(ward.AntigravityUsageCollector)
+			_, ok := collectors[domain.HarnessClientAntigravityCLI].(antigravityUsageCollector)
 			if ok != tc.want || collectors[domain.HarnessClientCodexCLI] == nil || len(collectors) != map[bool]int{true: 3, false: 2}[tc.want] {
 				t.Fatalf("collectors = %v, want an Antigravity collector: %t", collectors, tc.want)
-			}
-			if ok && (antigravity.Image != tc.claude.ReviewImage || antigravity.Gate == nil || antigravity.HomeVolume == nil) {
-				t.Errorf("Antigravity collector = %+v, want the review image, the store's gate, and its volume lookup", antigravity)
 			}
 		})
 	}
@@ -79,10 +75,7 @@ func TestClaudeUsageSinkCollectsAKeptCapture(t *testing.T) {
 	const pool = domain.UsagePoolID("pool-claude")
 	now := time.Now().UTC()
 	seedUsageEnrollment(t, st, "auth-claude", "enroll-claude", pool, domain.HarnessClientClaudeCode, now.Add(-time.Hour))
-	collectors, claude, err := usageCollectorsFor(st, StartOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	collectors, claude := usageCollectorsFor(st, StartOptions{}, nil)
 	usage := usagecollect.New(st, collectors, usagecollect.Config{})
 	ctx, cancel := context.WithCancel(t.Context())
 	usage.Start(ctx)

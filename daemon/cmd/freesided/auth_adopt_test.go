@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -29,7 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
@@ -185,27 +183,7 @@ func (f *authAdoptFixture) deps() authAdoptDeps {
 				return domain.Digest(contentaddr.Sum([]byte("tree of " + volume))), nil
 			}
 		},
-		now:     func() time.Time { return time.Now().UTC() },
-		runtime: func(string) ward.Runtime { return adoptHomeRuntime{} },
-	}
-}
-
-const adoptAntigravityHome = "freeside-google-agy-home"
-
-type adoptHomeRuntime struct{ ward.Runtime }
-
-func (adoptHomeRuntime) InspectVolume(_ context.Context, name string) (ward.VolumeSummary, error) {
-	if name != adoptAntigravityHome {
-		return ward.VolumeSummary{}, fmt.Errorf("volume %q not found", name)
-	}
-	return ward.VolumeSummary{Name: name}, nil
-}
-
-func antigravityArgs(volume string) []string {
-	return []string{
-		"-antigravity-auth-identity", "google-agy", "-antigravity-cost-owner", "operator",
-		"-antigravity-account", "acct-fixture-0009", "-antigravity-home-volume", volume,
-		"-antigravity-route", "google-antigravity",
+		now: func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -1505,123 +1483,6 @@ func serveAdoptControl(t *testing.T, f *authAdoptFixture, state daemoncompose.Ex
 	}
 }
 
-func TestAuthAdoptAntigravityHome(t *testing.T) {
-	t.Parallel()
-	f := newAuthAdoptFixture(t)
-	report, patch, err := f.run(t, f.args(antigravityArgs(adoptAntigravityHome)...))
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	want := authAdoptIdentity{
-		AuthIdentityID: "google-agy", Client: domain.HarnessClientAntigravityCLI, Status: authAdoptAdopted,
-		EnrollmentID: "google-agy/antigravity_cli", Generation: 1,
-	}
-	if len(report.Identities) != 3 || !reflect.DeepEqual(report.Identities[2], want) {
-		t.Fatalf("report = %+v", report)
-	}
-	snap := f.snapshot(t)
-	identity := snap.identity(t, "google-agy")
-	if identity.Provider != domain.AuthProviderGoogle || identity.AccountBinding != "acct-fixture-0009" ||
-		identity.CostOwner != "operator" || !identity.Enabled || !identity.AuthStoreMutationLease {
-		t.Fatalf("identity = %+v", identity)
-	}
-	var found bool
-	for _, generation := range snap.Generations {
-		if generation.EnrollmentID != "google-agy/antigravity_cli" {
-			continue
-		}
-		found = true
-		if generation.AuthStoreVolume != adoptAntigravityHome || generation.StoreManifestDigest != nil ||
-			generation.TokenExpiry != nil || generation.ExecutionHostID != domain.DaemonHostID {
-			t.Fatalf("generation = %+v", generation)
-		}
-	}
-	if !found {
-		t.Fatalf("no Antigravity generation in %+v", snap.Generations)
-	}
-	if strings.Contains(string(patch), "google-agy") || strings.Contains(string(patch), "acct-fixture-0009") {
-		t.Fatal("the tree patch names the Antigravity identity")
-	}
-
-	rerun, _, err := f.run(t, f.args(antigravityArgs(adoptAntigravityHome)...))
-	if err != nil {
-		t.Fatalf("second adopt: %v", err)
-	}
-	if len(rerun.Identities) != 3 || rerun.Identities[2].Status != authAdoptReused {
-		t.Fatalf("second adopt reported %+v", rerun.Identities)
-	}
-	if !reflect.DeepEqual(snap, f.snapshot(t)) {
-		t.Fatal("second adopt changed the store")
-	}
-}
-
-func TestAuthAdoptMissingAntigravityHomeEmitsNoPatch(t *testing.T) {
-	t.Parallel()
-	f := newAuthAdoptFixture(t)
-	report, patch, err := f.run(t, f.args(antigravityArgs("freeside-missing-home")...))
-	if err == nil || !strings.Contains(err.Error(), `inspect Antigravity home volume "freeside-missing-home"`) {
-		t.Fatalf("auth adopt = %v", err)
-	}
-	if len(patch) != 0 || len(report.Identities) != 2 || report.Identities[0].Status != authAdoptAdopted {
-		t.Fatalf("report = %+v, patch %d bytes", report, len(patch))
-	}
-}
-
-func TestAuthAdoptRefusesAnotherIdentitysVolumeAsAnAntigravityHome(t *testing.T) {
-	t.Parallel()
-	for name, volume := range map[string]string{
-		"interim volume":   adoptClaudeVolume,
-		"generation store": "",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newAuthAdoptFixture(t)
-			if volume == "" {
-				if _, _, err := f.run(t, f.args()); err != nil {
-					t.Fatalf("first adopt: %v", err)
-				}
-				volume = f.storePath
-			}
-			before := f.snapshot(t)
-			_, patch, err := f.run(t, f.args(antigravityArgs(volume)...))
-			if err == nil || !strings.Contains(err.Error(), "can't be an Antigravity home") {
-				t.Fatalf("auth adopt = %v", err)
-			}
-			if len(patch) != 0 || !reflect.DeepEqual(before, f.snapshot(t)) {
-				t.Fatal("a refused home volume still changed the store or emitted a patch")
-			}
-		})
-	}
-}
-
-func TestAuthAdoptRefusesPartialOrSharedAntigravityFlags(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		extra []string
-		want  string
-	}{
-		"partial": {
-			[]string{"-antigravity-auth-identity", "google-agy"}, "are set together or not at all",
-		},
-		"shared identity": {
-			append(antigravityArgs(adoptAntigravityHome), "-antigravity-auth-identity", "claude-main"),
-			"-antigravity-auth-identity must differ from every other identity flag",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newAuthAdoptFixture(t)
-			before := f.snapshot(t)
-			_, _, err := f.run(t, f.args(tc.extra...))
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("auth adopt = %v, want %q", err, tc.want)
-			}
-			if !reflect.DeepEqual(before, f.snapshot(t)) {
-				t.Fatal("refused flags changed the store")
-			}
-		})
-	}
-}
-
 func TestAuthAdoptRefusesAnOversizedPromptPackage(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -1684,21 +1545,6 @@ func TestAuthAdoptLinesNameThePromptsTheDaemonRuns(t *testing.T) {
 		if !ok || line.PromptName != prompt[0] || string(line.PromptDigest) != prompt[1] {
 			t.Fatalf("line for %s = %+v, %t; want prompt %s %s", role, line, ok, prompt[0], prompt[1])
 		}
-	}
-}
-
-func TestAuthAdoptUnadoptableAntigravityIdentityEmitsNoPatch(t *testing.T) {
-	t.Parallel()
-	f := newAuthAdoptFixture(t)
-	args := f.args(antigravityArgs(adoptAntigravityHome)...)
-	args[slices.Index(args, "acct-fixture-0009")] = adoptClaudeAccount
-	report, patch, err := f.run(t, args)
-	if err == nil || !strings.Contains(err.Error(), "auth identity google-agy is unadoptable, so no tree patch was emitted") {
-		t.Fatalf("auth adopt = %v", err)
-	}
-	if len(patch) != 0 || report.Patch != "" || len(report.Identities) != 3 ||
-		report.Identities[0].Status != authAdoptAdopted || report.Identities[2].Status != authAdoptUnadoptable {
-		t.Fatalf("report = %+v, patch %d bytes", report, len(patch))
 	}
 }
 

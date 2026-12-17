@@ -257,21 +257,25 @@ func TestCordonedModeMoveMovesANoImageProjectWithoutReadingTheRecipe(t *testing.
 func TestCordonedModeMoveAcceptsOnlyAReviewerWithACordonedReviewLaunch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name     string
-		client   domain.HarnessClientKind
-		codexCLI bool
-		want     error
-		refused  bool
+		name    string
+		client  domain.HarnessClientKind
+		clis    cordonedReviewCLIs
+		want    error
+		refused bool
 	}{
 		{name: "claude without a Codex pin", client: domain.HarnessClientClaudeCode},
-		{name: "claude with a Codex pin", client: domain.HarnessClientClaudeCode, codexCLI: true},
-		{name: "codex with a pinned CLI", client: domain.HarnessClientCodexCLI, codexCLI: true},
+		{name: "claude with a Codex pin", client: domain.HarnessClientClaudeCode, clis: cordonedReviewCLIs{codex: true}},
+		{name: "codex with a pinned CLI", client: domain.HarnessClientCodexCLI, clis: cordonedReviewCLIs{codex: true}},
 		{name: "codex without a pinned CLI", client: domain.HarnessClientCodexCLI, want: errNoCordonedCodexCLI, refused: true},
-		{name: "antigravity", client: domain.HarnessClientAntigravityCLI, codexCLI: true, refused: true},
+		{name: "antigravity with a pinned CLI", client: domain.HarnessClientAntigravityCLI, clis: cordonedReviewCLIs{antigravity: true}},
+		{
+			name: "antigravity without a pinned CLI", client: domain.HarnessClientAntigravityCLI,
+			clis: cordonedReviewCLIs{codex: true}, want: errNoCordonedAntigravityCLI, refused: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := reviewerHasCordonedLaunch(mustRoutedReviewProvider(tc.client), tc.codexCLI)
+			err := reviewerHasCordonedLaunch(mustRoutedReviewProvider(tc.client), tc.clis)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("refused a reviewer with a cordoned launch: %v", err)

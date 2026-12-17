@@ -15,6 +15,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
@@ -39,29 +40,49 @@ func (unavailableRuntime) CreateVolume(context.Context, string, int64, []ward.La
 	return errors.New("runtime unavailable")
 }
 
-type unavailableAttachedRuntime struct{ unavailableRuntime }
-
-func (unavailableAttachedRuntime) StartAttached(context.Context, string, io.Reader, io.Writer, io.Writer) (int, error) {
-	return 0, errors.New("runtime unavailable")
-}
-
 type fakeTerminal struct{ restored int }
 
-func (f *fakeTerminal) claim(stdin io.Reader, stdout, stderr io.Writer) (ward.AntigravityTerminal, func() error, error) {
-	return ward.AntigravityTerminal{Stdin: stdin, Stdout: stdout, Stderr: stderr},
-		func() error { f.restored++; return nil }, nil
+func (f *fakeTerminal) claim(io.Reader, io.Writer, io.Writer) (cordon.Terminal, func() error, error) {
+	return cordon.Terminal{}, func() error { f.restored++; return nil }, nil
 }
 
-func noTerminal(io.Reader, io.Writer, io.Writer) (ward.AntigravityTerminal, func() error, error) {
-	return ward.AntigravityTerminal{}, nil, errAntigravityNeedsTerminal
+func noTerminal(io.Reader, io.Writer, io.Writer) (cordon.Terminal, func() error, error) {
+	return cordon.Terminal{}, nil, cordon.ErrNoTerminal
+}
+
+type fakeConsole struct {
+	tier     string
+	err      error
+	signedIn []cordon.AntigravityHome
+	removed  []cordon.AntigravityHome
+}
+
+func (c *fakeConsole) SignInAntigravity(
+	_ context.Context, home cordon.AntigravityHome, _ string, _ cordon.Terminal,
+) (string, error) {
+	c.signedIn = append(c.signedIn, home)
+	return c.tier, c.err
+}
+
+func (c *fakeConsole) RemoveAntigravityHome(home cordon.AntigravityHome) error {
+	c.removed = append(c.removed, home)
+	return nil
+}
+
+func antigravityTestDeps(terminal antigravityTerminalFunc, console antigravityConsole) antigravityDeps {
+	return antigravityDeps{
+		terminal: terminal,
+		console: func(context.Context, *store.Store, string) (antigravityConsole, error) {
+			return console, nil
+		},
+	}
 }
 
 func authAddTestDeps() authAddDeps {
 	return authAddDeps{
-		codexRefresher:  &commandCodexAuthRefresher{},
-		runtime:         func(string) ward.Runtime { return unavailableRuntime{} },
-		attachedRuntime: func(string) ward.AttachedRuntime { return unavailableAttachedRuntime{} },
-		terminal:        (&fakeTerminal{}).claim,
+		codexRefresher: &commandCodexAuthRefresher{},
+		runtime:        func(string) ward.Runtime { return unavailableRuntime{} },
+		antigravity:    antigravityTestDeps((&fakeTerminal{}).claim, &fakeConsole{}),
 	}
 }
 
@@ -69,9 +90,8 @@ func antigravityAuthAddArgs(dbPath string) []string {
 	return []string{
 		"-db", dbPath, "-client", "antigravity_cli", "-auth-identity", "google-main",
 		"-route", "google-antigravity", "-cost-owner", "operator",
-		"-account", "acct-fixture-0003", "-home-volume", "freeside-google-main-home",
-		"-agent-image", "example.test/agy@sha256:" + strings.Repeat("2", 64),
-		"-approve-calls", "review",
+		"-account", "acct-fixture-0003", "-agent-cli", "/opt/agy/bin/agy",
+		"-approve-calls", "review", "-telemetry-off",
 	}
 }
 
@@ -413,13 +433,13 @@ func TestAuthAddAntigravityFailureLeavesARetryableEnrollment(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
 	deps := authAddTestDeps()
-	terminal := &fakeTerminal{}
-	deps.terminal = terminal.claim
+	terminal, console := &fakeTerminal{}, &fakeConsole{err: errors.New("the CLI gave up")}
+	deps.antigravity = antigravityTestDeps(terminal.claim, console)
 	var stderr bytes.Buffer
 	err := runAuthAddCommand(context.Background(), antigravityAuthAddArgs(dbPath), strings.NewReader(""),
 		io.Discard, &stderr, deps)
-	if err == nil || !strings.Contains(err.Error(), "runtime unavailable") {
-		t.Fatalf("auth add = %v, want the runtime failure", err)
+	if err == nil || !strings.Contains(err.Error(), "the CLI gave up") {
+		t.Fatalf("auth add = %v, want the sign-in failure", err)
 	}
 	if terminal.restored != 1 || !strings.Contains(stderr.String(), "sign in") {
 		t.Fatalf("restored %d times; stderr = %q", terminal.restored, stderr.String())
@@ -437,15 +457,40 @@ func TestAuthAddAntigravityFailureLeavesARetryableEnrollment(t *testing.T) {
 	}
 }
 
+func TestAuthAddAntigravityRecordsTheHomeItSignedIn(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	deps := authAddTestDeps()
+	console := &fakeConsole{tier: "pro"}
+	deps.antigravity = antigravityTestDeps((&fakeTerminal{}).claim, console)
+	var stdout, stderr bytes.Buffer
+	if err := runAuthAddCommand(context.Background(), antigravityAuthAddArgs(dbPath), strings.NewReader(""),
+		&stdout, &stderr, deps); err != nil {
+		t.Fatalf("auth add: %v", err)
+	}
+	var result daemoncompose.AntigravitySignInResult
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("stdout = %q: %v", stdout.String(), err)
+	}
+	if len(console.signedIn) != 1 || len(console.removed) != 0 || result.AuthStoreVolume != console.signedIn[0].Locator() ||
+		result.ExecutionHostID != domain.DaemonHostID || !strings.Contains(stderr.String(), "plan tier: pro") {
+		t.Fatalf("result = %+v, console = %+v, stderr = %q", result, console, stderr.String())
+	}
+	if err := antigravityReviewApproval(t, dbPath, result.EnrollmentID); err != nil {
+		t.Fatalf("gate after auth add = %v, want approved", err)
+	}
+}
+
 func TestAuthAddAntigravityRequiresATerminal(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	deps := authAddTestDeps()
-	deps.terminal = noTerminal
+	deps.antigravity.terminal = noTerminal
 	err := runAuthAddCommand(context.Background(), antigravityAuthAddArgs(dbPath), strings.NewReader(""),
 		io.Discard, io.Discard, deps)
-	if !errors.Is(err, errAntigravityNeedsTerminal) {
-		t.Fatalf("auth add = %v, want %v", err, errAntigravityNeedsTerminal)
+	if !errors.Is(err, cordon.ErrNoTerminal) {
+		t.Fatalf("auth add = %v, want %v", err, cordon.ErrNoTerminal)
 	}
 	if _, statErr := os.Stat(dbPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("refused run still created the store: %v", statErr)
@@ -479,17 +524,23 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no client":            {without(claude, "-client"), "-client is required"},
-		"unknown client":       {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
-		"antigravity account":  {without(antigravity, "-account"), "-account is required"},
-		"antigravity home":     {without(antigravity, "-home-volume"), "-home-volume is required"},
-		"antigravity agent":    {without(antigravity, "-agent-image"), "-agent-image is required"},
+		"no client":           {without(claude, "-client"), "-client is required"},
+		"unknown client":      {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
+		"antigravity account": {without(antigravity, "-account"), "-account is required"},
+		"antigravity cli":     {without(antigravity, "-agent-cli"), "-agent-cli is required"},
+		"antigravity telemetry": {
+			slices.DeleteFunc(slices.Clone(antigravity), func(arg string) bool { return arg == "-telemetry-off" }),
+			"-telemetry-off is required",
+		},
+		"antigravity home at this console": {
+			append(slices.Clone(antigravity), "-home", cordon.NewAntigravityHome().Locator()), "-home names a home signed in on another host",
+		},
 		"antigravity approval": {without(antigravity, "-approve-calls"), "-approve-calls is required"},
 		"antigravity writer kind": {
 			append(without(antigravity, "-approve-calls"), "-approve-calls", "review,writer"),
 			"unknown Antigravity call kind",
 		},
-		"claude approval": {append(claude, "-approve-calls", "review"), "applies only to antigravity_cli"},
+		"claude approval": {append(claude, "-approve-calls", "review"), "apply only to antigravity_cli"},
 		"no route":        {without(claude, "-route"), "-route is required"},
 		"claude account":  {without(claude, "-account"), "-account is required"},
 		"claude volume":   {without(claude, "-auth-volume"), "-auth-volume is required"},
@@ -515,9 +566,8 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 			append(slices.Clone(claude), "-agent-image", "example.test/agent-claude@sha256:"+strings.Repeat("1", 64)),
 			"-agent-image doesn't apply to claude_code",
 		},
-		"antigravity tag-only agent": {
-			append(without(antigravity, "-agent-image"), "-agent-image", "example.test/agy:latest"),
-			"-agent-image must be digest-pinned",
+		"antigravity relative cli": {
+			append(without(antigravity, "-agent-cli"), "-agent-cli", "bin/agy"), "-agent-cli must be an absolute path",
 		},
 		"codex input": {
 			[]string{"-db", dbPath, "-client", "codex_cli", "-auth-identity", "a", "-route", "r"},

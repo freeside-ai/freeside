@@ -873,12 +873,24 @@ func TestAFallbackWaitsForAnotherControlAndEndsUnserved(t *testing.T) {
 	setHostCondition(t, h.store, domain.DaemonHostID, domain.ExecutionHostProofNotCurrent, false)
 	cards(0)
 	for _, launch := range cordonedLaunchProofs {
-		if launch.vendor != domain.AgentVendorCodex {
+		if launch.launch() != domain.StageNameReview || launch.vendor == domain.AgentVendorClaude {
 			h.recordLaunchProof(launch)
 		}
 	}
 	cards(1)
 	h.recordLaunchProof(cordonedCodexReviewProof)
+	cards(1)
+	for _, item := range troubleItems(t, h.store) {
+		if !strings.Contains(item.Reason, "approves `proof_launch`") {
+			t.Errorf("the card says %q, want the approval the Antigravity proof needs", item.Reason)
+		}
+	}
+	if err := RecordObservedAdapterConformance(t.Context(), h.store, cordonedAntigravityReviewProof.proof,
+		nil, errors.New("fell short"), h.now); err != nil {
+		t.Fatal(err)
+	}
+	cards(1)
+	h.recordLaunchProof(cordonedAntigravityReviewProof)
 	cards(0)
 }
 

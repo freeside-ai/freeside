@@ -4107,11 +4107,16 @@ turn under another enrollment on the pool starts no collection; the pool
 waits for its collector's own turn.
 
 Antigravity's collector asks the CLI. It runs `agy usage --json`, the CLI's
-own account call, which starts no model turn, in a guest of the review image
-with the enrollment's home mounted read-only. It never opens an ACP session.
-Each collection first takes the home's read hold, which needs a standing
-approval naming `usage_reading` on the enrollment's current sign-in; without
-one no guest starts and the attempt fails saying so. The collection keeps
+own account call, which starts no model turn, as a cordoned process on one
+host. It never opens an ACP session. The host is the daemon's own when its
+sign-in is current and approved for `usage_reading`, otherwise the
+lowest-id open host whose sign-in is; the plan has one account-wide quota, so
+a failed call is never tried on another host. Each collection proves the
+host's Antigravity rules, then takes that home's read hold, and checks the
+approval again before it keeps the answer. A call whose end isn't proved, or
+whose answer from a named host was lost, keeps the hold until it expires, 10
+minutes after it was taken, and a new sign-in there waits for that. The
+collection keeps
 Google's two windows, `gemini_weekly` (7 days) and `gemini_five_hour` (5
 hours), each with its used share and reset; a reset the CLI reports as the
 Unix epoch reads as unknown. Every other bucket, including the "Claude and GPT
@@ -4120,10 +4125,9 @@ that reports a model turn or tokens, or that doesn't decode, fails the attempt
 with a fixed reason and keeps the last readings. A signed-out home fails the
 attempt with a detail that says to sign in again with
 `freesided auth re-enroll`, and records that the sign-in lapsed, which closes
-the host to Antigravity launches until the owner does. The collector runs only when the daemon's
-reviewer is an unattended CLI-held one, since the review image is the only
-`agy` image the daemon has; no start admits that reviewer yet, so for now an
-Antigravity pool reports no collector.
+that host to Antigravity launches until the owner does. The collector runs
+only when the daemon's reviewer is an unattended CLI-held one, so otherwise
+an Antigravity pool reports no collector.
 
 Codex pools are also read between doctor passes, so their allowance stays
 current whether or not a client has Usage open. The daemon checks every Codex
@@ -4354,11 +4358,11 @@ for the move, and none that undoes it.
   where all of these hold: the daemon runs unattended and its host has a
   current proof of the `cordoned_host_process` class; the lineup's specifier, implementer, and
   remediator each have a passing conformance row for their cordoned
-  launch; and the reviewer runs on Claude, or on Codex with the `cordon`
+  launch; and the reviewer runs on Claude, on Codex with the `cordon`
   section pinning a Codex CLI (`codex_cli`; Cordoned Launches, A Cordoned
-  Codex Review), and has a passing row for its cordoned `review` launch.
-  A reviewer on a harness with no cordoned review launch (Antigravity)
-  holds the move. A project with a project image also needs a
+  Codex Review), or on Antigravity with its pinned CLI retained on the
+  daemon's host (A Cordoned Antigravity Review), and has a passing row for
+  its cordoned `review` launch. A project with a project image also needs a
   parseable recipe at its base's tip with no `history` command (#4003,
   #4612); reading it fetches the tip and starts no ward, and no longer waits
   for the tip's digest to equal `approved_recipe`. A project with no project
@@ -5667,10 +5671,10 @@ Antigravity enrollments get a `model_catalog` from `agy models`, the CLI's
 own account call, which starts no model turn. At daemon start, when the
 reviewer is an unattended CLI-held one (`-review-auth-mode cli_held`),
 each enabled identity's Antigravity enrollment is discovered after the
-Claude and Codex ones, in a guest of `-review-image` with the enrollment's
-home mounted read-only; the daemon reads nothing from the home. Each run
-first takes the home's read hold, which needs a standing approval naming
-`model_list` on the enrollment's current sign-in. The CLI prints one model
+Claude and Codex ones, as a cordoned process on one host, chosen as the
+usage reading's is (Usage) among hosts whose sign-in is approved for
+`model_list`. The daemon reads no sign-in from the home, and a failed call
+isn't tried on another host. The CLI prints one model
 per line, the id and its display name separated by a tab, and lists other
 vendors' models too: only Google's (`gemini-` ids) are kept. The effort is
 part of an Antigravity id, so each id is one entry whose only effort level
@@ -5728,45 +5732,83 @@ credential volume an earlier build created still serves every root on the
 host, which records the identity over it at start with no new token.
 
 **Antigravity.** The Antigravity CLI (`agy`) holds its own Google sign-in in
-a home volume Freeside creates and mounts at the guest's `HOME`. Freeside
-never reads, copies, or refreshes what the CLI writes there: no file of the
-home leaves its guests, and the enrollment's generations carry no store
-digest and no expiry (method `cli_held`). An installation enrolls one
-Antigravity account; a second refuses. Stop `freesided` first, and run the
-command from a terminal: it attaches that terminal to the sign-in guest and
-refuses without one, before it opens the database.
+a home directory on each execution host, and every call runs as a cordoned
+process there (A Cordoned Antigravity Review). No Freeside process reads,
+copies, refreshes, or sends what the CLI signed in with, and the
+enrollment's generations carry no store digest and no expiry (method
+`cli_held`). An installation enrolls one Antigravity account; a second
+refuses.
+
+Download `agy` 1.5.22 for darwin-arm64 first; any other binary refuses.
+`docs/spikes/antigravity-harness.zsh` names the release's address, and the
+daemon compares the binary with the digest built into it
+(`internal/cordon/antigravity_pin.go`), then keeps its own copy under
+`<state-dir>/cordon-tools/`. The daemon's host needs a stored `cordon`
+section. Stop `freesided`, and run the command from a terminal on the
+daemon's host: the CLI takes over that terminal, and the command refuses
+without one before it opens the database.
 
 ```sh
 freesided auth add \
   -db /path/to/freeside.db -client antigravity_cli \
   -auth-identity google-main -route google-antigravity -cost-owner <owner> \
-  -account <label-for-the-google-account> -home-volume freeside-google-main-home \
-  -agent-image <digest-pinned-agent-agy-image> -approve-calls review,model_list
+  -account <label-for-the-google-account> -agent-cli /path/to/agy \
+  -telemetry-off -approve-calls review,model_list,proof_launch
 ```
 
 `-account` is your label for the Google account, since the CLI exposes no
-account identity to read; `auth list` shows its last four characters. The
-command creates `-home-volume` (512 MB), which must not exist yet, then runs
-`agy acp --login` in a guest of `-agent-image` with the home writable and
-your terminal attached. Open the URL it prints, sign in, and paste the
-authorization code or the full URL the browser lands on. If the CLI keeps
-waiting after it reports the sign-in, press Ctrl-D. The sign-in guest has
-20 minutes, and its network admits only `oauth2.googleapis.com`,
-`daily-cloudcode-pa.googleapis.com`, and `www.googleapis.com` on 443
-through the ward proxy.
+account identity to read; `auth list` shows its last four characters.
+`-telemetry-off` is required, at every sign-in: it says the owner checked on
+the Google account that telemetry is off. Nothing reads that setting back,
+and a cordoned run can reach the telemetry host.
 
-Three more guests then check the home, each mounting it read-only. A
-networkless one refuses a home whose `settings.json` names
-`trustedWorkspaces`, which would trust every later workspace: it appears
-when the full-screen interface runs on the home, so sign in only through
-this command. `agy models` proves the CLI is signed in. A last ACP session
-reads the plan tier, which the command prints on stderr and in its JSON;
-a tier it can't read is left empty, reported on stderr, and doesn't fail
-the enrollment, unless its guest couldn't be removed, in which case the
-command fails and names the `container delete` to run. Any
-failure after the volume is created deletes it, even after a sign-in that
-succeeded; the recorded enrollment stays, and rerunning the same command
-retries it with a new sign-in.
+The command creates a new home under `<state-dir>/antigravity-homes/`, then
+runs `agy acp --login` on it. Open the URL it prints, sign in, and paste the
+authorization code or the full URL the browser lands on. If the CLI keeps
+waiting after it reports the sign-in, press Ctrl-D. The sign-in has 20
+minutes. It can't reach the keychain, so the CLI keeps the sign-in in the
+home. The command then:
+
+- **Sets the home up.** One `agy models` with the home writable creates the
+  installation id, the configuration, and the project cache a read-only run
+  needs. A home whose `settings.json` names `trustedWorkspaces`, which would
+  trust every later workspace, or `useG1Credits`, which lets the CLI spend
+  the account's paid credits, refuses. Both appear only when the full-screen
+  interface runs on the home, so sign in only through this command.
+- **Checks the sign-in.** It lists the models again, this time as a cordoned
+  process with the home read-only, the way every later call runs.
+- **Reads the plan tier.** The command prints it on stderr and in its JSON.
+  A tier it can't read is left empty, reported on stderr, and doesn't fail
+  the sign-in.
+
+Any failure deletes the new home; the recorded enrollment stays, and
+rerunning the same command retries it with a new sign-in.
+
+**Sign in on a named host.** At that host's own console, as its run account:
+
+```sh
+freesided cordon antigravity-sign-in \
+  -control-root <the launcher's control root> -agy-cli /path/to/agy \
+  <the launcher's cordon flags>
+```
+
+It does the same three steps there and prints the new home's name as JSON
+(`{"home":"cordon/agy-...","tier":"..."}`). Then record it on the daemon's
+host, with `freesided` stopped:
+
+```sh
+freesided auth re-enroll \
+  -db /path/to/freeside.db -client antigravity_cli \
+  -auth-identity google-main -account <label-for-the-google-account> \
+  -host <execution-host-id> -home cordon/agy-... \
+  -telemetry-off -approve-calls model_list,usage_reading
+```
+
+Use `auth add` with the same two flags when this is the account's first
+sign-in. Only the name crosses between hosts, never the home or the sign-in.
+Recording it checks nothing on the host: the first approved call there
+refuses if the home is missing or signed out. A named host serves model
+lists and usage readings; a review and its proof run only on the daemon's.
 
 **Approve the calls no person starts.** Every Antigravity call runs on the
 account owner's own Google plan, so the daemon starts one that no person
@@ -5778,7 +5820,7 @@ comma-separated list of `review`, `model_list`, `usage_reading`, and
 approval is recorded in the transaction that records the sign-in's
 generation, and it covers that generation only, so it covers one execution
 host: the one that sign-in was made on (#4720). Each such call checks, before
-any guest starts, that the sign-in is still its host's current one, that a
+any process starts, that the sign-in is still its host's current one, that a
 live approval on it names the call's kind, and that neither an integrity mark
 nor a recorded lapse is on it. It refuses with a named error otherwise.
 Signing in again ends that host's earlier approval when the re-sign-in
@@ -5797,152 +5839,67 @@ whether an approval was live. Every later call there refuses until the next
 sign-in gives a new one.
 
 **Sign in again.** When the CLI's sign-in lapses, `freesided auth
-re-enroll` signs the same account in again on the same home and records the
-next generation. It takes the lease on that home, so it refuses while
-anything reads it, and refuses a `-account` other than the one the
-enrollment is bound to: a different Google account is a new identity. A
-failed sign-in leaves the previous generation current, though the CLI may
-already have changed the home, so rerun the command until it succeeds. `auth
-add` and `auth re-enroll` sign in on the daemon's own host, `daemon`; signing
-in on an extra host waits for #4638.
+re-enroll` signs the same account in again, on a new home, and records the
+next generation for that host. It takes the lease on the host's home, so it
+refuses while anything reads the current one, and refuses a `-account` other
+than the one the enrollment is bound to: a different Google account is a new
+identity. A failed sign-in leaves the previous generation and home as they
+were, but ends that host's approval. The command names the home it replaced;
+nothing uses it, and Freeside leaves it for you to delete, since it holds a
+Google sign-in.
 
 ```sh
 freesided auth re-enroll \
   -db /path/to/freeside.db -client antigravity_cli \
   -auth-identity google-main -account <label-for-the-google-account> \
-  -agent-image <digest-pinned-agent-agy-image> -approve-calls review,model_list
+  -agent-cli /path/to/agy -telemetry-off \
+  -approve-calls review,model_list,proof_launch
 ```
+
+**Sign in again after upgrading past #4638.** A sign-in kept in a container
+volume, which the builds before it made, serves no cordoned run. Every call
+on it refuses and says to sign in again on this host. Run `auth re-enroll` as
+above; `-home-volume`, and `-agent-image` for this client, no longer exist.
 
 **Sign in again after upgrading past migration 0176.** A sign-in recorded
 before it names no host. It stays in the history, but it is current on no
 host and approves nothing, so Antigravity launches, model lists, and usage
-readings stop until you run `auth re-enroll` as above. Do that before you run
-`auth adopt` again. A daemon whose reviewer runs on Antigravity doesn't start
-until then, so sign in again before you start the upgraded daemon.
+readings stop until you run `auth re-enroll` as above. A daemon whose
+reviewer runs on Antigravity doesn't start until then, so sign in again
+before you start the upgraded daemon.
 
 **When no host is signed in.** A launch skips a host whose sign-in is
 missing, lapsed, or unapproved and names `no_antigravity_sign_in` for it. With
 no other host to take it, the launch waits under that name and blocks nothing
 behind it. Other launches still use the host.
 
-**How a review and a lineup probe use the home.** Ward can launch a review
-or a lineup probe on a CLI-held home (#3947). It mounts the home read-only
-at the CLI's `HOME` and delivers no credential: nothing is copied into a
-container that mounts the home. A review's result is collected as every
-review's is, from the stopped container's root filesystem, which the home,
-a separate volume, is not part of, and only the named result files are
-read from it. A probe exports nothing: it reads its call's output from the
-attached streams. A review's snapshot volume holds the instruction file
-alone. Its network
-admits the same three Google hosts the sign-in guest does. The daemon
-composes the Antigravity reviewer when the review's auth mode is
-`cli_held` (below); stored settings can't name that mode yet, since they
-require `review.auth_snapshot` (#4060). The operator probe and the adapter
-proof take the home once #4042 wires them.
+**How a call uses the home.** Every call takes a read hold on its host's
+home:
 
-- **Sharing rule.** Any number of runs read one home at once. A sign-in,
-  the home's only writer, never runs beside them.
-- **Launch gate.** Before anything starts, one store transaction checks
-  that a live approval names `review` (`proof_launch` for a probe), that
-  the host's current generation and home volume are the ones
-  admission recorded, and that the enrollment belongs to the run's
-  identity. The same transaction opens a read hold on that host's home.
-  A sign-in's lease on the home refuses the launch, and the hold refuses a
-  sign-in. Both last through a daemon restart.
-- **Home checks.** Under the hold, the launch refuses while any container
-  mounts the home writable. A networkless guest then reads `settings.json`
-  with the home mounted read-only. It refuses a file naming
-  `trustedWorkspaces`, a file naming `useG1Credits` (which lets the CLI
-  spend the account's paid credits once the plan's quota runs out), and a
-  file it can't read.
-- **Before the container starts.** Once the run's container exists, one
-  read checks the approval, generation, and identity again and that the
-  hold is still live. A withdrawn approval (`auth withdraw-approval`), a
-  moved home, or a lapsed hold refuses the start.
-- **After the container starts.** The hold ends once the container runs.
-  From then on, a sign-in's check for any container mounting the home keeps
-  it out until the run's container is removed.
+- **Sharing rule.** Any number of calls read one home at once. A sign-in
+  never runs beside them.
+- **Launch gate.** One store transaction checks that a live approval names
+  the call's kind, that the host's current sign-in is the one the call was
+  admitted on, and that the enrollment belongs to its identity. The same
+  transaction opens the hold. A sign-in's lease refuses the call, and the
+  hold refuses a sign-in. Both last through a daemon restart.
+- **Before an answer is kept.** One read checks the approval and the hold
+  again, so an approval withdrawn mid-call (`auth withdraw-approval`)
+  discards the answer.
+- **When the hold ends.** A review's hold names no end and is released only
+  with the review, once its end is proved. A model list's or usage reading's
+  ends with the call, or stays while that call's end can't be proved.
 - **What admission records.** A CLI-held review's admission records no
-  credential digest and no expiry. Its admission agent binding names the
-  generation's home volume (`auth_store_volume`, set only on CLI-held
-  bindings) instead of a store manifest digest. The review's journal binding records the enrollment, the
-  generation, and the home volume, mounted read-only, and requires no
-  mutation lease.
+  credential digest and no expiry. Its agent binding names the generation's
+  home (`auth_store_volume`, set only on CLI-held bindings) instead of a
+  store manifest digest.
 - **No refresh.** Freeside never refreshes a CLI-held sign-in. When it
   lapses, sign in again with `auth re-enroll`.
 
-**The Antigravity reviewer.** A review the lineup routes to Antigravity
-runs `agy -p` headless in the ward on the CLI-held home above, with review
-auth mode `cli_held` and no `-review-auth-snapshot` (a snapshot under
-`cli_held` refuses). A reviewed repository's hooks and MCP servers run as
-root outside the CLI's sandbox, and no flag or setting stops them, so the
-review removes the CLI's configuration files from its working tree before
-launch. Decision record:
-`devlog/2026-12-04-1454-antigravity-review-provider.md`.
-
-- **Removal set.** A pure function of the reviewed commit, read from git
-  objects, so a resumed round computes the same set: the roots `.agents`,
-  `.agent`, `_agents`, `_agent`, and `.gemini`; every `GEMINI.md` and
-  `AGENTS.md` in the tree; and every path named by a `skills.json` or
-  `plugins.json` directly under one of the first four roots. A registry must
-  be `{"entries":[{"path":...}]}` with no other key, at most 64 entries and
-  64 KiB; a path that is empty, `.`, absolute, unclean, under `..` or
-  `.git`, or holds a control character refuses the round as a
-  configuration failure before any container starts, as does a set over
-  1,024 paths. Git history stays, so the reviewer can still read a change
-  to those files through `git`.
-- **Strip and proof.** After the seeded base is observed, a networkless
-  container of the exporter image, with only the workspace mounted, removes
-  each path. Its exit status is not evidence: the review workspace observer
-  then refuses the launch unless every path in the set is absent and every
-  other tracked file matches the commit. Codex and Claude reviews strip
-  nothing, and a removal set on one refuses.
-- **Launch settings.** `agy -p "$1" --output-format stream-json
-  --json-schema <findings schema> --model <model id> --settings <file>
-  --add-dir <snapshot>`, from the read-only workspace. The settings file
-  allows exactly `command(git)` and denies `write_file`, `read_url`,
-  `execute_url`, `download_url`, and `mcp`. No `agentMode` is set, so model
-  commands run in the CLI's terminal sandbox, and the command sends no
-  effort flag. The instruction snapshot reaches the CLI as a root
-  `GEMINI.md` in the added directory, never in the prompt. Its network
-  admits the three Google hosts, never `play.googleapis.com`.
-- **The null rule.** The result is the last
-  `{"event":"result","result":{...}}` line agy prints, taken from its output
-  through a pipe, with its exit status; the events file keeps every line for
-  display and usage, but nothing a run writes there decides the round.
-  Freeside reads `status`, `response`, and `structured_output` from the
-  `result` object. The result is the model's answer, so a process the model
-  starts that forges it gains only a failure class. No null answer records
-  "no findings": a status other than `SUCCESS` fails the round with
-  `result.response` as the failure text, classified as a quota,
-  configuration, or transient failure, and a `SUCCESS` result whose
-  `structured_output` is missing or null fails it as a contradiction,
-  whatever the exit code says (a soft-denied command ends this way). The
-  usage token counts in `result.usage` from the events file's last result
-  envelope become the round's usage, best effort.
-- **What it can't stop.** Web search and subagents run on Google's side
-  under these settings; no permission action names them.
-- **Live suite.** `antigravity_review_live_test.go` observes the six
-  containment cases on the real CLI under `FREESIDE_WARD_LIVE_TEST=1`,
-  with `FREESIDE_WARD_AGY_AGENT_IMAGE`,
-  `FREESIDE_WARD_ANTIGRAVITY_HOME_VOLUME`, and
-  `FREESIDE_WARD_ANTIGRAVITY_MODEL`. It plants a marker beside the token
-  in that home and spends the account's quota, so run it only under the
-  owner's approval for that run.
-
-**Adopt a signed-in home.** `freesided auth adopt` records an Antigravity
-home that already exists, alongside the identities it adopts, when all five
-of `-antigravity-auth-identity`, `-antigravity-cost-owner`,
-`-antigravity-account`, `-antigravity-home-volume`, and
-`-antigravity-route` are set. It checks that the volume exists, refuses a
-volume another identity records as its credential store, and runs no
-guest, so it proves nothing about the sign-in or the trust list. Adoption
-gives no call approval, so every call no person starts refuses until the
-owner signs the home in again with `auth re-enroll`. The credential-integrity
-probe has a sign-in check for these homes, but the daemon doesn't run it
-yet. The identity is a new Google identity unless one is
-already recorded, and the tree patch gains no line for it. A home it can't
-adopt fails the run with no patch.
+The reviewer itself is under Cordoned Launches, A Cordoned Antigravity
+Review. The ward runs no Antigravity review: a review admitted there refuses.
+`auth adopt` has no Antigravity flags, since a home made elsewhere isn't
+one a cordoned run can use.
 
 ### Select Agents Through The Lineup
 
@@ -10269,7 +10226,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   starts nothing, and no credential reaches it. The configuration digest
   carries both pins, so a pass or a standing adapter binding recorded
   under old pins never answers for new ones: the next start proves them
-  again. `freesided settings refresh-cordon` pins the installed builds
+  again. The exception is an Antigravity review's proof that can't run
+  because no sign-in approves `proof_launch`: its last record stands.
+  `freesided settings refresh-cordon` pins the installed builds
   (Store Instance And Project Settings). On each CLI version bump, run
   `TestLiveProgramQuestions` and `TestLiveCredentialLaunchAuthenticates`
   with the new agent CLI, and `TestLiveCordonedCodexReviewConformance` for
@@ -10292,8 +10251,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   2. **Prove it beside the running one.** An offline check with a stand-in
      provider covers writable state, config poisoning, resume, isolation,
      crashes, and concurrent sessions (`internal/cordon/clicontract`). The
-     full cordon suite and the cordoned launch proofs follow, with every
-     other pin as saved. The launch proofs use the enrolled subscriptions.
+     full cordon suite and the cordoned Claude and Codex launch proofs
+     follow, with every other pin as saved. The launch proofs use the
+     enrolled subscriptions.
      Results stay in memory, apart from the live proofs, so a bad build can't
      close a healthy host. A CLI no launch on this host uses can't be proved,
      so it is never adopted: a Codex update needs a Codex reviewer whose
@@ -10302,9 +10262,14 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
      the policy, settings, build, and proof (4 hours at most) again, saves
      the pin, and restarts. If work outlasts the proof, new work opens again
      and the next try waits 6 hours.
-  4. **Confirm.** New work stays held until the host and its launches are
-     proved under the saved pin. If that fails, or takes over 30 minutes, the
-     daemon saves the earlier pin, restarts, and confirms that one.
+  4. **Confirm.** New work stays held until the host and its Claude and Codex
+     launches are proved under the saved pin. If that fails, or takes over 30
+     minutes, the daemon saves the earlier pin, restarts, and confirms that
+     one. An Antigravity review's own proof runs again too, if its sign-in
+     approves `proof_launch`, but its result never sends an update back. If it
+     fails, only Antigravity reviews hold. If it can't run, its last record
+     stands, as at any restart, unless the update ends `unserved`, or
+     `superseded` after its pin was saved.
 
   **Read it** with `freesided execution status -db "$DB"`. Its `cli_updates`
   carries the policy (revision, who, when), whether an update holds new work,
@@ -10822,6 +10787,60 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   warded image's Codex CLI; the cordon's pin is its own binary, so a new
   pin is proved by the next start, not by an image's pass. Decision
   record: `devlog/2026-12-10-1846-cordoned-codex-review.md`.
+- **A Cordoned Antigravity Review** (#4638). An Antigravity reviewer (Neon
+  or another Gemini model) of a task whose mode resolves to `cordoned` runs
+  `agy -p` on the daemon's host, with review auth mode `cli_held`, once that
+  host is signed in (Enroll An Agent Credential). It never runs in the ward:
+  an Antigravity review admitted there refuses as a configuration failure.
+
+  - **Held until proved.** The review holds under `agent_launch_coverage`
+    until the start proof has run the real CLI and recorded a passing row
+    for its `review` launch. The proof is a model turn on the owner's plan,
+    so it needs an approval naming `proof_launch`; without one it doesn't
+    run and records nothing. Reviews then need `review`.
+  - **What contains the sign-in.** Each launch gets its own writable
+    `.gemini`, holding a link to the real sign-in, which stays in a home no
+    run can write. The launch's rules let only the process `sandbox-exec`
+    started from the pinned `agy` read that file. The commands, hooks, and
+    helpers it starts can't, through any name, and can't start `agy` again
+    to get one that can. Every launch and call first proves those rules
+    with a stand-in sign-in and refuses when any check fails.
+  - **What governs the run.** Freeside's own settings file allows exactly
+    `command(git)` and denies `write_file`, `read_url`, `execute_url`,
+    `download_url`, `mcp`, and `read_file` on the sign-in. The review's
+    instructions reach the CLI as a `GEMINI.md` in a directory of its own.
+    Repository configuration can't: the launch removes `.agents`, `.agent`,
+    `_agents`, `_agent`, `.gemini`, every `GEMINI.md` and `AGENTS.md`, in any
+    letter case, and every path a removed `skills.json` or `plugins.json`
+    names, from its own copy of the checkout, and the rules deny the same
+    names in every directory above it. A registry it can't read refuses the
+    review. Git history stays, so the reviewer can still read a change to
+    those files.
+  - **Public repositories only.** Google's people may read what a run sends,
+    even with telemetry off, so a private repository's content needs its
+    owner's choice (plan §5.4). No project setting records one yet (#4881), so each
+    review first asks GitHub, with no credential, whether the repository is
+    public, and refuses any other.
+  - **The null rule.** The result is the stream's last `result` event and
+    the CLI's exit status. A status other than `SUCCESS` fails the review
+    with its response as the failure text. `SUCCESS` with no
+    `structured_output` fails as a contradiction, whatever the exit code
+    says (a soft-denied command ends this way), so no null answer records
+    "no findings". A run whose end can't be proved records no result.
+  - **Settings that stay off.** Any `useG1Credits` or `trustedWorkspaces` in
+    the home's settings refuses the launch. A signed-out answer fails the
+    review and records the lapse.
+
+  Four limits stand. Under the class's `host_open` egress nothing filters
+  the network: a run can reach Google's telemetry host, so the account's own
+  telemetry setting is the only thing that keeps a run's content from it,
+  and the CLI's update host, though updates are turned off and the CLI's
+  file can't be written. Web search and subagents run on Google's side, and
+  no permission names them, so this reviewer can't meet a `forbidden`
+  auxiliary-inference policy. The prompt is one of the CLI's arguments, so
+  other processes of the same account can read it. Whether a command could
+  read the CLI's memory is unproved; the rules deny the usual way in. Decision
+  record: `devlog/2026-12-17-1045-antigravity-on-cordon.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under
@@ -11302,6 +11321,29 @@ cd daemon && FREESIDE_CORDON_CODEX_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_CODEX_AUTH=<codex auth.json> \
   FREESIDE_CORDON_LIVE_CODEX_MODEL=<model the account serves> \
   go test ./internal/exec/codex -run LiveCordonedCodexReview -v
+```
+
+`TestLiveCordonedAntigravityReviewConformance` runs the cordoned Antigravity
+review's start proof (A Cordoned Antigravity Review) with the pinned `agy`
+and a real sign-in. It passes when the judge proves the adapter's review
+capabilities, no file of the sign-in's home changed, and the CLI's output
+shows it refusing every file-tool read of a marker denied like the sign-in,
+under each name that reaches it: its path, a link in the checkout, another
+letter case, the data volume's path, its file number, and a path with `..`. A CLI whose output
+leaves a refusal out fails. It spends one short
+turn of the account's plan, so run it only with the owner's approval for
+that run, and on every `agy` pin change. First sign in on a scratch control
+root with `freesided cordon antigravity-sign-in`, which prints the home's
+name; the root is a signed-in credential, so delete it when you're done.
+Then run it with a bare `go test`:
+
+```sh
+cd daemon && FREESIDE_CORDON_ANTIGRAVITY_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_ROOT=<that control root> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME=<cordon/agy-... it printed> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL=<gemini- id the account lists> \
+  go test ./internal/exec/antigravity -run LiveCordonedAntigravityReview -v
 ```
 
 #### Verify A Cordoned Candidate

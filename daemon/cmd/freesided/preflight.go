@@ -814,6 +814,10 @@ func evaluateComposition(
 			notRunCheck(manifest, image.check, "the reviewer line did not resolve, so the review CLI the image must carry is unknown")
 			continue
 		}
+		if image.check == "reviewer_image" && cfg.ReviewAuthMode == runnerio.CodexAuthCLIHeld {
+			notRunCheck(manifest, image.check, "no container runs a CLI-held reviewer")
+			continue
+		}
 		if shadowReviewProtectedAccessBlocked {
 			notRunCheck(manifest, image.check, "approved shadow review configuration is required before runtime probing")
 			continue
@@ -1419,13 +1423,13 @@ func reviewConfigurationDigest(cfg preflightConfig) (domain.Digest, error) {
 	); err != nil {
 		return "", err
 	}
-	provider := cfg.Agents.ReviewProvider
-	return provider.ConfigurationDigest(daemoncompose.RoutedReviewConfig(provider, ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
-		ProviderEndpoints: daemoncompose.RoutedReviewEndpoints(provider, cfg.ReviewAuthMode), ApprovedImage: cfg.ReviewImage,
-		ObserverImage: cfg.ExporterImage, Model: cfg.Agents.ReviewModel,
-		ReasoningEffort: cfg.Agents.ReviewReasoningEffort,
-	}), cfg.ReviewWorkspaceSizeMB, cfg.ReviewAuthMode, cfg.Agents.ReviewAuthIdentityID, cfg.Agents.ReviewCostOwner)
+	return daemoncompose.ClaudeReviewConfigurationDigest(daemoncompose.ClaudeDriverConfig{
+		ReviewProvider: cfg.Agents.ReviewProvider, ReviewInputRoot: cfg.ReviewInputRoot,
+		ReviewImage: cfg.ReviewImage, ExporterImage: cfg.ExporterImage,
+		ReviewModel: cfg.Agents.ReviewModel, ReviewReasoningEffort: cfg.Agents.ReviewReasoningEffort,
+		ReviewWorkspaceSizeMB: cfg.ReviewWorkspaceSizeMB, ReviewAuthMode: cfg.ReviewAuthMode,
+		ReviewAuthIdentityID: cfg.Agents.ReviewAuthIdentityID, ReviewCostOwner: cfg.Agents.ReviewCostOwner,
+	})
 }
 
 const claudeReviewCredentialCheck = "claude_review_credentials"

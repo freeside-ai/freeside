@@ -9,6 +9,7 @@ import (
 	osexec "os/exec"
 
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -53,7 +54,9 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 	}
 	images := []struct{ check, ref string }{
 		{"exporter_image", cfg.ExporterImage},
-		{"reviewer_image", cfg.ReviewImage},
+	}
+	if cfg.ReviewAuthMode != runnerio.CodexAuthCLIHeld {
+		images = append(images, struct{ check, ref string }{"reviewer_image", cfg.ReviewImage})
 	}
 	if cfg.hasNoImageProject() {
 		images = append(images, struct{ check, ref string }{"agent_base_image", string(cfg.AgentBaseImage)})

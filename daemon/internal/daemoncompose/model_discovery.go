@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -49,27 +50,9 @@ func ProductionCodexModelDiscoverer(
 	}
 }
 
-type AntigravityModelDiscoverer func(
-	ctx context.Context, image string, home ward.ReviewHome, identity domain.AuthIdentityID,
-) (ward.ModelReport, error)
-
-func ProductionAntigravityModelDiscoverer(
-	st *store.Store, runtime ward.AttachedRuntime, authorize ward.RuntimeResourceAuthorizer,
-	release ward.RuntimeResourceReleaser, logger *slog.Logger,
-) AntigravityModelDiscoverer {
-	return func(
-		ctx context.Context, image string, home ward.ReviewHome, identity domain.AuthIdentityID,
-	) (ward.ModelReport, error) {
-		adapters, err := wardstore.New(st)
-		if err != nil {
-			return ward.ModelReport{}, err
-		}
-		return ward.AntigravityModelDiscovery{
-			Runtime: runtime, Image: image, Gate: adapters.Leaser, Authorize: authorize, Release: release,
-			Now: func() time.Time { return time.Now().UTC() }, Logger: logger,
-		}.Discover(ctx, home, identity)
-	}
-}
+type antigravityModelDiscoverer func(
+	ctx context.Context, enrollment domain.ClientEnrollmentID, identity domain.AuthIdentityID,
+) (runnerio.ModelReport, error)
 
 var errHostTokenUnusable = errors.New("the host store holds no usable token for the enrollment")
 
@@ -85,8 +68,7 @@ type modelCatalogRefresh struct {
 	codexImage          string
 	readCodex           func(ctx context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error)
 	discoverCodex       CodexModelDiscoverer
-	antigravityImage    string
-	discoverAntigravity AntigravityModelDiscoverer
+	discoverAntigravity antigravityModelDiscoverer
 	now                 func() time.Time
 	logger              *slog.Logger
 	running             *engine.RunningWork
@@ -105,7 +87,8 @@ var probeSize = runnerio.DefaultLaunchSize(runnerio.LaunchConformance)
 func newModelCatalogRefresh(
 	st *store.Store, cfg ClaudeDriverConfig, containerBin, scratchParent string,
 	hostTokens *claudetoken.Store,
-	discoverClaude ClaudeModelDiscoverer, discoverCodex CodexModelDiscoverer, logger *slog.Logger,
+	discoverClaude ClaudeModelDiscoverer, discoverCodex CodexModelDiscoverer,
+	gates func() map[domain.ExecutionHostID]*cordonGate, logger *slog.Logger,
 ) modelCatalogRefresh {
 	runtime := ward.NewCLIRuntime(containerBin)
 	authorize := ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)
@@ -140,9 +123,7 @@ func newModelCatalogRefresh(
 		refresh.readCodex = wardstore.CodexProbeCredentialReader{Store: st, InputRoot: cfg.ReviewInputRoot, Now: utcNow}.Read
 	}
 	if antigravityReviewerConfigured(cfg) {
-		refresh.antigravityImage = cfg.ReviewImage
-		refresh.discoverAntigravity = ProductionAntigravityModelDiscoverer(
-			st, runtime, authorize, ProductionRigRuntimeReleaser(cfg.StateDir, cfg.RigTokenFile), logger)
+		refresh.discoverAntigravity = newAntigravityCaller(st, gates, logger).discoverModels
 	}
 	return refresh
 }
@@ -157,7 +138,6 @@ type modelCatalogTarget struct {
 	enrollment domain.ClientEnrollmentID
 	generation int
 	identity   domain.AuthIdentityID
-	volume     string
 }
 
 func (r modelCatalogRefresh) run(ctx context.Context) {
@@ -173,7 +153,7 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 	if r.codexImage == "" {
 		r.logger.Info("Codex model discovery skipped: no Codex reviewer is configured")
 	}
-	if r.antigravityImage == "" {
+	if r.discoverAntigravity == nil {
 		r.logger.Info("Antigravity model discovery skipped: no Antigravity reviewer is configured")
 	}
 	for _, target := range targets {
@@ -201,15 +181,24 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 func (r modelCatalogRefresh) discoverTarget(
 	ctx context.Context, target modelCatalogTarget,
 ) (catalog domain.DiscoveredModelCatalog, err error) {
-	if target.harness == domain.HarnessClientClaudeCode {
+	switch target.harness {
+	case domain.HarnessClientClaudeCode:
 		return r.discoverOnHost(ctx, target)
+	case domain.HarnessClientAntigravityCLI:
+		report, err := r.discoverAntigravity(ctx, target.enrollment, target.identity)
+		if err != nil {
+			return domain.DiscoveredModelCatalog{}, err
+		}
+		return RecordModelCatalog(ctx, r.store, report, target.enrollment, r.now)
+	case domain.HarnessClientCodexCLI:
+		err = r.reserveProbe(ctx, func(ctx context.Context) error {
+			var err error
+			catalog, err = r.discoverInContainer(ctx, target)
+			return err
+		})
+		return catalog, err
 	}
-	err = r.reserveProbe(ctx, func(ctx context.Context) error {
-		var err error
-		catalog, err = r.discoverInContainer(ctx, target)
-		return err
-	})
-	return catalog, err
+	return domain.DiscoveredModelCatalog{}, fmt.Errorf("no model discovery for harness %q", target.harness)
 }
 
 func (r modelCatalogRefresh) discoverOnHost(
@@ -288,10 +277,14 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 					enrollment.AuthMethod == domain.AuthMethodSetupToken
 				codexTarget := r.codexImage != "" && enrollment.HarnessClient == domain.HarnessClientCodexCLI &&
 					enrollment.AuthMethod == domain.AuthMethodOAuth
-				antigravityTarget := r.antigravityImage != "" &&
-					enrollment.HarnessClient == domain.HarnessClientAntigravityCLI &&
-					enrollment.AuthMethod == domain.AuthMethodCLIHeld
-				if !claudeTarget && !codexTarget && !antigravityTarget {
+				if r.discoverAntigravity != nil && enrollment.HarnessClient == domain.HarnessClientAntigravityCLI &&
+					enrollment.AuthMethod == domain.AuthMethodCLIHeld {
+					antigravity = append(antigravity, modelCatalogTarget{
+						harness: enrollment.HarnessClient, enrollment: enrollment.ID, identity: identity.ID,
+					})
+					continue
+				}
+				if !claudeTarget && !codexTarget {
 					continue
 				}
 				generation, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
@@ -303,15 +296,12 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 				}
 				target := modelCatalogTarget{
 					harness: enrollment.HarnessClient, enrollment: enrollment.ID, generation: generation.Ordinal,
-					identity: identity.ID, volume: generation.AuthStoreVolume,
+					identity: identity.ID,
 				}
-				switch {
-				case claudeTarget:
+				if claudeTarget {
 					claude = append(claude, target)
-				case codexTarget:
+				} else {
 					codex = append(codex, target)
-				default:
-					antigravity = append(antigravity, target)
 				}
 			}
 		}
@@ -323,14 +313,6 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 func (r modelCatalogRefresh) discoverInContainer(
 	ctx context.Context, target modelCatalogTarget,
 ) (domain.DiscoveredModelCatalog, error) {
-	if target.harness == domain.HarnessClientAntigravityCLI {
-		home := ward.ReviewHome{EnrollmentID: target.enrollment, Generation: target.generation, Volume: target.volume}
-		report, err := r.discoverAntigravity(ctx, r.antigravityImage, home, target.identity)
-		if err != nil {
-			return domain.DiscoveredModelCatalog{}, err
-		}
-		return RecordModelCatalog(ctx, r.store, report, target.enrollment, r.now)
-	}
 	probeCredential, err := r.readCodex(ctx, target.enrollment)
 	if err != nil {
 		return domain.DiscoveredModelCatalog{}, err

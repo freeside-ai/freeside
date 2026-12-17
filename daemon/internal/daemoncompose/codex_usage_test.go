@@ -60,10 +60,7 @@ func TestCodexUsageWithoutAnExecutionDriver(t *testing.T) {
 		domain.InstanceSectionCordon: fmt.Sprintf(`{"agent_cli":"/agent","agent_cli_sha256":"%[1]s","projects":"/projects","codex_cli":"/codex","codex_cli_sha256":"%[1]s"}`, strings.Repeat("a", 64)),
 	}
 	st := storetest.Open(t, openStoredStartDB(t, sections, nil), store.Options{})
-	collectors, _, err := usageCollectorsFor(st, StartOptions{StoredExecution: &StoredExecution{}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	collectors, _ := usageCollectorsFor(st, StartOptions{StoredExecution: &StoredExecution{}}, nil)
 	reader, ok := collectors[domain.HarnessClientCodexCLI].(*credential.CodexUsageCollector)
 	if !ok || reader.InputRoot != "/review" || (reader.Read != nil) != (runtime.GOOS == "darwin") {
 		t.Fatal("lost configured usage reader without an enabled project")
@@ -82,10 +79,7 @@ func TestIdleCodexUsage(t *testing.T) {
 		response := fmt.Sprintf(`{"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":%d}},"rateLimitResetCredits":{"availableCount":2,"credits":[{"id":"private"}]}}`, reset.Unix())
 		var failure error
 		start := func() (*usagecollect.Coordinator, func()) {
-			collectors, _, err := usageCollectorsFor(st, StartOptions{Claude: cfg})
-			if err != nil {
-				t.Fatal(err)
-			}
+			collectors, _ := usageCollectorsFor(st, StartOptions{Claude: cfg}, nil)
 			reader, ok := collectors[domain.HarnessClientCodexCLI].(*credential.CodexUsageCollector)
 			if !ok || reader.InputRoot != cfg.ReviewInputRoot || (reader.Read != nil) != (runtime.GOOS == "darwin") {
 				t.Fatal("expected a host reader independent of the reviewer")

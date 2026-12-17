@@ -34,6 +34,8 @@ type fakeCordonLauncher struct {
 	holdErr  error
 	readFn   func(context.Context, string, int64, int) ([]byte, error)
 	reads    int
+	callFn   func(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
+	calls    []cordon.AntigravityCallRequest
 	err      error
 	requests []cordon.LaunchRequest
 	detached chan struct{}
@@ -56,6 +58,18 @@ func (f *fakeCordonLauncher) Launch(ctx context.Context, req cordon.LaunchReques
 
 func (f *fakeCordonLauncher) Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error) {
 	return cordon.ExportResult{}, f.err
+}
+
+func (f *fakeCordonLauncher) AntigravityCall(
+	ctx context.Context, req cordon.AntigravityCallRequest,
+) (cordon.AntigravityAnswer, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, req)
+	f.mu.Unlock()
+	if f.callFn != nil {
+		return f.callFn(ctx, req)
+	}
+	return cordon.AntigravityAnswer{}, f.err
 }
 
 func (f *fakeCordonLauncher) Started(context.Context, string) (bool, error) { return true, f.err }

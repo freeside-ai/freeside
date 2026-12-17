@@ -159,6 +159,13 @@ func (b *StartupBindings) composedCordon() *ComposedCordon {
 	return nil
 }
 
+func (b *StartupBindings) cordonGates() map[domain.ExecutionHostID]*cordonGate {
+	if claude := b.claude.Load(); claude != nil {
+		return claude.cordonGates
+	}
+	return nil
+}
+
 func (b *StartupBindings) Agents() *engine.AgentSelection {
 	if claude := b.claude.Load(); claude != nil {
 		return claude.env.Agents

@@ -54,6 +54,20 @@ func enrollApprovedAntigravity(t *testing.T, dbPath string) domain.ClientEnrollm
 	return id
 }
 
+func addStudioHost(t *testing.T, st *store.Store) {
+	t.Helper()
+	account := "runner"
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.AddExecutionHost(t.Context(), domain.ExecutionHost{
+			ID: "studio", Name: "Studio", RunAccount: domain.HostRunAccount{Name: &account},
+			Reach:      &domain.HostReach{Address: "studio.local", HostKey: "ssh-ed25519 AAAA"},
+			Conditions: []domain.HostObservedCondition{},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAuthWithdrawApprovalEndsTheNamedHostsApprovalOrEveryHosts(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -72,16 +86,7 @@ func TestAuthWithdrawApprovalEndsTheNamedHostsApprovalOrEveryHosts(t *testing.T)
 		}
 	}
 	inStore(func(st *store.Store) {
-		account := "runner"
-		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-			return tx.AddExecutionHost(t.Context(), domain.ExecutionHost{
-				ID: studio, Name: "Studio", RunAccount: domain.HostRunAccount{Name: &account},
-				Reach:      &domain.HostReach{Address: "studio.local", HostKey: "ssh-ed25519 AAAA"},
-				Conditions: []domain.HostObservedCondition{},
-			})
-		}); err != nil {
-			t.Fatal(err)
-		}
+		addStudioHost(t, st)
 		storetest.SignInAntigravity(t, st, id, studio, "studio-home",
 			time.Date(2026, 12, 3, 13, 0, 0, 0, time.UTC), domain.AntigravityCallReview)
 	})

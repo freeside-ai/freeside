@@ -899,25 +899,6 @@ func composeClaudeDriver(
 		claudeReviewRecovery = claudeRecovery.Reconcile
 	}
 	var (
-		antigravityLifecycle      *ward.CodexReviewLifecycle
-		antigravityReviewRecovery func(context.Context) error
-	)
-	if cfg.OperatingMode == domain.ModeUnattended && cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity {
-		antigravityLifecycle, lifecycleErr = ward.NewAntigravityReviewLifecycle(
-			runtime, wardConfig, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile),
-		)
-		if lifecycleErr != nil {
-			return nil, fmt.Errorf("compose Antigravity review lifecycle: %w", lifecycleErr)
-		}
-		antigravityRecovery, recoveryErr := ward.NewCodexReviewRecovery(
-			antigravityLifecycle, adapters.Journal, volumeLeaser, cfg.ReviewInputRoot,
-		)
-		if recoveryErr != nil {
-			return nil, fmt.Errorf("compose Antigravity review recovery: %w", recoveryErr)
-		}
-		antigravityReviewRecovery = antigravityRecovery.Reconcile
-	}
-	var (
 		shadowReviewSource exec.ReviewSource
 		codexAccess        codexAccessFunc
 	)
@@ -984,8 +965,7 @@ func composeClaudeDriver(
 			}.Read),
 		}
 		codexAccess = reviewerCodexAccess(cfg, reviewLifecycle, reviewConfig)
-		reviewSource, err = newRoutedReviewSource(
-			cfg.ReviewProvider, sourceConfig, claudeLifecycle, antigravityLifecycle)
+		reviewSource, err = newRoutedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
 		}
@@ -1066,13 +1046,14 @@ func composeClaudeDriver(
 			if warded == nil {
 				return nil, nil
 			}
-			launch := claudeCordonedReview
-			if vendor == domain.AgentVendorCodex {
-				launch = codexCordonedReview
+			launch, ok := cordonedReviewVendors[vendor]
+			if !ok {
+				return nil, fmt.Errorf("no cordoned review launch for vendor %q", vendor)
 			}
 			cordoned, err := newCordonedReviewSource(cordonedReviewConfig{
 				vendor: launch, codexAccess: codexAccess, codexIdentity: cfg.ReviewAuthIdentityID,
-				backend: cordonBackend.Backend, journal: adapters.Journal, artifacts: blobs, inputBlobs: blobs,
+				antigravity: newAntigravityReviews(st, utcNow),
+				backend:     cordonBackend.Backend, journal: adapters.Journal, artifacts: blobs, inputBlobs: blobs,
 				admit:     ReviewAdmission(st, agents.Tree, reviewRoles[role], utcNow),
 				readToken: gateConfig.readToken,
 				prove: func(ctx context.Context) error {
@@ -1138,6 +1119,8 @@ func composeClaudeDriver(
 		}
 		if cordonBackend != nil {
 			cordonProof.Reviewer = cordonBackend.Backend
+			cordonProof.Antigravity = newAntigravityReviews(st, utcNow)
+			cordonProof.ProveAntigravity = cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity
 		}
 		if cordonBackend != nil && codexAccess != nil {
 			cordonProof.CodexAccess = func(ctx context.Context, identity domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
@@ -1337,9 +1320,6 @@ func composeClaudeDriver(
 			err := reviewRecovery.Reconcile(recoveryCtx)
 			if claudeReviewRecovery != nil {
 				err = errors.Join(err, claudeReviewRecovery(recoveryCtx))
-			}
-			if antigravityReviewRecovery != nil {
-				err = errors.Join(err, antigravityReviewRecovery(recoveryCtx))
 			}
 			return err
 		},
@@ -1557,7 +1537,7 @@ func routedReviewerConfig(
 		AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
 		AuthRefresher: routedCodexAuthRefresher(cfg.ReviewProvider),
 		Now:           func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
-		VolumeLifecycleLeaser: volumeLeaser, CLIHeldHome: routedCLIHeldHome(cfg.ReviewProvider, adapters.Leaser),
+		VolumeLifecycleLeaser: volumeLeaser,
 	})
 }
 
@@ -1575,13 +1555,6 @@ func reviewerCodexAccess(
 	}
 }
 
-func routedCLIHeldHome(provider ward.RoutedReviewProvider, gate ward.CLIHeldHomeGate) ward.CLIHeldHomeGate {
-	if provider.Vendor != domain.AgentVendorAntigravity {
-		return nil
-	}
-	return gate
-}
-
 func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuthRefresher {
 	if provider.Vendor != domain.AgentVendorCodex {
 		return nil
@@ -1591,7 +1564,7 @@ func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuth
 
 func newRoutedReviewSource(
 	provider ward.RoutedReviewProvider, sourceConfig ward.CodexReviewSourceConfig,
-	claudeLifecycle, antigravityLifecycle *ward.CodexReviewLifecycle,
+	claudeLifecycle *ward.CodexReviewLifecycle,
 ) (exec.ReviewSource, error) {
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
@@ -1600,8 +1573,7 @@ func newRoutedReviewSource(
 		sourceConfig.Lifecycle = claudeLifecycle
 		return ward.NewClaudeReviewSource(sourceConfig)
 	case domain.AgentVendorAntigravity:
-		sourceConfig.Lifecycle = antigravityLifecycle
-		return ward.NewAntigravityReviewSource(sourceConfig)
+		return noWardedReview{harness: provider.HarnessClient, intents: sourceConfig.Journal}, nil
 	}
 	return nil, fmt.Errorf("no routed review provider for vendor %q", provider.Vendor)
 }
@@ -1660,6 +1632,9 @@ func requireServedTrustProfile(
 
 func ClaudeReviewConfigurationDigest(cfg ClaudeDriverConfig) (domain.Digest, error) {
 	provider := cfg.ReviewProvider
+	if provider.Vendor == domain.AgentVendorAntigravity {
+		return antigravityReviewConfigurationDigest(cfg)
+	}
 	digest, err := provider.ConfigurationDigest(RoutedReviewConfig(provider, ward.CodexReviewConfig{
 		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
 		ProviderEndpoints: RoutedReviewEndpoints(provider, cfg.ReviewAuthMode), ApprovedImage: cfg.ReviewImage,

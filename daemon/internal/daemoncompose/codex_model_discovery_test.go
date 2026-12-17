@@ -164,7 +164,7 @@ func TestModelCatalogRefreshSkipsCodexWithoutACodexReviewer(t *testing.T) {
 				func(context.Context, string, ward.LineupProbeCredential) (ward.ModelReport, error) {
 					t.Error("Codex discovery ran")
 					return ward.ModelReport{}, nil
-				}, slog.New(slog.NewTextHandler(&logs, nil)))
+				}, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 			refresh.run(t.Context())
 			if strings.Count(logs.String(), "Codex model discovery skipped") != 1 {
 				t.Fatalf("logs = %s", logs.String())

@@ -9,43 +9,23 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 var errAuthReEnrollClientUnsupported = errors.New("re-enrollment is supported only for antigravity_cli")
 
-type authReEnrollDeps struct {
-	attachedRuntime func(containerBin string) ward.AttachedRuntime
-	terminal        antigravityTerminalFunc
-}
-
-func productionAuthReEnrollDeps() authReEnrollDeps {
-	return authReEnrollDeps{
-		attachedRuntime: func(bin string) ward.AttachedRuntime { return ward.NewCLIRuntime(bin) },
-		terminal:        operatorTerminal,
-	}
-}
-
 type authReEnrollConfig struct {
-	DBPath          string
-	Client          domain.HarnessClientKind
-	AuthIdentityID  string
-	Account         string
-	AgentImage      string
-	ContainerBin    string
+	antigravitySignInRequest
 	ApprovedRecipes digestSetFlag
-	CallApproval    []domain.AntigravityCallKind
 }
 
 func runAuthReEnrollCommand(
-	ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps authReEnrollDeps,
+	ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps antigravityDeps,
 ) (err error) {
 	cfg, err := parseAuthReEnrollConfig(args, stderr)
 	if err != nil {
 		return err
 	}
-	terminal, restore, err := deps.terminal(stdin, stdout, stderr)
+	terminal, restore, err := openAntigravityTerminal(deps, cfg.antigravitySignInConfig, stdin, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -60,43 +40,25 @@ func runAuthReEnrollCommand(
 		return fmt.Errorf("open store: %w", err)
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		return err
-	}
-	_, _ = fmt.Fprint(stderr, antigravitySignInGuidance)
-	result, err := ward.ReSignInAntigravity(ctx, ward.AntigravityReSignInConfig{
-		EnrollmentID:   domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(cfg.Client)),
-		AccountBinding: cfg.Account,
-		Runtime:        deps.attachedRuntime(cfg.ContainerBin), AgentImage: cfg.AgentImage, Terminal: terminal,
-		CallApproval: cfg.CallApproval,
-		Store:        adapters.Antigravity,
-	})
-	if err != nil {
-		if errors.Is(err, domain.ErrUnapprovedRecipe) {
-			return fmt.Errorf(
-				"the store contains recipe-gated evidence; pass each approved "+
-					"verification-recipe digest with -approved-recipe: %w", err)
-		}
-		return err
-	}
-	return reportAntigravityResult(stdout, stderr, result)
+	return signInAntigravity(ctx, st, deps, cfg.antigravitySignInRequest, terminal, stdout, stderr)
 }
 
 func parseAuthReEnrollConfig(args []string, stderr io.Writer) (authReEnrollConfig, error) {
 	cfg := authReEnrollConfig{ApprovedRecipes: digestSetFlag{}}
-	var client, approveCalls string
+	var (
+		client, identity, agentCLI string
+		signIn                     antigravitySignInFlags
+	)
 	flags := flag.NewFlagSet("freesided auth re-enroll", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&cfg.DBPath, "db", "", "SQLite database path (required)")
 	flags.StringVar(&client, "client", "", "harness client: antigravity_cli (required)")
-	flags.StringVar(&cfg.AuthIdentityID, "auth-identity", "", "enrolled auth identity id (required)")
+	flags.StringVar(&identity, "auth-identity", "", "enrolled auth identity id (required)")
 	flags.StringVar(&cfg.Account, "account", "",
 		"the Google account label the enrollment was recorded with (required)")
-	flags.StringVar(&cfg.AgentImage, "agent-image", "",
-		"digest-pinned agy image the sign-in and its checks run in (required)")
-	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
-	flags.StringVar(&approveCalls, "approve-calls", "", approveCallsUsage)
+	flags.StringVar(&agentCLI, "agent-cli", "",
+		"absolute path of the pinned Antigravity CLI that signs in on the daemon's host")
+	signIn.register(flags)
 	flags.Var(&cfg.ApprovedRecipes, "approved-recipe", "approved verification-recipe digest (repeatable); "+
 		"a fresh store with no recipe-gated evidence needs none")
 	if err := flags.Parse(args); err != nil {
@@ -106,25 +68,18 @@ func parseAuthReEnrollConfig(args []string, stderr io.Writer) (authReEnrollConfi
 		return authReEnrollConfig{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
 	}
 	for _, flag := range []struct{ name, value string }{
-		{"db", cfg.DBPath},
-		{"client", client},
-		{"auth-identity", cfg.AuthIdentityID},
-		{"account", cfg.Account},
-		{"agent-image", cfg.AgentImage},
+		{"db", cfg.DBPath}, {"client", client}, {"auth-identity", identity}, {"account", cfg.Account},
 	} {
 		if flag.value == "" {
 			return authReEnrollConfig{}, fmt.Errorf("-%s is required", flag.name)
 		}
 	}
-	cfg.Client = domain.HarnessClientKind(client)
-	if cfg.Client != domain.HarnessClientAntigravityCLI {
+	if domain.HarnessClientKind(client) != domain.HarnessClientAntigravityCLI {
 		return authReEnrollConfig{}, fmt.Errorf("-client %s: %w", client, errAuthReEnrollClientUnsupported)
 	}
-	if domain.ImageRef(cfg.AgentImage).Validate() != nil {
-		return authReEnrollConfig{}, errors.New("-agent-image must be digest-pinned")
-	}
+	cfg.EnrollmentID = domain.ClientEnrollmentID(identity + "/" + client)
 	var err error
-	if cfg.CallApproval, err = parseAntigravityCallApproval(approveCalls); err != nil {
+	if cfg.antigravitySignInConfig, err = signIn.resolve(agentCLI); err != nil {
 		return authReEnrollConfig{}, err
 	}
 	return cfg, nil

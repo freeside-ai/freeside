@@ -37,10 +37,14 @@ type fakeReviewRun struct {
 }
 
 type fakeReviewCordon struct {
-	mu         sync.Mutex
-	dir        string
-	runs       map[string]*fakeReviewRun
-	noCodexCLI bool
+	mu               sync.Mutex
+	dir              string
+	runs             map[string]*fakeReviewRun
+	noCodexCLI       bool
+	noAntigravityCLI bool
+	antigravityErr   error
+	cancelErr        error
+	antigravityHomes []cordon.AntigravityHome
 }
 
 func (c *fakeReviewCordon) run(runID string) *fakeReviewRun {
@@ -111,6 +115,26 @@ func (v *fakeReviewCordonView) CodexReviewPaths(runID string) cordon.CodexReview
 
 func (v *fakeReviewCordonView) HasCodexCLI() bool { return !v.cordon.noCodexCLI }
 
+func (v *fakeReviewCordonView) AntigravityReview(
+	ctx context.Context, req cordon.AntigravityReviewRequest,
+) (cordon.LaunchResult, error) {
+	v.cordon.mu.Lock()
+	v.cordon.antigravityHomes = append(v.cordon.antigravityHomes, req.Home)
+	err := v.cordon.antigravityErr
+	v.cordon.mu.Unlock()
+	if err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	return v.launch(ctx, req.RunID, req.Home != (cordon.AntigravityHome{}) && req.RequireProof && req.Model != "" &&
+		len(req.Instructions) != 0 && len(req.Prompt) != 0 && req.Checkout != nil && req.DeniedMarker == "")
+}
+
+func (v *fakeReviewCordonView) HasAntigravityCLI() bool { return !v.cordon.noAntigravityCLI }
+
+func (v *fakeReviewCordonView) AntigravityReviewMarkerPaths(runID string) []string {
+	return []string{filepath.Join(v.cordon.dir, runID, "marker"), filepath.Join(v.cordon.dir, runID, "link")}
+}
+
 func (v *fakeReviewCordonView) launch(ctx context.Context, runID string, complete bool) (cordon.LaunchResult, error) {
 	if err := errors.Join(v.alive(), ctx.Err()); err != nil {
 		return cordon.LaunchResult{}, err
@@ -154,6 +178,9 @@ func (v *fakeReviewCordonView) RequestCancellation(_ context.Context, runID stri
 	}
 	if v.cordon.run(runID) == nil {
 		return cordon.ErrNoRun
+	}
+	if v.cordon.cancelErr != nil {
+		return v.cordon.cancelErr
 	}
 	v.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByCanceled})
 	return nil
@@ -209,6 +236,13 @@ func (j mortalReviewJournal) MarkCodexReviewOutcomeReady(ctx context.Context, id
 	return j.Journal.MarkCodexReviewOutcomeReady(ctx, id)
 }
 
+const (
+	antigravityTestIdentity   domain.AuthIdentityID     = "auth-agy"
+	antigravityTestEnrollment domain.ClientEnrollmentID = "enroll-agy"
+)
+
+var cordonedReviewTestNow = time.Date(2026, 12, 10, 12, 1, 0, 0, time.UTC)
+
 type reviewInstructionBlobs map[domain.Digest][]byte
 
 func (b reviewInstructionBlobs) Open(digest domain.Digest) (io.ReadCloser, error) {
@@ -220,37 +254,67 @@ func (b reviewInstructionBlobs) Open(digest domain.Digest) (io.ReadCloser, error
 }
 
 type cordonedReviewHarness struct {
-	codex     bool
-	cordon    *fakeReviewCordon
-	journal   reviewjournal.Journal
-	blobs     reviewInstructionBlobs
-	gone      chan struct{}
-	source    *cordonedReviewSource
-	scenarios map[domain.InvocationID]contract.Scenario
+	vendor     domain.AgentVendor
+	cordon     *fakeReviewCordon
+	st         *store.Store
+	admissions *admittedReviews
+	publicErr  error
+	journal    reviewjournal.Journal
+	blobs      reviewInstructionBlobs
+	gone       chan struct{}
+	source     *cordonedReviewSource
+	scenarios  map[domain.InvocationID]contract.Scenario
 }
 
 var _ contract.ReviewSourceHarness = (*cordonedReviewHarness)(nil)
 
 func newCordonedReviewHarness(t *testing.T) contract.ReviewSourceHarness {
-	return newVendorCordonedReviewHarness(t, false)
+	return newVendorCordonedReviewHarness(t, domain.AgentVendorClaude)
 }
 
 func newCordonedCodexReviewHarness(t *testing.T) contract.ReviewSourceHarness {
-	return newVendorCordonedReviewHarness(t, true)
+	return newVendorCordonedReviewHarness(t, domain.AgentVendorCodex)
 }
 
-func newVendorCordonedReviewHarness(t *testing.T, codex bool) *cordonedReviewHarness {
+func newCordonedAntigravityReviewHarness(t *testing.T) contract.ReviewSourceHarness {
+	return newVendorCordonedReviewHarness(t, domain.AgentVendorAntigravity)
+}
+
+type admittedReviews struct {
+	mu   sync.Mutex
+	byID map[domain.InvocationID]domain.ReviewAdmission
+}
+
+func (a *admittedReviews) put(admission domain.ReviewAdmission) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.byID[admission.InvocationID] = admission
+}
+
+func (a *admittedReviews) get(_ context.Context, id domain.InvocationID) (domain.ReviewAdmission, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	admission, ok := a.byID[id]
+	return admission, ok, nil
+}
+
+func newVendorCordonedReviewHarness(t *testing.T, vendor domain.AgentVendor) *cordonedReviewHarness {
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	adapters, err := wardstore.New(st)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &cordonedReviewHarness{
-		codex:     codex,
-		cordon:    &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}},
-		journal:   adapters.Journal,
-		blobs:     reviewInstructionBlobs{},
-		scenarios: map[domain.InvocationID]contract.Scenario{},
+		vendor: vendor, st: st,
+		admissions: &admittedReviews{byID: map[domain.InvocationID]domain.ReviewAdmission{}},
+		cordon:     &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}},
+		journal:    adapters.Journal,
+		blobs:      reviewInstructionBlobs{},
+		scenarios:  map[domain.InvocationID]contract.Scenario{},
+	}
+	if vendor == domain.AgentVendorAntigravity {
+		seedAntigravityEnrollment(t, st, antigravityTestIdentity, antigravityTestEnrollment, cordonedReviewTestNow.Add(-time.Hour),
+			domain.AntigravityCallReview)
 	}
 	h.Restart(t)
 	return h
@@ -264,6 +328,12 @@ func (h *cordonedReviewHarness) Prepare(t *testing.T, id domain.InvocationID, sc
 	h.blobs[instructions.ResultDigest] = body
 	admission := fake.ReviewAdmission(domain.RoleReviewer, "run-1", id)
 	admission.RunnerClass, admission.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+	if h.vendor == domain.AgentVendorAntigravity {
+		admission.AuthIdentityID, admission.AgentBinding.EnrollmentID = antigravityTestIdentity, antigravityTestEnrollment
+		admission.AgentBinding.HarnessClient = domain.HarnessClientAntigravityCLI
+		admission.AgentBinding.RouteModelID, admission.AgentBinding.NativeEffort = "gemini-4-neon-high", "high"
+	}
+	h.admissions.put(admission)
 	h.scenarios[id] = scenario
 	return exec.ReviewRequest{
 		RunID: "run-1", Round: 1, Repo: "owner/repo", RepositoryID: 42,
@@ -288,24 +358,29 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vendor := claudeCordonedReview
-	if h.codex {
-		vendor = codexCordonedReview
-	}
+	now := func() time.Time { return cordonedReviewTestNow }
+	vendor := map[domain.AgentVendor]cordonedReviewVendor{
+		domain.AgentVendorClaude: claudeCordonedReview, domain.AgentVendorCodex: codexCordonedReview,
+		domain.AgentVendorAntigravity: antigravityCordonedReview,
+	}[h.vendor]
 	access := testCodexAccessSnapshot(t)
 	source, err := newCordonedReviewSource(cordonedReviewConfig{
 		vendor: vendor, codexIdentity: fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-0").AuthIdentityID,
 		codexAccess: func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) { return access, nil },
-		backend:     &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
-		journal:     mortalReviewJournal{Journal: h.journal, gone: h.gone},
-		artifacts:   h.blobs,
+		antigravity: &antigravityReviews{
+			homes: antigravityHomes{store: h.st, now: now}, admitted: h.admissions.get,
+			public: func(context.Context, int64) error { return h.publicErr },
+		},
+		backend:   &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
+		journal:   mortalReviewJournal{Journal: h.journal, gone: h.gone},
+		artifacts: h.blobs,
 		readToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 			return token, nil
 		},
 		prove:               func(context.Context) error { return nil },
 		settle:              func(context.Context, error) error { return nil },
 		configurationDigest: domain.Digest(contentaddr.Sum([]byte("cordoned review configuration"))),
-		now:                 func() time.Time { return time.Date(2026, 12, 10, 12, 1, 0, 0, time.UTC) },
+		now:                 now,
 		logger:              slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -343,7 +418,14 @@ func (h *cordonedReviewHarness) Finish(t *testing.T, id domain.InvocationID) {
 	success := `{"type":"result","subtype":"success","is_error":false,"structured_output":{"findings":[]},` +
 		`"usage":{"input_tokens":3,"output_tokens":2}}`
 	failure := []string{initLine, `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"failed"}`}
-	if h.codex {
+	switch h.vendor {
+	case domain.AgentVendorClaude:
+	case domain.AgentVendorAntigravity:
+		initLine = `{"event":"init","conversation_id":"c","init":{"model":"gemini-4-neon-high","tools":["run_command"]}}`
+		success = `{"event":"result","result":{"conversation_id":"c","num_turns":1,"response":"done","status":"SUCCESS",` +
+			`"structured_output":{"findings":[]},"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`
+		failure = []string{initLine, `{"event":"result","result":{"conversation_id":"c","status":"ERROR","error":"failed"}}`}
+	case domain.AgentVendorCodex:
 		initLine = `{"type":"thread.started","thread_id":"t"}` + "\n" + `{"type":"turn.started"}`
 		success = `{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"{\"findings\":[]}"}}` + "\n" +
 			`{"type":"turn.completed","usage":{"input_tokens":3,"cached_input_tokens":0,"output_tokens":2}}`
@@ -366,6 +448,16 @@ func (h *cordonedReviewHarness) Finish(t *testing.T, id domain.InvocationID) {
 		writeTranscript(initLine, success)
 		h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByExited, TranscriptPath: transcript})
 	}
+}
+
+func (h *cordonedReviewHarness) endWith(t *testing.T, id domain.InvocationID, status int, line string) {
+	t.Helper()
+	runID := cordonedReviewRunID(id)
+	transcript := filepath.Join(h.cordon.dir, runID+".jsonl")
+	if err := os.WriteFile(transcript, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByExited, ExitCode: status, TranscriptPath: transcript})
 }
 
 func (h *cordonedReviewHarness) awaitOutcome(t *testing.T, id domain.InvocationID) {
@@ -398,6 +490,7 @@ func TestCordonedReviewSourceContract(t *testing.T) {
 	t.Parallel()
 	for vendor, harness := range map[string]func(*testing.T) contract.ReviewSourceHarness{
 		"claude": newCordonedReviewHarness, "codex": newCordonedCodexReviewHarness,
+		"antigravity": newCordonedAntigravityReviewHarness,
 	} {
 		t.Run(vendor, func(t *testing.T) {
 			t.Parallel()
