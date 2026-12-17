@@ -82,13 +82,13 @@
 
         @Test func aDisputeSendsOneRoutePerFindingOnlyOnceBothArePicked() async throws {
             let dispute = AttentionFixtures.routedReviewDispute()
-            let form = try await HostedForm(dispute, height: 1_400, ready: "Finding 2 of 2")
+            let form = try await HostedForm(dispute, height: 1_400, ready: "Finding 2 of 2: P2, ")
             defer { form.close() }
             #expect(!form.isEnabled("Apply Finding Routes"))
-            try await form.press("Option 1, Fix in This Pull Request", within: "Finding 1 of 2")
+            try await form.press("Option 1, Fix in This Pull Request", within: "Route for A retry can apply")
             try await form.expect("Option 1, Fix in This Pull Request", selected: true)
             #expect(!form.isEnabled("Apply 1 of 2 Routes"))
-            try await form.press("Option 1, ", within: "Finding 2 of 2")
+            try await form.press("Option 1, ", within: "Route for Document how operators")
             try await form.expect("Apply 2 Routes")
             #expect(form.model.appliedRecord == nil)
 

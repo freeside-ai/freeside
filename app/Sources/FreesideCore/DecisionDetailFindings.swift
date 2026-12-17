@@ -313,11 +313,12 @@ extension DecisionDetailView {
         let presentation = FindingPresentation(message: finding.message)
         let external = finding.external != nil
         let severity = finding.severity.rawValue
+        let spoken = "\(FindingPresentation.severityLabel(severity)), \(finding.message)"
         return VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
             FindingPrompt(
                 number: total > 1 ? number : nil, severity: severity, title: presentation.title,
                 messageBody: presentation.body, source: AttentionDisplay.disputedFindingSource(finding),
-                spokenLabel: "\(FindingPresentation.severityLabel(severity)), \(finding.message)")
+                spokenLabel: total > 1 ? "Finding \(number) of \(total): \(spoken)" : spoken)
             if let closed = closedItem {
                 recordedRoute(
                     finding.finding_id, proposed: finding.settled_route?.value1, in: closed, external: external)
@@ -366,8 +367,6 @@ extension DecisionDetailView {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("Finding \(number) of \(total)"))
     }
 
     private func disputedRoutes(
@@ -668,8 +667,8 @@ private struct FindingPrompt: View {
             }
             VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
                 VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
-                    if severity != nil || title != nil {
-                        heading
+                    if let title {
+                        heading(title)
                     }
                     if !messageBody.isEmpty {
                         DecisionSummaryText(blocks: messageBody, size: .body)
@@ -678,6 +677,10 @@ private struct FindingPrompt: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(spokenLabel))
                 .accessibilityAddTraits(.isHeader)
+                if !severityLeadsTitle {
+                    severityChip
+                        .accessibilityHidden(true)
+                }
                 if let source {
                     Text(source)
                         .font(FreesideFont.readerContext)
@@ -690,25 +693,29 @@ private struct FindingPrompt: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var heading: some View {
-        let layout =
-            dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReaderScale.lineGap))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-        return layout {
-            if let severity {
-                let chip = FindingPresentation.severityCut(severity)
-                StateChip(
-                    label: FindingPresentation.severityLabel(severity), color: chip.cut.text,
-                    dashed: chip.dashed, cut: chip.cut)
+    private var severityLeadsTitle: Bool {
+        title != nil && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    @ViewBuilder private var severityChip: some View {
+        if let severity {
+            let chip = FindingPresentation.severityCut(severity)
+            StateChip(
+                label: FindingPresentation.severityLabel(severity), color: chip.cut.text,
+                dashed: chip.dashed, cut: chip.cut)
+        }
+    }
+
+    private func heading(_ title: AttributedString) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if severityLeadsTitle {
+                severityChip
             }
-            if let title {
-                Text(DecisionSummaryText.inline(title, size: .body, emphasisSize: emphasisSize))
-                    .font(FreesideFont.readerQuestion)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Text(DecisionSummaryText.inline(title, size: .body, emphasisSize: emphasisSize))
+                .font(FreesideFont.readerQuestion)
+                .foregroundStyle(Color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

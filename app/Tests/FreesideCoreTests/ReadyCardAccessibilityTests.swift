@@ -187,12 +187,61 @@
             #expect(walk.descriptions.contains { $0.contains(message) })
         }
 
+        @Test func eachDisputedFindingSpeaksItsNumberOnce() throws {
+            let dispute = AttentionFixtures.routedReviewDispute()
+            let findings = try #require(dispute.item.review_dispute?.value1.findings)
+            let several = try walk(dispute)
+            #expect(
+                several.headings.map(\.label).filter { $0.contains("P1, ") || $0.contains("P2, ") } == [
+                    "Finding 1 of 2: P1, \(findings[0].message)", "Finding 2 of 2: P2, \(findings[1].message)",
+                ])
+            #expect(several.descriptions.count { $0.hasPrefix("Finding 1 of 2") } == 1)
+
+            var single = dispute
+            single.item.review_dispute?.value1.findings?.removeLast()
+            #expect(try walk(single).headings.contains { $0.label == "P1, \(findings[0].message)" })
+        }
+
+        @Test(arguments: [
+            ("A retry can apply the same update twice.", DynamicTypeSize.accessibility3),
+            ("A retry can apply the same update twice.", .accessibility5),
+            ("- The retry drops the lock\n- The lock is never reacquired", .large),
+            ("- The retry drops the lock\n- The lock is never reacquired", .accessibility5),
+        ])
+        func aPriorityNeverPushesAFindingsTextOffTheFirstLine(message: String, size: DynamicTypeSize) throws {
+            var dispute = AttentionFixtures.routedReviewDispute()
+            dispute.item.review_dispute?.value1.findings?[0].message = message
+            var adjudication = AttentionFixtures.findingAdjudicationMarkdownMessages()
+            adjudication.item.finding_adjudication?.value1.proposals[0].finding_message = message
+
+            let withPriority = try #require(
+                try walk(dispute, dynamicTypeSize: size).headings.first { $0.label.hasSuffix(message) })
+            let withoutPriority = try #require(
+                try walk(adjudication, dynamicTypeSize: size).headings.first { $0.label.hasSuffix(message) })
+            #expect(withoutPriority.height > 0)
+            #expect(abs(withPriority.height - withoutPriority.height) < 1)
+        }
+
+        private func walk(
+            _ snapshot: Components.Schemas.AttentionItemSnapshot, dynamicTypeSize: DynamicTypeSize = .large
+        ) throws -> Walk {
+            let window = host(snapshot, dynamicTypeSize: dynamicTypeSize)
+            defer {
+                window.close()
+                setAssistiveClientAttributes(false)
+            }
+            var walk = Walk()
+            try walk.visit(try #require(window.contentView), depth: 0)
+            return walk
+        }
+
         private func host(
             _ snapshot: Components.Schemas.AttentionItemSnapshot,
             expandedDisclosures: Set<DecisionDisclosure> = [],
             now: Date = .now,
             usagePools: [Components.Schemas.UsagePoolSnapshot] = [],
-            runTimelines: DecisionDetailView.RunTimelines = .init()
+            runTimelines: DecisionDetailView.RunTimelines = .init(),
+            dynamicTypeSize: DynamicTypeSize = .large
         ) -> NSWindow {
             _ = FreesideFont.registration
             setAssistiveClientAttributes(true)
@@ -204,6 +253,7 @@
             )
             .frame(width: 560, height: 900)
             .textSelection(.enabled)
+            .dynamicTypeSize(dynamicTypeSize)
 
             let window = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 560, height: 900),
@@ -229,6 +279,7 @@
             var descriptions: [String] = []
             var texts: [String] = []
             var buttons: [String] = []
+            var headings: [(label: String, height: CGFloat)] = []
 
             mutating func visit(_ object: AnyObject, depth: Int) throws {
                 guard seen.insert(ObjectIdentifier(object)).inserted else { return }
@@ -255,6 +306,11 @@
                     labels += 1
                     descriptions.append(label)
                     if value(.role) as? String == NSAccessibility.Role.button.rawValue { buttons.append(label) }
+                    if value(.role) as? String == "AXHeading",
+                        let frame = value(NSAccessibility.Attribute(rawValue: "AXFrame")) as? NSRect
+                    {
+                        headings.append((label, frame.height))
+                    }
                 }
                 for attribute: NSAccessibility.Attribute in [.title, .value, .help, .role] {
                     if let text = value(attribute) as? String, attribute == .title || attribute == .value,
