@@ -96,7 +96,7 @@ struct ScopedTasksView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
                         name(row)
-                        status(row)
+                        status(row, wraps: true)
                     }
                     Spacer(minLength: 0)
                     chevron
@@ -120,11 +120,11 @@ struct ScopedTasksView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func status(_ row: Row) -> some View {
+    private func status(_ row: Row, wraps: Bool = false) -> some View {
         Text(row.status)
             .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
-            .fixedSize()
+            .fixedSize(horizontal: !wraps, vertical: true)
     }
 
     private var chevron: some View {

@@ -1127,6 +1127,19 @@
                             title: WorkStatus.Position.stage("implementation").label,
                             rows: ScopedTasksView.rows(implementation, runs: []), onOpenTask: { _ in }, onClear: {}
                         ).content.background(Color.ground))))
+            surfaces.append(
+                Surface(
+                    name: "work-status-scoped-tasks-phone-320", width: 320,
+                    view: AnyView(
+                        ScopedTasksView(
+                            title: "All Tasks",
+                            rows: ScopedTasksView.rows(implementation, runs: []) + [
+                                .init(
+                                    id: "task-published",
+                                    name: .init(text: "Summarize review rounds on the card", source: .agent),
+                                    status: "Published · See Review Status")
+                            ], onOpenTask: { _ in }, onClear: {}
+                        ).content.background(Color.ground))))
             surfaces += try workHoursSurfaces(tasks: tasks, store: store)
             store.selectNarrowing(.position(.held(.usage_pool_exhausted)))
             try surfaces.append(
