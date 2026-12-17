@@ -22,6 +22,7 @@
             case steeringWaiting
             case steeringDraft
             case steeringRetry
+            case unsent
 
             var surface: String {
                 switch self {
@@ -38,6 +39,7 @@
                 case .steeringWaiting: "agent-transcript-steering-waiting"
                 case .steeringDraft: "agent-transcript-steering-draft"
                 case .steeringRetry: "agent-transcript-steering-retry"
+                case .unsent: "agent-transcript-unsent"
                 }
             }
         }
@@ -47,7 +49,7 @@
         static func sheet(_ state: State) -> AnyView {
             switch state {
             case .running, .steering, .steeringWaiting, .steeringDraft, .steeringRetry: return runningSheet(state)
-            case .finished, .open, .failed, .end, .unreadable, .raw, .structured, .structuredFailed: break
+            case .finished, .open, .failed, .end, .unreadable, .raw, .structured, .structuredFailed, .unsent: break
             }
             let structured = state == .structured || state == .structuredFailed
             let failed = state == .failed || state == .structuredFailed
@@ -59,6 +61,10 @@
                 outcome: failed ? .failed : .finished,
                 workingTime: structured ? 3 * 60 : failed ? 9 * 60 : 16 * 60,
                 prompt: state == .raw ? nil : structured ? specificationPrompt : prompt,
+                unsent: state == .unsent
+                    ? UnsentWriterMessage(
+                        text: followUp, reason: "The agent stopped before this message was sent.",
+                        rendersInteractiveControls: false) : nil,
                 folds: AgentTranscriptFoldPreferences(defaults: nil, open: [digest: openFolds(state, presentation)]),
                 presentation: presentation, showsRaw: state == .raw, rendersScrollableContent: false,
                 screenshotHeight: state == .end || state == .raw ? 560 : nil)
@@ -137,7 +143,7 @@
             }
             switch state {
             case .finished, .failed, .raw, .running, .structured, .structuredFailed, .steering, .steeringWaiting,
-                .steeringDraft, .steeringRetry:
+                .steeringDraft, .steeringRetry, .unsent:
                 return []
             case .unreadable:
                 return ["unreadable"]

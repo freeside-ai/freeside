@@ -56,34 +56,62 @@ struct RunningTranscriptSheet: View {
     @State private var endedMisses = 0
     @State private var folds = AgentTranscriptFoldPreferences(defaults: nil)
 
+    @State private var wasOffered = false
+    @State private var closeRequested = false
+
     var body: some View {
-        if let kept {
-            AgentTranscriptSheet(
-                digest: kept.digest, bytes: kept.bytes, mediaType: kept.mediaType, title: title,
-                outcome: kept.outcome, format: kept.format, workingTime: workingTime, prompt: kept.prompt,
-                operatorMessages: messages.messages(merging: operatorMessages))
-        } else {
-            AgentTranscriptSheet(
-                digest: invocationID, bytes: [], mediaType: "application/jsonl", title: title, outcome: .running,
-                format: format, prompt: prompt, running: running,
-                operatorMessages: messages.messages(merging: operatorMessages),
-                composer: composer, folds: folds
-            )
-            .task(id: endedOutcome) { await follow() }
+        AgentTranscriptSheet(
+            digest: kept?.digest ?? invocationID, bytes: kept?.bytes ?? [],
+            mediaType: kept?.mediaType ?? "application/jsonl", title: title, outcome: kept?.outcome ?? .running,
+            format: kept?.format ?? format,
+            workingTime: kept == nil ? nil : workingTime, prompt: kept == nil ? prompt : kept?.prompt,
+            running: kept == nil ? running : nil, operatorMessages: messages.messages(merging: operatorMessages),
+            composer: composer, unsent: unsent, close: { closeRequested = true },
+            folds: kept == nil ? folds : .shared
+        )
+        .modifier(TranscriptExitGuard(messages: messages, hasEnded: hasEnded, isRequested: $closeRequested))
+        .onChange(of: isOffered, initial: true) { _, isOffered in
+            if isOffered { wasOffered = true }
         }
+        .task(id: endedOutcome) { await follow() }
+    }
+
+    private var hasEnded: Bool { kept != nil || endedOutcome != nil }
+
+    private var isOffered: Bool {
+        WriterMessageModel.offersComposer(
+            invocationID: invocationID, timeline: coordinator.timelinesByRunID[runID],
+            stages: coordinator.runs.first { $0.run.id == runID }?.run.stages ?? [])
     }
 
     private var composer: WriterMessageComposer? {
-        let stages = coordinator.runs.first { $0.run.id == runID }?.run.stages ?? []
-        guard endedOutcome == nil,
-            WriterMessageModel.offersComposer(
-                invocationID: invocationID, timeline: coordinator.timelinesByRunID[runID], stages: stages)
-        else { return nil }
+        guard !hasEnded, isOffered || wasOffered else { return nil }
         let model = messages
+        let takesMessages = isOffered
+        let unavailable =
+            model.unavailableReason ?? (takesMessages ? nil : "The agent isn’t taking messages right now.")
+        let notice = [model.failure, unavailable].compactMap { $0 }.joined(separator: " ")
         return WriterMessageComposer(
-            draft: Bindable(model).draft, canSend: model.canSend, showsRetry: model.hasUnanswered,
-            canRetry: model.canRetry, sending: model.sending, notice: model.unavailableReason ?? model.failure,
+            draft: Bindable(model).draft, canSend: takesMessages && model.canSend, showsRetry: model.hasUnanswered,
+            canRetry: takesMessages && model.canRetry, sending: model.sending, closesWhenAnswered: closeRequested,
+            notice: notice.isEmpty ? nil : notice,
             send: { Task { await model.send() } }, retry: { Task { await model.retry() } })
+    }
+
+    private var unsent: UnsentWriterMessage? {
+        guard hasEnded else { return nil }
+        let reason: String
+        switch messages.exit {
+        case .close: return nil
+        case .awaitAnswer: reason = "Sending…"
+        case .abandonUnanswered where messages.hasUnanswered:
+            reason = "The agent stopped before this message was confirmed. It may have arrived."
+        case .abandonUnanswered:
+            reason = "The agent stopped before an earlier message was confirmed. It may have arrived."
+        case .discardDraft: reason = messages.failure ?? "The agent stopped before this message was sent."
+        }
+        return UnsentWriterMessage(
+            text: messages.hasText ? messages.draft : "", reason: reason, isPending: messages.sending)
     }
 
     private func follow() async {

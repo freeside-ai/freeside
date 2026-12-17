@@ -29,6 +29,8 @@ struct AgentTranscriptSheet: View {
     var running: Running? = nil
     var operatorMessages: [Components.Schemas.OperatorMessage] = []
     var composer: WriterMessageComposer? = nil
+    var unsent: UnsentWriterMessage? = nil
+    var close: (() -> Void)? = nil
     var folds: AgentTranscriptFoldPreferences = .shared
     var rendersScrollableContent = true
     var screenshotHeight: CGFloat? = nil
@@ -48,6 +50,7 @@ struct AgentTranscriptSheet: View {
         format: AgentTranscriptPresentation.Format = .claude, workingTime: TimeInterval? = nil, prompt: String? = nil,
         running: Running? = nil,
         operatorMessages: [Components.Schemas.OperatorMessage] = [], composer: WriterMessageComposer? = nil,
+        unsent: UnsentWriterMessage? = nil, close: (() -> Void)? = nil,
         folds: AgentTranscriptFoldPreferences = .shared,
         presentation: AgentTranscriptPresentation? = nil, showsRaw: Bool = false,
         rendersScrollableContent: Bool = true, screenshotHeight: CGFloat? = nil
@@ -63,6 +66,8 @@ struct AgentTranscriptSheet: View {
         self.running = running
         self.operatorMessages = operatorMessages
         self.composer = composer
+        self.unsent = unsent
+        self.close = close
         self.folds = folds
         self.rendersScrollableContent = rendersScrollableContent
         self.screenshotHeight = screenshotHeight
@@ -109,6 +114,11 @@ struct AgentTranscriptSheet: View {
                     .padding(.horizontal, isCompact ? 12 : margin)
                     .padding(.top, 10)
                     .padding(.bottom, isCompact ? 12 : 20)
+            } else if let unsent {
+                unsent
+                    .padding(.horizontal, margin)
+                    .padding(.vertical, 14)
+                    .overlay(alignment: .top) { ReaderRule() }
             }
         }
         .readerTreatment()
@@ -209,7 +219,7 @@ struct AgentTranscriptSheet: View {
 
     private var closeButton: some View {
         Button {
-            dismiss()
+            if let close { close() } else { dismiss() }
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: min(closeGlyph, 24), weight: .medium))

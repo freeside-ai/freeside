@@ -7,6 +7,7 @@ struct WriterMessageComposer: View {
     let showsRetry: Bool
     let canRetry: Bool
     let sending: Bool
+    var closesWhenAnswered = false
     let notice: String?
     let send: () -> Void
     let retry: () -> Void
@@ -132,7 +133,9 @@ struct WriterMessageComposer: View {
 
     @ViewBuilder private var status: some View {
         if sending {
-            line("Sending…", color: .inkDim)
+            line(
+                closesWhenAnswered ? "Sending… The transcript closes once the daemon confirms." : "Sending…",
+                color: .inkDim)
         } else if let notice {
             line(notice, color: .waxText)
         }
@@ -199,5 +202,58 @@ private struct SendArrow<Label: View>: View {
                     .padding(-3)
             }
             .contentShape(Circle().inset(by: -5))
+    }
+}
+
+struct UnsentWriterMessage: View {
+    let text: String
+    let reason: String
+    var isPending = false
+    var rendersInteractiveControls = true
+
+    private static let textCap: CGFloat = 148
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(reason)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(isPending ? Color.inkDim : Color.waxText)
+                .fixedSize(horizontal: false, vertical: true)
+            if !text.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    message
+                    Button("Copy") {
+                        guard rendersInteractiveControls else { return }
+                        Clipboard.copy(text)
+                    }
+                    .buttonStyle(.plain)
+                    .font(FreesideFont.readerAction)
+                    .foregroundStyle(Color.ink)
+                    .readerTapTarget()
+                    .freesideFocusRing(cornerRadius: 4)
+                    .accessibilityLabel("Copy message")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.ground2, in: RoundedRectangle(cornerRadius: 15))
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var message: some View {
+        let body = Text(verbatim: text)
+            .font(FreesideFont.readerBody)
+            .foregroundStyle(Color.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if rendersInteractiveControls {
+            ScrollView { body.textSelection(.enabled) }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: Self.textCap)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            body
+        }
     }
 }
