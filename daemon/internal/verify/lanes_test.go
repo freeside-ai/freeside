@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,11 +28,13 @@ type laneEnd struct {
 type laneRoom struct {
 	lanes    int
 	leftRuns func(context.Context) error
+	release  chan struct{}
 
 	mu         sync.Mutex
 	running    map[int]bool
 	peak       int
 	started    []int
+	returned   []int
 	deadlines  map[int]time.Time
 	canceled   []int
 	workspaces map[string]bool
@@ -101,15 +104,24 @@ func (r *laneRoom) RunCommand(ctx context.Context, ordinal int, workdir string, 
 		defer r.mu.Unlock()
 		delete(r.running, ordinal)
 	}()
-	select {
-	case end := <-r.ends[ordinal]:
-		return StepResult{ExitCode: end.exit, Output: fmt.Appendf(nil, "output of %d\n", ordinal)}, end.err
-	case <-ctx.Done():
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.canceled = append(r.canceled, ordinal)
-		return StepResult{}, ctx.Err()
+	var end laneEnd
+	if r.release != nil {
+		<-r.release
+		end = <-r.ends[ordinal]
+	} else {
+		select {
+		case end = <-r.ends[ordinal]:
+		case <-ctx.Done():
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.canceled = append(r.canceled, ordinal)
+			return StepResult{}, ctx.Err()
+		}
 	}
+	r.mu.Lock()
+	r.returned = append(r.returned, ordinal)
+	r.mu.Unlock()
+	return StepResult{ExitCode: end.exit, Output: fmt.Appendf(nil, "output of %d\n", ordinal)}, end.err
 }
 
 func (r *laneRoom) inFlight() []int {
@@ -358,5 +370,79 @@ func TestNoCommandStartsWhenLeftRunsCannotBeSettled(t *testing.T) {
 	room.leftRuns = func(context.Context) error { return unproven }
 	if got := <-verifyInLanes(t.Context(), checkout, opts); !errors.Is(got.err, unproven) || len(room.started) != 0 {
 		t.Fatalf("verification = %v after starting %v, want the settling error and no start", got.err, room.started)
+	}
+}
+
+func transcriptContent(t *testing.T, result Result) []byte {
+	t.Helper()
+	for _, item := range result.Evidence {
+		if item.Artifact.Type == ArtifactTypeCommandTranscript {
+			return item.Content
+		}
+	}
+	t.Fatalf("missing command transcript evidence in %+v", result.Evidence)
+	return nil
+}
+
+func TestSimultaneousFailuresKeepLowestOrdinalAndOmitLaterEvidence(t *testing.T) {
+	t.Parallel()
+	changes := []importer.Change{{Path: "main.go", Kind: importer.ChangeAdded, Mode: "100644", Digest: "sha256:bb"}}
+	skippedMiddle := `{"commands": [["go", "0"], {"argv": ["go", "1"], "room": "project_image", "paths": ["docs/"]}, ["go", "2"], ["go", "3"]], "capture": "none"}`
+	for name, tc := range map[string]struct {
+		recipe     string
+		changes    []importer.Change
+		starts     []int
+		ends       map[int]laneEnd
+		omitOutput string
+	}{
+		"adjacent lanes fail simultaneously": {
+			recipe:     fourCommandRecipe,
+			starts:     []int{0, 1},
+			ends:       map[int]laneEnd{0: {exit: 2}, 1: {exit: 3}},
+			omitOutput: "output of 1\n",
+		},
+		"skipped middle with simultaneous failures": {
+			recipe:     skippedMiddle,
+			changes:    changes,
+			starts:     []int{0, 2},
+			ends:       map[int]laneEnd{0: {exit: 2}, 2: {exit: 4}},
+			omitOutput: "output of 2\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkout, opts := laneFixture(t, tc.changes, tc.recipe)
+			want := verifySerially(t, checkout, opts, tc.ends)
+			room := newLaneRoom(2)
+			room.release = make(chan struct{})
+			for _, ordinal := range tc.starts {
+				room.ends[ordinal] = make(chan laneEnd, 1)
+				room.ends[ordinal] <- tc.ends[ordinal]
+			}
+			opts.Rooms = imageRooms(room)
+			done := verifyInLanes(t.Context(), checkout, opts)
+			room.awaitStarts(t, tc.starts...)
+			if inFlight := room.inFlight(); !slices.Equal(inFlight, tc.starts) {
+				t.Fatalf("in flight %v, want %v", inFlight, tc.starts)
+			}
+			close(room.release)
+			got := <-done
+			requireSame(t, got, want)
+			slices.Sort(room.returned)
+			if !slices.Equal(room.returned, tc.starts) || len(room.canceled) != 0 {
+				t.Fatalf("returned %v canceled %v, want both %v to return failure despite cancellation",
+					room.returned, room.canceled, tc.starts)
+			}
+			transcript := transcriptContent(t, got.result)
+			if bytes.Contains(transcript, []byte(tc.omitOutput)) {
+				t.Fatalf("transcript kept omitted failure %q:\n%s", tc.omitOutput, transcript)
+			}
+			if inFlight := room.inFlight(); len(inFlight) != 0 {
+				t.Fatalf("returned with %v in flight", inFlight)
+			}
+			if len(room.started) != len(tc.starts) {
+				t.Fatalf("started %v, want no command after failure", room.started)
+			}
+		})
 	}
 }

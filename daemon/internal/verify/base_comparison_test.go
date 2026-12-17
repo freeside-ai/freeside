@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -133,5 +134,70 @@ func TestCancelingABaseRunEndsTheVerification(t *testing.T) {
 	result, err := Verify(ctx, checkout, opts)
 	if !errors.Is(err, context.Canceled) || result.Outcome != "" {
 		t.Fatalf("verification canceled on the base = %+v, %v; want no verdict", result, err)
+	}
+}
+
+func TestTwoLaneBaseComparisonPicksLowestDecidingFailureAfterDrain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ends        map[int]laneEnd
+		wantOrdinal int
+		wantBase    bool
+	}{
+		"later fails first, then earlier fails": {
+			ends:        map[int]laneEnd{0: {exit: 2}, 1: {exit: 3}},
+			wantOrdinal: 0,
+			wantBase:    true,
+		},
+		"later fails with positive exit, earlier ends without exit": {
+			ends:     map[int]laneEnd{0: {exit: -1}, 1: {exit: 3}},
+			wantBase: false,
+		},
+		"later fails first, earlier passes": {
+			ends:        map[int]laneEnd{0: {}, 1: {exit: 2}},
+			wantOrdinal: 1,
+			wantBase:    true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkout, opts := laneFixture(t, nil, fourCommandRecipe)
+			want := verifySerially(t, checkout, opts, tc.ends)
+			room := &comparingRoom{laneRoom: newLaneRoom(2), base: baseExits(0)}
+			opts.Rooms = imageRooms(room)
+			done := verifyInLanes(t.Context(), checkout, opts)
+			room.awaitStarts(t, 0, 1)
+			room.ends[1] <- tc.ends[1]
+			room.ends[0] <- tc.ends[0]
+			got := <-done
+			if got.err != nil || got.result.Outcome != OutcomeFailed {
+				t.Fatalf("verification = %+v", got)
+			}
+			if !tc.wantBase {
+				if got.result.BaseComparison != nil || len(room.runs) != 0 {
+					t.Fatalf("base comparison = %+v after runs %+v, want none", got.result.BaseComparison, room.runs)
+				}
+			} else {
+				wantRuns := []baseRun{{
+					ordinal: tc.wantOrdinal,
+					baseSHA: opts.BaseSHA,
+					argv:    []string{"go", strconv.Itoa(tc.wantOrdinal)},
+					files:   map[string]bool{"README.md": true, "main.go": false, "ran": false},
+				}}
+				if len(room.runs) == 1 && len(room.runs[0].beside) == 0 {
+					room.runs[0].beside = nil
+				}
+				if !reflect.DeepEqual(room.runs, wantRuns) {
+					t.Fatalf("base runs = %+v, want %+v", room.runs, wantRuns)
+				}
+				comp := got.result.BaseComparison
+				if comp == nil || comp.Outcome != BaseOutcomePassed || comp.BaseSHA != opts.BaseSHA ||
+					comp.Command() != "go "+strconv.Itoa(tc.wantOrdinal) {
+					t.Fatalf("comparison = %+v", comp)
+				}
+				got.result.BaseComparison = nil
+			}
+			requireSame(t, got, want)
+		})
 	}
 }
