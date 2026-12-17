@@ -99,7 +99,7 @@ struct WriterMessageComposer: View {
                     .accessibilityHidden(true)
             }
             .accessibilityLabel("Message to the agent")
-            .modifier(CaretStaysVisible(isFocused: fieldIsFocused))
+            .modifier(CaretStaysVisible(text: draft, isFocused: fieldIsFocused))
     }
 
     @ViewBuilder private var placeholder: some View {
@@ -185,28 +185,45 @@ struct WriterMessageComposer: View {
 }
 
 private struct CaretStaysVisible: ViewModifier {
+    let text: String
     let isFocused: Bool
 
     func body(content: Content) -> some View {
         #if os(iOS)
-            content.onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: { before, after in
-                guard isFocused, after < before else { return }
-                Task {
-                    UIApplication.shared.sendAction(
-                        #selector(UITextView.scrollCaretToVisible), to: nil, from: nil, for: nil)
+            content
+                .onChange(of: text) { sendToFocusedField(#selector(UITextView.finishEditAndScrollCaretToVisible)) }
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: { before, after in
+                    guard isFocused, after < before else { return }
+                    sendToFocusedField(#selector(UITextView.scrollCaretToVisible))
                 }
-            }
         #else
             content
         #endif
     }
+
+    #if os(iOS)
+        private func sendToFocusedField(_ action: Selector) {
+            Task { UIApplication.shared.sendAction(action, to: nil, from: nil, for: nil) }
+        }
+    #endif
 }
 
 #if os(iOS)
     extension UITextView {
         @objc fileprivate func scrollCaretToVisible() { scrollRangeToVisible(selectedRange) }
+
+        @objc fileprivate func finishEditAndScrollCaretToVisible() {
+            window?.layoutIfNeeded()
+            if let textLayoutManager {
+                textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
+                textLayoutManager.textViewportLayoutController.layoutViewport()
+            }
+            layoutIfNeeded()
+            guard let caret = selectedTextRange.map({ caretRect(for: $0.end) }) else { return }
+            scrollRectToVisible(caret, animated: false)
+        }
     }
 #endif
 
