@@ -232,6 +232,19 @@
             #expect(stage.window.attachedSheet === sheet && editor.string == Self.text)
             #expect(stage.navigation.path == page)
 
+            await settle { sheet.firstResponder === editor }
+            #expect(sheet.firstResponder === editor)
+            let scroll = try #require(editor.enclosingScrollView)
+            let oneLine = scroll.frame.height
+            editor.insertNewline(nil)
+            editor.insertText("Then check the log.", replacementRange: editor.selectedRange())
+            await settle { scroll.frame.height > oneLine + 10 }
+            #expect(scroll.frame.height > oneLine + 10)
+            #expect(editor.string == Self.text + "\nThen check the log.")
+            #expect(labels(in: sheet).contains(TranscriptExitGuard.heldLinkNote))
+            #expect(stage.navigation.path == page)
+            #expect(await stage.held().isEmpty)
+
             try escape(sheet)
             try await press("Discard Draft", in: try await warning(over: sheet))
             await settle { stage.navigation.path == [.attentionItem(RootStage.linkedItem)] }
