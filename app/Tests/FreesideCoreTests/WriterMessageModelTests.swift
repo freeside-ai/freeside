@@ -191,9 +191,45 @@ import Testing
         let sending = Task { await model.send() }
         while !model.sending { await Task.yield() }
         #expect(!model.canSend)
+        await model.send()
+        await model.retry()
+        #expect(model.sending)
         await gate.open()
         await sending.value
         #expect(!model.sending && model.draft.isEmpty)
+        #expect(await server.operatorMessages(runID: Self.runID, invocationID: Self.running).count == 1)
+    }
+
+    @Test func theExitFollowsWhatClosingWouldLose() async {
+        let server = MockServer()
+        let coordinator = await coordinator(server)
+        let gate = AsyncGate()
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" { await gate.wait() }
+        }
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { throw InjectedFailure() }
+        }
+        let model = model(coordinator)
+        #expect(model.exit == .close)
+        model.draft = " \n"
+        #expect(model.exit == .close)
+        model.draft = "Once."
+        #expect(model.exit == .discardDraft)
+
+        let sending = Task { await model.send() }
+        while !model.sending { await Task.yield() }
+        #expect(model.exit == .awaitAnswer)
+        await gate.open()
+        await sending.value
+        #expect(model.exit == .abandonUnanswered)
+        model.draft = "Edited."
+        #expect(model.exit == .abandonUnanswered)
+
+        model.settle(polled: await server.operatorMessages(runID: Self.runID, invocationID: Self.running))
+        #expect(model.exit == .discardDraft)
+        model.draft = ""
+        #expect(model.exit == .close)
     }
 
     @Test func theTextMustHoldACharacterAndFitTheBound() {
@@ -252,7 +288,9 @@ import Testing
         for (refusal, label) in labels {
             #expect(WriterMessageModel.stateLabel(message("m", ordinal: 1, state: .refused, refusal: refusal)) == label)
         }
-        #expect(WriterMessageModel.stateLabel(message("m", ordinal: 1, state: .recorded)) == "Waiting")
+        #expect(
+            WriterMessageModel.stateLabel(message("m", ordinal: 1, state: .recorded))
+                == "Recorded, waiting for delivery")
         #expect(WriterMessageModel.stateLabel(message("m", ordinal: 1, state: .unknown)) == "Status unknown")
     }
 }

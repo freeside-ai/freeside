@@ -53,7 +53,11 @@ package final class WriterMessageModel {
     }
 
     package static func isSendable(_ text: String) -> Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= maxTextBytes
+        !isBlank(text) && text.utf8.count <= maxTextBytes
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var retryable: Components.Schemas.ClientCommand? {
@@ -67,6 +71,21 @@ package final class WriterMessageModel {
     package var failure: String? {
         hasUnanswered ? "The daemon didn’t answer. Retry sends the same message again." : lastRefusal
     }
+
+    package enum Exit: Equatable {
+        case close
+        case awaitAnswer
+        case discardDraft
+        case abandonUnanswered
+    }
+
+    package var exit: Exit {
+        if sending { return .awaitAnswer }
+        if unanswered != nil { return .abandonUnanswered }
+        return hasText ? .discardDraft : .close
+    }
+
+    package var hasText: Bool { !Self.isBlank(draft) }
 
     package var canRetry: Bool { hasUnanswered && !sending && unavailableReason == nil }
 
@@ -179,7 +198,7 @@ package final class WriterMessageModel {
 
     package nonisolated static func stateLabel(_ message: Components.Schemas.OperatorMessage) -> String {
         switch message.state {
-        case .recorded: "Waiting"
+        case .recorded: "Recorded, waiting for delivery"
         case .delivered: "Delivered"
         case .refused: "Refused: \(refusalLabel(message.refusal?.value1))"
         case .unknown: "Status unknown"
