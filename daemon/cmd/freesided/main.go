@@ -808,8 +808,7 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 		once.Wait = 0
 		cfg.ListenWait = &once
 	}
-	ctx, stop = newContext()
-	h, err = run(ctx, stop, cfg)
+	h, ctx, stop, err = runOnceDatabaseLockFrees(newContext, cfg)
 	if err == nil && holds != nil {
 		h.mintHoldRetryAt = holds.RetryAt()
 	}
@@ -817,6 +816,23 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 		h.missingContainerCLI = missing
 	}
 	return h, ctx, stop, err
+}
+
+func runOnceDatabaseLockFrees(newContext func() (context.Context, func()), cfg config) (*daemon, context.Context, func(), error) {
+	ctx, stop := newContext()
+	for tries := 1; ; tries++ {
+		h, err := run(ctx, stop, cfg)
+		if !errors.Is(err, daemonlock.ErrAlreadyRunning) || tries == restartLockTries {
+			return h, ctx, stop, err
+		}
+		stop()
+		ctx, stop = newContext()
+		select {
+		case <-ctx.Done():
+			return h, ctx, stop, err
+		case <-time.After(restartLockWait):
+		}
+	}
 }
 
 type daemon struct {
