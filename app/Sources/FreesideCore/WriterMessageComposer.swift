@@ -69,7 +69,7 @@ struct WriterMessageComposer: View {
 
     @ViewBuilder private var field: some View {
         if rendersInteractiveControls {
-            UpToIdealHeight(minimum: fieldFloor) {
+            UpToIdealHeight(minimum: fieldFloor + 2 * Self.editorPadding) {
                 sizedText
                     .hidden()
                     .accessibilityHidden(true)
