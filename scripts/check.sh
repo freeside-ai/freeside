@@ -432,6 +432,21 @@ daemon_build() {
   in_dir "$ROOT/daemon" env CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
     go build -o /dev/null ./cmd/freeside-commit-plan
 }
+
+daemon_verification_settings() {
+  daemon_test_plan_flags=()
+  if [[ ${DAEMON_VERIFY:-} == 1 ]]; then
+    if [[ -n ${TMPDIR:-} && $PATH == "${TMPDIR%/*}/tools:"* &&
+          ${MISE_STATE_DIR:-} == "${TMPDIR%/*}/mise-state" &&
+          -x ${TMPDIR%/*}/tools/freeside-commit-plan ]]; then
+      export GOFLAGS=-p=4 GOMAXPROCS=8 GOGC=200
+      daemon_test_plan_flags=(--cordoned)
+    else
+      export GOFLAGS=-p=2 GOMEMLIMIT=768MiB
+    fi
+  fi
+}
+
 daemon_test_shard_mode() {
   [[ ${DAEMON_TEST_SHARD_KIND+x}${DAEMON_TEST_SHARD_INDEX+x}${DAEMON_TEST_SHARD_COUNT+x}${DAEMON_TEST_INTEGRATION_SHARDS+x}${DAEMON_TEST_EVIDENCE_DIR+x} ]]
 }
@@ -459,7 +474,8 @@ daemon_test_partitioned() {
   local count=$1 logs=$2 plan kind package pattern integration='' rest=() patterns=()
   local go_test=(${daemon_test_sandbox[@]+"${daemon_test_sandbox[@]}"} go test -timeout 30m)
   local pids=() pid i code rc=0
-  plan=$(in_dir "$ROOT" python3 scripts/daemon-test-shards.py local --count "$count") || return 1
+  plan=$(in_dir "$ROOT" python3 scripts/daemon-test-shards.py local --count "$count" \
+    ${daemon_test_plan_flags[@]+"${daemon_test_plan_flags[@]}"}) || return 1
   while read -r kind package pattern; do
     case $kind in
       rest) rest+=("$package") ;;
@@ -897,6 +913,9 @@ daemon_trim_go_cache() {
 daemon_test() (
   local vars decoy tmp='' home='' live rc=0
   daemon_test_slot='' daemon_test_limit='' daemon_test_sandbox=()
+  if ((${#daemon_test_plan_flags[@]})); then
+    export PATH=${PATH#*:}
+  fi
   daemon_test_use_real_git
   daemon_test_take_slot
   # An ambient repository (GIT_DIR from `git rebase -x`) must reach neither
@@ -1223,6 +1242,7 @@ for step in "$@"; do
 done
 
 if [ "$component" = daemon ]; then
+  daemon_verification_settings
   # Shares compiled packages and test results across checkouts; see the
   # header. Appending keeps a caller's flags, such as a ward recipe's -p=2.
   export GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath"

@@ -1438,6 +1438,21 @@ discovery, for a small machine or a comparison; a value that is not a
 positive integer is a usage error. Runs with `--` arguments and CI shard
 runs ignore the setting.
 
+The approved daemon command sets `DAEMON_VERIFY=1`. When the launcher
+supplies the cordon's tools prefix, temporary directory, mise state, and
+commit-plan shim, the command uses `GOFLAGS=-p=4`, `GOMAXPROCS=8`, and
+`GOGC=200`. Only the test step drops that launch-specific prefix from
+`PATH`. The tests need the host tools, and Go keys results on the full
+`PATH` whenever a test looks up an executable.
+
+For that command, the local planner starts long packages first. With at
+least three partitions it groups the integration families that open files
+in the checkout. A fresh checkout invalidates that group's result. Other
+groups can reuse Go results when their binaries and inputs still match.
+Keep `CHECKOUT_READERS` in `scripts/daemon-test-shards.py` aligned with
+reads of files in the source tree. A new or renamed family still runs
+through compiled discovery and the exact-once partition check.
+
 Partitions spend idle cores, so a run that holds a slot under a limit above
 1, which owns only its share of the machine, runs as one `go test ./...`
 unless `DAEMON_TEST_INTEGRATION_PARTITIONS` is set. Each partition would
@@ -1810,6 +1825,72 @@ at exit). Only benchmarks run (`-run '^$'`). `merge-profiles` runs
 `go tool pprof -proto` and refuses an existing `--out` file. `--pgo`,
 `--pgo-base`, and `--pgo-head` pass `-pgo=<file>` to `go test` and record the
 file's SHA-256 in the sidecar's `pgo` field.
+
+## Benchmarking Cordoned Verification
+
+Use an idle, eligible **non-production** macOS daemon host. This driver
+builds and runs local code outside the cordon to set up the experiment.
+Use only trusted local commits or trees, a trusted checkout of the driver,
+and a run account with the pinned tools and Claude CLI. Both revisions must
+include the changes from #4794. Reserve the host for the whole campaign,
+including setup, calibration, and warm-up. Keep results outside the checkout.
+
+```sh
+out=$(mktemp -d)
+base=$(git merge-base origin/main HEAD)
+python3 scripts/cordoned-verify-bench.py calibrate --source "$base" --out "$out/aa" --rounds 1 --fresh-change
+python3 scripts/cordoned-verify-bench.py interleave --base "$base" --head HEAD --out "$out/ab" --rounds 3 --fresh-change
+python3 scripts/cordoned-verify-bench.py compare "$out/ab/a" "$out/ab/b"
+```
+
+The driver archives each revision and reverses the two-file change in
+`bfe00cb5f8e3c33f1a2b44cd34cebddafe4cb275` to create a disposable cycle base.
+It reapplies the patch to make the imported head. The approved recipe comes
+from that cycle base. The default `daemon-only` fixture must run ordinals 0,
+3, 4, and 11 and supply the eight expected skip proofs. The local harness
+uses the real host proof, fresh command workspaces, and
+`verifyAndCheckpoint`. The interval runs from the recorded verification
+start to the verdict for that invocation. Check admission and total time,
+command overlap, slot waits, releases, setup, and cleanup alongside it.
+
+Run controls separately with new output directories. Use `run --source HEAD
+--warmup --out "$out/control"` for a single side or add the same options to
+`interleave` for paired measurements.
+
+- `--places 1` limits admission to one check at a time.
+- `--fixture failing-daemon` reapplies only the test. Verify the stopped-task
+  regression fails on head and the deciding command passes once on base.
+- `--fixture full-recipe` adds a newline to the imported recipe. Its digest
+  must differ from the bound recipe, and all 12 commands must run.
+- `--cache-mode cold` uses fresh Go build and lint caches per command.
+- `--cache-mode uncached-tests` adds `-count=1` to test runs and rejects
+  cached Go package results. Discovery and compile-only invocations keep
+  their original arguments.
+
+The default `warm` mode uses Go's normal cache policy. The driver redirects
+`GOCACHE` and `DAEMON_TEST_STATE_DIR` to short, campaign-private directories
+under `/private/tmp` with the process group ID. The module, Swift, and other
+account caches keep their normal locations. The benchmark build overlay
+also omits three cleanup attempts if a protected-path probe unexpectedly
+succeeds. The proof still fails in that case. No production binary changes.
+
+For a **new change**, `--fresh-change` warms the cache by running the
+reverse patch on the base revision. Each timed trial starts with its own
+APFS copy of that pre-change cache. Go uses its ordinary cache policy, and
+the trial must execute the engine and every integration partition. The
+driver records cache copying separately. It accepts no external seed.
+For **repeated verification**, omit the flag. The campaign then warms on
+the forward patch and keeps the same private cache. The summary separates
+durations with and without engine or integration result reuse.
+`warmup.json` stays outside both comparisons.
+
+Report load, memory pressure, system service
+activity, and any excluded runs. The driver marks competing builds, tests,
+CI workers, high CPU rivals, or initial load above the core count as shared.
+It records day-old orphaned test processes below 1% CPU separately. Use
+at least three valid unshared passes per side in alternating order. Compare
+the spread with A/A before drawing conclusions. See
+[performance measurement](../docs/performance.md).
 
 ## GitHub App Credential Onboarding
 
@@ -7179,12 +7260,11 @@ env GOFLAGS=-p=2 GOMEMLIMIT=768MiB bash scripts/check.sh daemon build test vet l
 `-p=2` halves the compile, vet, and test-package parallelism Go runs on 4
 CPUs, and `GOMEMLIMIT` sets each Go process's heap target, golangci-lint's
 included. Without them, lint's heap reaches the room's limit and the step
-slows under reclaim. Freeside's `.freeside/verify.json` runs this as one
-command with the same limits, ordered `daemon vet lint build test` so the
-cheaper checks fail first, and its `scripts` steps as three commands with
-them, because
-`trackercollect` runs `go build`, `test`, and `vet` (Onboard Freeside lists
-the order). Measured on 2026-11-10 with this recipe on
+slows under reclaim. Freeside's `.freeside/verify.json` keeps these limits
+on its `scripts` commands. Its `daemon vet lint build test` command applies
+them through `DAEMON_VERIFY=1` outside a cordoned launch. See
+[Local Test Runs on a Shared Machine](#local-test-runs-on-a-shared-machine)
+for cordoned limits. Measured on 2026-11-10 with this recipe on
 `main` at `c40bf92b7`, in Freeside's mixed Go and Swift image
 (`-go-module-dir daemon -swift-package-dir app`), one container per step,
 each prepared as the proof prepares it:

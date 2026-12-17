@@ -482,6 +482,23 @@ def run(args):
     return 0
 
 
+CHECKOUT_READERS = {
+    "TestDriftReplay",
+    "TestProductionExportReportsUsageOnlyAfterItsWriteCommits",
+    "TestPublicationAuthorStoresTextAndPolicyApprovedClose",
+}
+
+
+def cordoned_partitions(families, count, weights):
+    readers = sorted(CHECKOUT_READERS.intersection(families))
+    if count < 3 or not readers or len(families) - len(readers) < count - 1:
+        return partition(families, count, weights)
+    rest = [name for name in families if name not in CHECKOUT_READERS]
+    bins = partition(rest, count - 1, weights) + [readers]
+    validate_partition(families, bins)
+    return bins
+
+
 def local(args):
     """Print the go test invocations of a full local check.sh run.
 
@@ -511,8 +528,10 @@ def local(args):
     # allocate them.
     require(args.count <= len(families),
             f"{args.count} partitions exceed {len(families)} integration families")
-    bins = partition(families, args.count, json.loads(args.weights.read_text()))
-    lines = [f"rest {p}" for p in packages if p != package]
+    split = cordoned_partitions if args.cordoned else partition
+    bins = split(families, args.count, json.loads(args.weights.read_text()))
+    rest = [p for p in packages if p != package]
+    lines = [f"rest {p}" for p in (rest_order(rest) if args.cordoned else rest)]
     lines += [f"integration {package} {run_pattern(b)}" for b in bins]
     print("\n".join(lines))
     return 0
@@ -757,6 +776,7 @@ def main():
     shard.add_argument("--evidence-dir", type=Path)
     partitions = commands.add_parser("local", help="print a full local run's go test invocations")
     partitions.add_argument("--count", type=int, required=True, help="integration partitions")
+    partitions.add_argument("--cordoned", action="store_true")
     partitions.add_argument("--go", default="go")
     partitions.add_argument("--daemon", type=Path, default=ROOT / "daemon")
     partitions.add_argument("--weights", type=Path, default=ROOT / "scripts/daemon-test-shards.json")
