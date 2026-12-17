@@ -135,6 +135,73 @@ On the first launch after this change, an existing valid credential under the ex
 
 Signing needs an `Apple Development` identity, which Xcode mints from the free personal team once an Apple ID is added under Settings > Accounts. The free team is enough; [Choosing a Signing Identity](#choosing-a-signing-identity) covers several identities and the optional paid team. Ad-hoc signing (`-`) is rejected because it cannot carry the profile-authorized private Keychain access group. `FREESIDE_MAC_INSTALL_DIR` and `FREESIDE_MAC_BUILD_DIR` move the install root and derived-data path (default `DerivedData/mac-install-<tier>`). The daemon state directory is `<state root>/daemon`, matching the app's readiness reader; launchd captures its structured stderr at `freesided.log` in that protected directory. `FREESIDE_MAC_STATE_ROOT` replaces the derived state root with another absolute path; the app still reads the derived one, so the override is for the installer's tests, not for a daemon the app should find. The first `dev` install registers a new App ID on the personal team, which counts against its weekly App ID quota.
 
+### Updating a Release Install
+
+A release install is a `prod` app that its publisher signed with Developer ID and had notarized. It needs no checkout, build tools, or Apple account. Nobody needs one to run Freeside: the source installer above stays the primary path, and a source install shows no release controls.
+
+**Install the first release** from the downloaded, unzipped app. Check first that Gatekeeper accepts it (`spctl --assess --type execute --verbose Freeside.app`), then run its own installer:
+
+```sh
+./Freeside.app/Contents/Resources/freeside-update install
+```
+
+It installs to `~/Applications/Freeside.app`, or over `/Applications/Freeside.app` when only that one exists. Replacing an app another team signed, including your own source build, needs `--confirm-re-pair`: this Mac pairs once more, and its database, tasks, and settings stay ([Switching Signing Teams](#switching-signing-teams)). `--force` cancels running implementations as it does for the source installer. If it stops partway, run it again: it first confirms or undoes the earlier run, then installs.
+
+**Update from the Freeside menu.** The Release section shows the installed version, build number, channel, and commit. Nothing is checked, downloaded, or installed until you choose it.
+
+1. **Choose a channel.** Stable is the default; Main follows selected `main` commits. Build numbers rise across both, so moving from Main to Stable offers nothing until a Stable release is newer than the installed one. No release installs over a newer one.
+2. **Check for Updates** reads the signed feed. A feed that fails verification offers nothing.
+3. **Update** reads the feed again, downloads the release, verifies it, and tests its daemon on a copy of the database. Then it drains, checkpoints, swaps, and reopens the app as the source installer does, with the same outcomes as above. An unchanged daemon keeps running.
+4. **While it waits for work,** the menu names what it waits for and which cordoned runs keep going. **Update Now…** asks again, then cancels running implementations, which run again after the update. **Cancel Update** works until the swap and lifts the drain.
+
+**Finish Checking** appears when an update stopped partway or its result isn't known. It settles the update: it confirms the new release, or puts back the previous app and database when the new daemon never lifted the drain. A new update can't start before it.
+
+**Finish Checking and Check for Updates appear together** when the daemon stopped before a canceled or failed update could lift its drain. That daemon starts no new work until the drain lifts. Start the daemon, then choose Finish Checking, or install a release with a newer daemon. Checking for updates doesn't remove Finish Checking.
+
+The helper runs from its own copy in `<state root>/daemon/release-update/`, because the app it came from is replaced. Read `operation.log` there when a message isn't enough. `status.json` holds the result; its `ready` is true only when the chosen release is installed and its daemon answered as that build.
+
+macOS may ask to let Freeside manage apps the first time, because the helper replaces an app in an Applications folder. Allow it, then choose Update again.
+
+### Publishing a Release
+
+**Only the publisher does this, by hand, in the signing account.** The Developer ID keys, the Sparkle signing key, and the notarization credentials stay together in a separate macOS account that runs no agents, on a Mac where agents can't get admin rights without a password. Log in to that account directly, and build from its own clone with a Go toolchain that no other account can change. Keep an encrypted offline backup of the Sparkle key: without it, every installed copy needs a manual install. Pass the tools a certificate fingerprint, a notarytool profile name, or a Sparkle account name, never a secret. Run both from the repository root. They write files only: neither installs or publishes anything.
+
+1. **Build** from a clean checkout, at the tag `v<version>` for `stable` or a commit on `origin/main` for `main`. The sequence must be higher than any release on either channel. Pass the last published app as `--previous-app` so an unchanged daemon keeps its exact signed bytes:
+
+   ```sh
+   bash app/scripts/install-mac-app.sh --release-build \
+     --channel stable --version 0.3.0 --sequence 8 --team TEAMID \
+     --identity '<Developer ID Application SHA-1>' --profile /path/to/profile \
+     --feed-url https://example.com/freeside/appcast.xml \
+     --public-key '<base64 public key>' \
+     --previous-app /path/to/published/Freeside.app --output /path/to/build
+   ```
+
+2. **Seal** it: notarize and staple the app and the host package, check both, then sign the archive and feed with the `sign_update` tool from the pinned Sparkle version. `--site` is the local copy of everything published. Add `--first-release` only when there has never been a feed:
+
+   ```sh
+   python3 scripts/mac-release.py seal --build /path/to/build --site /path/to/site \
+     --asset-url https://example.com/freeside/ \
+     --installer-identity '<Developer ID Installer SHA-1>' \
+     --notary-profile PROFILE --sign-update /path/to/sign_update
+   ```
+
+3. **Upload the new assets first,** then download each one from its final URL and compare its digest. Replace `appcast.xml` last. Never replace or delete a published asset: an installed copy may hold a feed that names it. On GitHub Releases, put every asset and the feed on one long-lived release, so the asset URL doesn't change.
+
+A step that fails leaves the last good `appcast.xml` in `--site`. `mac-release.py validate` checks a site against a public key and team at any time.
+
+- **Repair a bad feed:** put back the last good `appcast.xml`. To withdraw a bad release, publish a fixed one with a higher sequence, because installed copies never move back.
+- **Rotate the Sparkle key in two releases.** Build the first with the new `--public-key`, but sign it with the old key by passing `--feed-public-key <old>`. Build the next with the new key and pass `--previous-feed-public-key <old>`. Each channel's copies learn the new key only from a release signed with the old one, so publish that first release on both channels before the second. A copy that skipped it can't verify later feeds and needs a manual install.
+- **Change the signing team** only on purpose. Installed copies refuse another team's release, so each needs a manual install with `--confirm-re-pair`.
+
+**The host package** carries one file, the execution-host launcher, installed at `/Library/Application Support/Freeside/host-launcher/freesided`, and no scripts. It is a separate build of the same sources from the app's daemon. Its signature seals its release sequence and launcher build in an `Info.plist` section inside the binary, which a host can read without running it:
+
+```sh
+launchctl plist __TEXT,__info_plist ./freesided
+```
+
+The keys are listed in `scripts/mac-release-build.sh`. The feed gives a host no authority to install it; a host checks the launcher's own signature, notarization, and sequence (#4635).
+
 ### Switching Signing Teams
 
 **Read this before you sign an installed client with a different team.** A switch that changes the app's Keychain access group costs one re-pairing on each client. The group is the App ID prefix plus the bundle ID, so a build under another prefix can't read the old credential and appears unpaired. Pair it once with a new code, then revoke the old device in Settings → Devices.
@@ -158,7 +225,7 @@ A certificate name works too when it matches exactly one certificate. Prefer the
 
 **Optional paid team.** If you already belong to a paid Apple Developer Program team, you can sign either client with it, mainly to avoid the iPhone app's weekly reinstall. In Xcode > Settings > Accounts, select that team and create an `Apple Development` certificate under Manage Certificates. Then run the same install and update commands, selecting the identity as above when you have several. The bundle IDs don't change: each Mac tier keeps the one in the table above, and the iPhone app keeps `ai.freeside.app.ios`.
 
-Local installs always use `Apple Development` signing. Developer ID signing and notarization belong to whoever publishes a release. Building from source requires no membership, and if signed builds are ever published, neither will using one.
+Local installs always use `Apple Development` signing. Developer ID signing and notarization belong to whoever publishes a release ([Publishing a Release](#publishing-a-release)). Neither building from source nor running a published release requires membership.
 
 **Profile expiry.** Every provisioning profile expires, including a paid team's. Read the date from the installed app instead of assuming a fixed term:
 
