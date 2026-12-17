@@ -300,7 +300,7 @@ Facts about the app's Swift modules that no name or test carries: why code is sh
 - **`NewTaskSheet` and `TaskSubmissionRecoverySheet`.**
   - The submission model is `@State` because `.sheet` content closures re-run on every observed coordinator change; plain state would replace the model and discard `lastCommand` and `.lost` state.
   - Submit settles the draft before checking for cancellation so closing the sheet mid-submit still puts back a draft the daemon didn't take. Dismissing cancels the in-flight submit and suppresses navigation; the idempotency key reconciles if it landed server-side.
-  - A daemon with no agent tree serves a catalog with no lineup revision, leaving nothing to choose; an open chip stays enabled so it can close.
+  - A daemon with no agent tree serves a catalog with no lineup revision, leaving nothing to choose; an open agents control stays enabled so it can close.
   - A SwiftUI `Text` gives a trailing newline's empty line zero height, so the hidden sizing copy appends a space after a trailing newline. On macOS, Return reaches the text view to submit (so nothing binds the default action) and a hidden button handles Escape.
   - Requests saved by older builds (`TaskSubmissionRecoverySheet`) may carry a task name; because the composer no longer asks for one, recovery deliberately omits it. (Draft and recovery rules live in `app/README.md`, New Task Draft and New Task Recovery.)
 - **`TaskPromptEditor` (macOS AppKit text view).**

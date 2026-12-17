@@ -10,7 +10,7 @@ struct NewTaskSheet: View {
     typealias Role = AgentChoiceDisplay.Role
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.sheetPresenterSize) private var presenterSize
     let projects: [String]
     let projectRepositories: [String: String]
     @State private var model: TaskSubmissionModel
@@ -48,6 +48,7 @@ struct NewTaskSheet: View {
         @FocusState private var editorIsFocused: Bool
     #endif
     @State private var isSubmitting = false
+    @State private var confirmsDiscard = false
     @State private var submitTask: Task<Void, Never>?
 
     init(
@@ -195,7 +196,6 @@ struct NewTaskSheet: View {
             taskLines: AgentChoiceDisplay.taskLines(choices: choices), attachments: attachments)
     }
 
-    static let macTextCap: CGFloat = 0.6 * 600
     static let phoneTextShare: CGFloat = 0.6
 
     private var isLost: Bool {
@@ -218,7 +218,10 @@ struct NewTaskSheet: View {
 
     var body: some View {
         sheet
-            .freesideSheetPresentation()
+            .sheet(isPresented: $confirmsDiscard) {
+                DiscardDraftSheet(
+                    draft: draftStore.draft, onDiscard: discard, onKeep: { confirmsDiscard = false })
+            }
             .onDisappear {
                 submitTask?.cancel()
                 Self.close(draftStore, browse: promptBrowse, submitted: sentDraft != nil)
@@ -243,21 +246,19 @@ struct NewTaskSheet: View {
                 NavigationStack {
                     GeometryReader { proxy in
                         ScrollView {
-                            composer(textCap: Self.phoneTextShare * proxy.size.height)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                            VStack(alignment: .leading, spacing: 16) {
+                                composer(textCap: Self.phoneTextShare * proxy.size.height)
+                                discardControl
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
                         }
                     }
-                    .background(Color.ground)
                     .navigationTitle("New Task")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel") { dismiss() }
-                        }
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Discard", role: .destructive) { discard() }
-                                .disabled(!Self.canDiscard(draftStore.draft, isFrozen: isFrozen))
                         }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Submit") { performSubmit() }
@@ -265,27 +266,74 @@ struct NewTaskSheet: View {
                                 .disabled(!canSubmit)
                         }
                     }
-                }
-            #else
-                composer(textCap: Self.macTextCap)
-                    .padding(12)
-                    .frame(minWidth: 380, idealWidth: 560, alignment: .top)
                     .background(Color.ground)
-                    .background(
-                        Button("", action: { dismiss() })
-                            .buttonStyle(.plain)
-                            .keyboardShortcut(.cancelAction)
-                            .frame(width: 0, height: 0)
-                            .opacity(0)
-                            .accessibilityHidden(true)
-                    )
+                }
+                .readerSheet(width: ReaderSheetScale.writingWidth)
+            #else
+                macSheet
+                    .readerSheet(width: ReaderSheetScale.writingWidth)
             #endif
         } else {
-            composer(textCap: Self.macTextCap)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .top)
+            staticSheet
                 .background(Color.ground)
+                .readerTreatment()
         }
+    }
+
+    private var macTextCap: CGFloat {
+        WritingFieldScale.cap(available: presenterSize.map { $0.height - 2 * ReaderSheetScale.presenterMargin })
+    }
+
+    private var macSheet: some View {
+        VStack(spacing: 0) {
+            macHeader
+            ReaderSheetScroll(scrolls: rendersInteractiveControls) {
+                composer(textCap: macTextCap)
+                    .padding(.horizontal, ReaderSheetScale.inset)
+            }
+            macFoot
+        }
+    }
+
+    @ViewBuilder private var staticSheet: some View {
+        switch platform {
+        case .mac:
+            macSheet
+        case .phone:
+            VStack(alignment: .leading, spacing: 16) {
+                composer(textCap: macTextCap)
+                discardControl
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+    }
+
+    private var macHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("New Task")
+                .font(FreesideFont.readerTitle)
+                .foregroundStyle(Color.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button {
+                dismiss()
+            } label: {
+                Text("Cancel")
+                    .font(FreesideFont.readerAction)
+                    .foregroundStyle(Color.inkDim)
+                    .readerTapTarget()
+            }
+            .buttonStyle(.plain)
+            .freesideFocusRing(cornerRadius: 4)
+            .keyboardShortcut(.cancelAction)
+            .help("Close New Task and keep this draft")
+            .accessibilityHint("Closes New Task and keeps this draft")
+        }
+        .padding(.horizontal, ReaderSheetScale.inset)
+        .padding(.top, 20)
+        .padding(.bottom, 14)
     }
 
     private func composer(textCap: CGFloat) -> some View {
@@ -294,10 +342,8 @@ struct NewTaskSheet: View {
                 Group {
                     textArea(cap: textCap)
                     if !attachments.isEmpty { attachmentChips }
+                    links
                     if agentsOpen { roleList }
-                    missingAgentNotice
-                    refusalNotice
-                    foot
                 }
                 .disabled(isFrozen)
             }
@@ -305,22 +351,16 @@ struct NewTaskSheet: View {
             .background(Color.ground2, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.itemBorder))
-            .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
-                guard rendersInteractiveControls, !isFrozen else { return false }
-                let (repository, held) = (projectRepositories[projectID], attachments.usage)
-                attach {
-                    await ComposerAttachmentIntake.items(
-                        from: providers, origin: .pasted, repository: repository, held: held)
-                }
-                return true
-            }
+            .modifier(AttachmentDrop(sheet: self))
+            missingAgentNotice
+            refusalNotice
             status
             draftNotices
         }
     }
 
     private static var fourLines: some View {
-        Text("A\nA\nA\nA").font(FreesideFont.statement)
+        Text("A\nA\nA\nA").font(FreesideFont.readerWriting)
     }
 
     @ViewBuilder private func textArea(cap: CGFloat) -> some View {
@@ -331,7 +371,7 @@ struct NewTaskSheet: View {
                         source, placeholder: Self.sourcePlaceholder)
                     {
                         Text(placeholder)
-                            .font(FreesideFont.statement)
+                            .font(FreesideFont.readerWriting)
                             .foregroundStyle(Color.inkDim)
                             .padding(Self.editorTextInsets)
                             .allowsHitTesting(false)
@@ -361,7 +401,7 @@ struct NewTaskSheet: View {
             case .value(let text): Text(text).foregroundStyle(Color.ink)
             }
         }
-        .font(FreesideFont.statement)
+        .font(FreesideFont.readerWriting)
     }
 
     #if os(iOS)
@@ -370,25 +410,34 @@ struct NewTaskSheet: View {
         private static let editorTextInsets = EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 5)
     #endif
 
+    #if os(macOS)
+        private static var writingFont: NSFont {
+            _ = FreesideFont.registration
+            return NSFont(name: "FreesideSerif-Regular", size: FreesideFont.readerWritingSize)
+                ?? .systemFont(ofSize: FreesideFont.readerWritingSize)
+        }
+    #endif
+
     @ViewBuilder private func sourceEditor(cap: CGFloat) -> some View {
         #if os(macOS)
             TaskPromptEditor(
                 text: sourceBinding, history: model.promptHistory.prompts(for: projectID), browse: promptBrowse,
-                onSubmit: performSubmit, contentHeight: $textHeight, onAttach: attach(pasted:)
+                textFont: Self.writingFont, onSubmit: performSubmit, contentHeight: $textHeight,
+                onAttach: attach(pasted:)
             )
-            .frame(height: min(max(textHeight, TaskPromptEditor.height(lines: 4)), cap))
+            .frame(height: min(max(textHeight, TaskPromptEditor.height(lines: 4, font: Self.writingFont)), cap))
         #else
             ZStack(alignment: .topLeading) {
                 Self.fourLines
                 Text(source.hasSuffix("\n") ? source + " " : source)
-                    .font(FreesideFont.statement)
+                    .font(FreesideFont.readerWriting)
             }
             .padding(Self.editorTextInsets)
             .hidden()
             .frame(maxWidth: .infinity, maxHeight: cap, alignment: .topLeading)
             .overlay {
                 TextEditor(text: sourceBinding)
-                    .font(FreesideFont.statement)
+                    .font(FreesideFont.readerWriting)
                     .focused($editorIsFocused)
                     .scrollContentBackground(.hidden)
                     .accessibilityLabel("Work to do")
@@ -402,62 +451,28 @@ struct NewTaskSheet: View {
     @ViewBuilder private var roleList: some View {
         switch platform {
         case .mac:
-            roleChips
+            roleRows
         case .phone:
-            ViewThatFits(in: .horizontal) {
-                WidestItemWrappingHStack {
-                    ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
-                        roleControl(role, style: .chip)
-                    }
+            roleRows
+                .rolePickerPresentation(
+                    item: Binding(
+                        get: { openRole.map(OpenRolePicker.init) },
+                        set: { openRole = $0?.role })
+                ) { opened in
+                    rolePickerView(opened.role)
                 }
-                roleRows
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .rolePickerPresentation(
-                item: Binding(
-                    get: { openRole.map(OpenRolePicker.init) },
-                    set: { openRole = $0?.role })
-            ) { opened in
-                rolePickerView(opened.role)
-            }
         }
-    }
-
-    private var roleChips: some View {
-        WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
-                roleControl(role, style: .chip)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var roleRows: some View {
         VStack(spacing: 0) {
             ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
-                if role != AgentChoiceDisplay.roleOrder.first {
-                    Rectangle()
-                        .fill(Color.rule)
-                        .frame(height: 1)
-                        .padding(.horizontal, 10)
-                        .accessibilityHidden(true)
-                }
-                roleControl(role, style: .row)
+                ReaderRule()
+                    .padding(.horizontal, 16)
+                roleControl(role)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ground2)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondaryBorder, lineWidth: 1))
-    }
-
-    private enum RoleLabelStyle {
-        case chip
-        case row
+        .padding(.bottom, 4)
     }
 
     private struct OpenRolePicker: Identifiable {
@@ -465,28 +480,19 @@ struct NewTaskSheet: View {
         var id: Role { role }
     }
 
-    @ViewBuilder private func roleLabel(_ role: Role, style: RoleLabelStyle) -> some View {
-        let title = AgentChoiceDisplay.title(for: role)
+    private func roleLabel(_ role: Role) -> some View {
         let catalog = model.agentCatalog
         let chosen = choices[role]
-        switch style {
-        case .chip:
-            RoleChip(
-                role: title, value: chosen.map { AgentChoiceDisplay.choiceLabel($0, roles: [role], catalog: catalog) },
-                defaultValue: AgentChoiceDisplay.defaultSettingsLabel(
-                    role: role, policy: model.routingPolicy, catalog: catalog),
-                isActive: openRole == role)
-        case .row:
-            RoleRow(
-                role: title,
-                value: chosen.map { AgentChoiceDisplay.choiceLines($0, roles: [role], catalog: catalog).lines },
-                defaultValue: AgentChoiceDisplay.defaultSettingsLines(
-                    role: role, policy: model.routingPolicy, catalog: catalog)?.lines,
-                isActive: openRole == role)
-        }
+        return ComposerRoleRow(
+            role: AgentChoiceDisplay.title(for: role),
+            value: chosen.map { AgentChoiceDisplay.choiceLabel($0, roles: [role], catalog: catalog) }
+                ?? AgentChoiceDisplay.defaultSettingsLabel(role: role, policy: model.routingPolicy, catalog: catalog)
+                ?? "Default",
+            register: chosen.map { AgentChoiceDisplay.offers(catalog, $0) ? .chosen : .missing } ?? .standing,
+            isActive: openRole == role)
     }
 
-    @ViewBuilder private func roleControl(_ role: Role, style: RoleLabelStyle) -> some View {
+    @ViewBuilder private func roleControl(_ role: Role) -> some View {
         if rendersInteractiveControls {
             let title = AgentChoiceDisplay.title(for: role)
             let catalog = model.agentCatalog
@@ -499,7 +505,7 @@ struct NewTaskSheet: View {
                 #endif
                 openRole = role
             } label: {
-                roleLabel(role, style: style)
+                roleLabel(role)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(title) agent")
@@ -518,7 +524,7 @@ struct NewTaskSheet: View {
                 button
             }
         } else {
-            roleLabel(role, style: style)
+            roleLabel(role)
         }
     }
 
@@ -541,17 +547,41 @@ struct NewTaskSheet: View {
 
     @ViewBuilder private var missingAgentNotice: some View {
         if !missingChoices.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(missingChoices, id: \.selection) { missing in
-                    Text(missing.sentence)
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.waxText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            Notice(
+                tone: .wax,
+                keyword: Self.missingChoicesKeyword(choices, catalog: model.agentCatalog),
+                sentence: missingChoices.map(\.sentence).joined(separator: " "),
+                action: .init(label: "Use Defaults", isEnabled: !isFrozen, handler: useDefaults))
         }
+    }
+
+    static func missingRoles(
+        _ choices: [Role: AgentChoiceDisplay.Selection], catalog: AgentChoiceDisplay.Catalog?
+    )
+        -> [Role]
+    {
+        AgentChoiceDisplay.roleOrder.filter { role in
+            choices[role].map { !AgentChoiceDisplay.offers(catalog, $0) } ?? false
+        }
+    }
+
+    static func missingChoicesKeyword(
+        _ choices: [Role: AgentChoiceDisplay.Selection], catalog: AgentChoiceDisplay.Catalog?
+    ) -> String {
+        let count = missingRoles(choices, catalog: catalog).count
+        return count == 1 ? "1 Agent Choice Needs Attention" : "\(count) Agent Choices Need Attention"
+    }
+
+    static func keepingOfferedChoices(
+        _ choices: [Role: AgentChoiceDisplay.Selection], catalog: AgentChoiceDisplay.Catalog?
+    ) -> [Role: AgentChoiceDisplay.Selection] {
+        let missing = Set(missingRoles(choices, catalog: catalog))
+        return choices.filter { !missing.contains($0.key) }
+    }
+
+    private func useDefaults() {
+        guard !isFrozen else { return }
+        draftStore.draft.choices = Self.keepingOfferedChoices(choices, catalog: model.agentCatalog)
     }
 
     private var attachmentChips: some View {
@@ -571,8 +601,8 @@ struct NewTaskSheet: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -580,20 +610,15 @@ struct NewTaskSheet: View {
         if !refusals.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(refusals.enumerated()), id: \.offset) { _, refusal in
-                    Text(refusal)
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.waxText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ReaderSheetNote(text: refusal, color: .waxText)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
             .accessibilityElement(children: .combine)
         }
     }
 
-    @ViewBuilder private var attachChip: some View {
-        let chip = ComposerChip(glyph: "+", text: "Attach")
+    @ViewBuilder private var attachLink: some View {
+        let chip = ComposerAttachLabel()
         if rendersInteractiveControls {
             #if os(iOS)
                 Menu {
@@ -702,6 +727,27 @@ struct NewTaskSheet: View {
         thumbnails = thumbnails.filter { held.contains($0.key) }
     }
 
+    private struct AttachmentDrop: ViewModifier {
+        let sheet: NewTaskSheet
+
+        func body(content: Content) -> some View {
+            if sheet.rendersInteractiveControls {
+                content.onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+                    guard !sheet.isFrozen else { return false }
+                    let repository = sheet.projectRepositories[sheet.projectID]
+                    let held = sheet.attachments.usage
+                    sheet.attach {
+                        await ComposerAttachmentIntake.items(
+                            from: providers, origin: .pasted, repository: repository, held: held)
+                    }
+                    return true
+                }
+            } else {
+                content
+            }
+        }
+    }
+
     private struct AttachmentPickers: ViewModifier {
         let sheet: NewTaskSheet
 
@@ -748,70 +794,83 @@ struct NewTaskSheet: View {
         }
     }
 
-    private var foot: some View {
-        Group {
-            switch platform {
-            case .mac:
-                macFoot
-            case .phone:
-                WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
-                    projectChip
-                    agentsChip
-                    attachChip
-                }
+    private var links: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 24) {
+                projectLink
+                agentsLink
+                Spacer(minLength: 0)
+                attachLink
+            }
+            WrappingHStack(horizontalSpacing: 24, verticalSpacing: 18) {
+                projectLink
+                agentsLink
+                attachLink
             }
         }
-        .padding(.top, 8)
-        .padding(.horizontal, 10)
-        .padding(.bottom, 10)
+        .padding(.top, 4)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var macFoot: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
-                    projectChip
-                    agentsChip
-                }
-                #if os(macOS)
-                    if rendersInteractiveControls {
-                        Spacer(minLength: 0)
-                        Button("Discard") { discard() }
-                            .buttonStyle(.plain)
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                            .padding(.vertical, 4)
-                            .disabled(!Self.canDiscard(draftStore.draft, isFrozen: isFrozen))
-                            .help("Discard this draft")
-                    }
-                #endif
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 24) {
+                discardControl
+                Spacer(minLength: 0)
+                keyTips
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    attachChip
-                    Spacer(minLength: 0)
-                    KeyHints(stacked: false)
-                }
-                HStack(alignment: .top, spacing: 6) {
-                    attachChip
-                    Spacer(minLength: 0)
-                    KeyHints(stacked: true)
-                }
-                VStack(alignment: .trailing, spacing: 6) {
-                    attachChip
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ViewThatFits(in: .horizontal) {
-                        KeyHints(stacked: false)
-                        KeyHints(stacked: true)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 14) {
+                discardControl
+                VStack(alignment: .leading, spacing: 4) { tips }
             }
         }
+        .padding(.horizontal, ReaderSheetScale.inset)
+        .padding(.top, 14)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private var projectChip: some View {
-        let chip = ComposerChip(glyph: "▣", text: projectLabel)
+    private var keyTips: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 18) { tips }
+            .fixedSize()
+    }
+
+    @ViewBuilder private var tips: some View {
+        Group {
+            Text("Return to submit")
+            Text("Shift + Return for a new line")
+        }
+        .font(FreesideFont.readerContext)
+        .foregroundStyle(Color.inkDim)
+        .accessibilityHidden(true)
+    }
+
+    private var discardControl: some View {
+        let offers = Self.canDiscard(draftStore.draft, isFrozen: isFrozen)
+        return Button {
+            #if os(iOS)
+                editorIsFocused = false
+            #endif
+            confirmsDiscard = true
+        } label: {
+            Text("Discard Draft")
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(offers ? Color.inkDim : Color.inkFaint)
+                .readerTapTarget()
+        }
+        .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
+        .disabled(!offers)
+    }
+
+    @ViewBuilder private var projectLink: some View {
+        let chip = ReaderMenuLabel(title: projectLabel)
+            .font(FreesideFont.readerHeading)
+            .foregroundStyle(Color.ink)
+            .multilineTextAlignment(.leading)
+            .readerTapTarget()
         if rendersInteractiveControls {
             Menu {
                 Picker("Project", selection: projectBinding) {
@@ -837,13 +896,24 @@ struct NewTaskSheet: View {
         projectID.isEmpty ? "No project" : projectID
     }
 
-    @ViewBuilder private var agentsChip: some View {
+    private var daemonHasNoAgentTree: Bool {
+        model.agentCatalog.map { $0.lineup_revision == nil } ?? false
+    }
+
+    @ViewBuilder private var agentsLink: some View {
         let summary =
             AgentChoiceDisplay.summary(AgentChoiceDisplay.taskLines(choices: choices), catalog: model.agentCatalog)
-            ?? "Default agents"
+            ?? "Default Agents"
         let unavailable = model.agentCatalog?.lineup_revision == nil && choices.isEmpty && !agentsOpen
-        let chip = ComposerChip(glyph: "◆", text: agentsOpen ? "Agents" : summary, isOpen: agentsOpen)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+        let chip = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(agentsOpen ? "Agents" : summary)
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(unavailable ? Color.inkFaint : Color.inkDim)
+                .multilineTextAlignment(.leading)
+            ReaderDisclosureMark(isExpanded: agentsOpen)
+                .opacity(unavailable ? 0 : 1)
+        }
+        .readerTapTarget()
         if rendersInteractiveControls {
             Button {
                 draftStore.draft.agentsOpen.toggle()
@@ -857,7 +927,7 @@ struct NewTaskSheet: View {
             .accessibilityValue(summary)
             .accessibilityHint(unavailable ? Self.noTreeText : "")
         } else {
-            chip.disabled(unavailable)
+            chip
         }
     }
 
@@ -873,16 +943,20 @@ struct NewTaskSheet: View {
             Notice(tone: .wax, keyword: "Failed", sentence: reason)
                 .accessibilityElement(children: .combine)
         case .idle, .submitting, .submitted:
-            EmptyView()
+            if isSubmitting {
+                ReaderSheetNote(text: Self.submittingSentence)
+            } else if let reason = TaskSubmissionModel.composeBlockedReason(freshness: model.freshness) {
+                ReaderSheetNote(text: reason)
+            }
         }
     }
 
     @ViewBuilder private var draftNotices: some View {
+        if daemonHasNoAgentTree, choices.isEmpty {
+            ReaderSheetNote(text: Self.noTreeText)
+        }
         if draftStore.attachmentsDroppedAtRelaunch, sentDraft == nil {
-            Text(Self.droppedAttachmentsSentence)
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
+            ReaderSheetNote(text: Self.droppedAttachmentsSentence)
         }
         if let warning = draftStore.saveWarning {
             Notice(tone: .wax, keyword: "Not saved", sentence: warning)
@@ -894,6 +968,8 @@ struct NewTaskSheet: View {
         draftStore.clear()
         dismiss()
     }
+
+    static let submittingSentence = "Submitting. The task isn't created until the daemon confirms it."
 
     static let unconfirmedSentence =
         "Freeside couldn't confirm this request. It's saved in Unconfirmed submissions in Tasks."
@@ -921,41 +997,113 @@ struct NewTaskSheet: View {
     }
 }
 
-private struct KeyHints: View {
-    let stacked: Bool
-
+struct ComposerAttachLabel: View {
     var body: some View {
-        let layout =
-            stacked
-            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 16))
-        layout {
-            hint(keys: ["return"], label: "Submit")
-            hint(keys: ["shift", "return"], label: "New line")
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "paperclip")
+                .accessibilityHidden(true)
+            Text("Attach")
         }
-        .fixedSize()
-        .accessibilityHidden(true)
-    }
-
-    private func hint(keys: [String], label: String) -> some View {
-        HStack(spacing: 5) {
-            ForEach(keys, id: \.self) { KeyCap(symbol: $0) }
-            Text(label)
-                .font(FreesideFont.monoValue)
-                .foregroundStyle(Color.inkDim)
-        }
+        .font(FreesideFont.readerHeading)
+        .foregroundStyle(Color.inkDim)
+        .readerTapTarget()
     }
 }
 
-private struct KeyCap: View {
-    let symbol: String
+struct ComposerRoleRow: View {
+    enum Register {
+        case standing
+        case chosen
+        case missing
+
+        var color: Color {
+            switch self {
+            case .standing: .inkDim
+            case .chosen: .ink
+            case .missing: .waxText
+            }
+        }
+    }
+
+    let role: String
+    let value: String
+    let register: Register
+    var isActive = false
+
+    private static var minHeight: CGFloat {
+        #if os(iOS)
+            44
+        #else
+            36
+        #endif
+    }
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(FreesideFont.monoValue)
-            .foregroundStyle(Color.inkDim)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondaryBorder, lineWidth: 1))
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    roleText
+                    Spacer(minLength: 0)
+                    valueText
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    roleText
+                    valueText
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text("\u{203A}")
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(Color.inkDim)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: Self.minHeight)
+        .background(isActive ? Color.accentWash : Color.clear)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var roleText: some View {
+        Text(role)
+            .font(FreesideFont.readerHeading)
+            .foregroundStyle(Color.ink)
+    }
+
+    private var valueText: some View {
+        Text(value)
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(register.color)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct DiscardDraftSheet: View {
+    static let consequence =
+        "Its text, project, agent choices, and attachments are removed from this device. You can't undo this."
+
+    let draft: NewTaskDraft
+    var rendersScrollableContent = true
+    let onDiscard: () -> Void
+    let onKeep: () -> Void
+
+    private var context: String {
+        guard let row = draft.row else { return "No project" }
+        let count = draft.attachments.items.count
+        guard count > 0 else { return row.project }
+        return "\(row.project) · \(count) \(count == 1 ? "file" : "files") attached"
+    }
+
+    var body: some View {
+        ReaderConfirmationSheet(
+            title: "Discard this draft?",
+            subject: .init(name: draft.row?.title ?? "Untitled draft", context: context),
+            consequence: Self.consequence,
+            submitLabel: "Discard Draft",
+            cancelLabel: "Keep Draft",
+            rendersScrollableContent: rendersScrollableContent,
+            submit: onDiscard,
+            cancel: onKeep)
     }
 }

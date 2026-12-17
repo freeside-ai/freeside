@@ -412,7 +412,10 @@ enum FreesideFont {
     static var readerRowContext: Font { fixed("IBMPlexSans", ladder.trailingSummary, relativeTo: .footnote) }
     static var readerTitle: Font { fixed("FreesideSerif-Medium", 21, relativeTo: .title2) }
     static var readerQuestion: Font { fixed("FreesideSerif-Medium", 18, relativeTo: .title3) }
-    static var readerBody: Font { fixed("IBMPlexSans", 15, relativeTo: .body) }
+    static let readerWritingSize: CGFloat = 18
+    static var readerWriting: Font { fixed("FreesideSerif-Regular", readerWritingSize, relativeTo: .title3) }
+    static let readerBodySize: CGFloat = 15
+    static var readerBody: Font { fixed("IBMPlexSans", readerBodySize, relativeTo: .body) }
     static var readerChoice: Font { fixed("IBMPlexSans-Medm", 15, relativeTo: .body) }
     static var readerContext: Font { fixed("IBMPlexSans", readerContextSize, relativeTo: .callout) }
     static var readerHeading: Font { fixed("IBMPlexSans-Medm", readerContextSize, relativeTo: .callout) }
@@ -1651,24 +1654,34 @@ struct FreesideSheetHeader: View {
 }
 
 struct FreesideSheetActionRow: View {
+    enum Placement {
+        case filling
+        case trailing
+    }
+
     let submitLabel: String
     var tone: FreesideActionButtonStyle.Tone = .primary
     var submitHint: String? = nil
     var isSubmitEnabled: Bool = true
     var submitsOnReturn = true
+    var cancelLabel = "Cancel"
+    var placement = Placement.filling
     let submit: () -> Void
     let cancel: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    static func done(_ dismiss: @escaping () -> Void) -> FreesideSheetActionRow {
-        FreesideSheetActionRow(submitLabel: "Done", tone: .secondary, submit: dismiss, cancel: nil)
+    static func done(
+        placement: Placement = .filling, _ dismiss: @escaping () -> Void
+    ) -> FreesideSheetActionRow {
+        FreesideSheetActionRow(
+            submitLabel: "Done", tone: .secondary, placement: placement, submit: dismiss, cancel: nil)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
             content
-                .padding(.horizontal, 16)
+                .padding(.horizontal, placement == .trailing ? ReaderSheetScale.inset : 16)
                 .padding(.vertical, 12)
         }
     }
@@ -1679,6 +1692,11 @@ struct FreesideSheetActionRow: View {
                 VStack(spacing: 12) {
                     submitButton(expands: true)
                     cancelButton(cancel).frame(maxWidth: .infinity)
+                }
+            } else if placement == .trailing {
+                TrailingActionsLayout {
+                    cancelButton(cancel)
+                    submitButton(expands: true)
                 }
             } else {
                 HStack(spacing: 10) {
@@ -1703,7 +1721,7 @@ struct FreesideSheetActionRow: View {
     }
 
     private func cancelButton(_ cancel: @escaping () -> Void) -> some View {
-        Button("Cancel", action: cancel)
+        Button(cancelLabel, action: cancel)
             .buttonStyle(FreesideActionButtonStyle(tone: .secondary))
             .keyboardShortcut(.cancelAction)
     }
@@ -1766,117 +1784,6 @@ struct MeterTrack: View {
                 }
             }
             .frame(height: 10)
-    }
-}
-
-struct ComposerChip: View {
-    let glyph: String
-    let text: String
-    var isOpen = false
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(glyph)
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(Color.inkDim)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(isEnabled ? Color.ink : Color.inkFaint)
-            ComposerChevron(pointsUp: isOpen)
-        }
-        .padding(.vertical, 3)
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .composerPill(isActive: isOpen)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct RoleChip: View {
-    let role: String
-    let value: String?
-    var defaultValue: String? = nil
-    var isActive = false
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                keyword
-                valueText
-                ComposerChevron()
-            }
-            HStack(alignment: .lastTextBaseline, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    keyword
-                    valueText
-                }
-                ComposerChevron()
-            }
-        }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 10)
-        .composerPill(isActive: isActive)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var keyword: some View {
-        KeywordLabel(text: role, color: value == nil ? .inkFaint : .inkDim)
-    }
-
-    private var valueText: some View {
-        Text(value ?? defaultValue ?? "Default")
-            .font(FreesideFont.trailingSummary)
-            .foregroundStyle(value == nil ? Color.inkDim : Color.ink)
-    }
-}
-
-struct RoleRow: View {
-    let role: String
-    let value: [String]?
-    var defaultValue: [String]? = nil
-    var isActive = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                KeywordLabel(text: role, color: value == nil ? .inkFaint : .inkDim)
-                Spacer(minLength: 0)
-                ComposerChevron()
-            }
-            ForEach(Array((value ?? defaultValue ?? ["Default"]).enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(value == nil ? Color.inkDim : Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.top, 7)
-        .padding(.bottom, 8)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isActive ? Color.accentWash : Color.clear)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct ComposerChevron: View {
-    var pointsUp = false
-
-    var body: some View {
-        Image(systemName: pointsUp ? "chevron.up" : "chevron.down")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(Color.inkDim)
-            .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    func composerPill(isActive: Bool) -> some View {
-        background(Capsule().fill(isActive ? Color.accentWash : Color.ground2))
-            .overlay(Capsule().strokeBorder(isActive ? Color.accentBorder : Color.secondaryBorder, lineWidth: 1))
     }
 }
 

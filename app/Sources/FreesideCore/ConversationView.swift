@@ -331,6 +331,7 @@ struct MessageComposerSheet: View {
     static let fieldPlaceholder = "Write to the agent\u{2026}"
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetPresenterSize) private var presenterSize
     @State private var editedMessage: String? = nil
     private var message: String { draft?.wrappedValue ?? editedMessage ?? initialMessage }
     private var messageText: Binding<String> {
@@ -341,7 +342,6 @@ struct MessageComposerSheet: View {
                 if let draft { draft.wrappedValue = $0 } else { editedMessage = $0 }
             })
     }
-    let eyebrow: String
     let ask: String
     var consequence: String? = nil
     let submitLabel: String
@@ -356,6 +356,8 @@ struct MessageComposerSheet: View {
     var draft: Binding<String?>? = nil
     let submit: (String, Components.Schemas.AnswerRoute?) async -> Bool
     @State private var isSubmitting = false
+    @State private var wasNotSent = false
+    @State private var textHeight: CGFloat = 0
     @State private var chosenRoute: Components.Schemas.AnswerRoute?
     @FocusState private var fieldIsFocused: Bool
     @State private var thumbnails: [String: CGImage] = [:]
@@ -366,6 +368,7 @@ struct MessageComposerSheet: View {
     #if os(iOS)
         @State private var showsPhotoPicker = false
         @State private var photoSelection: [PhotosPickerItem] = []
+        @State private var viewportHeight: CGFloat?
     #else
         @State private var editorIsFocused = false
         @State private var browse = TaskPromptBrowseState()
@@ -391,11 +394,21 @@ struct MessageComposerSheet: View {
         (!requiresMessage || !trimmedMessage.isEmpty) && byteLimit.map { byteCount <= $0 } != false
     }
 
+    private var fieldLabel: String { drawnThread == nil ? "Message" : "Reply" }
+
     var body: some View {
         VStack(spacing: 0) {
             if rendersInteractiveControls {
                 ScrollView { composerContent }
+                    .scrollBounceBehavior(.basedOnSize)
                     .opensOnItsEnd(drawnThread != nil)
+                    #if os(iOS)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            viewportHeight = $0
+                        }
+                    #endif
             } else {
                 composerContent
             }
@@ -403,21 +416,19 @@ struct MessageComposerSheet: View {
             FreesideSheetActionRow(
                 submitLabel: submitLabel,
                 isSubmitEnabled: canSubmit && !isSubmitting && loadsInFlight == 0,
+                placement: .trailing,
                 submit: performSubmit,
                 cancel: { dismiss() })
         }
-        .background(Color.ground2)
         .modifier(AttachmentPickers(sheet: self))
         .onDisappear { presentation.isOpen = false }
-        .freesideSheetPresentation()
-        .frame(minWidth: 380, minHeight: 340)
+        .readerSheet(width: rendersInteractiveControls ? ReaderSheetScale.writingWidth : nil)
     }
 
     private var composerContent: some View {
-        VStack(spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: eyebrow, ask: ask, consequence: consequence, askLineLimit: nil)
-            VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 0) {
+            ReaderSheetHeader(title: ask, context: consequence)
+            VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
                 if let thread = drawnThread {
                     ConversationView(
                         snapshot: thread.snapshot,
@@ -426,163 +437,189 @@ struct MessageComposerSheet: View {
                         now: thread.now,
                         rendersInteractiveControls: rendersInteractiveControls)
                 }
-                if !choiceLines.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        KeywordLabel(text: "Answers")
-                        ForEach(choiceLines, id: \.self) { line in
-                            Text(line)
-                                .font(FreesideFont.callout)
-                                .foregroundStyle(Color.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
+                if !choiceLines.isEmpty { chosenAnswers }
                 messageField
                 if routeOptions.count > 1, let defaultRoute = routeOptions.first {
-                    VStack(alignment: .leading, spacing: 10) {
-                        KeywordLabel(text: "Route")
-                        ChoiceList(
-                            accessibilityLabel: "What to do with the answer",
-                            options: routeOptions.map {
-                                .init(
-                                    value: $0, label: AgentQuestionPresentation.answerRouteLabel($0),
-                                    register: .item)
-                            },
-                            selection: Binding(
-                                get: { selectedRoute ?? defaultRoute },
-                                set: { chosenRoute = $0 }))
-                    }
+                    routeChoice(defaultRoute: defaultRoute)
                 }
+                submissionNote
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 16)
+            .padding(.horizontal, ReaderSheetScale.inset)
+            .padding(.bottom, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
+    private var chosenAnswers: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ReaderHeading(title: choiceLines.count == 1 ? "Your Answer" : "Your Answers")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(choiceLines.enumerated()), id: \.offset) { index, line in
+                    if index > 0 { ReaderRule().padding(.horizontal, 6) }
+                    ReaderSheetProse(text: line)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                }
+            }
+            .readerBlock()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func routeChoice(defaultRoute: Components.Schemas.AnswerRoute) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ReaderHeading(title: "After Answering")
+            ChoiceList(
+                accessibilityLabel: "What to do with the answer",
+                options: routeOptions.map {
+                    .init(value: $0, label: AgentQuestionPresentation.answerRouteLabel($0), register: .item)
+                },
+                selection: Binding(
+                    get: { selectedRoute ?? defaultRoute },
+                    set: { chosenRoute = $0 }),
+                style: .quiet
+            )
+            .disabled(isSubmitting)
+        }
+    }
+
+    static let submittingSentence = "Sending. Nothing changes until the daemon confirms it."
+    static let notSentSentence = "This wasn't sent. Your text is still here, so you can try again."
+
+    @ViewBuilder private var submissionNote: some View {
+        if isSubmitting {
+            ReaderSheetNote(text: Self.submittingSentence)
+        } else if wasNotSent {
+            ReaderSheetNote(text: Self.notSentSentence, color: .waxText)
+        }
+    }
+
     private var messageField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            KeywordLabel(text: "Message")
+        VStack(alignment: .leading, spacing: 8) {
+            ReaderHeading(title: fieldLabel)
                 .accessibilityHidden(true)
-            if rendersInteractiveControls, attachments != nil {
-                attachingEditor
-            } else if rendersInteractiveControls {
-                TextEditor(text: messageText)
-                    .font(FreesideFont.callout)
-                    .foregroundStyle(Color.ink)
-                    .scrollContentBackground(.hidden)
-                    .focused($fieldIsFocused)
-                    .padding(Self.editorPadding)
-                    .frame(minHeight: Self.fieldMinHeight)
-                    .background(fieldFrame(isFocused: fieldIsFocused))
-                    .overlay(alignment: .topLeading) {
-                        if message.isEmpty {
-                            placeholder
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .accessibilityLabel("Message")
+            if rendersInteractiveControls {
+                editor
+                    .disabled(isSubmitting)
             } else {
                 Group {
                     if message.isEmpty {
                         placeholder
                     } else {
                         Text(message)
-                            .font(FreesideFont.callout)
+                            .font(FreesideFont.readerBody)
                             .foregroundStyle(Color.ink)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
+                            .padding(Self.fieldPadding)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: Self.fieldMinHeight, alignment: .topLeading)
                 .background(fieldFrame(isFocused: false))
             }
-            if let byteLimit {
-                Text("\(byteCount) of \(byteLimit) bytes")
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(byteCount > byteLimit ? Color.waxText : Color.inkDim)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            if let attachments {
-                attachmentRow(attachments.wrappedValue)
-                    .padding(.top, 4)
-                    .disabled(isSubmitting)
-            }
+            fieldFoot
         }
     }
 
-    @ViewBuilder private var attachingEditor: some View {
+    @ViewBuilder private var editor: some View {
         #if os(macOS)
             TaskPromptEditor(
-                text: messageText, history: nil, browse: browse, fieldLabel: "Message", textFont: Self.fieldFont,
-                onAttach: attach(pasted:), isFocused: $editorIsFocused
+                text: messageText, history: nil, browse: browse, fieldLabel: fieldLabel, textFont: Self.fieldFont,
+                contentHeight: $textHeight, onAttach: attachments == nil ? nil : { attach(pasted: $0) },
+                isFocused: $editorIsFocused
             )
+            .frame(height: min(max(textHeight, Self.fieldMinHeight - Self.fieldInsets), fieldCap))
             .padding(Self.editorPadding)
-            .frame(minHeight: Self.fieldMinHeight)
             .background(fieldFrame(isFocused: editorIsFocused))
-            .overlay(alignment: .topLeading) {
-                if message.isEmpty {
-                    placeholder
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
+            .overlay(alignment: .topLeading) { emptyFieldPlaceholder }
         #else
-            TextEditor(text: messageText)
-                .font(FreesideFont.callout)
-                .foregroundStyle(Color.ink)
-                .scrollContentBackground(.hidden)
-                .focused($fieldIsFocused)
-                .padding(Self.editorPadding)
-                .frame(minHeight: Self.fieldMinHeight)
+            Text(message.hasSuffix("\n") ? message + " " : message)
+                .font(FreesideFont.readerBody)
+                .padding(Self.fieldPadding)
+                .hidden()
+                .accessibilityHidden(true)
+                .frame(
+                    maxWidth: .infinity, minHeight: Self.fieldMinHeight, maxHeight: fieldCap, alignment: .topLeading
+                )
+                .overlay {
+                    TextEditor(text: messageText)
+                        .font(FreesideFont.readerBody)
+                        .foregroundStyle(Color.ink)
+                        .scrollContentBackground(.hidden)
+                        .focused($fieldIsFocused)
+                        .padding(Self.editorPadding)
+                        .accessibilityLabel(fieldLabel)
+                }
                 .background(fieldFrame(isFocused: fieldIsFocused))
-                .overlay(alignment: .topLeading) {
-                    if message.isEmpty {
-                        placeholder
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                .overlay(alignment: .topLeading) { emptyFieldPlaceholder }
+        #endif
+    }
+
+    private var fieldCap: CGFloat {
+        #if os(macOS)
+            let available = presenterSize.map { $0.height - 2 * ReaderSheetScale.presenterMargin }
+            return WritingFieldScale.cap(available: available)
+        #else
+            return max(Self.fieldMinHeight, (viewportHeight ?? 480) * 0.7)
+        #endif
+    }
+
+    @ViewBuilder private var emptyFieldPlaceholder: some View {
+        if message.isEmpty {
+            placeholder
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var fieldFoot: some View {
+        if let attachments {
+            VStack(alignment: .leading, spacing: 10) {
+                if !attachments.wrappedValue.items.isEmpty {
+                    WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
+                        ForEach(attachments.wrappedValue.items) { item in
+                            ComposerAttachmentChip(attachment: item, thumbnail: thumbnail(for: item)) {
+                                remove(item)
+                            }
+                        }
                     }
                 }
-                .accessibilityLabel("Message")
-        #endif
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    attachControl
+                    Spacer(minLength: 0)
+                    byteCountText
+                }
+                .padding(.top, 4)
+                if !refusals.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(refusals.enumerated()), id: \.offset) { _, refusal in
+                            ReaderSheetNote(text: refusal, color: .waxText)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .disabled(isSubmitting)
+        } else {
+            byteCountText
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private var byteCountText: some View {
+        if let byteLimit {
+            Text("\(byteCount.formatted()) of \(byteLimit.formatted()) bytes")
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(byteCount > byteLimit ? Color.waxText : Color.inkDim)
+        }
     }
 
     #if os(macOS)
         private static var fieldFont: NSFont {
             _ = FreesideFont.registration
-            let size = FreesideFont.size(of: .callout)
-            return NSFont(name: "IBMPlexSans", size: size) ?? .systemFont(ofSize: size)
+            return NSFont(name: "IBMPlexSans", size: FreesideFont.readerBodySize)
+                ?? .systemFont(ofSize: FreesideFont.readerBodySize)
         }
     #endif
-
-    private func attachmentRow(_ draft: TaskAttachmentDraft) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
-                ForEach(draft.items) { item in
-                    ComposerAttachmentChip(attachment: item, thumbnail: thumbnail(for: item)) {
-                        remove(item)
-                    }
-                }
-                attachControl
-            }
-            if !refusals.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(refusals.enumerated()), id: \.offset) { _, refusal in
-                        Text(refusal)
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.waxText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 
     private func thumbnail(for item: DraftAttachment) -> CGImage? {
         guard item.isImage else { return nil }
@@ -591,7 +628,7 @@ struct MessageComposerSheet: View {
     }
 
     @ViewBuilder private var attachControl: some View {
-        let chip = ComposerChip(glyph: "+", text: "Attach")
+        let chip = ComposerAttachLabel()
         if rendersInteractiveControls {
             #if os(iOS)
                 Menu {
@@ -737,22 +774,23 @@ struct MessageComposerSheet: View {
 
     private var placeholder: some View {
         Text(Self.fieldPlaceholder)
-            .font(FreesideFont.callout)
-            .foregroundStyle(Color.inkFaint)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .font(FreesideFont.readerBody)
+            .foregroundStyle(Color.inkDim)
+            .padding(Self.fieldPadding)
     }
 
     private func fieldFrame(isFocused: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 6)
+        RoundedRectangle(cornerRadius: 8)
             .strokeBorder(Color.ruleStrong, lineWidth: 1)
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(isFocused ? Color.accentBorder : .clear, lineWidth: 1)
                     .padding(-3))
     }
 
     private static let fieldMinHeight: CGFloat = 120
+    private static let fieldPadding = EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+    private static let fieldInsets = fieldPadding.top + fieldPadding.bottom
 
     #if os(iOS)
         private static let editorPadding = EdgeInsets(top: 2, leading: 7, bottom: 2, trailing: 7)
@@ -764,11 +802,14 @@ struct MessageComposerSheet: View {
         let draft = trimmedMessage
         let route = selectedRoute
         isSubmitting = true
+        wasNotSent = false
         Task {
             let didClaimCommand = await submit(draft, route)
             isSubmitting = false
             if didClaimCommand {
                 dismiss()
+            } else {
+                wasNotSent = true
             }
         }
     }

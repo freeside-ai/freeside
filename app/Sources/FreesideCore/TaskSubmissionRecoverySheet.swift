@@ -19,36 +19,25 @@ struct TaskSubmissionRecoverySheet: View {
         self.rendersInteractiveControls = rendersInteractiveControls
     }
 
+    static let explanation =
+        "The daemon hasn't confirmed these requests, so they're saved on this device. "
+        + "Retry sends only the one you choose, as the same request."
+
     var body: some View {
         VStack(spacing: 0) {
-            if rendersInteractiveControls {
-                ScrollView { content }
-            } else {
-                content
-            }
-            FreesideSheetActionRow.done { dismiss() }
+            ReaderSheetScroll(scrolls: rendersInteractiveControls) { content }
+            FreesideSheetActionRow.done(placement: .trailing) { dismiss() }
         }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        .frame(minWidth: 380, minHeight: 320)
+        .readerSheet(width: rendersInteractiveControls ? ReaderSheetScale.formWidth : nil)
         .onDisappear { retryTask?.cancel() }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: "Unconfirmed submissions",
-                chip: StateChip(label: "\(model.pendingSubmissions.count)", cut: .attention),
-                ask: "Saved, not confirmed",
-                consequence:
-                    "The daemon did not answer these requests. Nothing is assumed; Retry sends only that one.",
-                askLineLimit: nil)
-            VStack(alignment: .leading, spacing: 16) {
-                if model.pendingSubmissions.isEmpty {
-                    Text("No unconfirmed submissions.")
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
-                }
+            ReaderSheetHeader(title: "Unconfirmed Submissions")
+            VStack(alignment: .leading, spacing: 14) {
+                ReaderSheetProse(
+                    text: model.pendingSubmissions.isEmpty ? "No unconfirmed submissions." : Self.explanation)
                 ForEach(Array(model.pendingSubmissions.enumerated()), id: \.element.command_id) { index, command in
                     if case .submit_task(let payload) = command.payload {
                         request(payload, index: index, commandID: command.command_id)
@@ -72,8 +61,8 @@ struct TaskSubmissionRecoverySheet: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, ReaderSheetScale.inset)
+            .padding(.bottom, 20)
         }
     }
 
@@ -81,51 +70,65 @@ struct TaskSubmissionRecoverySheet: View {
         _ payload: Components.Schemas.SubmitTaskPayload, index: Int, commandID: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("New task · \(payload.project_id)")
-                    .font(FreesideFont.factLabel)
-                    .foregroundStyle(Color.ink)
+            VStack(alignment: .leading, spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        project(payload.project_id)
+                        Spacer(minLength: 0)
+                        unconfirmedLabel
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        project(payload.project_id)
+                        unconfirmedLabel
+                    }
+                }
+                ReaderSheetProse(text: payload.source)
+                    .textSelection(.enabled)
                 if let agents = AgentChoiceDisplay.summary(payload.task_lines, catalog: model.agentCatalog) {
-                    Text(agents)
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
+                    ReaderSheetNote(text: agents)
                 }
                 ForEach(AttachmentGroup.grouped(payload.attachments ?? [], name: \.name)) { group in
                     switch group {
                     case .file(let name, _):
-                        Label(name, systemImage: "paperclip")
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityAddTraits(.isStaticText)
-                            .accessibilityLabel("Attachment \(name)")
+                        attachment(name, symbol: "paperclip", spoken: "Attachment \(name)")
                     case .folder(let name, let files):
                         let count = "\(files.count.formatted()) \(files.count == 1 ? "file" : "files")"
-                        Label("\(name) · \(count)", systemImage: "folder")
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityAddTraits(.isStaticText)
-                            .accessibilityLabel("Folder \(name), \(count)")
+                        attachment("\(name) · \(count)", symbol: "folder", spoken: "Folder \(name), \(count)")
                     }
                 }
-                Text(payload.source)
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.ink)
-                    .textSelection(.enabled)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            Button(retryingID == commandID ? "Retrying…" : "Retry") {
+            Button(retryingID == commandID ? "Retrying\u{2026}" : "Retry") {
                 retry(commandID)
             }
             .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
             .disabled(retryingID != nil)
             .accessibilityLabel("Retry submission \(index + 1)")
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
+    }
+
+    private func project(_ name: String) -> some View {
+        Text(name)
+            .font(FreesideFont.readerHeading)
+            .foregroundStyle(Color.ink)
+    }
+
+    private var unconfirmedLabel: some View {
+        Text("Unconfirmed")
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(Color.accentText)
+    }
+
+    private func attachment(_ text: String, symbol: String, spoken: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(Color.inkDim)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(spoken)
     }
 
     private func retry(_ commandID: String) {

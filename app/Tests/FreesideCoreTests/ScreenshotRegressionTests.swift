@@ -1312,10 +1312,9 @@
             surfaces.append(
                 Surface(
                     name: "message-composer",
-                    width: 480,
+                    width: 720,
                     view: AnyView(
                         MessageComposerSheet(
-                            eyebrow: "Request Changes",
                             ask: "What should the specification change?",
                             submitLabel: "Request Changes",
                             byteLimit: 8192,
@@ -1325,14 +1324,13 @@
                 .init(decision_index: 0, option_label: "Copy to a new table, then switch readers"),
                 .init(decision_index: 1, option_label: nil),
             ]
-            for (suffix, width) in [("", CGFloat(480)), ("-phone", CGFloat(390))] {
+            for (suffix, width) in [("", CGFloat(720)), ("-phone", CGFloat(390))] {
                 surfaces.append(
                     Surface(
                         name: "message-composer-question-answers\(suffix)",
                         width: width,
                         view: AnyView(
                             MessageComposerSheet(
-                                eyebrow: AttentionDisplay.label(.answer_and_retry),
                                 ask: DecisionDetailView.answerAsk(chosenAnswers),
                                 submitLabel: AgentQuestionPresentation.confirmLabel(
                                     .answer_and_retry, answers: chosenAnswers),
@@ -1346,14 +1344,13 @@
             if let previous = AgentQuestionPresentation(AttentionFixtures.previouslyAnsweredQuestion().item),
                 let previousAnswers = previous.answers(previous.previousChoices)
             {
-                for (suffix, width) in [("", CGFloat(480)), ("-phone", CGFloat(390))] {
+                for (suffix, width) in [("", CGFloat(720)), ("-phone", CGFloat(390))] {
                     surfaces.append(
                         Surface(
                             name: "message-composer-previous-answer\(suffix)",
                             width: width,
                             view: AnyView(
                                 MessageComposerSheet(
-                                    eyebrow: AttentionDisplay.label(.answer_and_retry),
                                     ask: DecisionDetailView.answerAsk(previousAnswers),
                                     submitLabel: AgentQuestionPresentation.confirmLabel(
                                         .answer_and_retry, answers: previousAnswers),
@@ -1371,7 +1368,6 @@
                     width: 390,
                     view: AnyView(
                         MessageComposerSheet(
-                            eyebrow: "Request Changes",
                             ask: "What should the specification change?",
                             submitLabel: "Request Changes",
                             byteLimit: 8192,
@@ -1380,11 +1376,10 @@
             surfaces.append(
                 Surface(
                     name: "message-composer-dark",
-                    width: 480,
+                    width: 720,
                     colorScheme: .dark,
                     view: AnyView(
                         MessageComposerSheet(
-                            eyebrow: "Request Changes",
                             ask: "What should the specification change?",
                             submitLabel: "Request Changes",
                             byteLimit: 8192,
@@ -1397,7 +1392,6 @@
                     colorScheme: .dark,
                     view: AnyView(
                         MessageComposerSheet(
-                            eyebrow: "Request Changes",
                             ask: "What should the specification change?",
                             submitLabel: "Request Changes",
                             byteLimit: 8192,
@@ -1406,11 +1400,12 @@
 
             let discussThread = AttentionFixtures.defaultConversations()[0]
             for (name, width, scheme, drawsThread) in [
-                ("discuss-composer", CGFloat(480), ColorScheme.light, true),
+                ("discuss-composer", CGFloat(720), ColorScheme.light, true),
                 ("discuss-composer-phone", CGFloat(390), ColorScheme.light, true),
-                ("discuss-composer-dark", CGFloat(480), ColorScheme.dark, true),
+                ("discuss-composer-phone-320", CGFloat(320), ColorScheme.light, true),
+                ("discuss-composer-dark", CGFloat(720), ColorScheme.dark, true),
                 ("discuss-composer-phone-dark", CGFloat(390), ColorScheme.dark, true),
-                ("discuss-composer-first", CGFloat(480), ColorScheme.light, false),
+                ("discuss-composer-first", CGFloat(720), ColorScheme.light, false),
             ] {
                 surfaces.append(
                     Surface(
@@ -1419,8 +1414,7 @@
                         colorScheme: scheme,
                         view: AnyView(
                             MessageComposerSheet(
-                                eyebrow: "Discuss",
-                                ask: "What do you want to ask the agent?",
+                                ask: DecisionDetailView.discussAsk(drawsThread ? discussThread : nil),
                                 consequence: "The item stays open while the agent replies.",
                                 submitLabel: "Send",
                                 rendersInteractiveControls: false,
@@ -1438,9 +1432,9 @@
             _ = discussAttachments.add(
                 name: "crash.log", claimedMediaType: "text/plain", bytes: Data(repeating: 0x61, count: 48_213))
             for (name, width, scheme) in [
-                ("discuss-composer-attachments", CGFloat(480), ColorScheme.light),
+                ("discuss-composer-attachments", CGFloat(720), ColorScheme.light),
                 ("discuss-composer-attachments-phone", CGFloat(390), ColorScheme.light),
-                ("discuss-composer-attachments-dark", CGFloat(480), ColorScheme.dark),
+                ("discuss-composer-attachments-dark", CGFloat(720), ColorScheme.dark),
                 ("discuss-composer-attachments-phone-dark", CGFloat(390), ColorScheme.dark),
             ] {
                 surfaces.append(
@@ -1450,8 +1444,7 @@
                         colorScheme: scheme,
                         view: AnyView(
                             MessageComposerSheet(
-                                eyebrow: "Discuss",
-                                ask: "What do you want to ask the agent?",
+                                ask: DecisionDetailView.discussAsk(discussThread),
                                 consequence: "The item stays open while the agent replies.",
                                 submitLabel: "Send",
                                 rendersInteractiveControls: false,
@@ -1478,14 +1471,15 @@
             let filledSource =
                 "Add a /health endpoint returning the daemon version and uptime, with a test."
             for (name, width, scheme, platform, draftSource) in [
-                ("new-task-sheet", CGFloat(380), ColorScheme.light, NewTaskSheet.Platform.mac, ""),
-                ("new-task-sheet-filled-dark", CGFloat(380), ColorScheme.dark, .mac, filledSource),
+                ("new-task-sheet", CGFloat(720), ColorScheme.light, NewTaskSheet.Platform.mac, ""),
+                ("new-task-sheet-filled-dark", CGFloat(720), ColorScheme.dark, .mac, filledSource),
                 ("new-task-sheet-phone", CGFloat(390), ColorScheme.light, .phone, ""),
                 ("new-task-sheet-phone-filled-dark", CGFloat(390), ColorScheme.dark, .phone, filledSource),
-                ("new-task-sheet-dark", CGFloat(380), ColorScheme.dark, .mac, ""),
-                ("new-task-sheet-filled", CGFloat(380), ColorScheme.light, .mac, filledSource),
+                ("new-task-sheet-dark", CGFloat(720), ColorScheme.dark, .mac, ""),
+                ("new-task-sheet-filled", CGFloat(720), ColorScheme.light, .mac, filledSource),
                 ("new-task-sheet-phone-dark", CGFloat(390), ColorScheme.dark, .phone, ""),
                 ("new-task-sheet-phone-filled", CGFloat(390), ColorScheme.light, .phone, filledSource),
+                ("new-task-sheet-phone-filled-320", CGFloat(320), ColorScheme.light, .phone, filledSource),
                 ("new-task-sheet-560", CGFloat(560), ColorScheme.light, .mac, ""),
                 ("new-task-sheet-filled-560", CGFloat(560), ColorScheme.light, .mac, filledSource),
                 ("new-task-sheet-filled-560-dark", CGFloat(560), ColorScheme.dark, .mac, filledSource),
@@ -1519,9 +1513,9 @@
                 .reviewer: UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "harness_default"),
             ]
             for (name, width, scheme, platform, model, choices, open) in [
-                ("new-task-sheet-agents", CGFloat(380), ColorScheme.light, .mac, newTaskModel, writerAndReviewer, true),
+                ("new-task-sheet-agents", CGFloat(720), ColorScheme.light, .mac, newTaskModel, writerAndReviewer, true),
                 (
-                    "new-task-sheet-agents-dark", CGFloat(380), ColorScheme.dark, .mac, newTaskModel, writerAndReviewer,
+                    "new-task-sheet-agents-dark", CGFloat(720), ColorScheme.dark, .mac, newTaskModel, writerAndReviewer,
                     true
                 ),
                 (
@@ -1533,15 +1527,15 @@
                     writerAndReviewer,
                     true
                 ),
-                ("new-task-sheet-no-catalog", CGFloat(380), ColorScheme.light, .mac, noTreeModel, [:], false),
-                ("new-task-sheet-no-catalog-dark", CGFloat(380), ColorScheme.dark, .mac, noTreeModel, [:], false),
+                ("new-task-sheet-no-catalog", CGFloat(720), ColorScheme.light, .mac, noTreeModel, [:], false),
+                ("new-task-sheet-no-catalog-dark", CGFloat(720), ColorScheme.dark, .mac, noTreeModel, [:], false),
                 ("new-task-sheet-phone-no-catalog", CGFloat(390), ColorScheme.light, .phone, noTreeModel, [:], false),
                 (
                     "new-task-sheet-phone-no-catalog-dark", CGFloat(390), ColorScheme.dark, .phone, noTreeModel, [:],
                     false
                 ),
                 (
-                    "new-task-sheet-agent-missing", CGFloat(380), ColorScheme.light, .mac, newTaskModel,
+                    "new-task-sheet-agent-missing", CGFloat(720), ColorScheme.light, .mac, newTaskModel,
                     staleImplementer, true
                 ),
                 ("new-task-sheet-agents-mixed", CGFloat(560), ColorScheme.light, .mac, newTaskModel, mixed, false),
@@ -1579,7 +1573,7 @@
             for (name, scheme) in [("new-task-sheet-grown", ColorScheme.light), ("new-task-sheet-grown-dark", .dark)] {
                 surfaces.append(
                     Surface(
-                        name: name, width: 380, colorScheme: scheme,
+                        name: name, width: 720, colorScheme: scheme,
                         view: AnyView(
                             NewTaskSheet(
                                 projects: newTaskProjects, model: newTaskModel,
@@ -1605,8 +1599,8 @@
             let imageRefusal = "Screen recording.png is 12.4 MiB; an image can be at most 10 MiB."
             let linksSentence = "design handoff: 2 symbolic links weren't attached, such as assets/logo.svg."
             for (name, width, scheme, platform, refusals) in [
-                ("new-task-sheet-attachments", CGFloat(380), ColorScheme.light, .mac, [imageRefusal]),
-                ("new-task-sheet-attachments-dark", CGFloat(380), ColorScheme.dark, .mac, [linksSentence]),
+                ("new-task-sheet-attachments", CGFloat(720), ColorScheme.light, .mac, [imageRefusal]),
+                ("new-task-sheet-attachments-dark", CGFloat(720), ColorScheme.dark, .mac, [linksSentence]),
                 ("new-task-sheet-phone-attachments", CGFloat(390), ColorScheme.light, .phone, []),
                 ("new-task-sheet-phone-attachments-dark", CGFloat(390), ColorScheme.dark, .phone, [imageRefusal]),
             ] as [(String, CGFloat, ColorScheme, NewTaskSheet.Platform, [String])] {
@@ -1622,8 +1616,8 @@
             }
 
             for (name, width, scheme, platform) in [
-                ("new-task-sheet-restored", CGFloat(380), ColorScheme.light, NewTaskSheet.Platform.mac),
-                ("new-task-sheet-restored-dark", CGFloat(380), ColorScheme.dark, .mac),
+                ("new-task-sheet-restored", CGFloat(720), ColorScheme.light, NewTaskSheet.Platform.mac),
+                ("new-task-sheet-restored-dark", CGFloat(720), ColorScheme.dark, .mac),
                 ("new-task-sheet-phone-restored", CGFloat(390), ColorScheme.light, .phone),
                 ("new-task-sheet-phone-restored-dark", CGFloat(390), ColorScheme.dark, .phone),
             ] {
@@ -1638,10 +1632,24 @@
                                 onSubmitted: { _ in }, rendersInteractiveControls: false, platform: platform))))
             }
 
+            var discardedDraft = screenshotDraft(source: filledSource, attachments: composerAttachments).draft
+            discardedDraft.projectID = newTaskProjects.first
+            for (name, width, scheme) in [
+                ("new-task-discard", CGFloat(480), ColorScheme.light),
+                ("new-task-discard-phone-dark", CGFloat(390), ColorScheme.dark),
+            ] {
+                surfaces.append(
+                    Surface(
+                        name: name, width: width, colorScheme: scheme,
+                        view: AnyView(
+                            DiscardDraftSheet(
+                                draft: discardedDraft, rendersScrollableContent: false, onDiscard: {}, onKeep: {}))))
+            }
+
             let recoveryModel = try await TaskSubmissionRecoveryScreenshots.model(client: client)
             for (name, width, scheme) in [
-                ("new-task-recovery", CGFloat(380), ColorScheme.light),
-                ("new-task-recovery-dark", CGFloat(380), ColorScheme.dark),
+                ("new-task-recovery", CGFloat(520), ColorScheme.light),
+                ("new-task-recovery-dark", CGFloat(520), ColorScheme.dark),
                 ("new-task-recovery-phone", CGFloat(390), ColorScheme.light),
                 ("new-task-recovery-phone-dark", CGFloat(390), ColorScheme.dark),
             ] {
@@ -2017,7 +2025,6 @@
                         colorScheme: scheme,
                         view: AnyView(
                             MessageComposerSheet(
-                                eyebrow: "Answer and Retry",
                                 ask: "What is your answer?",
                                 submitLabel: "Answer and Retry",
                                 byteLimit: 8192,
