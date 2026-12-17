@@ -42,6 +42,11 @@ struct AgentTranscriptSheet: View {
     @State private var runningScroll = UnobservedScrollGeometry()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var offeredHeight: CGFloat = .infinity
+    @ScaledMetric(relativeTo: .body) private var shortPhoneHeight: CGFloat = screenshotMetricBase(
+        290, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var shortWideHeight: CGFloat = screenshotMetricBase(190, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var tightHeight: CGFloat = screenshotMetricBase(110, relativeTo: .body)
     @ScaledMetric(relativeTo: .body) private var closeGlyph: CGFloat = screenshotMetricBase(14, relativeTo: .body)
     @Environment(\.locale) private var locale
 
@@ -77,6 +82,8 @@ struct AgentTranscriptSheet: View {
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
     private var showsRawLines: Bool { showsRaw || !format.readsEvents }
+    private var isShort: Bool { offeredHeight < (isCompact ? shortPhoneHeight : shortWideHeight) }
+    private var isTight: Bool { offeredHeight < tightHeight }
     private var margin: CGFloat { isCompact ? 16 : 28 }
     private var shownPresentation: AgentTranscriptPresentation? { running.map(\.presentation) ?? presentation }
 
@@ -84,8 +91,8 @@ struct AgentTranscriptSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, margin)
-                .padding(.top, isCompact ? 18 : 20)
-                .padding(.bottom, 14)
+                .padding(.top, isShort ? (isTight ? 8 : 12) : isCompact ? 18 : 20)
+                .padding(.bottom, isShort ? (isTight ? 2 : 8) : 14)
             ReaderRule()
             Group {
                 if let presentation = shownPresentation {
@@ -101,10 +108,10 @@ struct AgentTranscriptSheet: View {
                     noticed(notice)
                 } else if !operatorMessages.isEmpty {
                     noticed("Reading the transcript…")
+                } else if isShort {
+                    ScrollView { underTitle(reading).padding(margin) }
                 } else {
-                    ProgressView("Reading the transcript…")
-                        .font(FreesideFont.readerBody)
-                        .padding(margin)
+                    reading.padding(margin)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -112,19 +119,22 @@ struct AgentTranscriptSheet: View {
             if let composer {
                 composer
                     .padding(.horizontal, isCompact ? 12 : margin)
-                    .padding(.top, 10)
-                    .padding(.bottom, isCompact ? 12 : 20)
+                    .padding(.top, isTight ? 6 : 10)
+                    .padding(.bottom, isTight ? 6 : isCompact ? 12 : 20)
+                    .layoutPriority(1)
             } else if let unsent {
                 unsent
                     .padding(.horizontal, margin)
                     .padding(.vertical, 14)
                     .overlay(alignment: .top) { ReaderRule() }
+                    .layoutPriority(1)
             }
         }
+        .modifier(OfferedHeight(applies: rendersScrollableContent, height: $offeredHeight))
         .readerTreatment()
         .background(Color.ground)
         .freesideSheetPresentation()
-        .modifier(MacSheetSize(applies: rendersScrollableContent))
+        .modifier(MacSheetSize(applies: rendersScrollableContent && !isCompact))
         .task(id: running == nil ? digest : nil) {
             guard running == nil, presentation == nil else { return }
             let bytes = bytes
@@ -161,15 +171,65 @@ struct AgentTranscriptSheet: View {
         }
     }
 
-    @ViewBuilder private var header: some View {
-        let heading = Text(title)
+    private var reading: some View {
+        ProgressView("Reading the transcript…")
+            .font(FreesideFont.readerBody)
+    }
+
+    private var heading: some View {
+        Text(title)
             .font(FreesideFont.readerTitle)
             .foregroundStyle(Color.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-        let attribution = UnverifiedLabel(
-            text: "Agent Transcript", carriesInfo: true, rendersInteractiveControls: rendersScrollableContent)
-        if isCompact {
+    }
+
+    private func underTitle(_ content: some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if isShort {
+                heading
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 16)
+            }
+            content
+        }
+    }
+
+    private func attribution(_ form: UnverifiedLabel.Attribution = .written) -> some View {
+        UnverifiedLabel(
+            text: "Agent Transcript", carriesInfo: true, rendersInteractiveControls: rendersScrollableContent,
+            attribution: form)
+    }
+
+    private var shortHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            shortHeaderRow(.written)
+            if isTight { shortHeaderRow(.abbreviated) }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 12) {
+                    modeButton.minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
+                    closeButton
+                }
+                attribution(isTight ? .abbreviated : .written)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func shortHeaderRow(_ form: UnverifiedLabel.Attribution) -> some View {
+        HStack(spacing: 12) {
+            attribution(form).fixedSize()
+            Spacer(minLength: 0)
+            modeButton.fixedSize()
+            closeButton
+        }
+    }
+
+    @ViewBuilder private var header: some View {
+        if isShort {
+            shortHeader
+        } else if isCompact {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 12) {
                     heading.frame(maxWidth: .infinity, alignment: .leading)
@@ -177,13 +237,13 @@ struct AgentTranscriptSheet: View {
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        attribution.fixedSize()
+                        attribution().fixedSize()
                         Spacer(minLength: 0)
-                        modeButton
+                        modeButton.fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 12) {
-                        attribution
-                        modeButton
+                        attribution().fixedSize(horizontal: false, vertical: true)
+                        modeButton.fixedSize()
                     }
                 }
             }
@@ -191,11 +251,11 @@ struct AgentTranscriptSheet: View {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     heading
-                    attribution
+                    attribution()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 10) {
-                    modeButton
+                    modeButton.fixedSize()
                     closeButton
                 }
             }
@@ -209,7 +269,7 @@ struct AgentTranscriptSheet: View {
                 .buttonStyle(.plain)
                 .font(FreesideFont.readerAction)
                 .foregroundStyle(shownPresentation == nil ? Color.inkFaint : Color.ink)
-                .fixedSize()
+                .lineLimit(1)
                 .readerTapTarget()
                 .freesideFocusRing(cornerRadius: 4)
                 .disabled(shownPresentation == nil)
@@ -248,28 +308,31 @@ struct AgentTranscriptSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, margin)
             .padding(.vertical, 7)
+            .scrollsWhenCramped(rendersScrollableContent)
             .background(Color.noticeAccentWash)
             .overlay(alignment: .bottom) { ReaderRule() }
     }
 
     @ViewBuilder
     private func noticed(_ notice: String) -> some View {
-        let content = VStack(alignment: .leading, spacing: TranscriptLayout.entryGap) {
-            Text(notice)
-                .font(FreesideFont.readerBody)
-                .foregroundStyle(Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(operatorMessages, id: \.command_id) { message in
-                OperatorMessageBubble(message: message)
+        let content = underTitle(
+            VStack(alignment: .leading, spacing: TranscriptLayout.entryGap) {
+                Text(notice)
+                    .font(FreesideFont.readerBody)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(operatorMessages, id: \.command_id) { message in
+                    OperatorMessageBubble(message: message)
+                }
             }
-        }
+        )
         .font(FreesideFont.readerContext)
         .textSelection(.enabled)
         .padding(.horizontal, margin)
         .padding(.top, 18)
         .padding(.bottom, operatorMessages.isEmpty ? 0 : 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        if rendersScrollableContent, !operatorMessages.isEmpty {
+        if rendersScrollableContent, isShort || !operatorMessages.isEmpty {
             ScrollView { content }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
@@ -280,7 +343,7 @@ struct AgentTranscriptSheet: View {
     @ViewBuilder
     private func scrolled(_ presentation: AgentTranscriptPresentation) -> some View {
         let openAtFirst = outcome == .failed ? presentation.finalFailureFolds : []
-        let content = Group {
+        let shown = Group {
             if showsRawLines {
                 RawView(presentation: presentation, mediaType: mediaType, lazy: rendersScrollableContent)
             } else {
@@ -296,10 +359,11 @@ struct AgentTranscriptSheet: View {
                     })
             }
         }
-        .padding(.horizontal, margin)
-        .padding(.top, 18)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let content = underTitle(shown)
+            .padding(.horizontal, margin)
+            .padding(.top, 18)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         let anchor: UnitPoint = showsRawLines ? .top : .bottom
         if rendersScrollableContent, outcome == .running, !showsRawLines {
             ScrollView {
@@ -330,6 +394,89 @@ struct AgentTranscriptSheet: View {
                 .clipped()
         } else {
             content
+        }
+    }
+}
+
+private struct OfferedHeight: ViewModifier {
+    let applies: Bool
+    @Binding var height: CGFloat
+
+    func body(content: Content) -> some View {
+        if applies {
+            content
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    height = $0
+                }
+        } else {
+            content
+        }
+    }
+}
+
+struct UpToIdealHeight: Layout {
+    var minimum: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        guard let offered = proposal.height else { return ideal }
+        return CGSize(width: ideal.width, height: min(ideal.height, max(offered, minimum)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+struct SharedHeightStack: Layout {
+    var spacing: CGFloat = 8
+
+    private func heights(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGFloat] {
+        let ideals = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).height }
+        guard let offered = proposal.height, ideals.count == 2 else {
+            return ideals.map { min($0, max(proposal.height ?? $0, 0)) }
+        }
+        let shared = max(offered - spacing, 0)
+        guard ideals[0] + ideals[1] > shared else { return ideals }
+        let least = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: 0)).height }
+        let fair = min(ideals[0], max(shared - ideals[1], shared / 2))
+        let first = max(min(fair, shared - least[1]), least[0])
+        return [first, max(shared - first, least[1])]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let heights = heights(proposal, subviews)
+        let width = zip(subviews, heights).map {
+            $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: $1)).width
+        }
+        return CGSize(
+            width: width.max() ?? 0,
+            height: heights.reduce(0, +) + spacing * CGFloat(max(heights.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var top = bounds.minY
+        for (subview, height) in zip(subviews, heights(ProposedViewSize(bounds.size), subviews)) {
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: top), proposal: ProposedViewSize(width: bounds.width, height: height))
+            top += height + spacing
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder func scrollsWhenCramped(_ scrolls: Bool) -> some View {
+        if scrolls {
+            UpToIdealHeight {
+                ScrollView { self }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+        } else {
+            self
         }
     }
 }

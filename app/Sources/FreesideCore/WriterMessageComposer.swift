@@ -23,12 +23,13 @@ struct WriterMessageComposer: View {
 
     @FocusState private var fieldIsFocused: Bool
     @State private var returnsFocus = false
-    @ScaledMetric(relativeTo: .body) private var fieldCap: CGFloat = 148
+    @ScaledMetric(relativeTo: .body) private var fieldCap: CGFloat = screenshotMetricBase(148, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var fieldFloor: CGFloat = screenshotMetricBase(22, relativeTo: .body)
 
     private var byteCount: Int { draft.utf8.count }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        SharedHeightStack {
             HStack(alignment: .bottom, spacing: 8) {
                 field
                 action
@@ -41,7 +42,11 @@ struct WriterMessageComposer: View {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(fieldIsFocused ? Color.accentBorder : Color.secondaryBorder, lineWidth: 1)
             }
-            status
+            if hasStatus {
+                VStack(alignment: .leading, spacing: 8) { status }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .scrollsWhenCramped(rendersInteractiveControls)
+            }
         }
         .onChange(of: sending) { _, isSending in
             guard !isSending, returnsFocus else { return }
@@ -64,13 +69,14 @@ struct WriterMessageComposer: View {
 
     @ViewBuilder private var field: some View {
         if rendersInteractiveControls {
-            sizedText
-                .hidden()
-                .accessibilityHidden(true)
-                .frame(maxHeight: min(fieldCap, Self.tallestField), alignment: .top)
-                .fixedSize(horizontal: false, vertical: true)
-                .overlay { editor }
-                .background(focusShortcut)
+            UpToIdealHeight(minimum: fieldFloor) {
+                sizedText
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .frame(maxHeight: min(fieldCap, Self.tallestField), alignment: .top)
+            }
+            .overlay { editor }
+            .background(focusShortcut)
         } else {
             sizedText
                 .fixedSize(horizontal: false, vertical: true)
@@ -93,6 +99,7 @@ struct WriterMessageComposer: View {
                     .accessibilityHidden(true)
             }
             .accessibilityLabel("Message to the agent")
+            .modifier(CaretStaysVisible(isFocused: fieldIsFocused))
     }
 
     @ViewBuilder private var placeholder: some View {
@@ -132,6 +139,9 @@ struct WriterMessageComposer: View {
         action()
     }
 
+    private var isOverLimit: Bool { byteCount > WriterMessageModel.maxTextBytes }
+    private var hasStatus: Bool { sending || notice != nil || footnote != nil || isOverLimit }
+
     @ViewBuilder private var status: some View {
         if sending {
             line(
@@ -140,7 +150,7 @@ struct WriterMessageComposer: View {
         } else if let notice {
             line(notice, color: .waxText)
         }
-        if byteCount > WriterMessageModel.maxTextBytes {
+        if isOverLimit {
             line(
                 "\(byteCount.formatted()) of \(WriterMessageModel.maxTextBytes.formatted()) bytes. Shorten the message to send it.",
                 color: .waxText)
@@ -173,6 +183,32 @@ struct WriterMessageComposer: View {
         private static let editorPadding = textInset
     #endif
 }
+
+private struct CaretStaysVisible: ViewModifier {
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+            content.onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: { before, after in
+                guard isFocused, after < before else { return }
+                Task {
+                    UIApplication.shared.sendAction(
+                        #selector(UITextView.scrollCaretToVisible), to: nil, from: nil, for: nil)
+                }
+            }
+        #else
+            content
+        #endif
+    }
+}
+
+#if os(iOS)
+    extension UITextView {
+        @objc fileprivate func scrollCaretToVisible() { scrollRangeToVisible(selectedRange) }
+    }
+#endif
 
 private struct SendArrowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -217,17 +253,20 @@ struct UnsentWriterMessage: View {
     private static let textCap: CGFloat = 148
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(reason)
-                .font(FreesideFont.readerContext)
-                .foregroundStyle(isPending ? Color.inkDim : Color.waxText)
-                .fixedSize(horizontal: false, vertical: true)
-            if let footnote {
-                Text(footnote)
-                    .font(FreesideFont.readerContext)
-                    .foregroundStyle(Color.inkDim)
+        SharedHeightStack {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(reason)
+                    .foregroundStyle(isPending ? Color.inkDim : Color.waxText)
                     .fixedSize(horizontal: false, vertical: true)
+                if let footnote {
+                    Text(footnote)
+                        .foregroundStyle(Color.inkDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .font(FreesideFont.readerContext)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollsWhenCramped(rendersInteractiveControls)
             if !text.isEmpty {
                 HStack(alignment: .top, spacing: 12) {
                     message
@@ -257,10 +296,11 @@ struct UnsentWriterMessage: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         if rendersInteractiveControls {
-            ScrollView { body.textSelection(.enabled) }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: Self.textCap)
-                .fixedSize(horizontal: false, vertical: true)
+            UpToIdealHeight {
+                ScrollView { body.textSelection(.enabled) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: Self.textCap)
+            }
         } else {
             body
         }
