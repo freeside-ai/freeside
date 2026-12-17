@@ -11,61 +11,28 @@ private typealias CardScale = DecisionCardComposition.Scale
 #endif
 
 extension DecisionDetailView {
-    @ViewBuilder
     func findingCards(
         _ binding: Components.Schemas.FindingAdjudicationBinding,
         register: UnverifiedRegister
     ) -> some View {
         let infoCardID = FindingCardPresentation.cards(binding).first(where: \.modelBacked)?.id
-        let reasonLineLimit = FindingCardPresentation.reasonLineLimit(
-            findingCount: binding.proposals.count)
-        VStack(alignment: .leading, spacing: CardScale.moduleGap) {
-            ForEach(Array(binding.proposals.enumerated()), id: \.element.finding_id) {
-                index, proposal in
+        let count = binding.proposals.count
+        return VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+            ForEach(Array(binding.proposals.enumerated()), id: \.element.finding_id) { index, proposal in
                 let card = FindingCardPresentation(proposal, number: index + 1, binding: binding)
-                VStack(alignment: .leading, spacing: 8) {
-                    findingHead(card)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .proseMeasure()
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(card.messageAccessibilityLabel))
-                        .accessibilityAddTraits(.isHeader)
-                    if !card.body.isEmpty {
-                        DecisionSummaryText(blocks: card.body, size: .body)
-                            .proseMeasure()
-                            .accessibilityHidden(true)
+                if index > 0 {
+                    ReaderRule()
+                }
+                VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                    FindingPrompt(
+                        number: count > 1 ? index + 1 : nil, title: card.title, messageBody: card.body,
+                        spokenLabel: card.messageAccessibilityLabel)
+                    if let closed = closedItem {
+                        recordedRoute(card.id, proposed: proposal.route, in: closed, external: false)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        findingVoice(card) {
-                            findingRouteLabel(
-                                card,
-                                register: card.id == infoCardID ? register : register.withoutInfo)
-                            Text(card.route)
-                                .font(FreesideFont.optionLabel)
-                                .foregroundStyle(Color.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityAddTraits(.isStaticText)
-                                .accessibilityLabel(Text(card.routeAccessibilityLabel))
-                            ClampedText(
-                                text: card.rationale, font: FreesideFont.cardBody,
-                                lineLimit: reasonLineLimit,
-                                isExpanded: findingReasonExpansion(card.id, itemID: itemID),
-                                spokenName: card.reasonSpokenName
-                            )
-                            .proseMeasure()
-                        }
-                        if let selected = alternativeSelections[card.id] {
-                            Text(FindingCardPresentation.selectionNotice(selected))
-                                .font(FreesideFont.cardBody)
-                                .foregroundStyle(Color.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityAddTraits(.isStaticText)
-                                .accessibilityLabel(
-                                    Text(card.selectionAccessibilityLabel(selected)))
-                        }
-                    }
+                    findingProposal(
+                        card, lineLimit: FindingCardPresentation.reasonLineLimit(findingCount: count),
+                        register: card.id == infoCardID ? register : register.withoutInfo)
                     SentenceDisclosure(
                         label: FindingCardPresentation.disclosureTitle,
                         summary: card.disclosureSummary,
@@ -75,32 +42,58 @@ extension DecisionDetailView {
                         findingDetail(
                             card,
                             selection: routeSelection(for: proposal),
-                            rendersInteractiveControls: register.rendersInteractiveControls)
+                            rendersInteractiveControls: register.rendersInteractiveControls
+                        )
+                        .padding(.top, ReaderScale.groupGap)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
             }
         }
     }
 
-    private func findingHead(_ card: FindingCardPresentation) -> Text {
-        let heading = Text(card.heading.uppercased())
-            .font(FreesideFont.keyword)
-            .tracking(FreesideFont.keywordTracking)
-            .foregroundStyle(Color.inkDim)
-        guard let title = card.title else { return heading }
-        return heading
-            + Text(
-                AttributedString("  ")
-                    + DecisionSummaryText.inline(
-                        title, size: .body, emphasisSize: findingEmphasisSize)
+    private func findingProposal(
+        _ card: FindingCardPresentation, lineLimit: Int, register: UnverifiedRegister
+    ) -> some View {
+        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            findingRouteLabel(card, register: register)
+            Text(card.route)
+                .font(FreesideFont.readerQuestion)
+                .foregroundStyle(Color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel(Text(card.routeAccessibilityLabel))
+            ClampedText(
+                text: card.rationale, font: FreesideFont.readerContext,
+                lineLimit: lineLimit,
+                isExpanded: findingReasonExpansion(card.id, itemID: itemID),
+                spokenName: card.reasonSpokenName
             )
-            .font(FreesideFont.cardBody)
-            .foregroundStyle(Color.ink)
+            if closedItem == nil, let selected = alternativeSelections[card.id] {
+                Text(FindingCardPresentation.selectionNotice(selected))
+                    .font(FreesideFont.readerChoice)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityLabel(Text(card.selectionAccessibilityLabel(selected)))
+            }
+        }
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
+    }
+
+    @ViewBuilder
+    private func recordedRoute(
+        _ findingID: String, proposed: Components.Schemas.AdjudicationRoute?,
+        in closed: Components.Schemas.AttentionItem, external: Bool
+    ) -> some View {
+        if let route = ConclusionDisplay.appliedRoute(for: findingID, proposed: proposed, in: closed) {
+            ReaderRecordedLine(
+                label: "Decision",
+                value: external
+                    ? AttentionDisplay.disputeRouteLabel(route, external: true) : AttentionDisplay.label(route))
+        }
     }
 
     @ViewBuilder
@@ -134,36 +127,15 @@ extension DecisionDetailView {
         }
     }
 
-    @ViewBuilder
-    private func findingVoice(
-        _ card: FindingCardPresentation,
-        @ViewBuilder content: () -> some View
-    ) -> some View {
-        let words = VStack(alignment: .leading, spacing: 4) { content() }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        if card.modelBacked {
-            words
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .quoteSurface()
-        } else {
-            words
-        }
-    }
-
     private func findingDetail(
         _ card: FindingCardPresentation,
         selection: Binding<Components.Schemas.AdjudicationRoute>,
         rendersInteractiveControls: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            findingVoice(card) {
-                Text(card.qualities)
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .proseMeasure()
-            }
+        VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+            findingStatements(
+                "Assessment", [card.qualities], card: card,
+                rendersInteractiveControls: rendersInteractiveControls)
             findingStatements(
                 "Evidence", card.evidence, card: card,
                 rendersInteractiveControls: rendersInteractiveControls)
@@ -181,27 +153,20 @@ extension DecisionDetailView {
                     if let closed = closedItem {
                         ChoiceList<Components.Schemas.AdjudicationRoute?>(
                             accessibilityLabel: "Route for \(card.heading)",
-                            options: card.routeOptions.map {
-                                .init(
-                                    value: $0.route, label: $0.label, consequence: $0.consequence,
-                                    mark: $0.isProposed ? "Proposed" : nil,
-                                    register: card.modelBacked ? .quote : .item)
-                            },
+                            options: Self.routeOptions(card),
                             selection: .constant(
                                 ConclusionDisplay.appliedRoute(
                                     for: card.id, proposed: card.routeOptions.first { $0.isProposed }?.route,
                                     in: closed)),
-                            isInert: true)
+                            isInert: true, style: .quiet)
                     } else {
                         ChoiceList(
                             accessibilityLabel: "Route for \(card.heading)",
-                            options: card.routeOptions.map {
-                                .init(
-                                    value: $0.route, label: $0.label, consequence: $0.consequence,
-                                    mark: $0.isProposed ? "Proposed" : nil,
-                                    register: card.modelBacked ? .quote : .item)
-                            },
-                            selection: selection)
+                            options: Self.routeOptions(card),
+                            selection: Binding<Components.Schemas.AdjudicationRoute?>(
+                                get: { selection.wrappedValue },
+                                set: { if let route = $0 { selection.wrappedValue = route } }),
+                            style: .quiet)
                     }
                 }
             }
@@ -210,6 +175,26 @@ extension DecisionDetailView {
                 rendersInteractiveControls: rendersInteractiveControls)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static func spokenRoute(
+        _ number: Int, _ label: String, mark: String?, consequence: String?
+    ) -> String {
+        ["Option \(number)", label, mark, consequence].compactMap(\.self).joined(separator: ", ")
+    }
+
+    private static func routeOptions(
+        _ card: FindingCardPresentation
+    ) -> [ChoiceList<Components.Schemas.AdjudicationRoute?>.Option] {
+        card.routeOptions.enumerated().map { index, option in
+            .init(
+                value: option.route, label: option.label, consequence: option.consequence,
+                mark: option.isProposed ? "Proposed" : nil, key: .number(index + 1),
+                spokenLabel: Self.spokenRoute(
+                    index + 1, option.label, mark: option.isProposed ? "Proposed" : nil,
+                    consequence: option.consequence),
+                register: card.modelBacked ? .quote : .item)
+        }
     }
 
     @ViewBuilder
@@ -229,13 +214,10 @@ extension DecisionDetailView {
                     KeywordLabel(text: keyword)
                 }
                 ForEach(Array(statements.enumerated()), id: \.offset) { _, statement in
-                    findingVoice(card) {
-                        Text(statement)
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .proseMeasure()
-                    }
+                    Text(statement)
+                        .font(FreesideFont.readerBody)
+                        .foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -307,11 +289,14 @@ extension DecisionDetailView {
         _ findings: [Components.Schemas.DisputedFinding],
         register: UnverifiedRegister
     ) -> some View {
-        VStack(alignment: .leading, spacing: CardScale.moduleGap) {
+        VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
             UnverifiedLabel(
                 text: "Findings", carriesInfo: register.carriesInfo,
                 rendersInteractiveControls: register.rendersInteractiveControls)
             ForEach(Array(findings.enumerated()), id: \.element.finding_id) { index, finding in
+                if index > 0 {
+                    ReaderRule()
+                }
                 disputedFindingItem(
                     finding, number: index + 1, of: findings.count,
                     rendersInteractiveControls: register.rendersInteractiveControls)
@@ -327,54 +312,38 @@ extension DecisionDetailView {
     ) -> some View {
         let presentation = FindingPresentation(message: finding.message)
         let external = finding.external != nil
-        return VStack(alignment: .leading, spacing: 8) {
-            disputedFindingHead(finding, title: presentation.title)
-                .fixedSize(horizontal: false, vertical: true)
-                .proseMeasure()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(
-                    Text("\(FindingPresentation.severityLabel(finding.severity.rawValue)), \(finding.message)")
-                )
-                .accessibilityAddTraits(.isHeader)
-            if !presentation.body.isEmpty {
-                DecisionSummaryText(blocks: presentation.body, size: .body)
-                    .proseMeasure()
-                    .accessibilityHidden(true)
-            }
-            if let source = AttentionDisplay.disputedFindingSource(finding) {
-                Text(source)
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(Color.inkDim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let settled = finding.settled_route?.value1 {
-                settledRouteNote(settled, finding: finding)
-            }
-            let routes: [ChoiceList<Components.Schemas.AdjudicationRoute?>.Option] =
-                Self.findingRouteOptions(finding).map {
-                    .init(
-                        value: $0,
-                        label: AttentionDisplay.disputeRouteLabel($0, external: external),
-                        consequence: AttentionDisplay.disputeRouteConsequence($0, external: external),
-                        mark: $0 == finding.adjudication?.lean?.value1
-                            ? AttentionDisplay.disputedFindingFavoredMark : nil,
-                        register: .item)
-                }
+        let severity = finding.severity.rawValue
+        return VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            FindingPrompt(
+                number: total > 1 ? number : nil, severity: severity, title: presentation.title,
+                messageBody: presentation.body, source: AttentionDisplay.disputedFindingSource(finding),
+                spokenLabel: "\(FindingPresentation.severityLabel(severity)), \(finding.message)")
             if let closed = closedItem {
-                ChoiceList(
-                    accessibilityLabel: "Route for \(finding.message)",
-                    options: routes,
-                    selection: .constant(
-                        ConclusionDisplay.appliedRoute(
-                            for: finding.finding_id, proposed: finding.settled_route?.value1, in: closed)),
-                    isInert: true)
+                recordedRoute(
+                    finding.finding_id, proposed: finding.settled_route?.value1, in: closed, external: external)
+                SentenceDisclosure(
+                    label: "Choices Offered", isExpanded: disclosure(.questionOptions(number - 1))
+                ) {
+                    disputedRoutes(
+                        finding,
+                        selection: .constant(
+                            ConclusionDisplay.appliedRoute(
+                                for: finding.finding_id, proposed: finding.settled_route?.value1, in: closed)),
+                        isInert: true)
+                }
             } else {
-                ChoiceList(
-                    accessibilityLabel: "Route for \(finding.message)",
-                    options: routes,
+                if let settled = finding.settled_route?.value1 {
+                    Text(AttentionDisplay.disputeSettledRoute(settled, external: external))
+                        .font(FreesideFont.readerBody)
+                        .foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                disputedRoutes(
+                    finding,
                     selection: Binding(
                         get: { alternativeSelections[finding.finding_id] ?? finding.settled_route?.value1 },
-                        set: { alternativeSelections[finding.finding_id] = $0 })
+                        set: { alternativeSelections[finding.finding_id] = $0 }),
+                    isInert: false
                 )
                 .disabled(!model.actionsEnabled)
                 if let route = alternativeSelections[finding.finding_id],
@@ -393,35 +362,33 @@ extension DecisionDetailView {
                 isExpanded: findingExpansion(finding.finding_id)
             ) {
                 disputedFindingReason(finding, rendersInteractiveControls: rendersInteractiveControls)
+                    .padding(.top, ReaderScale.lineGap)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Finding \(number) of \(total)"))
     }
 
-    private func settledRouteNote(
-        _ route: Components.Schemas.AdjudicationRoute,
-        finding: Components.Schemas.DisputedFinding
+    private func disputedRoutes(
+        _ finding: Components.Schemas.DisputedFinding,
+        selection: Binding<Components.Schemas.AdjudicationRoute?>,
+        isInert: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(AttentionDisplay.disputeSettledRoute(route, external: finding.external != nil))
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .proseMeasure()
-            if let rationale = finding.adjudication?.rationale {
-                QuoteBlock {
-                    Text(rationale)
-                        .font(FreesideFont.cardBody)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .proseMeasure()
-                }
-            }
-        }
+        let external = finding.external != nil
+        return ChoiceList(
+            accessibilityLabel: "Route for \(finding.message)",
+            options: Self.findingRouteOptions(finding).enumerated().map { index, route in
+                let label = AttentionDisplay.disputeRouteLabel(route, external: external)
+                let consequence = AttentionDisplay.disputeRouteConsequence(route, external: external)
+                let mark =
+                    route == finding.adjudication?.lean?.value1 ? AttentionDisplay.disputedFindingFavoredMark : nil
+                return .init(
+                    value: route, label: label, consequence: consequence, mark: mark, key: .number(index + 1),
+                    spokenLabel: Self.spokenRoute(index + 1, label, mark: mark, consequence: consequence),
+                    register: .item)
+            },
+            selection: selection, isInert: isInert, style: .quiet)
     }
 
     @ViewBuilder private func replyReasonField(
@@ -459,25 +426,6 @@ extension DecisionDetailView {
                 .font(FreesideFont.cardBody)
                 .foregroundStyle(Color.inkDim)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func disputedFindingHead(
-        _ finding: Components.Schemas.DisputedFinding,
-        title: AttributedString?
-    ) -> some View {
-        let severity = finding.severity.rawValue
-        let chip = FindingPresentation.severityCut(severity)
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            StateChip(
-                label: FindingPresentation.severityLabel(severity), color: chip.cut.text,
-                dashed: chip.dashed, cut: chip.cut)
-            if let title {
-                Text(DecisionSummaryText.inline(title, size: .body, emphasisSize: findingEmphasisSize, heading: true))
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
     }
 
@@ -677,9 +625,11 @@ extension DecisionDetailView {
 
     static func readingRows(
         _ item: Components.Schemas.AttentionItem,
-        unavailable: [Components.Schemas.Action]
+        unavailable: [Components.Schemas.Action],
+        includesReviewRounds: Bool = true
     ) -> [AttentionDisplay.BindingRow] {
-        AttentionDisplay.detailReadingRows(item) + AttentionDisplay.unavailableActionRows(unavailable)
+        AttentionDisplay.detailReadingRows(item, includesReviewRounds: includesReviewRounds)
+            + AttentionDisplay.unavailableActionRows(unavailable)
     }
 
     @ViewBuilder
@@ -695,4 +645,70 @@ extension DecisionDetailView {
             "Prior Control Plane", value: prior.scope.touches_control_plane ? "Yes" : "No")
     }
 
+}
+
+private struct FindingPrompt: View {
+    let number: Int?
+    var severity: String? = nil
+    let title: AttributedString?
+    let messageBody: [SpecificationBlock]
+    var source: String? = nil
+    let spokenLabel: String
+    @ScaledMetric(relativeTo: .title3) private var emphasisSize: CGFloat = 18
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let number {
+                Text("\(number).")
+                    .font(FreesideFont.readerQuestion)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                    if severity != nil || title != nil {
+                        heading
+                    }
+                    if !messageBody.isEmpty {
+                        DecisionSummaryText(blocks: messageBody, size: .body)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(spokenLabel))
+                .accessibilityAddTraits(.isHeader)
+                if let source {
+                    Text(source)
+                        .font(FreesideFont.readerContext)
+                        .foregroundStyle(Color.inkDim)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var heading: some View {
+        let layout =
+            dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ReaderScale.lineGap))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
+            if let severity {
+                let chip = FindingPresentation.severityCut(severity)
+                StateChip(
+                    label: FindingPresentation.severityLabel(severity), color: chip.cut.text,
+                    dashed: chip.dashed, cut: chip.cut)
+            }
+            if let title {
+                Text(DecisionSummaryText.inline(title, size: .body, emphasisSize: emphasisSize))
+                    .font(FreesideFont.readerQuestion)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
 }

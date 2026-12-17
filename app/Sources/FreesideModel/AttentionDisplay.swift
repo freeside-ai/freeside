@@ -32,7 +32,7 @@ package enum AttentionDisplay {
 
         package let label: String
         package let value: String
-        let monospaced: Bool
+        package let monospaced: Bool
         package let form: Form
 
         package var id: String { label }
@@ -1533,14 +1533,14 @@ package enum AttentionDisplay {
     }
 
     package static func detailReadingRows(
-        _ item: Components.Schemas.AttentionItem
+        _ item: Components.Schemas.AttentionItem, includesReviewRounds: Bool = true
     ) -> [BindingRow] {
         var rows: [BindingRow] = []
         if let posture = item.posture?.value1 {
             rows.append(.init(label: "Posture", value: label(posture)))
         }
         rows.append(contentsOf: readinessReadingRows(item))
-        rows.append(contentsOf: reviewYieldRows(item))
+        if includesReviewRounds { rows.append(contentsOf: reviewYieldRows(item)) }
         return rows
     }
 
@@ -1616,17 +1616,16 @@ package enum AttentionDisplay {
         return "\(Int(interval / 86_400))d"
     }
 
-    static func reviewYieldRows(
+    package static func reviewYieldRows(
         _ item: Components.Schemas.AttentionItem
     ) -> [BindingRow] {
         guard let history = item.yield_history?.value1 else { return [] }
         var rows = history.rounds.map { round in
             BindingRow(
                 label: "Review Round \(round.round)",
-                value: "\(round.findings_ingested) findings · \(round.new_findings) new · "
-                    + "\(round.recurring_findings) recurring · \(round.fixed) fixed · "
-                    + "\(round.declined) declined · \(round.deferred) deferred · "
-                    + reviewOutcomeLabel(round.outcome)
+                value: "\(reviewOutcomeLabel(round.outcome)) · \(round.findings_ingested) findings · "
+                    + "\(round.new_findings) new · \(round.recurring_findings) recurring · "
+                    + "\(round.fixed) fixed · \(round.declined) declined · \(round.deferred) deferred"
             )
         }
         rows.append(
@@ -1810,7 +1809,7 @@ package enum AttentionDisplay {
     }
 
     package struct AdjudicationProducerPresentation: Equatable {
-        package static let keyword = "Proposed route"
+        package static let keyword = "Proposed Route"
 
         package let modelBacked: Bool
         package let mark: String

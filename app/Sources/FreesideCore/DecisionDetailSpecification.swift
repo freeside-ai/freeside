@@ -11,15 +11,6 @@ private typealias CardScale = DecisionCardComposition.Scale
 #endif
 
 extension DecisionDetailView {
-    @ViewBuilder
-    func specRevisionLead(_ item: Components.Schemas.AttentionItem) -> some View {
-        if let revision = item.spec_revision?.value1,
-            let priorVersion = Self.priorSpecificationVersion(in: item)
-        {
-            DecisionChangeRow(specification: revision.diff, sinceVersion: priorVersion)
-        }
-    }
-
     static func priorExchanges(
         in item: Components.Schemas.AttentionItem
     ) -> [ConversationView.PriorExchange] {
@@ -70,78 +61,59 @@ extension DecisionDetailView {
         rendersInteractiveControls: Bool
     ) -> some View {
         if let specification = Self.specificationClaim(in: item) {
-            let title =
-                Self.specificationVersion(in: item).map { "Version \($0)" }
-                ?? "Specification"
             let priorVersion = Self.priorSpecificationVersion(in: item)
-            keywordSection("Specification") {
-                VStack(alignment: .leading, spacing: 11) {
-                    if specification.text != nil {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .center, spacing: 12) {
-                                specificationItemTitle(title)
-                                Spacer(minLength: 8)
-                                specificationLinks(
-                                    priorVersion: priorVersion,
-                                    rendersInteractiveControls: rendersInteractiveControls)
-                            }
-                            VStack(alignment: .leading, spacing: 11) {
-                                specificationItemTitle(title)
-                                specificationLinks(
-                                    priorVersion: priorVersion,
-                                    rendersInteractiveControls: rendersInteractiveControls)
-                            }
-                        }
-                    } else {
-                        AttachmentRow(
-                            label: title,
-                            digest: specification.digest,
-                            reference: AttachmentReference(specification.metadata),
-                            attachments: attachments,
-                            loadsAttachments: loadsAttachments,
-                            rendersInteractiveControls: rendersInteractiveControls)
-                        if let priorVersion {
-                            readerLink(
-                                "Open Diff", reader: .diff,
-                                accessibilityLabel: "Open diff from version \(priorVersion)",
-                                rendersInteractiveControls: rendersInteractiveControls)
-                        }
+            if specification.text != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 20) {
+                        specificationLink(rendersInteractiveControls: rendersInteractiveControls)
+                        specificationDiffLink(
+                            item, since: priorVersion, rendersInteractiveControls: rendersInteractiveControls)
+                    }
+                    VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                        specificationLink(rendersInteractiveControls: rendersInteractiveControls)
+                        specificationDiffLink(
+                            item, since: priorVersion, rendersInteractiveControls: rendersInteractiveControls)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+            } else {
+                VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                    AttachmentRow(
+                        label: Self.specificationVersion(in: item).map { "Specification Version \($0)" }
+                            ?? "Specification",
+                        digest: specification.digest,
+                        reference: AttachmentReference(specification.metadata),
+                        attachments: attachments,
+                        loadsAttachments: loadsAttachments,
+                        rendersInteractiveControls: rendersInteractiveControls)
+                    specificationDiffLink(
+                        item, since: priorVersion, rendersInteractiveControls: rendersInteractiveControls)
+                }
             }
         }
     }
 
-    private func specificationItemTitle(_ title: String) -> some View {
-        Text(title)
-            .font(FreesideFont.factLabel)
-            .foregroundStyle(Color.ink)
+    private func specificationLink(rendersInteractiveControls: Bool) -> some View {
+        readerLink(
+            Text("Read Specification"), reader: .specification, accessibilityLabel: "Read specification",
+            rendersInteractiveControls: rendersInteractiveControls)
     }
 
-    private func specificationLinks(
-        priorVersion: Int?,
-        rendersInteractiveControls: Bool
+    @ViewBuilder
+    private func specificationDiffLink(
+        _ item: Components.Schemas.AttentionItem, since priorVersion: Int?, rendersInteractiveControls: Bool
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        if let priorVersion, let diff = item.spec_revision?.value1.diff {
+            let counts = DiffCounts(added: diff.lines_added, removed: diff.lines_removed)
             readerLink(
-                "Open Reader", reader: .specification,
-                accessibilityLabel: "Open specification reader",
+                Text("Diff from Version \(priorVersion)  \(counts.text.font(FreesideFont.monoValue))"),
+                reader: .diff,
+                accessibilityLabel: "Open diff from version \(priorVersion), \(counts.spoken)",
                 rendersInteractiveControls: rendersInteractiveControls)
-            if let priorVersion {
-                readerLink(
-                    "Open Diff", reader: .diff,
-                    accessibilityLabel: "Open diff from version \(priorVersion)",
-                    rendersInteractiveControls: rendersInteractiveControls)
-            }
         }
     }
 
-    static func specificationVersion(
+    nonisolated static func specificationVersion(
         in item: Components.Schemas.AttentionItem
     ) -> Int? {
         if let iteration = item.spec_revision?.value1.iteration {
@@ -162,26 +134,27 @@ extension DecisionDetailView {
 
     @ViewBuilder
     private func readerLink(
-        _ title: String,
+        _ title: Text,
         reader: SpecApprovalReader,
         accessibilityLabel: String,
         rendersInteractiveControls: Bool
     ) -> some View {
-        let link = FreesideLink(title: title, face: FreesideFont.noticeAction)
+        let link = ReaderLink(title: title)
         if rendersInteractiveControls {
             Button {
                 openSpecApprovalReader(reader)
             } label: {
-                link.contentShape(Rectangle())
+                link.readerTapTarget()
             }
             .buttonStyle(.plain)
+            .freesideFocusRing(cornerRadius: 4)
             .accessibilityLabel(accessibilityLabel)
         } else {
             link
         }
     }
 
-    static func specificationClaim(
+    nonisolated static func specificationClaim(
         in item: Components.Schemas.AttentionItem
     ) -> Components.Schemas.AgentClaim? {
         item.agent_claims.first { claim in

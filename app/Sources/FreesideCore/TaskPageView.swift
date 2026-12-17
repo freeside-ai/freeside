@@ -296,7 +296,7 @@ struct TaskPageView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(others, id: \.item.id) { other in
                             OneLineItemRow(
-                                ask: AttentionDisplay.ask(other.item),
+                                ask: DecisionHeadline.text(for: other.item),
                                 type: AttentionDisplay.title(other.item._type)
                             ) {
                                 onOpenItem?(other.item.id)

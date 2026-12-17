@@ -1973,7 +1973,7 @@
                     width: 390,
                     view: AnyView(
                         awaitingPhoneDetail.screenshotCard(
-                            awaitingItem.item, at: dynamicTypeSize))))
+                            awaitingItem.item, at: dynamicTypeSize, compactLayout: true))))
             let awaitingDarkDetail = DecisionDetailView(
                 store: awaitingStore,
                 itemID: awaitingItem.item.id,
@@ -2000,7 +2000,7 @@
                     colorScheme: .dark,
                     view: AnyView(
                         awaitingPhoneDarkDetail.screenshotCard(
-                            awaitingItem.item, at: dynamicTypeSize))))
+                            awaitingItem.item, at: dynamicTypeSize, compactLayout: true))))
 
             let replacementStore = InboxStore(client: client)
             var superseded = AttentionFixtures.fixture(type: .spec_approval)
@@ -2033,7 +2033,7 @@
                     width: 390,
                     view: AnyView(
                         replacementPhoneDetail.screenshotCard(
-                            superseded.item, at: dynamicTypeSize))))
+                            superseded.item, at: dynamicTypeSize, compactLayout: true))))
             let replacementDarkDetail = DecisionDetailView(
                 store: replacementStore,
                 itemID: superseded.item.id,
@@ -2058,7 +2058,7 @@
                     colorScheme: .dark,
                     view: AnyView(
                         replacementPhoneDarkDetail.screenshotCard(
-                            superseded.item, at: dynamicTypeSize))))
+                            superseded.item, at: dynamicTypeSize, compactLayout: true))))
 
             let dispute = AttentionFixtures.routedReviewDispute()
             let specification = AttentionFixtures.fixture(type: .spec_approval)
@@ -2122,6 +2122,25 @@
                 task.task.id = taskID
                 return task
             }
+            for (name, width) in [
+                ("spec_approval-resolved", CGFloat?.none), ("review_dispute-resolved", CGFloat?.none),
+                ("review_dispute-resolved", CGFloat(390)),
+            ] {
+                guard let snapshot = closedMatrix.first(where: { $0.name == name })?.snapshot else { continue }
+                surfaces.append(
+                    Surface(
+                        name: "decision-\(name)-request-open" + (width == nil ? "" : "-phone"),
+                        width: width,
+                        view: AnyView(
+                            DecisionDetailView(
+                                store: closedStore, itemID: snapshot.item.id,
+                                expandedDisclosures: [.originalRequest],
+                                loadsAttachments: false, showsValidationProgress: false,
+                                now: screenshotNow, tasks: closedTasks
+                            )
+                            .screenshotCard(
+                                snapshot.item, at: dynamicTypeSize, compactLayout: width != nil))))
+            }
             for entry in closedMatrix {
                 let variants: [(suffix: String, width: CGFloat?, colorScheme: ColorScheme)] =
                     entry.name == "review_dispute-resolved"
@@ -2140,7 +2159,9 @@
                             name: "decision-\(entry.name)\(variant.suffix)",
                             width: variant.width,
                             colorScheme: variant.colorScheme,
-                            view: AnyView(detail.screenshotCard(entry.snapshot.item, at: dynamicTypeSize))))
+                            view: AnyView(
+                                detail.screenshotCard(
+                                    entry.snapshot.item, at: dynamicTypeSize, compactLayout: variant.width != nil))))
                 }
             }
 
@@ -2430,6 +2451,16 @@
                                 proposalFacts: proposalFacts,
                                 effectProposalFacts: effectProposalFacts))))
 
+                if [.review_contradiction, .review_configuration].contains(snapshot.item._type) {
+                    surfaces.append(
+                        Surface(
+                            name: "decision-\(snapshot.item._type.rawValue)-phone",
+                            width: 390,
+                            view: AnyView(
+                                answerableDetail.screenshotCard(
+                                    snapshot.item, at: dynamicTypeSize, compactLayout: true))))
+                }
+
                 if [.agent_question, .review_dispute, .ready_for_final_review].contains(
                     snapshot.item._type)
                 {
@@ -2566,7 +2597,7 @@
                                 answerableDetail.screenshotCard(
                                     snapshot.item,
                                     at: dynamicTypeSize,
-                                    proposalFacts: proposalFacts))))
+                                    proposalFacts: proposalFacts, compactLayout: true))))
                     var quota = AttentionFixtures.quotaFailure().item
                     quota.alternate_agents = UsageFixtures.alternateAgentOffers()
                     let quotaDetail = DecisionDetailView(
@@ -2687,7 +2718,7 @@
                                 phoneDetail.screenshotCard(
                                     snapshot.item,
                                     at: dynamicTypeSize,
-                                    proposalFacts: proposalFacts))))
+                                    proposalFacts: proposalFacts, compactLayout: true))))
                     let darkDetail = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
@@ -2722,7 +2753,7 @@
                                 phoneDarkDetail.screenshotCard(
                                     snapshot.item,
                                     at: dynamicTypeSize,
-                                    proposalFacts: proposalFacts))))
+                                    proposalFacts: proposalFacts, compactLayout: true))))
 
                     for (name, content) in [
                         ("legacy", DecisionSummaryFixtures.specificationLegacy),
@@ -2793,7 +2824,7 @@
                             width: 390,
                             view: AnyView(
                                 revisedDetail.screenshotCard(
-                                    revised.item, at: dynamicTypeSize))))
+                                    revised.item, at: dynamicTypeSize, compactLayout: true))))
                     surfaces.append(
                         Surface(
                             name: "decision-spec_approval-revised-dark",
@@ -2808,7 +2839,7 @@
                             colorScheme: .dark,
                             view: AnyView(
                                 revisedDetail.screenshotCard(
-                                    revised.item, at: dynamicTypeSize))))
+                                    revised.item, at: dynamicTypeSize, compactLayout: true))))
                     surfaces.append(
                         Surface(
                             name: "decision-spec_approval-specification-reader",
@@ -2969,7 +3000,7 @@
                         DecisionDetailView(
                             store: store,
                             itemID: snapshot.item.id,
-                            expandedDisclosures: [.recordedContext],
+                            expandedDisclosures: [.reviewHistory],
                             graphics: graphics,
                             loadsAttachments: false,
                             showsValidationProgress: false,
@@ -6134,6 +6165,7 @@
                 ("task-page-open-identifiers", open, Optional(question), true, [], []),
                 ("task-page-look-alike", lookAlike, Optional(question), false, [twin], []),
                 ("task-page-several", several, Optional(question), false, [], []),
+                ("task-page-several-approval", several, Optional(approval), false, [], []),
                 ("task-page-working", working, nil, false, [], []),
                 ("task-page-live-writer", liveWriterPage, nil, false, [], [liveWriter]),
                 ("task-page-host", working, nil, false, [], [placed]),
@@ -6150,7 +6182,7 @@
                 disclosures.setExpanded(identifiersOpen, .identifiers, taskID: timeline.task_id)
                 let view = TaskPageView(coordinator: coordinator, snapshot: task, onOpenRun: { _ in })
                 let card = DecisionDetailView(
-                    store: coordinator.store, itemID: question.item.id, loadsAttachments: false,
+                    store: coordinator.store, itemID: (leading ?? question).item.id, loadsAttachments: false,
                     showsValidationProgress: false)
                 for scheme in [ColorScheme.light, .dark] {
                     let suffix = scheme == .dark ? "-dark" : ""

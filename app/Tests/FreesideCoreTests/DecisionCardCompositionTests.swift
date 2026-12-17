@@ -1015,13 +1015,13 @@ import Testing
         #expect(model.message == binding.proposals[0].finding_message)
         #expect(model.route == "Decline the finding")
         #expect(model.rationale == binding.proposals[0].rationale)
-        #expect(model.producer.spokenKeyword == "Proposed route (unverified)")
+        #expect(model.producer.spokenKeyword == "Proposed Route (unverified)")
         #expect(model.producer.mark == "Agent · high")
         #expect(model.producer.sentence == "Model proposal (unverified)")
 
         #expect(engineModel.message == binding.proposals[1].finding_message)
         #expect(engineModel.route == "Fix in this PR")
-        #expect(engineModel.producer.spokenKeyword == "Proposed route (unverified)")
+        #expect(engineModel.producer.spokenKeyword == "Proposed Route (unverified)")
         #expect(engineModel.producer.mark == "Agent · engine may fix")
         #expect(
             engineModel.producer.sentence == "Model judgment with engine-authorized remediation")
@@ -1103,7 +1103,7 @@ import Testing
         #expect(card.heading == "Finding 1")
         #expect(card.message.isEmpty)
         #expect(card.messageAccessibilityLabel == "Finding 1")
-        #expect(card.producer.spokenKeyword == "Proposed route")
+        #expect(card.producer.spokenKeyword == "Proposed Route")
         #expect(card.producer.mark == "Daemon")
         #expect(!card.modelBacked)
         #expect(!card.qualities.contains("confidence"))
@@ -1148,7 +1148,7 @@ import Testing
                 + "command identity.")
         #expect(
             card.routeAccessibilityLabel
-                == "Finding 1 Proposed route (unverified), Model proposal (unverified), "
+                == "Finding 1 Proposed Route (unverified), Model proposal (unverified), "
                 + "high confidence: Decline the finding")
         #expect(
             card.disclosureAccessibilityLabel

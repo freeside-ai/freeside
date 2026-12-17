@@ -79,20 +79,64 @@
             await form.settle { form.isOnScreen("Question 2 of 2") }
             #expect(form.isOnScreen("Question 2 of 2"))
         }
+
+        @Test func aDisputeSendsOneRoutePerFindingOnlyOnceBothArePicked() async throws {
+            let dispute = AttentionFixtures.routedReviewDispute()
+            let form = try await HostedForm(dispute, height: 1_400, ready: "Finding 2 of 2")
+            defer { form.close() }
+            #expect(!form.isEnabled("Apply Finding Routes"))
+            try await form.press("Option 1, Fix in This Pull Request", within: "Finding 1 of 2")
+            try await form.expect("Option 1, Fix in This Pull Request", selected: true)
+            #expect(!form.isEnabled("Apply 1 of 2 Routes"))
+            try await form.press("Option 1, ", within: "Finding 2 of 2")
+            try await form.expect("Apply 2 Routes")
+            #expect(form.model.appliedRecord == nil)
+
+            try await form.press("Apply 2 Routes")
+            await form.settle { form.model.appliedRecord != nil }
+            let recorded = await form.server.snapshot(itemID: dispute.item.id)?.item.conclusion?.value1.decision?.value1
+            #expect(
+                recorded?.finding_routes == [
+                    .init(finding_id: "finding-1", route: .remediate),
+                    .init(finding_id: "finding-2", route: .decline),
+                ])
+            try await form.expect("Both findings have a decision.")
+            #expect(!form.shows("More decision actions"))
+        }
+
+        @Test func anApprovedSpecificationKeepsItsRequestAndLosesItsActions() async throws {
+            var approval = AttentionFixtures.fixture(type: .spec_approval)
+            approval.item.conversation_id = nil
+            let form = try await HostedForm(approval, height: 1_400, ready: "Read specification")
+            defer { form.close() }
+            await form.settle { form.model.actionSurface != nil && form.model.actionsEnabled }
+            #expect(form.offersButton("Approve"))
+            try await form.press("Approve", exact: true)
+            await form.settle { form.model.appliedRecord != nil }
+            #expect(form.model.appliedRecord?.action == .approve)
+            try await form.expect("Specification version 1 approved.")
+            try await form.expect("Original Request")
+            #expect(!form.offersButton("Approve"))
+            #expect(!form.shows("Request Changes"))
+            #expect(!form.shows("More decision actions"))
+        }
     }
 
     @MainActor private final class HostedForm {
         let window: NSWindow
         let model: DecisionModel
+        let server: MockServer
         private let host: NSView
 
-        init(width: CGFloat = 900, height: CGFloat) async throws {
+        init(
+            _ snapshot: Components.Schemas.AttentionItemSnapshot = AttentionFixtures.longQuestion(),
+            width: CGFloat = 900, height: CGFloat, ready: String = "Option 2, Copy to a new table"
+        ) async throws {
             _ = FreesideFont.registration
-            let question = AttentionFixtures.longQuestion()
-            let server = MockServer(items: [question])
+            server = MockServer(items: [snapshot])
             let store = InboxStore(client: APIClientFactory.mock(server: server))
-            store.replaceAll(with: [question])
-            model = DecisionModel(store: store, itemID: question.item.id)
+            store.replaceAll(with: [snapshot])
+            model = DecisionModel(store: store, itemID: snapshot.item.id)
             await model.validate()
             window = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
@@ -100,7 +144,7 @@
             window.isReleasedWhenClosed = false
             host = NSHostingView(
                 rootView: DecisionDetailView(
-                    store: store, itemID: question.item.id, loadsAttachments: false,
+                    store: store, itemID: snapshot.item.id, loadsAttachments: false,
                     showsValidationProgress: false, now: AttentionFixtures.createdInstant,
                     servesQuestionOptionAnswers: true, model: model
                 )
@@ -108,7 +152,7 @@
             window.contentView = host
             window.makeKeyAndOrderFront(nil)
             Self.setAssistiveClient(true)
-            await settle { self.shows("Option 2, Copy to a new table") }
+            await settle { self.shows(ready) }
         }
 
         func close() {
@@ -125,6 +169,14 @@
         }
 
         func shows(_ label: String) -> Bool { Self.find(label, in: host) != nil }
+
+        func isEnabled(_ label: String) -> Bool {
+            Self.find(label, in: host).map { Self.value(.enabled, of: $0) as? Bool == true } ?? false
+        }
+
+        func offersButton(_ label: String) -> Bool {
+            Self.find(label, in: host, exact: true, role: .button) != nil
+        }
 
         func expect(_ label: String, selected: Bool = false) async throws {
             func holds() -> Bool {
@@ -166,13 +218,16 @@
             return window.attachedSheet?.contentView.flatMap(find)
         }
 
-        func press(_ label: String, inSheet: Bool = false) async throws {
+        func press(
+            _ label: String, within container: String? = nil, exact: Bool = false, inSheet: Bool = false
+        ) async throws {
             let action = NSSelectorFromString("accessibilityPerformPress")
             typealias Press = @convention(c) (AnyObject, Selector) -> Bool
             var pressed = false
             await settle {
                 guard let root = inSheet ? window.attachedSheet?.contentView : host,
-                    let element = Self.find(label, in: root), element.responds(to: action)
+                    let scope = container.map({ Self.find($0, in: root) }) ?? root,
+                    let element = Self.find(label, in: scope, exact: exact), element.responds(to: action)
                 else { return false }
                 pressed = unsafeBitCast(element.method(for: action), to: Press.self)(element, action)
                 return pressed
@@ -200,7 +255,9 @@
                 element, read, attribute.rawValue as NSString, &clientError)?.takeUnretainedValue()
         }
 
-        private static func find(_ label: String, in root: NSObject) -> NSObject? {
+        private static func find(
+            _ label: String, in root: NSObject, exact: Bool = false, role: NSAccessibility.Role? = nil
+        ) -> NSObject? {
             var seen = Set<ObjectIdentifier>()
             func visit(_ object: AnyObject) -> NSObject? {
                 guard seen.insert(ObjectIdentifier(object)).inserted, seen.count < 5_000,
@@ -208,7 +265,11 @@
                 else { return nil }
                 let labels = [NSAccessibility.Attribute.description, .title, .value]
                     .compactMap { value($0, of: element) as? String }
-                if labels.contains(where: { $0.hasPrefix(label) }) { return element }
+                if role == nil || value(.role, of: element) as? String == role?.rawValue,
+                    labels.contains(where: { exact ? $0 == label : $0.hasPrefix(label) })
+                {
+                    return element
+                }
                 for child in value(.children, of: element) as? [AnyObject] ?? [] {
                     if let found = visit(child) { return found }
                 }

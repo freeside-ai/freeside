@@ -43,7 +43,7 @@
                 RunFixtures.defaultTimelines().first { $0.run_id == RunFixtures.readyRunID })
             var loads: [String] = []
             let window = host(
-                snapshot, expandedDisclosures: [.recordedContext],
+                snapshot, expandedDisclosures: [.reviewHistory],
                 runTimelines: .init(
                     timelines: [RunFixtures.readyRunID: timeline], runs: RunFixtures.defaultRuns(),
                     load: { loads.append($0) }))
@@ -58,7 +58,7 @@
 
             #expect(
                 walk.descriptions.contains {
-                    $0.hasPrefix("Recorded Context") && $0.contains("review yield · outcomes")
+                    $0.hasPrefix("Review History") && $0.contains("outcomes")
                 })
             #expect(loads == [RunFixtures.readyRunID])
         }
@@ -136,6 +136,57 @@
             }
         }
 
+        nonisolated private static let closedFixtures: [Components.Schemas.AttentionItemSnapshot] = [
+            AttentionFixtures.decidedReviewDispute(),
+            AttentionFixtures.staleReady(),
+            AttentionFixtures.closedByDaemon(
+                AttentionFixtures.fixture(type: .spec_approval), id: "closed-spec_approval", cause: .superseded,
+                after: 60, reason: "Superseded by version 2 of the specification."),
+            AttentionFixtures.closedByDaemon(
+                AttentionFixtures.fixture(type: .execution_failure), id: "closed-execution_failure", cause: .expired,
+                after: 60, reason: "Expired when the task closed."),
+        ]
+
+        @Test(arguments: closedFixtures)
+        func aClosedCardKeepsItsRequestAndOffersNoAction(
+            _ snapshot: Components.Schemas.AttentionItemSnapshot
+        ) throws {
+            let window = host(snapshot, expandedDisclosures: [.originalRequest])
+            defer {
+                window.close()
+                setAssistiveClientAttributes(false)
+            }
+            var walk = Walk()
+            try walk.visit(try #require(window.contentView), depth: 0)
+            let spoken = walk.descriptions + walk.texts
+
+            #expect(spoken.contains { $0.contains(DecisionHeadline.originalRequest(snapshot.item)) })
+            #expect(walk.buttons.contains { $0.hasPrefix("Original Request") })
+            #expect(!spoken.contains { $0.hasPrefix("More decision actions") })
+            for action in snapshot.item.requested_decision {
+                #expect(!walk.buttons.contains(AttentionDisplay.label(action)))
+            }
+        }
+
+        @Test func aFindingThatOpensWithAListIsStillRead() throws {
+            var snapshot = AttentionFixtures.findingAdjudicationMarkdownMessages()
+            let message = "- The retry drops the lock\n- The lock is never reacquired"
+            var binding = try #require(snapshot.item.finding_adjudication?.value1)
+            binding.proposals = Array(binding.proposals.prefix(1))
+            binding.proposals[0].finding_message = message
+            snapshot.item.finding_adjudication = .init(value1: binding)
+            #expect(FindingPresentation(message: message).title == nil)
+            let window = host(snapshot)
+            defer {
+                window.close()
+                setAssistiveClientAttributes(false)
+            }
+            var walk = Walk()
+            try walk.visit(try #require(window.contentView), depth: 0)
+
+            #expect(walk.descriptions.contains { $0.contains(message) })
+        }
+
         private func host(
             _ snapshot: Components.Schemas.AttentionItemSnapshot,
             expandedDisclosures: Set<DecisionDisclosure> = [],
@@ -177,6 +228,7 @@
             var labels = 0
             var descriptions: [String] = []
             var texts: [String] = []
+            var buttons: [String] = []
 
             mutating func visit(_ object: AnyObject, depth: Int) throws {
                 guard seen.insert(ObjectIdentifier(object)).inserted else { return }
@@ -202,6 +254,7 @@
                 if let label = value(.description) as? String, !label.isEmpty {
                     labels += 1
                     descriptions.append(label)
+                    if value(.role) as? String == NSAccessibility.Role.button.rawValue { buttons.append(label) }
                 }
                 for attribute: NSAccessibility.Attribute in [.title, .value, .help, .role] {
                     if let text = value(attribute) as? String, attribute == .title || attribute == .value,

@@ -39,6 +39,9 @@ extension DecisionDetailView {
         if item._type == .agent_question {
             questionCard(
                 modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
+        } else if DecisionCardComposition.drawsReader(item._type) {
+            readerCard(
+                modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
         } else {
             boxedCard(
                 modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
@@ -55,7 +58,7 @@ extension DecisionDetailView {
         let rendersInteractiveControls = register.rendersInteractiveControls
         return VStack(alignment: .leading, spacing: CardScale.sectionGap) {
             VStack(alignment: .leading, spacing: CardScale.headGap) {
-                eyebrow(item, register: register, accessibilityLayout: modules.accessibilityLayout)
+                eyebrow(item, register: register)
                 banner(item)
                 if let lead = ConclusionDisplay.leadSentence(item) {
                     Text(lead)
@@ -76,15 +79,9 @@ extension DecisionDetailView {
                 ? DecisionCardComposition.reasonPlacement(for: item) : nil
             if reasonPlacement == .underAsk {
                 reasonUnderAsk(item, register: register.at(.reason))
-            } else if let lead = DecisionCardComposition.reasonLead(for: item) {
-                DecisionReasonLine(text: lead)
             }
 
             outcome(item, rendersInteractiveControls: rendersInteractiveControls, onPage: modules.onPage)
-
-            if let stale = DecisionCardComposition.staleNotice(for: item) {
-                Notice(tone: .wax, keyword: "Stale", sentence: stale)
-            }
 
             cardThread(item, rendersInteractiveControls: rendersInteractiveControls)
             cardColumn(
@@ -99,6 +96,14 @@ extension DecisionDetailView {
     func cardThread(
         _ item: Components.Schemas.AttentionItem, rendersInteractiveControls: Bool
     ) -> some View {
+        cardConversation(item, rendersInteractiveControls: rendersInteractiveControls)
+        revisedSpecificationLink
+    }
+
+    @ViewBuilder
+    func cardConversation(
+        _ item: Components.Schemas.AttentionItem, rendersInteractiveControls: Bool
+    ) -> some View {
         if let conversation = model.conversation,
             !DecisionCardComposition.placesConversationWithSpecification(for: item._type)
         {
@@ -111,7 +116,9 @@ extension DecisionDetailView {
             )
             .background(alignment: .bottom) { pageHoldMarker?("thread") }
         }
+    }
 
+    @ViewBuilder var revisedSpecificationLink: some View {
         if let replacement = model.revisedSpecification {
             Button {
                 onSelectItem(replacement.item.id)
@@ -205,9 +212,6 @@ extension DecisionDetailView {
         actionRegionFrameChanged: ((CGRect) -> Void)?
     ) -> some View {
         let item = modules.item
-        let composition = modules.composition
-        let hasReviewingAction = composition.reviewingActionInsertionIndex != nil
-        let reviewingLeads = !DecisionCardComposition.isStale(item)
         if Self.drawsControlGroup(item) {
             VStack(alignment: .leading, spacing: CardScale.controlGap) {
                 if let sentence = controlGroupReceipt(item) {
@@ -216,21 +220,12 @@ extension DecisionDetailView {
                 if offersLostResponseRetry {
                     lostResponseRetry
                 }
-                if hasReviewingAction {
-                    if reviewingLeads {
-                        reviewingAction(
-                            item, effectProposalFacts: modules.effectProposalFacts,
-                            accessibilityLayout: modules.accessibilityLayout)
-                    }
-                    cardModules(composition.controlGroupModules, modules)
-                }
                 #if os(macOS)
                     actionRegion(
                         item,
                         effectProposalFacts: modules.effectProposalFacts,
                         stackedLayout: stackedLayout,
                         accessibilityLayout: modules.accessibilityLayout,
-                        includesReviewing: !hasReviewingAction || !reviewingLeads,
                         register: modules.register.at(.actionRegion)
                     )
                     .onGeometryChange(for: CGRect.self) { geometry in
@@ -243,13 +238,10 @@ extension DecisionDetailView {
                         item,
                         effectProposalFacts: modules.effectProposalFacts,
                         stackedLayout: stackedLayout,
-                        accessibilityLayout: modules.accessibilityLayout,
-                        includesReviewing: !hasReviewingAction || !reviewingLeads)
+                        accessibilityLayout: modules.accessibilityLayout)
                 #endif
             }
             .background(alignment: .bottom) { pageHoldMarker?("controls") }
-        } else if hasReviewingAction {
-            cardModules(composition.controlGroupModules, modules)
         }
     }
 
@@ -261,9 +253,17 @@ extension DecisionDetailView {
             let facts = ConclusionDisplay.facts(
                 item, thisDeviceID: model.deviceID, now: now, locale: locale, timeZone: timeZone)
             if !facts.isEmpty {
-                factSection("Outcome") {
-                    ForEach(facts) { fact in
-                        factRow(fact)
+                if DecisionCardComposition.joinsRecommendationToActions(item._type) {
+                    FactGroup(spacing: ReaderScale.lineGap) {
+                        ForEach(facts) { fact in
+                            factRow(fact)
+                        }
+                    }
+                } else {
+                    factSection("Outcome") {
+                        ForEach(facts) { fact in
+                            factRow(fact)
+                        }
                     }
                 }
             }
@@ -358,6 +358,7 @@ extension DecisionDetailView {
         }
         let summaries = composition.summaries(from: item.agent_claims)
         let summaryFolds = places(.summary, in: composition.supportingModules)
+        let foldsHistory = DecisionCardComposition.foldsReviewHistory(item._type)
         return DecisionRecordedContext(
             hasReason: DecisionCardComposition.reason(for: item) != nil,
             hasRunDetails: places(.foldedFacts, in: composition.foldedModules)
@@ -365,10 +366,12 @@ extension DecisionDetailView {
                     item, includesCommitPlan: false, now: now, pools: usagePools, locale: .current,
                     timeZone: .current
                 ).folded.isEmpty,
-            hasReviewYield: places(.yieldChart, in: composition.foldedModules)
+            hasReviewYield: !foldsHistory && places(.yieldChart, in: composition.foldedModules)
                 && DecisionYieldPresentation(item) != nil,
-            hasOutcomes: places(.outcomes, in: composition.foldedModules) && outcomes(item) != nil,
-            readingRows: Self.readingRows(item, unavailable: actionRanking(item).unavailable),
+            hasOutcomes: !foldsHistory && places(.outcomes, in: composition.foldedModules)
+                && outcomes(item) != nil,
+            readingRows: Self.readingRows(
+                item, unavailable: actionRanking(item).unavailable, includesReviewRounds: !foldsHistory),
             hasFactBlock: places(.factBlock, in: composition.supportingModules) && drawsFactBlock,
             hasAgentSummary: summaryFolds
                 && (item._type == .ready_for_final_review || !summaries.isEmpty),
@@ -400,7 +403,9 @@ extension DecisionDetailView {
                 foldedUnverifiedSentence(register)
             }
             detailsReason(item, register: register)
-            cardModules(modules.composition.foldedModules, modules)
+            if !DecisionCardComposition.foldsReviewHistory(item._type) {
+                cardModules(modules.composition.foldedModules, modules)
+            }
             if !content.readingRows.isEmpty {
                 FactGroup(spacing: 6) {
                     ForEach(Array(content.readingRows.enumerated()), id: \.offset) { _, row in
@@ -431,7 +436,6 @@ extension DecisionDetailView {
             effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
             stackedLayout: Bool,
             accessibilityLayout: Bool,
-            includesReviewing: Bool,
             register: UnverifiedRegister
         ) -> some View {
             VStack(alignment: .leading, spacing: CardScale.sectionGap) {
@@ -455,8 +459,7 @@ extension DecisionDetailView {
                     item,
                     effectProposalFacts: effectProposalFacts,
                     stackedLayout: stackedLayout,
-                    accessibilityLayout: accessibilityLayout,
-                    includesReviewing: includesReviewing)
+                    accessibilityLayout: accessibilityLayout)
             }
         }
     #endif
@@ -539,12 +542,12 @@ extension DecisionDetailView {
             }
         case .agentQuestion:
             questionPrompts(item, register: register)
-        case .specRevision:
-            specRevisionLead(item)
         case .specification:
-            specificationMaterial(
-                item,
-                rendersInteractiveControls: rendersInteractiveControls)
+            if item.status == .open {
+                specificationMaterial(
+                    item,
+                    rendersInteractiveControls: rendersInteractiveControls)
+            }
             specificationConversation(
                 item, rendersInteractiveControls: rendersInteractiveControls)
         case .recommendation:
