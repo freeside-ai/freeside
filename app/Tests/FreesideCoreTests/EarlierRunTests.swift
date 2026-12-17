@@ -31,4 +31,36 @@ import Testing
                 rows[1], showsExplanation: true, now: try at(14, 4), locale: Locale(identifier: "en_US"),
                 timeZone: newYork) == "Run started, Date not recorded")
     }
+
+    @Test func aRunsFactsNameItsSuccessorAndSayWhatWasNotRecorded() throws {
+        let history = TaskFixtures.taskStrip().history
+        var run = try #require(
+            history.sections.flatMap(\.runs).first { $0.run_id == RunFixtures.taskStripFirstRunID })
+        let start = RunFixtures.taskStripInstant(minute: 31)
+        let last = RunFixtures.taskStripInstant(minute: 140)
+        run.clocks = nil
+        let finished = TaskTimelinePresentation.runFacts(
+            run, in: history, outcome: "Failed", span: DateInterval(start: start, end: last), finished: true)
+        #expect(
+            finished == [
+                .init(label: "Outcome", value: .text("Failed")),
+                .init(label: "Started", value: .instant(start)),
+                .init(label: "Last Recorded", value: .instant(last)),
+                .init(
+                    label: "Superseded By",
+                    value: .run(id: RunFixtures.taskStripRetryRunID, title: "Implementation · Attempt 2")),
+            ])
+
+        run.superseded_by = "run-not-in-this-history"
+        let unrecorded = TaskTimelinePresentation.runFacts(
+            run, in: history, outcome: nil, span: nil, finished: false)
+        #expect(
+            unrecorded == [
+                .init(label: "Outcome", value: .text("Not recorded")),
+                .init(label: "Started", value: .text("Not recorded")),
+                .init(label: "Ended", value: .text("Not recorded")),
+                .init(
+                    label: "Superseded By", value: .text(ShortIdentifier.short("run-not-in-this-history"))),
+            ])
+    }
 }

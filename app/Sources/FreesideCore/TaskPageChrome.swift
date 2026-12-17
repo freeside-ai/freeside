@@ -97,6 +97,7 @@ private struct PageIdentityLine: View {
 enum TaskPageSection: Hashable {
     case decisions
     case conversation
+    case times
     case timeline
 }
 

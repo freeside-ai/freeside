@@ -330,8 +330,9 @@ struct TaskPageView: View {
                     currentRunSection(current, in: timeline)
                         .background(alignment: .top) { jumpTarget(.run(current.run.run_id)) }
                 }
-                timelineSection(timeline)
-                    .background(alignment: .top) { jumpTarget(.section(.timeline)) }
+                let follows = leadingCard != nil || !others.isEmpty || drawsTaskStates
+                timelineSection(timeline, startsPage: !follows && timeline.flatMap(currentRun) == nil)
+                    .background(alignment: .top) { jumpTarget(.section(.times)) }
                 if !earlier.isEmpty {
                     earlierConversationsSection(earlier)
                         .background(alignment: .top) { jumpTarget(.section(.conversation)) }
@@ -909,62 +910,6 @@ struct TaskPageView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func runLine(
-        _ run: Components.Schemas.TaskTimelineRun, in timeline: Components.Schemas.TaskTimeline,
-        lines: [String: TaskTimelinePresentation.RunLine], name: some View, spoken: String? = nil
-    ) -> some View {
-        let line = lines[run.run_id]
-        let all = Array(lines.values)
-        return Button {
-            onOpenRun(run.run_id)
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    name
-                    Spacer(minLength: 8)
-                    runLineColumns(line, all: all, aligned: true)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    name
-                    runLineColumns(line, all: all, aligned: false)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .freesideFocusRing(cornerRadius: 4)
-        .copyMenu { copyItems(TaskTimelinePresentation.technicalRows(run: run, in: timeline)) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(TaskTimelinePresentation.runCardAccessibilityLabel(run, in: timeline))
-        .accessibilityValue(TaskTimelinePresentation.runLineSpokenValue(line, leading: spoken))
-        .accessibilityHint("Shows this run's recorded milestones and invocation observations.")
-    }
-
-    private func runLineColumns(
-        _ line: TaskTimelinePresentation.RunLine?, all: [TaskTimelinePresentation.RunLine], aligned: Bool
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            runLineColumn(line?.length, widest: aligned ? all.compactMap(\.length) : [], color: .ink)
-            runLineColumn(line?.start, widest: aligned ? all.compactMap(\.start) : [], color: .inkDim)
-            Text("\u{203A}")
-                .font(FreesideFont.noticeAction)
-                .foregroundStyle(Color.accentText)
-        }
-        .fixedSize()
-    }
-
-    private func runLineColumn(_ value: String?, widest: [String], color: Color) -> some View {
-        ZStack(alignment: .trailing) {
-            ForEach(Array(Set(widest)).sorted(), id: \.self) {
-                Text($0).font(FreesideFont.trailingSummary).hidden()
-            }
-            Text(value ?? "")
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(color)
-        }
-    }
-
     @ViewBuilder
     private func withRunLines<Content: View>(
         _ timeline: Components.Schemas.TaskTimeline,
@@ -985,44 +930,47 @@ struct TaskPageView: View {
         }
     }
 
-    @ViewBuilder
-    private func runsSection(_ timeline: Components.Schemas.TaskTimeline) -> some View {
-        if let section = TaskTimelinePresentation.runsSection(snapshot.task, in: timeline) {
-            let runs = section.runs
-            VStack(alignment: .leading, spacing: 5) {
-                KeywordLabel(text: section.title)
-                    .accessibilityAddTraits(.isHeader)
-                withRunLines(timeline) { lines in
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(runs.enumerated()), id: \.element.run_id) { index, run in
-                            runLine(
-                                run, in: timeline, lines: lines, name: runsRowName(run, in: timeline),
-                                spoken: chip(run, in: timeline)?.label
-                            )
-                            .padding(.vertical, 8)
-                            .overlay(alignment: .bottom) {
-                                if index < runs.count - 1 { Color.rule.frame(height: 1) }
-                            }
-                            .background(alignment: .top) { bodyMarker("run-line:" + run.run_id) }
-                        }
+    private func runsSection(
+        _ section: TaskTimelinePresentation.RunsSection, in timeline: Components.Schemas.TaskTimeline
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ReaderHeading(title: section.title)
+            withRunLines(timeline) { lines in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(section.runs, id: \.run_id) { run in
+                        earlierRunRow(run, in: timeline, line: lines[run.run_id])
+                            .background(alignment: .top) { jumpTarget(.runRow(run.run_id)) }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func runsRowName(
-        _ run: Components.Schemas.TaskTimelineRun, in timeline: Components.Schemas.TaskTimeline
+    private func earlierRunRow(
+        _ run: Components.Schemas.TaskTimelineRun, in timeline: Components.Schemas.TaskTimeline,
+        line: TaskTimelinePresentation.RunLine?
     ) -> some View {
-        WrappingHStack(horizontalSpacing: 9, verticalSpacing: 4) {
-            Text(TaskTimelinePresentation.runTitle(run))
-                .font(FreesideFont.eventTitle)
-                .foregroundStyle(Color.ink)
-            if let chip = chip(run, in: timeline) {
-                StateChip(label: chip.label, cut: chip.cut)
-            }
-        }
+        let outcome = chip(run, in: timeline)?.label
+        let synced = coordinator.runs.first { $0.run.id == run.run_id }?.run
+        return EarlierRunRow(
+            title: TaskTimelinePresentation.runTitle(run),
+            spokenTitle: TaskTimelinePresentation.runRowTitle(run, in: timeline),
+            outcome: outcome, failed: TaskTimelinePresentation.recordsFailedRun(synced), line: line,
+            facts: {
+                let measured = TaskTimelinePresentation.timeStripRuns(
+                    timeline, task: snapshot.task, synced: coordinator.runs
+                ).filter { $0.runID == run.run_id }
+                return TaskTimelinePresentation.runFacts(
+                    run, in: timeline, outcome: outcome,
+                    span: TaskTimeStrip.runSpans(
+                        runs: measured, attentionItems: coordinator.store.orderedSnapshots, now: now)[run.run_id],
+                    finished: measured.allSatisfy(\.finished))
+            },
+            historyLabel: TaskTimelinePresentation.runCardAccessibilityLabel(run, in: timeline),
+            isExpanded: fold(.runRow(run.run_id)),
+            onOpenRun: { onOpenRun($0 ?? run.run_id) },
+            menuItems: { copyItems(TaskTimelinePresentation.technicalRows(run: run, in: timeline)) })
     }
 
     @ViewBuilder
@@ -1169,9 +1117,11 @@ struct TaskPageView: View {
     }
 
     @ViewBuilder
-    private func timelineSection(_ timeline: Components.Schemas.TaskTimeline?) -> some View {
+    private func timelineSection(
+        _ timeline: Components.Schemas.TaskTimeline?, startsPage: Bool
+    ) -> some View {
         if let timeline {
-            content(timeline)
+            content(timeline, startsPage: startsPage)
         } else if coordinator.taskTimelineLoadStates[snapshot.task.id] == .unavailable {
             UnavailableStateView(
                 glyph: .tasks, title: "Timeline unavailable",
@@ -1270,19 +1220,26 @@ struct TaskPageView: View {
             boxed: true)
     }
 
-    private func content(_ timeline: Components.Schemas.TaskTimeline) -> some View {
+    private func content(_ timeline: Components.Schemas.TaskTimeline, startsPage: Bool) -> some View {
         let rows = TaskTimelinePresentation.rows(
             timeline,
             reviewRounds: TaskTimelinePresentation.reviewRounds(timeline, runTimelines: coordinator.timelinesByRunID),
             items: taskItems.map(\.item))
         let disambiguate = TaskTimelinePresentation.campaignCount(timeline) > 1
         let rowMarker: ((String) -> AnyView)? = scrollBy == nil ? nil : { holdMarker($0) }
-        return VStack(alignment: .leading, spacing: 22) {
+        let runs = TaskTimelinePresentation.runsSection(snapshot.task, in: timeline)
+        let firstRuleDivides = !startsPage || drawsTimeStrip(timeline)
+        return VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
             timeStrip(timeline)
-            runsSection(timeline)
-                .background(alignment: .top) { bodyMarker("runs") }
-            VStack(alignment: .leading, spacing: 11) {
-                KeywordLabel(text: "Timeline")
+            if let runs {
+                if firstRuleDivides { ReaderRule() }
+                runsSection(runs, in: timeline)
+                    .background(alignment: .top) { bodyMarker("runs") }
+            }
+            if runs != nil || firstRuleDivides { ReaderRule() }
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Timeline")
+                    .font(FreesideFont.readerTitle)
                     .accessibilityAddTraits(.isHeader)
                 if let message = TaskTimelinePresentation.availabilityMessage(
                     state: coordinator.taskTimelineLoadStates[snapshot.task.id],
@@ -1303,6 +1260,7 @@ struct TaskPageView: View {
                         explanationFold: { fold(.explanation(TaskTimelinePresentation.explanationKey($0))) })
                 }
             }
+            .background(alignment: .top) { jumpTarget(.section(.timeline)) }
             if timeline.sections.isEmpty {
                 Text("No campaigns or runs in this history.")
                     .font(FreesideFont.cardBody)
@@ -1397,6 +1355,12 @@ struct TaskPageView: View {
             .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+    }
+
+    private func drawsTimeStrip(_ timeline: Components.Schemas.TaskTimeline) -> Bool {
+        TaskTimeStrip.strip(
+            runs: TaskTimelinePresentation.timeStripRuns(timeline, task: snapshot.task, synced: coordinator.runs),
+            attentionItems: coordinator.store.orderedSnapshots, now: now) != nil
     }
 
     @ViewBuilder
@@ -1610,6 +1574,7 @@ extension EnvironmentValues {
 enum TaskPageAnchor: Hashable {
     case section(TaskPageSection)
     case run(String)
+    case runRow(String)
 
     static func reading(offsets: [TaskPageAnchor: CGFloat]) -> TaskPageAnchor? {
         let tolerance: CGFloat = 1
@@ -2639,7 +2604,7 @@ enum TaskTimelinePresentation {
         return label
     }
 
-    private static func isUniqueRunControl(
+    static func isUniqueRunControl(
         _ run: Components.Schemas.TaskTimelineRun, in timeline: Components.Schemas.TaskTimeline
     ) -> Bool {
         let key = runControlKey(run)

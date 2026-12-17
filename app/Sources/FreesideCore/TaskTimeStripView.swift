@@ -6,6 +6,7 @@ struct TaskTimeStripView: View {
     let timeline: Components.Schemas.TaskTimeline
     @Binding var showsStageTimes: Bool
     var onOpenRun: ((String) -> Void)? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
@@ -18,9 +19,24 @@ struct TaskTimeStripView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            heading
             let now = pinnedNow ?? Date()
             let items = Self.items(strip, timeline: timeline, now: now, locale: locale, timeZone: timeZone)
+            let hasStages = items.count > 1 || items.contains(where: { $0.stages.count > 1 })
+            if hasStages {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        heading
+                        Spacer(minLength: 0)
+                        stageTimesToggle
+                    }
+                    VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                        heading
+                        stageTimesToggle
+                    }
+                }
+            } else {
+                heading
+            }
             VStack(alignment: .leading, spacing: 0) {
                 stageStrip(items)
                 bar(items, now: now)
@@ -43,13 +59,15 @@ struct TaskTimeStripView: View {
                 }
             }
             .accessibilityHidden(true)
-            if items.count > 1 || items.contains(where: { $0.stages.count > 1 }) {
-                SentenceDisclosure(label: "Stage Times", isExpanded: $showsStageTimes) {
-                    stageTimes(items)
-                }
-                .padding(.top, 6)
+            if hasStages, showsStageTimes {
+                stageTimes(items)
+                    .padding(.top, 10)
             }
         }
+    }
+
+    private var stageTimesToggle: some View {
+        ReaderDisclosureToggle(title: "Stage Times", isExpanded: $showsStageTimes)
     }
 
     private func stageTimes(_ items: [Item]) -> some View {
@@ -75,7 +93,11 @@ struct TaskTimeStripView: View {
     }
 
     private var heading: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let layout =
+            dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
             KeywordLabel(text: "Elapsed")
             Text(RunTimeStripView.duration(strip.elapsed, locale: locale))
                 .font(FreesideFont.trailingSummary)

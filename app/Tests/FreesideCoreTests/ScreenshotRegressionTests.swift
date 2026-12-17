@@ -4279,6 +4279,33 @@
                                 .environment(\.pinnedNow, RunFixtures.taskStripNow))))
                 }
             }
+            let runsOpen = TaskTimelineDisclosurePreferences(defaults: nil)
+            runsOpen.setExpanded(true, .stageTimes, taskID: taskStrip.task.task.id)
+            for run in TaskTimelinePresentation.allRuns(taskStrip.history) {
+                runsOpen.setExpanded(true, .runRow(run.run_id), taskID: taskStrip.task.task.id)
+            }
+            for width in [CGFloat(820), 390, 320] {
+                for scheme in [ColorScheme.light, .dark] {
+                    surfaces.append(
+                        Surface(
+                            name: "task-page-runs-open-\(Int(width))-\(scheme)", width: width,
+                            colorScheme: scheme, nativeAppearance: true,
+                            view: AnyView(
+                                TaskPageView(
+                                    coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
+                                )
+                                .screenshotContent(taskStrip.history, disclosures: runsOpen)
+                                .environment(\.pinnedNow, RunFixtures.taskStripInstant(minute: 1_245)))))
+                }
+            }
+            for scheme in [ColorScheme.light, .dark] {
+                surfaces.append(
+                    Surface(
+                        name: "run-timeline-320-\(scheme)", width: 320, colorScheme: scheme, nativeAppearance: true,
+                        view: AnyView(
+                            RunTimelineView(coordinator: coordinator, snapshot: activeRun)
+                                .screenshotContent(timeline))))
+            }
             let explained = TaskFixtures.taskStripExplained()
             let explainedRow = try #require(
                 TaskTimelinePresentation.rows(explained.history).first { $0.explanation != nil })
