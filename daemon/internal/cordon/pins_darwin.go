@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	osexec "os/exec"
@@ -22,7 +23,12 @@ func vendorSignature(team, identifier string) func(string) error {
 		defer cancel()
 		cmd := osexec.CommandContext(ctx, "/usr/bin/codesign", //nolint:gosec // G204: fixed tool, a requirement from a constant team id
 			"--verify", "--strict", "-R="+requirement, path)
-		if err := procbound.Run(cmd, 0); err != nil {
+		err := procbound.Run(cmd, 0)
+		var exited *osexec.ExitError
+		if err != nil && (ctx.Err() != nil || !errors.As(err, &exited)) {
+			return fmt.Errorf("%w: %w", errSignatureUnchecked, err)
+		}
+		if err != nil {
 			return fmt.Errorf("codesign refuses %s for team %s: %w", identifier, team, err)
 		}
 		return nil

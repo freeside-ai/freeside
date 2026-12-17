@@ -269,6 +269,8 @@ func (s *Suite) withdrawFailedProbe(ctx context.Context, err error) error {
 	return err
 }
 
+func (s *Suite) HostRefusal() error { return s.preconditions() }
+
 func (s *Suite) preconditions() error {
 	if err := s.b.pinRefusal(); err != nil {
 		return err
