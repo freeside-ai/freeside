@@ -329,9 +329,14 @@ struct MessageComposerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var editedMessage: String? = nil
-    private var message: String { editedMessage ?? initialMessage }
+    private var message: String { draft?.wrappedValue ?? editedMessage ?? initialMessage }
     private var messageText: Binding<String> {
-        Binding(get: { message }, set: { editedMessage = $0 })
+        Binding(
+            get: { message },
+            set: {
+                guard $0 != message else { return }
+                if let draft { draft.wrappedValue = $0 } else { editedMessage = $0 }
+            })
     }
     let eyebrow: String
     let ask: String
@@ -345,6 +350,7 @@ struct MessageComposerSheet: View {
     var choiceLines: [String] = []
     var requiresMessage = true
     var initialMessage = ""
+    var draft: Binding<String?>? = nil
     let submit: (String, Components.Schemas.AnswerRoute?) async -> Bool
     @State private var isSubmitting = false
     @State private var chosenRoute: Components.Schemas.AnswerRoute?

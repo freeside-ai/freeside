@@ -36,5 +36,26 @@ questions, the card shows the recorded message whole. With no message it says
 the answer text is unavailable. It never fills the gap from the
 recommendation, which would report a choice nobody is known to have made.
 
+## An Open Question Closes Only On A Press
+
+**Decision (owner, the comment on #4866 about the picked answer in an open
+form):** once the operator picks an offered answer and moves on, the question
+keeps its prompt and shows the pick on one `Answer` line with `Edit`. The
+owner left open what counts as moving on:
+
+- **A press moves on; an arrow key doesn't.** Closing the list on every
+  change of pick would take it away from an operator who is still comparing
+  options with the keyboard. Tabbing into another question's list, or
+  `Edit`, also moves on.
+- **Only a pick made here closes a list.** A recommendation isn't a pick, and
+  an answer carried over from before hasn't been looked at again. An own
+  answer stays open because its words live in the note, so a closed line
+  would have nothing exact to show.
+- **A pick belongs to the question it was made for.** If the daemon changes
+  the question, its pick is dropped, so an answer is never sent to words the
+  operator didn't read.
+- **The note sits after the last question.** The design draws it under one
+  question, but the command carries one note for all the answers.
+
 Revisit the opt-in `readerTreatment()` environment value when the last #4877
 unit lands and nothing draws the old treatment.

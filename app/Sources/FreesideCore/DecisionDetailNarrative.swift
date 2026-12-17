@@ -338,7 +338,7 @@ extension DecisionDetailView {
         guard offersQuestionOptionChoice(item), let presentation = AgentQuestionPresentation(item) else {
             return nil
         }
-        return presentation.pickProgress(presentation.choices(picked: questionChoices))
+        return presentation.pickProgress(questionDraft.choices(in: presentation))
     }
 
     func questionPickProgressLine(_ progress: AgentQuestionPresentation.PickProgress) -> some View {
@@ -381,14 +381,14 @@ extension DecisionDetailView {
         guard let item, offersQuestionOptionChoice(item),
             let presentation = AgentQuestionPresentation(item)
         else { return nil }
-        return presentation.answers(presentation.choices(picked: questionChoices))
+        return presentation.answers(questionDraft.choices(in: presentation))
     }
 
     func previousQuestionNote(_ item: Components.Schemas.AttentionItem?) -> String? {
         guard let item, offersQuestionOptionChoice(item),
             let presentation = AgentQuestionPresentation(item)
         else { return nil }
-        return presentation.previousNote(presentation.choices(picked: questionChoices))
+        return presentation.previousNote(questionDraft.choices(in: presentation))
     }
 
     nonisolated static func previousAnswerLine(_ previous: AgentQuestionPresentation.PreviousAnswer) -> String {

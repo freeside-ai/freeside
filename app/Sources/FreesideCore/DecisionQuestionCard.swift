@@ -156,7 +156,10 @@ extension DecisionDetailView {
     func questionPrompts(
         _ item: Components.Schemas.AttentionItem, register: UnverifiedRegister
     ) -> some View {
-        if let presentation = AgentQuestionPresentation(item), !presentation.decisions.isEmpty {
+        if offersQuestionOptionChoice(item), let presentation = AgentQuestionPresentation(item) {
+            QuestionForm(
+                presentation: presentation, draft: $questionDraft, isEnabled: model.actionsEnabled)
+        } else if let presentation = AgentQuestionPresentation(item), !presentation.decisions.isEmpty {
             let submitted = AgentQuestionPresentation.submittedAnswer(for: item, record: model.appliedRecord)
             VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
                 ForEach(Array(presentation.decisions.enumerated()), id: \.offset) { index, decision in
@@ -198,9 +201,7 @@ extension DecisionDetailView {
     private func questionOptions(
         _ item: Components.Schemas.AttentionItem, decision: AgentQuestionPresentation.Decision, index: Int
     ) -> some View {
-        if offersQuestionOptionChoice(item) {
-            questionChoiceList(decision, index: index)
-        } else if !decision.options.isEmpty {
+        if !decision.options.isEmpty {
             if item.status == .open {
                 offeredOptions(decision)
             } else {
@@ -225,16 +226,103 @@ extension DecisionDetailView {
             },
             selection: .constant(nil), isInert: true, style: .quiet)
     }
+}
 
-    private func questionChoiceList(
-        _ decision: AgentQuestionPresentation.Decision, index: Int
-    ) -> some View {
+private struct QuestionForm: View {
+    let presentation: AgentQuestionPresentation
+    @Binding var draft: AgentQuestionDraft
+    let isEnabled: Bool
+    @FocusState private var focusedQuestion: Int?
+    @AccessibilityFocusState private var spokenQuestion: Int?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var count: Int { presentation.decisions.count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+            ForEach(Array(presentation.decisions.enumerated()), id: \.offset) { index, decision in
+                if index > 0 {
+                    ReaderRule()
+                }
+                question(decision, index: index)
+            }
+            if let note = draft.writtenNote {
+                if count > 1 {
+                    ReaderRule()
+                }
+                sharedNote(note)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: focusedQuestion) { _, focused in
+            if let focused { draft.activate(focused) }
+        }
+    }
+
+    private func question(_ decision: AgentQuestionPresentation.Decision, index: Int) -> some View {
+        let picked = draft.compactAnswer(at: index, in: presentation)
+        let editSitsBelow = dynamicTypeSize.isAccessibilitySize
+        return VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                QuestionPrompt(decision: decision, index: index, count: count, showsReason: picked == nil)
+                    .accessibilityFocused($spokenQuestion, equals: index)
+                if picked != nil, !editSitsBelow {
+                    editButton(index)
+                }
+            }
+            .id(DecisionDetailView.ScrollTarget.question(index))
+            if let picked {
+                ReaderRecordedLine(label: "Answer", value: picked, isPick: true)
+                if editSitsBelow {
+                    editButton(index)
+                }
+            } else {
+                choiceList(decision, index: index)
+            }
+        }
+    }
+
+    private func editButton(_ index: Int) -> some View {
+        Button {
+            draft.activate(index)
+            spokenQuestion = index
+            Task { focusedQuestion = index }
+        } label: {
+            ReaderLink(title: Text("Edit"), color: .inkDim)
+                .readerTapTarget()
+        }
+        .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
+        .fixedSize()
+        .disabled(!isEnabled)
+        .accessibilityLabel("Edit answer to question \(index + 1)")
+    }
+
+    private func sharedNote(_ note: String) -> some View {
+        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            ReaderRecordedLine(label: "Note", value: note)
+            Text(noteScope)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var noteScope: String {
+        switch count {
+        case 1: "The note goes with your answer."
+        case 2: "One note goes with both answers."
+        default: "One note goes with all \(count) answers."
+        }
+    }
+
+    private func choiceList(_ decision: AgentQuestionPresentation.Decision, index: Int) -> some View {
         let options: [ChoiceList<AgentQuestionPresentation.Choice?>.Option] =
             decision.options.map {
                 .init(
                     value: .option($0.label), label: $0.label, consequence: $0.tradeoffs,
-                    mark: $0.recommended ? Self.recommendedOptionMark : nil, key: .number($0.number),
-                    spokenLabel: Self.agentQuestionOptionAccessibilityLabel($0, number: $0.number),
+                    mark: $0.recommended ? DecisionDetailView.recommendedOptionMark : nil, key: .number($0.number),
+                    spokenLabel: DecisionDetailView.agentQuestionOptionAccessibilityLabel($0, number: $0.number),
                     register: .quote)
             } + [
                 .init(
@@ -245,11 +333,22 @@ extension DecisionDetailView {
             accessibilityLabel: "Answer to \(decision.question)",
             options: options,
             selection: Binding(
-                get: { questionChoices[index] ?? decision.previousChoice },
-                set: { questionChoices[index] = $0 }),
-            style: .quiet
+                get: { draft.choices(in: presentation)[index] },
+                set: { choice in
+                    if let choice { draft.pick(choice, at: index, in: presentation) }
+                }),
+            style: .quiet,
+            onPress: { moveOn(from: index) }
         )
-        .disabled(!model.actionsEnabled)
+        .focused($focusedQuestion, equals: index)
+        .disabled(!isEnabled)
+    }
+
+    private func moveOn(from index: Int) {
+        let hadKeyboard = focusedQuestion == index
+        guard let next = draft.moveOn(from: index, in: presentation) else { return }
+        spokenQuestion = next
+        if hadKeyboard { focusedQuestion = next }
     }
 }
 
@@ -257,6 +356,7 @@ private struct QuestionPrompt: View {
     let decision: AgentQuestionPresentation.Decision
     let index: Int
     let count: Int
+    var showsReason = true
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -276,9 +376,11 @@ private struct QuestionPrompt: View {
                             ? "Question \(index + 1) of \(count): \(decision.question)" : decision.question
                     )
                     .accessibilityAddTraits(.isHeader)
-                Text(DecisionCardComposition.reasonLine(decision.whyBlocking))
-                    .font(FreesideFont.readerContext)
-                    .foregroundStyle(Color.inkDim)
+                if showsReason {
+                    Text(DecisionCardComposition.reasonLine(decision.whyBlocking))
+                        .font(FreesideFont.readerContext)
+                        .foregroundStyle(Color.inkDim)
+                }
                 if let previous = decision.previousAnswer {
                     Text(DecisionDetailView.previousAnswerLine(previous))
                         .font(FreesideFont.readerContext)
@@ -296,6 +398,7 @@ struct ReaderRecordedLine: View {
     let label: String
     let value: String
     var isRecorded = true
+    var isPick = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -304,10 +407,17 @@ struct ReaderRecordedLine: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         layout {
-            Text(label)
-                .font(FreesideFont.readerContext)
-                .foregroundStyle(Color.inkDim)
-                .frame(minWidth: 48, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if isPick {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(FreesideFont.readerChoice)
+                        .foregroundStyle(Color.ink)
+                }
+                Text(label)
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+                    .frame(minWidth: 48, alignment: .leading)
+            }
             Text(value)
                 .font(isRecorded ? FreesideFont.readerChoice : FreesideFont.readerBody)
                 .foregroundStyle(isRecorded ? Color.ink : Color.inkDim)
@@ -317,6 +427,6 @@ struct ReaderRecordedLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel("\(label): \(value)")
+        .accessibilityLabel("\(isPick ? "Picked answer" : label): \(value)")
     }
 }

@@ -931,6 +931,7 @@ struct ChoiceList<Value: Hashable>: View {
     @Binding var selection: Value
     var isInert = false
     var style = Style.card
+    var onPress: () -> Void = {}
 
     @FocusState private var isFocused: Bool
     @State private var hoveredOption: Value?
@@ -1027,6 +1028,7 @@ struct ChoiceList<Value: Hashable>: View {
     private func styledButton(_ option: Option, isSelected: Bool) -> some View {
         let button = Button {
             selection = option.value
+            onPress()
         } label: {
             optionContent(option)
         }

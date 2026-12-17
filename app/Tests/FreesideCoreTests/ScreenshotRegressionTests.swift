@@ -2463,10 +2463,15 @@
                 }
 
                 if snapshot.item._type == .agent_question {
+                    let open = AttentionFixtures.longQuestion().item
+                    let questions = try #require(AgentQuestionPresentation(open))
+                    var firstPicked = AgentQuestionDraft()
+                    firstPicked.pick(.option("Copy to a new table, then switch readers"), at: 0, in: questions)
+                    _ = firstPicked.moveOn(from: 0, in: questions)
                     let choosing = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
-                        questionChoices: [0: .option("Copy to a new table, then switch readers")],
+                        questionDraft: firstPicked,
                         graphics: graphics,
                         loadsAttachments: false,
                         showsValidationProgress: false,
@@ -2481,10 +2486,32 @@
                                 width: width,
                                 view: AnyView(
                                     choosing.screenshotCard(
-                                        AttentionFixtures.longQuestion().item,
+                                        open,
                                         at: dynamicTypeSize,
                                         compactLayout: width < canvasWidth))))
                     }
+                    var reopened = firstPicked
+                    reopened.pick(.option("Translate for one release"), at: 1, in: questions)
+                    reopened.note = "Keep the old table for one release so we can roll back."
+                    reopened.activate(0)
+                    surfaces.append(
+                        Surface(
+                            name: "decision-agent_question-reopened-phone-dark",
+                            width: 390,
+                            colorScheme: .dark,
+                            view: AnyView(
+                                DecisionDetailView(
+                                    store: validated.store,
+                                    itemID: snapshot.item.id,
+                                    questionDraft: reopened,
+                                    graphics: graphics,
+                                    loadsAttachments: false,
+                                    showsValidationProgress: false,
+                                    now: screenshotNow,
+                                    servesQuestionOptionAnswers: true,
+                                    model: validated.model
+                                )
+                                .screenshotCard(open, at: dynamicTypeSize, compactLayout: true))))
                     let answeredBefore = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
