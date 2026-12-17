@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 172
+revision: 173
 status: active
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Freeside
@@ -108,6 +108,7 @@ why.
   - [Measurement](#measurement)
   - [Document Change Discipline](#document-change-discipline)
 - [10. Operations and Onboarding](#10-operations-and-onboarding)
+  - [Optional Signed Distribution](#optional-signed-distribution)
   - [Environments: Prod, Dev, and Ephemeral](#environments-prod-dev-and-ephemeral)
   - [GitHub App Agent Identity](#github-app-agent-identity)
 - [11. Roadmap, Build Order, and Coordination](#11-roadmap-build-order-and-coordination)
@@ -887,7 +888,10 @@ get no cloud seam.
 `freesided` is a single static Go binary. A supervisor keeps it running. The
 daemon never supervises itself, and launchd/systemd knowledge never enters
 `daemon/`: unit files and their registration live with the install tooling
-and the operator app.
+and the operator app. Nor does the daemon download, install, or start its own
+replacement: the source installer or the operator app replaces the bundle, and
+launchd starts the new daemon (Section [10](#10-operations-and-onboarding),
+Optional Signed Distribution; revision 173).
 
 **Supervision modes** (decider: user; revision 27):
 
@@ -981,18 +985,26 @@ Hosts) doesn't wait for running cordoned writer launches, on the daemon's host
 or an execution host: they outlive the restart, and the new build collects
 them under the same records and recovery code. Every other kind of running
 work still holds the swap, and a different or missing launcher build waits
-for every launch. A drain is not the durable operator stop. It
+for every launch. An update that leaves the daemon unchanged keeps it running
+and needs no drain. A drain is not the durable operator stop. It
 exists only so an update can swap builds, so the new build's start ends it:
 the drain lifts by itself when a different build starts, before that start's
 first launch and before any publication. A restart of the same build
 keeps the drain, so a crash in the middle of a drain can't resume launches in
 the middle of a swap. An update that is abandoned or undone (Section
 [10](#10-operations-and-onboarding), Environments) ends its own drain. Lifting
-a drain never lifts an operator stop or a system stop.
+a drain never lifts an operator stop or a system stop. Nor does it admit work
+on an extra host whose launcher build no longer matches: that host stays closed
+until its launcher is replaced and proven (Section
+[5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
+Hosts; revision 173).
 
-**Forced update** (revision 116; not built yet, tracker #3113). The operator
-may cancel the running launches instead of waiting for them. A canceled launch
-re-runs under the next paragraph.
+**Forced update** (revision 116; the installer's force cancels only running root
+implementations so far). The operator may cancel the running launches instead of
+waiting for them. Draining is the default, and an in-app update asks for a
+separate confirmation before it forces one (revision 173). The swap still waits
+for the canceled launches to end. A canceled launch re-runs under the next
+paragraph.
 
 **Re-run after a restart** (revision 116; not built yet, tracker #3113). An
 invocation the daemon loses to its own restart or cancels for a forced update
@@ -3805,13 +3817,14 @@ sources, and what an uncordoned run starts outside the rule file (Cordoned
 Runs; Section [14](#14-risks)). A cordoned run itself is not: it can't reach
 that program, and the host's proof shows it (#3623). Nothing that runs as the
 run account can replace that program: the fleet repository installs it where
-the run account can't write. A host must run the daemon's launcher build, the
-hash of the host launcher's source closure (revision 159, revising revision
-137's rule that matched the exact daemon build, which had replaced revision
-116's runner protocol version): a host stays eligible across daemon changes
-outside that closure, while any change inside it still closes the host to new
-launches until the fleet updates it, and the fleet updates a host only once it
-holds no launch, so its runs drain first. A run whose end the daemon can't read
+the run account can't write, and only the fleet repository or the root-owned
+applier (Replacing a host's launcher, below) replaces it. A host must run the
+daemon's launcher build, the hash of the host launcher's source closure
+(revision 159, revising revision 137's rule that matched the exact daemon
+build, which had replaced revision 116's runner protocol version): a host
+stays eligible across daemon changes outside that closure, while any change
+inside it still closes the host to new launches until its launcher is replaced,
+which happens only once the host holds no launch, so its runs drain first. A run whose end the daemon can't read
 from a host on another launcher build is recovered as a returning host's runs
 are (A host lost mid-run, below). The configuration
 a run was admitted under authorizes its launch, and nothing else launches it.
@@ -3820,6 +3833,58 @@ configuration its host runs now authorizes reading its end: exporting it, or
 ending it as its records say or as lost. The admitted configuration's own
 proof must still stand, and a run whose host has no current proof waits,
 unless it is stopped or its host declared lost (revision 144, #3855).
+
+**Replacing a host's launcher** (revision 173; the applier is not built yet,
+tracker #3113). The fleet repository sets a host up and may replace its
+launcher from a source build, as it does today. A signed release (Section
+[10](#10-operations-and-onboarding), Optional Signed Distribution) may also
+replace the launcher, only through `freeside-host-apply`: a narrow, root-owned
+program that applies one downloaded launcher and nothing else. The fleet
+repository installs it, its pinned identities, and its records, all owned by
+root. It runs outside the run account, over an admin route of its own, and only
+to carry out an update the operator started. The reopened daemon may deliver a
+launcher over that route for such an update, but its word vouches for nothing.
+The run account, the connection that carries launches, and a delegated proof
+session can't use the route.
+
+The applier treats the download as untrusted and checks it on the host. A
+missing, failed, or unclear answer to any check is a refusal:
+
+- **Signer:** Apple's Developer ID signature, with the exact pinned Team ID and
+  code identifier.
+- **Notarization:** proof that Apple notarized it.
+- **Launcher build:** read from the verified binary, never from the feed or the
+  caller, and equal to the build the update expects. It decides compatibility,
+  not order.
+- **Order:** the build sequence, covered by the launcher's own signature and
+  never taken from the feed or the caller, must be above the host's high-water
+  mark. The mark is a root-owned record of the highest sequence the applier has
+  accepted, raised before the swap. One mark covers both channels, so switching
+  channels can't replay an older release. Applying the release already
+  installed changes nothing. An apply cut short before its hello may be
+  finished, with the same release only.
+- **Idle host:** the host's own launcher shows that it holds no launch, and
+  none may start until the hello ends. The daemon's view isn't enough.
+
+Neither a feed entry nor the app's update signature can stand in for any of
+these checks, and Freeside adds no host signature scheme of its own. The new
+launcher is root-owned and runs as the run account, and every release keeps the
+same signing identity and identifier, so macOS keeps the host's privacy
+approvals.
+
+The applier keeps exactly one prior launcher. If the new one fails the local
+hello made immediately after the swap, the applier restores that prior launcher
+by itself, once. Nothing else restores one: not a failed proof or pre-job
+probe, not a later fault, and not a request. This restore is the only time the
+applier puts back a launcher below the mark. The mark keeps the failed
+release's sequence, so that release can't be applied again, and nothing lowers
+the mark, a source install by the fleet repository included. A restored host
+doesn't match the new daemon, so it takes no launch.
+
+An updated host takes work again only after the daemon's own hello finds a
+matching launcher build, the host has a current conformance proof for the new
+launcher, and the pre-job probe passes. The applier's report of success admits
+nothing.
 
 **What the daemon trusts from a host.** Nothing new at any gate. Everything a
 host returns is untrusted input, validated on the daemon's host by the gate
@@ -7812,9 +7877,16 @@ and, after activation, `enabled`) without writing uncordoned settings
 The operator client installs Mac-first: a locally built, personal-team-signed
 FreesideMac with a direct install-and-update script, an icon from the Section
 [15](#15-naming-and-references) visual identity, and real device pairing land with 1B's first wave (Section
-[11](#11-roadmap-build-order-and-coordination)). The iOS client follows mid-1B under free provisioning. The paid Apple
-Developer Program waits until APNs arrives in Phase 2, because client
-correctness never depends on push (Section [5.14](#514-client-synchronization-and-conversations)).
+[11](#11-roadmap-build-order-and-coordination)). The iOS client follows mid-1B under free provisioning.
+
+Building, signing, installing, and updating from source stays the primary
+supported path (revision 173). It needs no distributor, release feed, or paid
+Apple account. Free personal-team provisioning is the default for these direct
+installs, and an operator who has a paid team may sign with it instead. APNs
+waits for Phase 2, because client correctness never depends on push (Section
+[5.14](#514-client-synchronization-and-conversations)). Paid Apple Developer
+Program membership no longer waits with it: a publisher may use it earlier
+(Optional Signed Distribution, below).
 
 From revision 27, the Mac app on the daemon host also owns the local daemon's
 lifecycle (Section [5.2](#52-the-daemon-and-its-supervisor)). It registers the LaunchAgent and reads the daemon's
@@ -7823,6 +7895,70 @@ liveness and version, with start and stop through launchd. The menu bar is the
 out-of-band surface for the one failure the attention system cannot report: a
 dead daemon. Richer operational state on that surface (doctor results, the 1B.1
 signals) layers on in later waves.
+
+### Optional Signed Distribution
+
+Revision 173; not built yet, tracker #3113. No signed release exists today. A
+publisher may offer signed releases before APNs, beside the source installer
+and never in place of it. This section sets the rules a release must meet. It
+selects no distributor and no key custodian. Release tooling (#2939) waits until
+the owner records both decisions.
+
+**Publisher and operator.** The publisher needs paid Apple Developer Program
+membership, for Developer ID signing and notarization, and holds the signing
+keys. An operator who downloads and runs a release needs no membership and no
+signing key.
+
+**One signed feed, two channels.** `stable` and `main` (canary) share one feed.
+Each channel carries two signed, notarized artifacts: the Mac app bundle with
+its daemon inside, and the execution-host launcher. Sparkle verifies the app
+update's EdDSA signature before the app installs it. For a host, a feed entry
+only says where a launcher is. It never authorizes replacing one; the host's
+applier decides that from the launcher itself (Section
+[5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
+Hosts).
+
+**The operator starts every update.** The app may show that a release exists,
+but it updates the control plane only when the operator says so. No update of
+the primary is automatic. The app replaces its whole bundle and re-registers
+the LaunchAgent when the daemon changed, and launchd supervises. The daemon
+never replaces itself. A signed launcher reaches a host only as part of an
+update the operator started.
+
+**Control plane first.** An in-app update keeps the installer's order and its
+stop rules (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain):
+
+1. Refuse a release whose signed sequence is below the installed release's, on
+   either channel. A source install has no sequence, so replacing one asks the
+   operator to confirm that the release is newer. Then check the new build
+   against a copy of the database. A failure of either ends the update before
+   anything drains.
+2. If the daemon is unchanged, replace only the app, leave the daemon running,
+   and skip to step 5.
+3. Drain, or force behind a separate confirmation. An operator or system stop
+   stays in force throughout. With a matching launcher build, running cordoned
+   writer launches continue through the swap; with a changed one, the swap
+   waits for every launch.
+4. Checkpoint the database if a running daemon was drained, then swap the
+   bundle. The new daemon lifts the drain when it starts serving.
+5. Leave alone every extra host whose launcher build matches the daemon's.
+   Replace the launcher on each of the others, one an earlier update left behind
+   included, only once the installed control plane, changed or not, serves with
+   its drain lifted and its start checks passed. A host that is unreachable or
+   still holds a launch waits, closed to new launches, and holds up no other
+   host.
+
+**Two recovery limits.** Each undoes one failed step, and neither is a
+downgrade path:
+
+| What failed | What comes back | When the chance ends |
+| --- | --- | --- |
+| A checkpointed control-plane update that never reopened | The previous bundle and database, and the update's drain is canceled | When the new build lifts the drain. After that nothing is restored, even if its start checks fail, because restoring would discard what the new build recorded. The fix is a newer build. |
+| A replaced launcher's local hello, immediately after the swap | That host's one retained prior launcher | When that hello passes. A later failure leaves the host closed until a newer launcher is applied or the fault is fixed. |
+
+A host's failure never rolls back the control plane, and neither recovery
+lowers a host's high-water mark or admits work on a host whose launcher build
+doesn't match.
 
 ### Environments: Prod, Dev, and Ephemeral
 
@@ -8029,17 +8165,21 @@ scopes are not the Workflow settings layers of Section
   refuse. To inspect a live supervised database, `freesided snapshot` writes
   an owner-only copy for offline `sqlite3` use.
 - **Production lifecycle control has three sanctioned paths, and a
-  delegated proof session a fourth** (next rule). The installer remains the
-  first: `prod` adopts a merged daemon change when the operator, or a
+  delegated proof session a fourth** (next rule). Revision 173 allows one
+  more, once built: the in-app update (Optional Signed Distribution, above),
+  which is the operator's alone and which no delegation covers. The installer
+  remains the first: `prod` adopts a merged daemon change when the operator, or a
   delegated proof session, re-runs `app/scripts/install-mac-app.sh
   --daemon-path ...`. The control plane's daemon has no self-updater: the
-  operator or a delegated proof session starts every update of it.
+  operator or a delegated proof session starts every update of it, the
+  session only through the installer.
   An execution host must run the daemon's launcher build (the host launcher's
-  source closure), which the fleet repository installs where no run can write
-  it: a host stays eligible across daemon changes outside that closure, and a
-  host on another launcher build is ineligible until the fleet updates it
-  (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
-  Execution Hosts; revisions 137 and 159).
+  source closure), which sits where no run can write it: a host stays eligible
+  across daemon changes outside that closure, and a host on another launcher
+  build is ineligible until the fleet repository or the host's applier
+  replaces the launcher (Section
+  [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
+  Execution Hosts; revisions 137, 159, and 173).
   The installer drains through the daemon before it swaps the bundle, and
   when the new build has the running daemon's launcher build it swaps
   without waiting for running cordoned writer launches (Section
@@ -8107,14 +8247,15 @@ scopes are not the Workflow settings layers of Section
   The grant's wording, the command lines, and the record live in the
   exit-run skill (`.claude/skills/exit-run/`). Revisit once Stage 1 of
   tracker #3201 lands and `prod` carries real work.
-- **An update is provisional until the new build reopens** (revision 116; not
-  built yet, tracker #3113). A new build is checked against a copy of the
-  database before the drain, so a build that can't read the data is refused
-  while the old one still runs. If the updated daemon fails to start, the
-  previous bundle and database come back and the update's drain ends. This is
-  not a downgrade path: it
-  undoes only an update that never reopened, and nothing is restored once the
-  new build has lifted the drain.
+- **An update is provisional until the new build reopens** (revision 116; the
+  installer does this, and an in-app update must too). A new build is checked
+  against a copy of the database before the drain, so a build that can't read
+  the data is refused while the old one still runs. If the updated daemon fails
+  to start, the previous bundle and database come back and the update's drain
+  ends. This is not a downgrade path: it undoes only a checkpointed update that
+  never reopened, and nothing is restored once the new build has lifted the
+  drain. An update with no running daemon to drain takes no checkpoint, so it
+  has no undo.
 
 `dev` ships with the first installer change, alongside `prod`: the installer's
 identity constants become parameters of the environment either way, so a
@@ -9040,35 +9181,41 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 172 ("Antigravity Signs In per Host")
+Revision 173 ("Optional Signed Distribution Before APNs")
 
-1. **A sign-in, its approval, and its home's lease belong to one host**
-   (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), A home per
-   host). The enrollment, usage pool, pool cap, and model catalog stay the
-   account's. Signing in again, withdrawing, or losing a sign-in on one host
-   leaves every other host's runs valid. Admission runs a launch on the host
-   its sign-in names.
-2. **One check decides use and recovery:** the exact host and sign-in, a live
-   approval for the kind of call, no integrity mark, and no recorded lapse.
-   Starting a sign-in ends that host's approval. Withdrawing ends every
-   host's, unless the owner names one.
-3. **Holds survive a restart.** A run's hold on a home may name no end, and
-   then ends only when the run's end is proved.
-4. **A sign-in from before this revision authorizes nothing.** It migrates
-   with no host and stays readable, and the owner signs in and approves again.
-5. **Each usage sample uses one eligible host:** the daemon's, else the
-   lowest id.
-6. **The spike's result replaces the wait for it.** #4394 reported, so #4638's
-   cordoned conformance is the one thing that still holds Antigravity
-   launches.
+1. **Signed distribution no longer waits for APNs** (Section
+   [10](#10-operations-and-onboarding)). Revision 26 tied the paid Apple
+   Developer Program to Phase 2's APNs. A publisher may now use it earlier, for
+   Developer ID signing and notarization. APNs stays in Phase 2. The source
+   installer stays the primary path, with free provisioning as its default, and
+   nobody needs a paid account to build, run, or download Freeside.
+2. **One signed feed has two channels,** `stable` and `main` (canary). Each
+   carries the Mac bundle with its daemon, and the execution-host launcher.
+3. **The operator starts an in-app update; the app and launchd carry it out**
+   (Sections [5.2](#52-the-daemon-and-its-supervisor) and
+   [10](#10-operations-and-onboarding)). This adds a production lifecycle path
+   that no proof delegation covers. The daemon still never replaces itself.
+4. **A root-owned applier may replace a host's launcher** (Section
+   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
+   Hosts). Until now only the fleet repository could. The applier trusts the
+   launcher's own Apple signature, notarization, and signed sequence, never the
+   feed. Hosts follow a control plane that has already reopened.
+5. **Recovery has two limits.** A checkpointed update that never reopened may
+   restore its bundle and database, as revision 116 set. A host may restore its
+   one prior launcher only after a failed local hello immediately after the
+   swap. That is a new, narrow exception to the no-downgrade rule.
 
-Rejected: an enrollment per host, which would split one account's quota; and
-assigning a stored sign-in to the daemon's host, because the old record
-doesn't show which home it wrote in a way the new check can trust.
+Still the owner's to decide: who distributes releases, and who holds the
+signing keys. No signed release exists until both are recorded.
 
-(Contract #4720, 2026-12-16, which the owner approved splitting from #4638;
-the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-16-2200-antigravity-sign-in-per-host.md).)
+Rejected: keeping paid membership tied to APNs; a second, Freeside-specific
+signature for host launchers; updating hosts before the control plane; and
+restoring old data after the new build has lifted the drain.
+
+(Owner; contract #4859, 2026-12-17, following the owner's decisions of
+2026-12-10 on tracker #3113; the owner accepts the revision by merging its pull
+request;
+[decision note](../devlog/2026-12-17-0827-optional-signed-distribution.md).)
 
 ## 14. Risks
 
