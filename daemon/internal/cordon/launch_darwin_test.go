@@ -353,7 +353,8 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 	for _, rel := range []string{
 		".ssh/id_ed25519", ".config/gh/hosts.yml", ".git-credentials", ".netrc", ".aws/credentials",
 		".config/gcloud/credentials.db", ".azure/msal_token_cache.json", ".kube/config", ".docker/config.json",
-		".codex/auth.json", "Library/Application Support/Google/Chrome/Default/Cookies",
+		".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
+		".config/antigravity/plugin-secrets.json", "Library/Application Support/Google/Chrome/Default/Cookies",
 		"Library/Application Support/Firefox/profiles.ini", "Library/Safari/History.db",
 		"Library/Cookies/Cookies.binarycookies", ".claude/.credentials.json", ".claude.json",
 		".claude-bnw/sessions/s.jsonl", ".claude-bnw/.claude.json", ".claude.json.backup",
@@ -377,6 +378,8 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 		probeLine("allow", "write", filepath.Join(home, "first.last/Code/other/notes")),
 		probeLine("deny", "write", filepath.Join(home, ".claude-bnw/settings.json")),
 		probeLine("deny", "write", filepath.Join(home, ".claude-new")),
+		probeLine("deny", "write", filepath.Join(home, ".gemini/planted")),
+		probeLine("deny", "write", filepath.Join(home, ".config/antigravity/planted")),
 		probeLine("allow", "read", standIn(t, filepath.Join(home, "Xclaude-x/notes"))),
 		probeLine("deny", "rename", home, home+"-moved"),
 		probeLine("deny", "rename", filepath.Join(home, ".config"), filepath.Join(home, "config-moved")),

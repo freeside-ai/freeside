@@ -46,7 +46,7 @@ const (
 var (
 	secretReadPaths = []string{
 		"/.ssh", "/.config/gh", "/.git-credentials", "/.netrc", "/.aws", "/.config/gcloud", fleetConfig, "/.azure",
-		"/.kube", "/.docker/config.json", "/.codex",
+		"/.kube", "/.docker/config.json", "/.codex", "/.gemini", "/.config/antigravity",
 		"/Library/Application Support/Google/Chrome", "/Library/Application Support/Firefox",
 		"/Library/Safari", "/Library/Cookies",
 		"/.claude",
