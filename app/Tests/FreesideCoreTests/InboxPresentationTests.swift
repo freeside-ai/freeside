@@ -320,7 +320,7 @@ import Testing
     @Test func theToolsRowStatesTheFilter() {
         #expect(UnifiedListView.filterState(projectID: nil) == "All Projects")
         #expect(UnifiedListView.filterState(projectID: "freeside") == "freeside")
-        #expect(UnifiedListView.filterState(projectID: UnifiedList.noProject) == "No project")
+        #expect(UnifiedListView.filterState(projectID: UnifiedList.noProject) == "No Project")
     }
 
     @Test func theFilterButtonIsActiveWhenFilteredOrOpen() {

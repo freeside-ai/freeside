@@ -128,6 +128,14 @@ public struct FreesideRootView: View {
         #endif
     }
 
+    private var windowNoticeGround: Color {
+        #if os(iOS)
+            navigation.phoneRoute.isEmpty ? .sidebarGround : .ground
+        #else
+            .ground
+        #endif
+    }
+
     private func standingNotices(
         _ coordinator: SyncCoordinator, placement: StandingNoticePlacement
     ) -> StandingNotices {
@@ -167,6 +175,7 @@ public struct FreesideRootView: View {
             } else {
                 if !standingNoticesDrawInDetailColumn {
                     standingNotices(coordinator, placement: .window)
+                        .background(windowNoticeGround)
                 }
                 platformNavigation(coordinator)
                     .executionHosts(coordinator.executionHosts)
@@ -502,6 +511,7 @@ public struct FreesideRootView: View {
         private func listStack(_ coordinator: SyncCoordinator) -> some View {
             VStack(spacing: 0) {
                 DecisionFeedbackBanner(feedback: feedback, onView: viewConcludedItem)
+                    .background(windowNoticeGround)
                 NavigationStack(path: phoneRoute) {
                     unifiedList(coordinator)
                         .safeAreaInset(edge: .top, spacing: 0) { recoveryRow(coordinator) }

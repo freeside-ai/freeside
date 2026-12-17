@@ -79,7 +79,7 @@ extension Color {
     }
 
     fileprivate static func freeside(
-        day: UInt32, dusk: UInt32, dayIC: UInt32, duskIC: UInt32
+        day: UInt32, dusk: UInt32, dayIC: UInt32, duskIC: UInt32, standardAlpha: CGFloat = 1
     ) -> Color {
         #if canImport(AppKit)
             Color(
@@ -91,9 +91,9 @@ extension Color {
                         ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
                     switch (isDark, isIncreasedContrast) {
                     case (true, true): return NSColor(hex: duskIC)
-                    case (true, false): return NSColor(hex: dusk)
+                    case (true, false): return NSColor(hex: dusk).withAlphaComponent(standardAlpha)
                     case (false, true): return NSColor(hex: dayIC)
-                    case (false, false): return NSColor(hex: day)
+                    case (false, false): return NSColor(hex: day).withAlphaComponent(standardAlpha)
                     }
                 })
         #elseif canImport(UIKit)
@@ -101,9 +101,9 @@ extension Color {
                 uiColor: UIColor { traits in
                     switch (traits.userInterfaceStyle, traits.accessibilityContrast) {
                     case (.dark, .high): UIColor(hex: duskIC)
-                    case (.dark, _): UIColor(hex: dusk)
+                    case (.dark, _): UIColor(hex: dusk).withAlphaComponent(standardAlpha)
                     case (_, .high): UIColor(hex: dayIC)
-                    default: UIColor(hex: day)
+                    default: UIColor(hex: day).withAlphaComponent(standardAlpha)
                     }
                 })
         #endif
@@ -111,6 +111,11 @@ extension Color {
 
     fileprivate static func freeside(_ cuts: FreesideColorCuts) -> Color {
         freeside(day: cuts.day, dusk: cuts.dusk, dayIC: cuts.dayIC, duskIC: cuts.duskIC)
+    }
+
+    fileprivate static func increasedContrastOnly(_ cuts: FreesideColorCuts) -> Color {
+        freeside(
+            day: cuts.day, dusk: cuts.dusk, dayIC: cuts.dayIC, duskIC: cuts.duskIC, standardAlpha: 0)
     }
 
     static let ground = freeside(FreesidePalette.ground)
@@ -140,6 +145,7 @@ extension Color {
     static let quoteWash = freeside(FreesidePalette.quoteWash)
     static let quoteRule = freeside(FreesidePalette.quoteRule)
     static let itemBorder = freeside(FreesidePalette.itemBorder)
+    static let increasedContrastRowOutline = increasedContrastOnly(FreesidePalette.itemBorder)
     static let noticeAccentWash = freeside(FreesidePalette.noticeAccentWash)
     static let noticeWaxWash = freeside(FreesidePalette.noticeWaxWash)
     static let hover = freeside(FreesidePalette.hover)
@@ -368,10 +374,8 @@ enum FreesideFont {
     static let keywordSize = ladder.keyword
     static let chipSize = ladder.chip
     static let statementSize = ladder.statement
-    static let rowContextSize = ladder.floor
     static let trailingSummarySize = ladder.trailingSummary
     static let keywordTracking: CGFloat = 0.08 * keywordSize
-    static let keywordCapHeight: CGFloat = 0.698 * keywordSize
     static let chipTracking: CGFloat = 0.04 * chipSize
 
     static var cardBody: Font { fixed("IBMPlexSans", ladder.body, relativeTo: .body) }
@@ -397,13 +401,15 @@ enum FreesideFont {
     static var monoValue: Font { fixed("IBMPlexMono", ladder.monoValue, relativeTo: .callout) }
     static var strongMonoValue: Font { fixed("IBMPlexMono-SmBld", ladder.monoValue, relativeTo: .callout) }
     static var trailingSummary: Font { fixed("IBMPlexMono", ladder.trailingSummary, relativeTo: .footnote) }
-    static var rowContext: Font { fixed("IBMPlexMono", ladder.floor, relativeTo: .footnote) }
     static var actionLabel: Font { fixed("IBMPlexSans-Medm", ladder.actionLabel, relativeTo: .body) }
     static var noticeAction: Font { fixed("IBMPlexSans-Medm", ladder.link, relativeTo: .body) }
     static func railTitle(emphasized: Bool) -> Font {
         fixed(emphasized ? "IBMPlexSans-SmBld" : "IBMPlexSans", ladder.label, relativeTo: .callout)
     }
     static let readerContextSize: CGFloat = 13
+    static let readerHeadingCapHeight: CGFloat = 0.698 * readerContextSize
+    static var readerRowTitle: Font { fixed("FreesideSerif-Medium", ladder.statement, relativeTo: .body) }
+    static var readerRowContext: Font { fixed("IBMPlexSans", ladder.trailingSummary, relativeTo: .footnote) }
     static var readerTitle: Font { fixed("FreesideSerif-Medium", 21, relativeTo: .title2) }
     static var readerQuestion: Font { fixed("FreesideSerif-Medium", 18, relativeTo: .title3) }
     static var readerBody: Font { fixed("IBMPlexSans", 15, relativeTo: .body) }

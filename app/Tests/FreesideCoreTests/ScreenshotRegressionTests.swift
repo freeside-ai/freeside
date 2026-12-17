@@ -993,6 +993,9 @@
                     Surface(
                         name: "unified-list-phone-draft" + suffix, width: 390, colorScheme: colorScheme,
                         view: list(store, draftStore: draft)),
+                    Surface(
+                        name: "unified-list-keyboard-focus" + suffix, width: 320, colorScheme: colorScheme,
+                        view: AnyView(list(store).environment(\.listShowsKeyboardFocus, true))),
                     foot("unified-list-foot" + suffix, colorScheme, navigation: selected, showsWorkStatus: false),
                     foot("unified-list-foot-back" + suffix, colorScheme, navigation: workStatus, showsWorkStatus: true),
                     Surface(
@@ -1000,7 +1003,7 @@
                         view: AnyView(
                             ProjectFilterPopover(
                                 projects: ["freeside", "freeside-ai/oriole"], offersNoProject: true,
-                                selection: "freeside", onSelect: { _ in },
+                                selection: "freeside", onCancel: {}, onSelect: { _ in },
                                 rendersInteractiveControls: false
                             ).padding(10))),
                 ]
@@ -2175,6 +2178,7 @@
                                 )
                             }
                             .padding()
+                            .background(Color.sidebarGround)
                         )))
                 surfaces.append(
                     Surface(
@@ -2196,6 +2200,7 @@
                                 )
                             }
                             .padding()
+                            .background(Color.sidebarGround)
                         )))
             }
 
@@ -2222,6 +2227,7 @@
                                     InboxRowView(item: closed, time: .listed(closed), now: screenshotNow)
                                 }
                                 .padding()
+                                .background(Color.sidebarGround)
                             )))
                 }
             }
@@ -2235,6 +2241,7 @@
                     view: AnyView(
                         InboxRowView(item: concludedDegraded, time: .listed(concludedDegraded), now: screenshotNow)
                             .padding()
+                            .background(Color.sidebarGround)
                     )))
 
             for snapshot in [AttentionFixtures.scopeConflictQuestion(), AttentionFixtures.scopeKeptReady()] {
@@ -3297,6 +3304,7 @@
                                     }
                                 }
                                 .padding()
+                                .background(Color.sidebarGround)
                             )))
                 }
             }
@@ -3325,6 +3333,7 @@
                                     }
                                 }
                                 .padding()
+                                .background(Color.sidebarGround)
                             )))
                 }
             }
@@ -3347,6 +3356,7 @@
                                 }
                             }
                             .padding()
+                            .background(Color.sidebarGround)
                         )))
             }
             surfaces.append(
@@ -3362,6 +3372,7 @@
                             now: RunFixtures.screenshotInstant
                         )
                         .padding()
+                        .background(Color.sidebarGround)
                     )))
             guard
                 let retryTimeline = TaskFixtures.defaultTimelines().first(where: {
@@ -5796,7 +5807,7 @@
                             AnyView(
                                 list
                                     .frame(minHeight: 640)
-                                    .background(Color.ground)
+                                    .background(Color.sidebarGround)
                                     .environment(\.hostDaemonStatus, nil))
                         }
                     surfaces.append(
