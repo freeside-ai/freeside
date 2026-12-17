@@ -6,6 +6,7 @@
     import Testing
 
     @testable import FreesideCore
+    @testable import FreesideModel
 
     @Suite(.serialized) @MainActor struct DetailPlaceholderTests {
         @Test func nothingRoutedAsksForATask() async throws {
@@ -74,6 +75,54 @@
             #expect(!lines.contains("Choose a task"))
         }
 
+        @Test(.needsWindowServerSession)
+        func anEmptyDetailAndItsStandingNoticesKeepAShortWindowItsSize() async throws {
+            let (session, window, host) = try shortWindow()
+            defer { window.close() }
+            func expectTheSameSize(after state: String) {
+                let minimum = host.fittingSize.height
+                let height = window.frame.height
+                #expect(minimum < 300, "minimum \(minimum) after \(state)")
+                #expect(height < 600, "height \(height) after \(state)")
+            }
+            guard case .ready(let coordinator) = session.phase else {
+                Issue.record("The session never became ready")
+                return
+            }
+
+            #expect(settledLines(in: host) { $0.contains("Choose a task") }.contains("Connecting to the daemon…"))
+            expectTheSameSize(after: "loading")
+            coordinator.store.publish(.unreachable)
+            #expect(settledLines(in: host) { $0.contains("Can't reach the daemon") }.contains("Choose a task"))
+            expectTheSameSize(after: "failing to connect")
+            await coordinator.bootstrap()
+            #expect(settledLines(in: host) { $0.contains("All Projects") }.contains("Unattended Work Stopped"))
+            expectTheSameSize(after: "the first sync")
+        }
+
+        @Test(.needsWindowServerSession)
+        func anEmptyDetailTallerThanItsWindowScrolls() async throws {
+            let (session, window, host) = try shortWindow()
+            defer { window.close() }
+            guard case .ready(let coordinator) = session.phase else {
+                Issue.record("The session never became ready")
+                return
+            }
+            let title = "This device is no longer paired"
+            func scrollingDetail() -> NSScrollView? {
+                scrollViews(in: host).first { $0.documentView.map { mountedText(in: $0).contains(title) } ?? false }
+            }
+            coordinator.store.publish(.unauthenticated)
+            #expect(settledLines(in: host) { $0.contains(title) }.contains(title))
+            #expect(scrollingDetail() == nil)
+
+            window.setContentSize(CGSize(width: 1_440, height: 220))
+            _ = settledLines(in: host) { _ in scrollingDetail() != nil }
+            let scroll = try #require(scrollingDetail())
+            let document = try #require(scroll.documentView)
+            #expect(document.frame.height > scroll.contentView.bounds.height)
+        }
+
         @Test func panesOutsideAScrollViewKeepAWindowShort() throws {
             func minimumHeight(_ view: some View) -> CGFloat {
                 NSHostingController(rootView: view).sizeThatFits(in: .zero).height
@@ -91,6 +140,36 @@
             showsInboxClearResult: Bool, server: MockServer = MockServer(),
             afterMount: (AppSession) async -> Void = { _ in }, until done: ([String]) -> Bool
         ) async throws -> [String] {
+            let (session, root) = try mockedRoot(showsInboxClearResult: showsInboxClearResult, server: server)
+            let host = NSHostingView(rootView: root)
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 1_440, height: 900), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            await afterMount(session)
+            return withExtendedLifetime(window) { settledLines(in: host, until: done) }
+        }
+
+        private func shortWindow() throws -> (AppSession, NSWindow, NSView) {
+            let (session, root) = try mockedRoot(showsInboxClearResult: false, server: MockServer())
+            let host = NSHostingView(rootView: root)
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 1_440, height: 420), styleMask: [.titled, .resizable],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderBack(nil)
+            return (session, window, host)
+        }
+
+        private func scrollViews(in view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+
+        private func mockedRoot(
+            showsInboxClearResult: Bool, server: MockServer
+        ) throws -> (AppSession, FreesideRootView) {
             let credentials = InMemoryCredentialStore()
             try credentials.save(
                 try #require(
@@ -103,14 +182,7 @@
             let root = FreesideRootView(
                 session: session, navigation: NavigationModel(launchInputs: .standard()),
                 showsInboxClearResult: showsInboxClearResult)
-            let host = NSHostingView(rootView: root)
-            let window = NSWindow(
-                contentRect: CGRect(x: 0, y: 0, width: 1_440, height: 900), styleMask: [.borderless],
-                backing: .buffered, defer: false)
-            window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            await afterMount(session)
-            return withExtendedLifetime(window) { settledLines(in: host, until: done) }
+            return (session, root)
         }
 
         private func settledLines(in host: NSView, until done: ([String]) -> Bool) -> [String] {

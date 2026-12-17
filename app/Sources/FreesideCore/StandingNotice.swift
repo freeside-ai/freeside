@@ -85,7 +85,6 @@ struct StandingNotice: View {
             }
         }
         .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title). \(sentence)")
         .accessibilityAddTraits(.isStaticText)

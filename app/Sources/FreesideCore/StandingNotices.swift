@@ -204,7 +204,9 @@ struct StandingDetailColumn<Content: View>: View {
                     notices
                         .padding(
                             .top,
-                            showing ? scale.paneMargin(compact: false).top - scale.moduleGap : 0)
+                            showing ? scale.paneMargin(compact: false).top - scale.moduleGap : 0
+                        )
+                        .layoutPriority(1)
                 }
                 content(showing ? scale.moduleGap : nil)
             }

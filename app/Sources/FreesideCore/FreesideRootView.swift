@@ -764,7 +764,7 @@ public struct FreesideRootView: View {
                     coordinator.store.clearListFilters()
                 }
             }
-            .emptyStateSeat(.detailColumn)
+            .scrollingEmptyStateSeat(.detailColumn)
         }
 
         private struct TaskPageMount: Hashable {
@@ -913,7 +913,7 @@ struct RevokedPane: View {
             Button("Pair Again", action: onRePair)
                 .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
         }
-        .emptyStateSeat(.detailColumn)
+        .scrollingEmptyStateSeat(.detailColumn)
     }
 }
 
