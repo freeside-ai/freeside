@@ -8,6 +8,7 @@ struct FinishedRowView: View {
     }
 
     let subject: Subject
+    let time: RowTime?
     var isSelected = false
     var now: Date?
     var onRevealTechnicalDetails: () -> Void = {}
@@ -30,8 +31,7 @@ struct FinishedRowView: View {
     }
 
     private func line(at now: Date) -> some View {
-        let time = time(at: now)
-        return HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
             if let glyph, let outcome {
                 Image(systemName: glyph)
                     .font(.system(size: glyphSize))
@@ -43,7 +43,7 @@ struct FinishedRowView: View {
                     title
                     Spacer(minLength: 8)
                     if let time {
-                        timeText(time)
+                        timeText(time, at: now)
                     }
                 }
                 if let context {
@@ -62,7 +62,7 @@ struct FinishedRowView: View {
     }
 
     func spokenLabel(at now: Date) -> String {
-        ([titleText(at: now)] + spokenStatus + [context?.spoken, time(at: now)?.text].compactMap { $0 })
+        ([titleText(at: now)] + spokenStatus + [context?.spoken, time?.spoken(at: now)].compactMap { $0 })
             .joined(separator: ", ")
     }
 
@@ -135,33 +135,15 @@ struct FinishedRowView: View {
         }
     }
 
-    private func time(at now: Date) -> SidebarRowTime? {
-        switch subject {
-        case .task(let task, _, _, _):
-            SidebarRowTime(
-                text: AttentionDisplay.relativeRowTime(task.last_activity_at, now: now),
-                exact: TaskDisplay.exactActivityTimestamp(task))
-        case .item(let item):
-            (item.decided_at ?? item.created_at).map {
-                SidebarRowTime(
-                    text: AttentionDisplay.relativeRowTime($0, now: now), exact: $0.formatted(.iso8601))
-            }
-        }
-    }
-
     @ViewBuilder
-    private func timeText(_ time: SidebarRowTime) -> some View {
-        let text = Text(time.text)
+    private func timeText(_ time: RowTime, at now: Date) -> some View {
+        let text = Text(time.text(at: now))
             .font(FreesideFont.trailingSummary)
             .foregroundStyle(Color.inkDim)
             .lineLimit(1)
             .fixedSize()
         #if os(macOS)
-            if let exact = time.exact {
-                text.help(exact)
-            } else {
-                text
-            }
+            text.help(time.exact)
         #else
             text
         #endif

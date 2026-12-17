@@ -77,11 +77,13 @@ import Testing
         let coordinator = SyncCoordinator(
             client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
         await coordinator.bootstrap()
+        await coordinator.rowHistoryLoad?.value
 
         let listInputsVersionBefore = coordinator.listInputsVersion
         let snapshotListVersionBefore = coordinator.store.snapshotListVersion
 
         await coordinator.bootstrap()
+        await coordinator.rowHistoryLoad?.value
         #expect(coordinator.listInputsVersion == listInputsVersionBefore)
         #expect(coordinator.store.snapshotListVersion == snapshotListVersionBefore)
 

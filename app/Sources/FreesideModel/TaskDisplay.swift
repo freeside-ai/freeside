@@ -259,10 +259,8 @@ package enum TaskDisplay {
         let status = statusAndTone(task, run: run)
         position.status = status.text
         position.statusIsHistorical = status.isHistorical
-        position.historical = !isActive(task) || run?.superseded_by != nil || run?.lifecycle == .finished
-        if !suppressesGuidanceForCancellation(task), !position.historical,
-            run?.outcome != .failed, run?.outcome != .lost
-        {
+        position.historical = isHistorical(task, run: run)
+        if takesGuidance(task, run: run) {
             if isCapacityWait(position.holdReason), run == nil || run?.outcome == .pending {
                 let pool = position.holdReason == .usage_pool_exhausted ? position.holdFacts?.usage_pool : nil
                 position.poolLimitTarget = pool.flatMap { $0.isEmpty ? nil : $0 }
@@ -279,10 +277,8 @@ package enum TaskDisplay {
                             ?? "The configured agent account is busy.") + " \(queued)"
                     }
             }
-            if position.holdReason == .admission_policy_refused,
-                let unserved = position.holdFacts?.detail?.value1.unserved?.value1
-            {
-                position.guidance = "\(RunDisplay.unservedFact(unserved)). Change the task's agent."
+            if let change = requiredAgentChange(task, run: run, history: history) {
+                position.guidance = "\(RunDisplay.unservedFact(change.unserved)). Change the task's agent."
             }
             if let dispute = reviewDisputeItem(task, run: run, attentionItems: attentionItems) {
                 position.status = AttentionDisplay.title(dispute.item)
@@ -312,6 +308,33 @@ package enum TaskDisplay {
             }
         }
         return position
+    }
+
+    private static func isHistorical(_ task: Components.Schemas.Task, run: Components.Schemas.Run?) -> Bool {
+        !isActive(task) || run?.superseded_by != nil || run?.lifecycle == .finished
+    }
+
+    private static func takesGuidance(_ task: Components.Schemas.Task, run: Components.Schemas.Run?) -> Bool {
+        !suppressesGuidanceForCancellation(task) && !isHistorical(task, run: run)
+            && run?.outcome != .failed && run?.outcome != .lost
+    }
+
+    static func holdReason(
+        _ task: Components.Schemas.Task, run: Components.Schemas.Run?
+    ) -> Components.Schemas.RunHoldReason? {
+        run.map { $0.hold_reason?.value1 } ?? task.current_position?.value1.hold_reason?.value1
+    }
+
+    static func requiredAgentChange(
+        _ task: Components.Schemas.Task, run: Components.Schemas.Run?, history: Components.Schemas.TaskTimeline?
+    ) -> (hold: Components.Schemas.RunHold, unserved: Components.Schemas.AdmissionUnserved)? {
+        let reason = holdReason(task, run: run)
+        guard reason == .admission_policy_refused, takesGuidance(task, run: run),
+            let runID = task.current_position?.value1.run_id,
+            let hold = recordedHold(task, runID: runID, reason: reason, history: history),
+            let unserved = hold.detail?.value1.unserved?.value1
+        else { return nil }
+        return (hold, unserved)
     }
 
     private static func isCapacityWait(_ reason: Components.Schemas.RunHoldReason?) -> Bool {
@@ -362,12 +385,18 @@ package enum TaskDisplay {
         position?.cut ?? (statusAndTone(task, run: nil).isHistorical ? .faint : .ink)
     }
 
-    private static func completedCurrentEpisode(_ task: Components.Schemas.Task) -> Bool {
-        guard let start = task.lifecycle_facts.lastIndex(where: { $0.kind == .started }),
-            let firstRun = task.run_ids.firstIndex(of: task.lifecycle_facts[start].run_id)
-        else { return false }
-        return task.lifecycle_facts.suffix(from: start).contains {
-            $0.kind == .completed && task.run_ids.suffix(from: firstRun).contains($0.run_id)
+    static func currentEpisodeCompletion(
+        _ task: Components.Schemas.Task
+    ) -> Components.Schemas.TaskLifecycleFact? {
+        guard let start = task.lifecycle_facts.lastIndex(where: { $0.kind == .started }) else { return nil }
+        let runIDs = task.run_ids.firstIndex(of: task.lifecycle_facts[start].run_id)
+            .map { task.run_ids.suffix(from: $0) }
+        return task.lifecycle_facts.suffix(from: start).first {
+            switch $0.kind {
+            case .completed: runIDs?.contains($0.run_id) == true
+            case .operator_completed: true
+            case .started, .abandoned, .unknown: false
+            }
         }
     }
 
@@ -385,7 +414,7 @@ package enum TaskDisplay {
         if isOperatorCompleted(task) { return ("Finished · Marked Complete", false) }
         if task.lifecycle == .finished, task.cancellation?.value1.state == .confirmed,
             let merged = task.cancellation?.value1.closed_pr_merged,
-            run?.outcome != .completed, !completedCurrentEpisode(task)
+            run?.outcome != .completed, currentEpisodeCompletion(task) == nil
         {
             return (merged ? "Merged · Completion Unverified" : "Closed Without Merging", true)
         }
@@ -406,7 +435,7 @@ package enum TaskDisplay {
         if run?.outcome == .lost { return "Execution Lost" }
         if task.lifecycle == .finished { return "Finished · See Recorded Outcome" }
         if run?.lifecycle == .finished { return "Run Finished · See Recorded Outcome" }
-        let hold = run.map { $0.hold_reason?.value1 } ?? task.current_position?.value1.hold_reason?.value1
+        let hold = holdReason(task, run: run)
         if isCapacityWait(hold) { return queued }
         if hold != nil { return onHold }
         if run?.outcome == .blocked { return "Publication Blocked" }
@@ -759,6 +788,21 @@ package enum TaskDisplay {
         }
     }
 
+    package static func sectionRow(
+        _ task: Components.Schemas.Task, in section: RowTime.Section?, position: Position?, stage: CurrentStage?,
+        pullRequest: Int? = nil
+    ) -> SectionRow {
+        switch section {
+        case .needsYou:
+            SectionRow(
+                keyword: position?.status ?? rowStatus(task),
+                context: rowContext(task, position: position, pullRequest: pullRequest),
+                cut: statusCut(task, position: position))
+        case .working: workingRow(task, position: position, stage: stage, pullRequest: pullRequest)
+        case .finished, nil: finishedRow(task, position: position, pullRequest: pullRequest)
+        }
+    }
+
     private static func gerund(_ stage: Components.Schemas.StageName) -> String {
         switch stage {
         case .specification: "Specifying"
@@ -775,10 +819,6 @@ package enum TaskDisplay {
         SectionRow(
             keyword: position?.status ?? rowStatus(task),
             context: rowContext(task, position: position, pullRequest: pullRequest), cut: .faint)
-    }
-
-    package static func exactActivityTimestamp(_ task: Components.Schemas.Task) -> String {
-        task.last_activity_at.formatted(.iso8601)
     }
 
     package static func sourceLine(_ task: Components.Schemas.Task) -> String {

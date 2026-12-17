@@ -60,8 +60,9 @@ import Testing
                 item("item-b", taskID: held.id, project: "proj-a"),
                 item("item-c", taskID: "task-not-held", project: "proj-b"),
             ]
+            let server = MockServer(items: items)
             let coordinator = SyncCoordinator(
-                client: APIClientFactory.mock(server: MockServer(items: items)), cache: InMemoryCacheStore())
+                client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
             #expect(DaemonMenuPanel.NeedsYouCount(coordinator: coordinator) == nil)
 
             await coordinator.bootstrap()
@@ -72,6 +73,23 @@ import Testing
             #expect(DaemonMenuPanel.NeedsYouCount(coordinator: coordinator)?.rows == 1)
             coordinator.store.projectID = "proj-empty"
             #expect(DaemonMenuPanel.NeedsYouCount(coordinator: coordinator)?.rows == 0)
+
+            coordinator.store.projectID = "proj-b"
+            var answered = try #require(coordinator.store.snapshotsByID["item-c"])
+            answered.entity_version += 1
+            answered.item.item_version += 1
+            answered.item.status = .resolved
+            let resolved = answered
+            await server.setBootstrapTransform { snapshot in
+                var copy = snapshot
+                copy.attention_items = copy.attention_items.map { $0.item.id == "item-c" ? resolved : $0 }
+                return copy
+            }
+            await coordinator.bootstrap()
+            #expect(DaemonMenuPanel.NeedsYouCount(coordinator: coordinator)?.rows == 0)
+            #expect(coordinator.unifiedList.needsYou.isEmpty)
+            coordinator.store.projectID = nil
+            #expect(DaemonMenuPanel.NeedsYouCount(coordinator: coordinator)?.rows == 1)
         }
 
         @Test func thePanelsSystemHealthLineCountsOpenFindings() async throws {

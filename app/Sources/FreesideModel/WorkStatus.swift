@@ -30,10 +30,15 @@ package struct WorkStatus {
 
     package init(
         open: [Components.Schemas.AttentionItemSnapshot],
+        closed: [Components.Schemas.AttentionItemSnapshot] = [],
         tasks: [Components.Schemas.TaskSnapshot],
+        runs: [Components.Schemas.RunSnapshot] = [],
+        taskTimelines: [String: Components.Schemas.TaskTimeline] = [:],
         projectFilter: String?
     ) {
-        let list = UnifiedList(open: open, closed: [], tasks: tasks, projectFilter: projectFilter)
+        let list = UnifiedList(
+            open: open, closed: closed, tasks: tasks, runs: runs, taskTimelines: taskTimelines,
+            projectFilter: projectFilter)
         var taskIDsByPosition: [Position: [String]] = [:]
         for row in list.needsYou {
             if let snapshot = row.taskSnapshot {

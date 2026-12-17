@@ -201,6 +201,104 @@ import Testing
         #expect(await calls.count == 2)
     }
 
+    @Test func aHeldTasksHistoryMovesItToNeedsYouWithoutAnyRowOnScreen() async throws {
+        let held = HoldPresentationFixtures.make("Model unserved")
+        let task = Components.Schemas.TaskSnapshot(as_of_revision: 1, entity_version: 1, task: held.task)
+        let history = try #require(held.history)
+        let server = MockServer(items: [], runs: held.runs, tasks: [task], taskTimelines: [history])
+        let cache = InMemoryCacheStore()
+        let client = APIClientFactory.mock(server: server)
+        let id = UnifiedSelection.task(held.task.id)
+
+        let denied = SyncCoordinator(client: client, cache: InMemoryCacheStore())
+        await server.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" { throw InjectedFailure() }
+        }
+        await denied.bootstrap()
+        await denied.rowHistoryLoad?.value
+        #expect(denied.unifiedList.working.map(\.id) == [id])
+        #expect(denied.store.freshness == .fresh)
+        await server.setBeforeRespond(nil)
+        let revision = denied.cursors?.lastFullSnapshotRevision
+        await denied.heartbeat()
+        await denied.rowHistoryLoad?.value
+        #expect(denied.unifiedList.needsYou.map(\.id) == [id])
+        #expect(denied.cursors?.lastFullSnapshotRevision == revision)
+
+        var foreign = history
+        foreign.project_id = "foreign"
+        let unreadable = MockServer(items: [], runs: held.runs, tasks: [task], taskTimelines: [foreign])
+        let reads = Counter()
+        await unreadable.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" { await reads.increment() }
+        }
+        let isolated = SyncCoordinator(client: APIClientFactory.mock(server: unreadable), cache: InMemoryCacheStore())
+        await isolated.bootstrap()
+        await isolated.rowHistoryLoad?.value
+        await isolated.heartbeat()
+        await isolated.rowHistoryLoad?.value
+        #expect(isolated.unifiedList.working.map(\.id) == [id])
+        #expect(isolated.store.freshness == .fresh)
+        #expect(await reads.count == 1)
+
+        let entered = AsyncGate()
+        let release = AsyncGate()
+        let calls = Counter()
+        await server.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" {
+                await calls.increment()
+                await entered.open()
+                await release.wait()
+            }
+        }
+        let coordinator = SyncCoordinator(client: client, cache: cache)
+        await coordinator.bootstrap()
+        await entered.wait()
+        #expect(coordinator.unifiedList.working.map(\.id) == [id])
+        await server.advanceTask(id: held.task.id)
+        await coordinator.bootstrap()
+        await release.open()
+        await coordinator.rowHistoryLoad?.value
+        #expect(await calls.count == 2)
+        #expect(coordinator.unifiedList.needsYou.map(\.id) == [id])
+        #expect(coordinator.workStatus.groups.map(\.position) == [.waitingOnYou])
+        let shown = try #require(coordinator.unifiedList.needsYou.first?.time)
+
+        await coordinator.bootstrap()
+        await coordinator.rowHistoryLoad?.value
+        #expect(await calls.count == 2)
+
+        let relaunched = SyncCoordinator(client: client, cache: cache)
+        #expect(relaunched.unifiedList.needsYou.first?.time == shown)
+        await relaunched.bootstrap()
+        await relaunched.rowHistoryLoad?.value
+        #expect(relaunched.unifiedList.needsYou.first?.time == shown)
+
+        var released = held
+        released.runs[0].run.hold_reason = nil
+        released.task.current_position?.value1.hold_reason = nil
+        let runs = released.runs
+        let working = released.task
+        await server.setBootstrapTransform { snapshot in
+            var copy = snapshot
+            copy.tasks = copy.tasks.map {
+                var moved = $0
+                moved.task = working
+                moved.content_digest = nil
+                moved.entity_version += 1
+                return moved
+            }
+            copy.runs = runs.map {
+                var moved = $0
+                moved.as_of_revision = snapshot.revision
+                return moved
+            }
+            return copy
+        }
+        await relaunched.bootstrap()
+        #expect(relaunched.unifiedList.working.map(\.id) == [id])
+    }
+
     @Test func offlineRelaunchRetriesThenEpochResetAndRemovalDiscardApproval() async throws {
         let server = server()
         let cache = InMemoryCacheStore()

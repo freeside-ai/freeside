@@ -89,7 +89,10 @@ public final class SyncCoordinator {
     public private(set) var tasks: [Components.Schemas.TaskSnapshot] = [] {
         didSet { if tasks != oldValue { listInputsVersion &+= 1 } }
     }
-    public private(set) var taskTimelinesByTaskID: [String: Components.Schemas.TaskTimeline] = [:]
+    public private(set) var taskTimelinesByTaskID: [String: Components.Schemas.TaskTimeline] = [:] {
+        didSet { if taskTimelinesByTaskID != oldValue { listInputsVersion &+= 1 } }
+    }
+    @ObservationIgnored package private(set) var rowHistoryLoad: Task<Void, Never>?
     public private(set) var taskTimelineLoadStates: [String: TimelineLoadState] = [:]
     public private(set) var answeredRunTimelineIDs: Set<String> = []
     public private(set) var answeredTaskTimelineIDs: Set<String> = []
@@ -158,6 +161,8 @@ public final class SyncCoordinator {
     private var taskReviewRequests: [String: TaskReviewRequest] = [:]
 
     private static let taskReviewFetchLimit = 4
+    private static let rowHistoryFetchLimit = 4
+    private var refusedRowHistories: [TaskHistoryKey] = []
 
     package struct TaskReviewRequestKey: Hashable, Sendable {
         package struct RunEntry: Hashable, Sendable {
@@ -409,6 +414,8 @@ public final class SyncCoordinator {
                     adopt(snapshot)
                 }
                 if adopted {
+                    refusedRowHistories = []
+                    loadRowHistories()
                     await postRoundHousekeeping()
                 } else {
                     await bootstrap()
@@ -518,6 +525,7 @@ public final class SyncCoordinator {
             } else {
                 publish(.fresh)
                 lastUpdatedAt = .now
+                loadRowHistories()
                 settleTaskStops()
                 settleTaskCompletions()
                 settleTaskDeletions()
@@ -869,7 +877,8 @@ public final class SyncCoordinator {
             binds: { $0.run_id == runID },
             adopt: { timelinesByRunID[runID] = $0 },
             drop: { timelinesByRunID[runID] = nil },
-            revision: \.as_of_revision)
+            revision: \.as_of_revision,
+            onFailure: showReadFailure)
     }
 
     public func pollTimeline(for runID: String) async {
@@ -894,6 +903,12 @@ public final class SyncCoordinator {
     }
 
     public func refreshTaskTimeline(for taskID: String) async {
+        await refreshTaskTimeline(for: taskID, onFailure: showReadFailure)
+    }
+
+    private func refreshTaskTimeline(
+        for taskID: String, onFailure: @escaping (InboxStore.Freshness) async -> Void
+    ) async {
         let key = taskHistoryKey(taskID)
         while let existing = taskHistoryRequests[taskID], existing.key == key {
             await existing.operation.value
@@ -903,7 +918,7 @@ public final class SyncCoordinator {
         }
         guard !Task.isCancelled else { return }
         let token = UUID()
-        let operation = Task { await loadTaskTimeline(for: taskID) }
+        let operation = Task { await loadTaskTimeline(for: taskID, onFailure: onFailure) }
         taskHistoryRequests[taskID] = .init(key: key, token: token, operation: operation)
         await withTaskCancellationHandler {
             await operation.value
@@ -917,7 +932,60 @@ public final class SyncCoordinator {
         }
     }
 
-    private func loadTaskTimeline(for taskID: String) async {
+    private func loadRowHistories() {
+        guard rowHistoryLoad == nil else { return }
+        rowHistoryLoad = Task { [weak self] in await self?.loadWantedRowHistories() }
+    }
+
+    private func loadWantedRowHistories() async {
+        defer { rowHistoryLoad = nil }
+        var attempted: [TaskHistoryKey] = []
+        var isReachable = true
+        while isReachable {
+            let evidence = RowTimeEvidence(
+                items: (store.openSnapshots + store.closedSnapshots).map(\.item), runs: runs,
+                timelines: taskTimelinesByTaskID)
+            let wanted = TaskDisplay.sortedTasks(tasks).map(\.task).filter(evidence.needsHistory)
+                .sorted { TaskDisplay.isActive($0) && !TaskDisplay.isActive($1) }
+                .map { taskHistoryKey($0.id) }
+                .filter { !attempted.contains($0) && !refusedRowHistories.contains($0) }
+            guard !wanted.isEmpty else { return }
+            attempted += wanted
+            isReachable = await withTaskGroup(of: Bool.self) { group in
+                for (index, key) in wanted.enumerated() {
+                    if index >= Self.rowHistoryFetchLimit, await group.next() == false { return false }
+                    group.addTask { await self.readRowHistory(key) }
+                }
+                for await reached in group where !reached { return false }
+                return true
+            }
+        }
+    }
+
+    private func readRowHistory(_ key: TaskHistoryKey) async -> Bool {
+        guard key == taskHistoryKey(key.taskID) else { return true }
+        var isReachable = true
+        await refreshTaskTimeline(for: key.taskID) { diagnosed in
+            if diagnosed == .unreachable {
+                isReachable = false
+            } else {
+                self.refusedRowHistories.append(key)
+            }
+        }
+        return isReachable
+    }
+
+    private func showReadFailure(_ diagnosed: InboxStore.Freshness) async {
+        if diagnosed == .unreachable {
+            await refresh()
+        } else {
+            publish(diagnosed)
+        }
+    }
+
+    private func loadTaskTimeline(
+        for taskID: String, onFailure: (InboxStore.Freshness) async -> Void
+    ) async {
         await refreshComputedTimeline(
             id: taskID,
             generations: \.taskTimelineGenerations,
@@ -940,7 +1008,8 @@ public final class SyncCoordinator {
             },
             adopt: { taskTimelinesByTaskID[taskID] = $0 },
             drop: { taskTimelinesByTaskID[taskID] = nil },
-            revision: \.as_of_revision)
+            revision: \.as_of_revision,
+            onFailure: onFailure)
     }
 
     private enum TimelineRead<Timeline> {
@@ -959,7 +1028,8 @@ public final class SyncCoordinator {
         binds: (Timeline) -> Bool,
         adopt: (Timeline) -> Void,
         drop: () -> Void,
-        revision: KeyPath<Timeline, Int64>
+        revision: KeyPath<Timeline, Int64>,
+        onFailure: (InboxStore.Freshness) async -> Void
     ) async {
         let requestGeneration = (self[keyPath: generations][id] ?? 0) + 1
         self[keyPath: generations][id] = requestGeneration
@@ -985,7 +1055,7 @@ public final class SyncCoordinator {
             case .ok(let timeline):
                 guard binds(timeline) else {
                     fail()
-                    publish(.syncFailing)
+                    await onFailure(.syncFailing)
                     return
                 }
                 adopt(timeline)
@@ -1000,7 +1070,7 @@ public final class SyncCoordinator {
                 fail()
                 let diagnosed = failureFreshness(status: statusCode)
                 guard self[keyPath: generations][id] == requestGeneration, isCurrent() else { return }
-                publish(diagnosed)
+                await onFailure(diagnosed)
             }
         } catch {
             guard self[keyPath: generations][id] == requestGeneration else { return }
@@ -1015,11 +1085,7 @@ public final class SyncCoordinator {
             fail()
             let diagnosed = freshnessForReadError(error)
             guard self[keyPath: generations][id] == requestGeneration, isCurrent() else { return }
-            if diagnosed == .unreachable {
-                await refresh()
-            } else {
-                publish(diagnosed)
-            }
+            await onFailure(diagnosed)
         }
     }
 

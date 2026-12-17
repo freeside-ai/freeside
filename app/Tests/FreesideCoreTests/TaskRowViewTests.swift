@@ -178,7 +178,9 @@ import Testing
     @Test @MainActor func finishedRowsSpeakOutcomeAndNameTheirIssueOrShortID() throws {
         let retries = TaskFixtures.issueRetries().map(\.task)
         let rows = retries.map {
-            FinishedRowView(subject: .task($0, status: TaskDisplay.lifecycleLabel($0).text, showsIdentifier: true))
+            FinishedRowView(
+                subject: .task($0, status: TaskDisplay.lifecycleLabel($0).text, showsIdentifier: true),
+                time: .listed($0))
         }
         #expect(rows.map(\.glyph) == ["minus.circle", "stop.circle", "checkmark.circle"])
         #expect(rows.map(\.spokenStatus) == [["Abandoned"], ["Stopped"], ["Finished"]])
@@ -191,14 +193,18 @@ import Testing
             #expect(label.contains("freeside · Issue 80 · "), "\(label)")
         }
 
-        let failed = FinishedRowView(subject: .task(retries[1], status: "Execution Failed", showsIdentifier: false))
+        let failed = FinishedRowView(
+            subject: .task(retries[1], status: "Execution Failed", showsIdentifier: false), time: nil)
         #expect(failed.spokenStatus == ["Stopped", "Execution Failed"])
         #expect(failed.context?.markers == [])
         #expect(failed.spokenLabel(at: now).contains("freeside · Issue 80"))
         let legacy = try #require(TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.legacyTaskID }).task
-        #expect(FinishedRowView(subject: .task(legacy, status: "Finished", showsIdentifier: false)).context == nil)
+        #expect(
+            FinishedRowView(
+                subject: .task(legacy, status: "Finished", showsIdentifier: false), time: nil
+            ).context == nil)
         let question = AttentionFixtures.fixture(type: .agent_question).item
-        let item = FinishedRowView(subject: .item(question))
+        let item = FinishedRowView(subject: .item(question), time: nil)
         #expect(item.glyph == nil)
         #expect(item.context?.project == AttentionDisplay.rowContext(question).project.value)
     }
@@ -211,7 +217,7 @@ import Testing
             ).item
         }
         let now = AttentionFixtures.createdInstant.addingTimeInterval(86_400)
-        let labels = items.map { FinishedRowView(subject: .item($0)).spokenLabel(at: now) }
+        let labels = items.map { FinishedRowView(subject: .item($0), time: .listed($0)).spokenLabel(at: now) }
         #expect(labels[0] != labels[1])
         for (label, (item, subjectID)) in zip(labels, zip(items, subjects)) {
             let reason = try #require(item.conclusion?.value1.reason)
@@ -225,7 +231,7 @@ import Testing
                 project: .init(text: "owner/repo", source: .name),
                 task: .init(text: "Bound delivery retries", source: .agent)))
         #expect(
-            FinishedRowView(subject: .item(agentNamed)).spokenLabel(at: now)
+            FinishedRowView(subject: .item(agentNamed), time: nil).spokenLabel(at: now)
                 .contains("owner/repo · Bound delivery retries, Agent"))
         #expect(!labels[0].contains("Agent"))
 
@@ -411,7 +417,6 @@ import Testing
         #expect(TaskDisplay.issueReference(legacy) == nil)
         #expect(TaskDisplay.sourceLine(retry) == "Source: freeside-ai/freeside#724")
         #expect(TaskDisplay.sourceLine(legacy) == "Source: none recorded")
-        #expect(TaskDisplay.exactActivityTimestamp(retry) == retry.last_activity_at.formatted(.iso8601))
     }
 
     #if os(macOS)
@@ -423,10 +428,11 @@ import Testing
             let read = try AccessibilityInsertionProbe.measuredInsertion(
                 of: TaskRowView(
                     task: fixture.task, position: fixture.position,
+                    time: .init(.working, since: fixture.task.last_activity_at),
                     now: fixture.task.last_activity_at.addingTimeInterval(3 * 86_400), sectionRow: row))
             #expect(
                 read.spoken == [
-                    "IMPLEMENTING", "AGENT", "3d", "\(fixture.task.display_names.task.text)  AGENT",
+                    "IMPLEMENTING", "AGENT", "In Working for 3 days", "\(fixture.task.display_names.task.text)  AGENT",
                     "freeside · Issue 654 · Pull request 662 · Implementation · Round 1",
                     TaskDisplay.rowLines(fixture.task, position: fixture.position).all.dropFirst()
                         .joined(separator: ", "),
@@ -439,19 +445,22 @@ import Testing
             let fixture = TaskProgressFixtures.make("Implementation")
             var item = AttentionFixtures.fixture(type: .spec_approval).item
             item.surface_first_opened_at = nil
+            item.expires_when = AttentionFixtures.createdInstant.addingTimeInterval(2 * 86_400 + 2 * 3_600)
             let context = TaskDisplay.rowContext(fixture.task, position: fixture.position)
             let read = try AccessibilityInsertionProbe.measuredInsertion(
                 of: InboxRowView(
                     item: item,
                     task: .init(
                         task: fixture.task, context: marker.map(context.followed) ?? context, otherDecisions: 2),
+                    time: .listed(item, task: fixture.task), deadlineItem: item,
                     now: AttentionFixtures.createdInstant.addingTimeInterval(2 * 86_400)))
             #expect(
                 read.spoken == [
-                    "Unviewed", "SPEC APPROVAL", "2 more decisions", "2d",
+                    "Unviewed", "SPEC APPROVAL", "2 more decisions", "In Needs You for 2 days",
                     "\(fixture.task.display_names.task.text)  AGENT",
                     (["freeside · Issue 654 · Implementation · Round 1"] + [marker].compactMap { $0 })
                         .joined(separator: " · "),
+                    "Decision due 2h",
                 ])
             #expect(read.recursing.isEmpty)
         }
@@ -460,7 +469,7 @@ import Testing
             let item = AttentionFixtures.fixture(type: .agent_question).item
             let names = AttentionDisplay.rowContext(item)
             let read = try AccessibilityInsertionProbe.measuredInsertion(
-                of: InboxRowView(item: item, now: AttentionFixtures.createdInstant))
+                of: InboxRowView(item: item, time: .listed(item), now: AttentionFixtures.createdInstant))
             #expect(read.spoken.last == "\(names.project.value) · \(try #require(names.workUnit).value)")
             #expect(read.recursing.isEmpty)
         }

@@ -4,6 +4,7 @@ import SwiftUI
 struct TaskRowView: View {
     let task: Components.Schemas.Task
     let position: TaskDisplay.Position?
+    let time: RowTime?
     var isSelected = false
     var now: Date?
     var showsIdentifier = false
@@ -39,8 +40,7 @@ struct TaskRowView: View {
                 text: sectionRow?.keyword ?? lines.status,
                 color: (sectionRow?.cut ?? TaskDisplay.statusCut(task, position: position)).text,
                 marksAgent: name.source == .agent),
-            time: .init(
-                text: TaskDisplay.rowTime(task, now: now), exact: TaskDisplay.exactActivityTimestamp(task)),
+            time: time.map { SidebarRowTime($0, at: now) },
             isSelected: isSelected
         ) {
             EmptyView()

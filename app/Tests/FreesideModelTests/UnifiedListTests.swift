@@ -10,13 +10,25 @@ import Testing
 
     private func task(
         _ id: String, project: String = "freeside",
-        lifecycle: Components.Schemas.Task.lifecyclePayload? = .active, activity: TimeInterval = 0
+        lifecycle: Components.Schemas.Task.lifecyclePayload? = .active, activity: TimeInterval = 0,
+        completed: TimeInterval? = nil
     ) -> TaskRow {
         var snapshot = TaskFixtures.defaultTasks()[0]
         snapshot.task.id = id
         snapshot.task.project_id = project
         snapshot.task.lifecycle = lifecycle
         snapshot.task.last_activity_at = Date(timeIntervalSince1970: activity)
+        if let completed {
+            let runID = "run-\(id)"
+            snapshot.task.run_ids = [runID]
+            snapshot.task.cancellation = nil
+            snapshot.task.lifecycle_facts = [
+                .init(kind: .started, run_id: runID, recorded_at: .distantPast),
+                .init(
+                    kind: .completed, run_id: runID, binding_unit_id: "unit-\(id)",
+                    recorded_at: Date(timeIntervalSince1970: completed)),
+            ]
+        }
         return snapshot
     }
 
@@ -130,7 +142,7 @@ import Testing
     @Test func finishedPagesItsNewestRowsAndCountsWhatRemains() {
         let list = UnifiedList(
             open: [], closed: [],
-            tasks: (0..<40).map { task("task-\($0)", lifecycle: .finished, activity: TimeInterval($0)) },
+            tasks: (0..<40).map { task("task-\($0)", lifecycle: .finished, completed: TimeInterval($0)) },
             projectFilter: nil)
 
         let first = FinishedPage(list.finished, limit: FinishedPage.initialLimit)
@@ -178,12 +190,13 @@ import Testing
         decided.item.decided_at = Date(timeIntervalSince1970: 20)
         var expired = projectItem("expired", project: "freeside")
         expired.item.status = .expired
-        expired.item.created_at = Date(timeIntervalSince1970: 40)
+        expired.item.conclusion = .init(
+            value1: .init(cause: .expired, concluded_at: Date(timeIntervalSince1970: 40), reason: "Expired"))
         let list = UnifiedList(
             open: [], closed: [decided, expired],
             tasks: [
-                task("task-old", lifecycle: .finished, activity: 10),
-                task("task-new", lifecycle: .finished, activity: 30),
+                task("task-old", lifecycle: .finished, completed: 10),
+                task("task-new", lifecycle: .finished, completed: 30),
             ],
             projectFilter: nil)
 
@@ -191,6 +204,18 @@ import Testing
             list.finished.map(\.id) == [
                 .item("expired"), .task("task-new"), .item("decided"), .task("task-old"),
             ])
+    }
+
+    @Test func finishedOrdersByCompletionRatherThanLaterActivity() {
+        let list = UnifiedList(
+            open: [], closed: [],
+            tasks: [
+                task("a", lifecycle: .finished, activity: 40, completed: 10),
+                task("b", lifecycle: .finished, activity: 20, completed: 20),
+            ],
+            projectFilter: nil)
+
+        #expect(list.finished.map(\.id) == [.task("b"), .task("a")])
     }
 
     @Test(arguments: [nil, "freeside"])
@@ -203,13 +228,15 @@ import Testing
         }
         let absentTask = proposal(taskItem("absent-task", task: "task-absent", created: 200), status: .superseded)
         let heldTask = proposal(taskItem("held-task", task: "task-done", created: 201), status: .superseded)
-        let resolved = proposal(item("resolved", created: 30), status: .resolved)
-        var otherType = item("other-type", status: .superseded, created: 20)
+        var resolved = proposal(item("resolved"), status: .resolved)
+        resolved.item.decided_at = Date(timeIntervalSince1970: 30)
+        var otherType = item("other-type", status: .superseded)
+        otherType.item.decided_at = Date(timeIntervalSince1970: 20)
         otherType.item._type = .task_proposal
 
         let list = UnifiedList(
             open: [], closed: withdrawn + [absentTask, heldTask, otherType, resolved],
-            tasks: [task("task-done", lifecycle: .finished, activity: 10)],
+            tasks: [task("task-done", lifecycle: .finished, completed: 10)],
             projectFilter: projectFilter)
 
         let expected: [UnifiedSelection] = [.item("resolved"), .item("other-type"), .task("task-done")]

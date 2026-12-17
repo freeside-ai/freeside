@@ -84,7 +84,7 @@ struct UnifiedListView: View {
     var list: UnifiedList {
         UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
-            configuredProjects: configuredProjects,
+            taskTimelines: taskTimelines, configuredProjects: configuredProjects,
             projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptSelection)
     }
 
@@ -238,7 +238,7 @@ struct UnifiedListView: View {
             UnifiedList.filters(
                 .init(projectID: store.projectID, narrowing: store.narrowing, keptSelection: store.keptSelection),
                 showing: selection(in: list), open: store.openSnapshots, closed: store.closedSnapshots,
-                tasks: tasks, runs: runs))
+                tasks: tasks, runs: runs, taskTimelines: taskTimelines))
     }
 
     private func tools(_ list: UnifiedList) -> some View {
@@ -534,7 +534,7 @@ struct UnifiedListView: View {
             switch row.content {
             case .item(let snapshot):
                 FinishedRowView(
-                    subject: .item(snapshot.item), isSelected: isSelected, now: now,
+                    subject: .item(snapshot.item), time: row.time, isSelected: isSelected, now: now,
                     onRevealTechnicalDetails: { onRevealTechnicalDetails(snapshot.item.id) })
             case .task(let snapshot, _):
                 FinishedRowView(
@@ -544,7 +544,7 @@ struct UnifiedListView: View {
                             .keyword,
                         pullRequest: TaskTimelinePresentation.completion(snapshot.task, runs: runs)?.pr_number,
                         showsIdentifier: ambiguousTaskIDs.contains(snapshot.task.id)),
-                    isSelected: isSelected, now: now)
+                    time: row.time, isSelected: isSelected, now: now)
             }
         } else {
             fullRowView(row, ambiguousTaskIDs: ambiguousTaskIDs, isSelected: isSelected, now: now)
@@ -557,7 +557,7 @@ struct UnifiedListView: View {
     ) -> some View {
         switch row.content {
         case .item(let snapshot):
-            itemRow(snapshot.item, task: nil, isSelected: isSelected, now: now)
+            itemRow(snapshot.item, task: nil, in: row, isSelected: isSelected, now: now)
         case .task(let snapshot, let openItems):
             let task = snapshot.task
             let (position, stage) = taskPosition(snapshot)
@@ -576,23 +576,24 @@ struct UnifiedListView: View {
                                     task, now: now ?? .now, locale: locale, timeZone: timeZone))
                             : context,
                         otherDecisions: row.otherOpenDecisionCount),
-                    isSelected: isSelected, now: now)
+                    in: row, isSelected: isSelected, now: now)
             } else {
                 TaskRowView(
-                    task: task, position: position, isSelected: isSelected, now: now,
+                    task: task, position: position, time: row.time, isSelected: isSelected, now: now,
                     showsIdentifier: identifier,
-                    sectionRow: TaskDisplay.isActive(task)
-                        ? TaskDisplay.workingRow(task, position: position, stage: stage, pullRequest: pullRequest)
-                        : TaskDisplay.finishedRow(task, position: position, pullRequest: pullRequest))
+                    sectionRow: TaskDisplay.sectionRow(
+                        task, in: row.time?.section, position: position, stage: stage, pullRequest: pullRequest))
             }
         }
     }
 
     private func itemRow(
-        _ item: Components.Schemas.AttentionItem, task: InboxRowView.TaskHeading?, isSelected: Bool, now: Date?
+        _ item: Components.Schemas.AttentionItem, task: InboxRowView.TaskHeading?, in row: UnifiedRow,
+        isSelected: Bool, now: Date?
     ) -> some View {
         InboxRowView(
-            item: item, task: task, isSelected: isSelected, now: now,
+            item: item, task: task, time: row.time, deadlineItem: row.soonestDeadlineItem,
+            isSelected: isSelected, now: now,
             onRevealTechnicalDetails: { onRevealTechnicalDetails(item.id) })
     }
 
@@ -1016,6 +1017,7 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
                 .font(FreesideFont.trailingSummary)
                 .foregroundStyle(Color.inkDim)
                 .lineLimit(1)
+                .accessibilityLabel(time.spoken ?? time.text)
                 .accessibilityHidden(!time.isSpoken)
             #if os(macOS)
                 if let exact = time.exact {
@@ -1060,7 +1062,14 @@ struct SidebarRowKeyword {
 struct SidebarRowTime {
     let text: String
     var exact: String? = nil
+    var spoken: String? = nil
     var isSpoken = true
+}
+
+extension SidebarRowTime {
+    init(_ time: RowTime, at now: Date) {
+        self.init(text: time.text(at: now), exact: time.exact, spoken: time.spoken(at: now))
+    }
 }
 
 struct InboxRowView: View {
@@ -1072,6 +1081,8 @@ struct InboxRowView: View {
 
     let item: Components.Schemas.AttentionItem
     var task: TaskHeading?
+    let time: RowTime?
+    var deadlineItem: Components.Schemas.AttentionItem?
     var isSelected = false
     var now: Date?
     var onRevealTechnicalDetails: () -> Void = {}
@@ -1091,14 +1102,12 @@ struct InboxRowView: View {
     }
 
     private func row(at now: Date) -> some View {
-        let time = AttentionDisplay.relativeRowTime(item, now: now).map {
-            SidebarRowTime(text: $0, exact: AttentionDisplay.exactRowTimestamp(item, now: now))
-        }
-        return SidebarRow(
+        SidebarRow(
             keyword: .init(
                 text: DecisionCardComposition.eyebrow(for: item).keyword,
                 moreDecisions: task?.otherDecisions ?? 0),
-            time: time, isSelected: isSelected, showsUnviewedDot: isUnviewed, hasBadges: hasBadges
+            time: time.map { SidebarRowTime($0, at: now) }, isSelected: isSelected, showsUnviewedDot: isUnviewed,
+            hasBadges: hasBadges
         ) {
             rowBadges
         } title: {
@@ -1117,7 +1126,22 @@ struct InboxRowView: View {
                 projectLine
             }
         } closing: {
-            EmptyView()
+            if let deadlineItem { deadlineLine(deadlineItem, at: now) }
+        }
+    }
+
+    @ViewBuilder
+    private func deadlineLine(_ item: Components.Schemas.AttentionItem, at now: Date) -> some View {
+        if let deadline = AttentionDisplay.relativeRowTime(item, now: now) {
+            let line = Text("Decision \(deadline)")
+                .font(FreesideFont.trailingSummary)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+                line.help(AttentionDisplay.exactRowTimestamp(item, now: now) ?? "")
+            #else
+                line
+            #endif
         }
     }
 
