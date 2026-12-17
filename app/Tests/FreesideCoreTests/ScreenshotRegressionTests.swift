@@ -1906,7 +1906,7 @@
                 let stateModel = await RoutingPolicyScreenshots.model(state)
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                     if state.isEditing {
-                        for (platform, width) in [("", CGFloat(480)), ("-phone", 390)] {
+                        for (platform, width) in [("", CGFloat(480)), ("-phone", 390), ("-phone-320", 320)] {
                             surfaces.append(
                                 Surface(
                                     name: state.surface + platform + suffix, width: width, colorScheme: scheme,

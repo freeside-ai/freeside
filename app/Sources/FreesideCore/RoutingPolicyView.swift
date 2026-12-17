@@ -280,6 +280,7 @@ struct RoutingPolicyNotices: View {
 
 struct RoutingPolicyEditor: View {
     let model: RoutingPolicyModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -309,9 +310,10 @@ struct RoutingPolicyEditor: View {
         ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
             card(title: RoutingPolicyView.roleName(role)) {
                 let enrollments = draft.enrollments(for: role)
-                if enrollments.isEmpty { lineupLine(role) }
-                ForEach(Array(enrollments.enumerated()), id: \.element) { index, enrollment in
-                    editableEnrollment(enrollment, role: role, index: index, count: enrollments.count)
+                if enrollments.isEmpty {
+                    lineupLine(role)
+                } else {
+                    orderedEnrollments(enrollments, role: role)
                 }
                 if let catalog = model.catalog {
                     let offered = draft.offered(for: role, catalog: catalog)
@@ -344,14 +346,32 @@ struct RoutingPolicyEditor: View {
         }
     }
 
-    private func editableEnrollment(
-        _ enrollment: String, role: RoutingPolicyDraft.Role, index: Int, count: Int
+    @ViewBuilder private func orderedEnrollments(_ enrollments: [String], role: RoutingPolicyDraft.Role) -> some View {
+        let rows = { (stacked: Bool) in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(enrollments.enumerated()), id: \.element) { index, enrollment in
+                    editableEnrollment(
+                        enrollment, role: role, index: index, count: enrollments.count, stacked: stacked)
+                }
+            }
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            rows(true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                rows(false)
+                rows(true)
+            }
+        }
+    }
+
+    @ViewBuilder private func editableEnrollment(
+        _ enrollment: String, role: RoutingPolicyDraft.Role, index: Int, count: Int, stacked: Bool
     ) -> some View {
         let roleName = RoutingPolicyView.roleName(role)
         let held = model.catalog?.enrollments.contains { $0.enrollment_id == enrollment } ?? false
-        return HStack(spacing: 6) {
-            orderedEnrollment(index: index, name: enrollment, held: held)
-            Spacer(minLength: 0)
+        let name = orderedEnrollment(index: index, name: enrollment, held: held)
+        let controls = HStack(spacing: 6) {
             iconButton("↑", label: "Move \(enrollment) up in \(roleName)", enabled: index > 0) {
                 model.draft?.move(enrollment, in: role, by: -1)
             }
@@ -360,6 +380,18 @@ struct RoutingPolicyEditor: View {
             }
             iconButton("✕", label: "Remove \(enrollment) from \(roleName)", enabled: true) {
                 model.draft?.remove(enrollment, from: role)
+            }
+        }
+        if stacked {
+            VStack(alignment: .leading, spacing: 4) {
+                name.frame(maxWidth: .infinity, alignment: .leading)
+                controls
+            }
+        } else {
+            HStack(spacing: 6) {
+                name
+                Spacer(minLength: 0)
+                controls
             }
         }
     }
@@ -371,7 +403,7 @@ struct RoutingPolicyEditor: View {
             Text(glyph)
                 .font(FreesideFont.readerAction)
                 .foregroundStyle(enabled ? Color.ink : Color.inkFaint)
-                .frame(minWidth: 28, minHeight: 28)
+                .frame(minWidth: iconHitSize, minHeight: iconHitSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -380,6 +412,8 @@ struct RoutingPolicyEditor: View {
         .accessibilityLabel(label)
         .help(label)
     }
+
+    private var iconHitSize: CGFloat { dynamicTypeSize.isAccessibilitySize ? 44 : 28 }
 
     private func drainFirstOptions(current: String?) -> [ChoiceList<String?>.Option] {
         let pools = model.drainFirstPools
