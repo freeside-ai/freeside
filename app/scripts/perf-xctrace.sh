@@ -13,7 +13,7 @@
 #
 # Writes trace.trace, record.log, toc.xml, exported XML tables, and
 # summary.json inside --out, and writes nothing outside --out.
-# Requires macOS with Xcode Command Line Tools (xcrun xctrace) and python3.
+# Requires macOS with Xcode (xctrace and Swift) and python3.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -128,10 +128,85 @@ else
   record_args=(--instrument os_signpost)
 fi
 
-if ! xcrun xctrace record "${record_args[@]}" \
-  --time-limit "${duration}s" --no-prompt \
-  --output "$trace_path" \
-  --launch -- "$app_binary" "${launch_args[@]}" >"$record_log" 2>&1; then
+record_mock() {
+  xcrun swift -import-objc-header "$(xcrun --show-sdk-path)/usr/include/notify.h" - \
+    "$app_binary" "${launch_args[@]}" -- "${record_args[@]}" \
+    --time-limit "${duration}s" --no-prompt --output "$trace_path" <<'SWIFT'
+import Darwin
+import Foundation
+
+func record() throws -> Int32 {
+    let arguments = CommandLine.arguments.dropFirst()
+    let separator = arguments.firstIndex(of: "--")!
+    let notification = "ai.freeside.trace." + UUID().uuidString
+    var token: Int32 = 0
+    let started = DispatchSemaphore(value: 0)
+    guard notify_register_dispatch(notification, &token, .global(), { _ in started.signal() }) == 0 else {
+        print("Cannot register for the xctrace start notification")
+        return 1
+    }
+    let cancelled = DispatchSemaphore(value: 0)
+    let signals = [SIGINT, SIGTERM, SIGHUP].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        source.setEventHandler { cancelled.signal() }
+        source.resume()
+        return source
+    }
+    defer { signals.forEach { $0.cancel() } }
+    var attributes: posix_spawnattr_t?
+    guard posix_spawnattr_init(&attributes) == 0,
+          posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED)) == 0 else {
+        print("Cannot configure suspended launch")
+        return 1
+    }
+    var argv = arguments[..<separator].map { strdup($0) } + [nil]
+    var child: pid_t = 0
+    let result = posix_spawn(&child, arguments.first!, nil, &attributes, &argv, environ)
+    guard result == 0 else {
+        print("Cannot launch FreesideMac: \(String(cString: strerror(result)))")
+        return 1
+    }
+    let recorder = Process()
+    var status: Int32 = 0
+    defer {
+        if waitpid(child, &status, WNOHANG) == 0 {
+            kill(child, SIGKILL)
+            waitpid(child, &status, 0)
+        }
+        if recorder.isRunning { recorder.waitUntilExit() }
+    }
+    recorder.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    recorder.arguments = ["xctrace", "record"] + Array(arguments.suffix(from: separator + 1))
+        + ["--notify-tracing-started", notification, "--attach", String(child)]
+    try recorder.run()
+    var resumed = false
+    while recorder.isRunning {
+        if cancelled.wait(timeout: .now() + .milliseconds(50)) == .success || getppid() == 1 {
+            print("Recording cancelled")
+            return 1
+        }
+        if !resumed && started.wait(timeout: .now()) == .success {
+            resumed = kill(child, SIGCONT) == 0
+        }
+    }
+    recorder.waitUntilExit()
+    guard recorder.terminationStatus == 0 else {
+        print("xctrace record exited with status \(recorder.terminationStatus)")
+        return recorder.terminationStatus
+    }
+    guard resumed, waitpid(child, &status, WNOHANG) == 0 else {
+        print("FreesideMac did not stay running for the recording (wait status \(status))")
+        return 1
+    }
+    return 0
+}
+
+exit(try record())
+SWIFT
+}
+
+if ! record_mock >"$record_log" 2>&1; then
   cat "$record_log" >&2
   exit 1
 fi

@@ -102,6 +102,47 @@ cat >"$TMP/signposts.xml" <<'XML'
 </trace-query-result>
 XML
 
+cat >"$TMP/cutoff.xml" <<'XML'
+<?xml version="1.0"?>
+<trace-query-result>
+<node>
+  <schema name="OSSignpostIntervals">
+    <col><mnemonic>start</mnemonic><name>Start</name><engineering-type>start-time</engineering-type></col>
+    <col><mnemonic>duration</mnemonic><name>Duration</name><engineering-type>duration</engineering-type></col>
+    <col><mnemonic>layout-qualifier</mnemonic><name>Layout ID</name><engineering-type>layout-id</engineering-type></col>
+    <col><mnemonic>name</mnemonic><name>Name</name><engineering-type>signpost-name</engineering-type></col>
+    <col><mnemonic>category</mnemonic><name>Category</name><engineering-type>category</engineering-type></col>
+    <col><mnemonic>subsystem</mnemonic><name>Subsystem</name><engineering-type>subsystem</engineering-type></col>
+    <col><mnemonic>identifier</mnemonic><name>Identifier</name><engineering-type>os-signpost-identifier</engineering-type></col>
+    <col><mnemonic>process</mnemonic><name>Start Process</name><engineering-type>process</engineering-type></col>
+    <col><mnemonic>end-process</mnemonic><name>End Process</name><engineering-type>process</engineering-type></col>
+    <col><mnemonic>start-thread</mnemonic><name>Start Thread</name><engineering-type>thread</engineering-type></col>
+    <col><mnemonic>end-thread</mnemonic><name>End Thread</name><engineering-type>thread</engineering-type></col>
+    <col><mnemonic>start-message</mnemonic><name>Start Message</name><engineering-type>os-log-metadata</engineering-type></col>
+    <col><mnemonic>end-message</mnemonic><name>End Message</name><engineering-type>os-log-metadata</engineering-type></col>
+    <col><mnemonic>start-backtrace</mnemonic><name>Start Backtrace</name><engineering-type>text-backtrace</engineering-type></col>
+    <col><mnemonic>end-backtrace</mnemonic><name>End Backtrace</name><engineering-type>text-backtrace</engineering-type></col>
+    <col><mnemonic>start-emit-location</mnemonic><name>Start Emit Location</name><engineering-type>return-location</engineering-type></col>
+    <col><mnemonic>end-emit-location</mnemonic><name>End Emit Location</name><engineering-type>return-location</engineering-type></col>
+    <col><mnemonic>signature</mnemonic><name>Signature</name><engineering-type>os-log-metadata</engineering-type></col>
+  </schema>
+  <row>
+    <start-time>1000000</start-time><duration>4467326175</duration><layout-id id="1">1</layout-id>
+    <signpost-name id="2">heartbeat</signpost-name><category id="3">sync</category>
+    <subsystem id="4">ai.freeside.app</subsystem><os-signpost-identifier>101</os-signpost-identifier>
+    <process id="5" fmt="FreesideMac (42)"/><sentinel/><thread id="6" fmt="Main"/><sentinel/>
+    <sentinel/><sentinel/><sentinel/><sentinel/><return-location id="7"/><sentinel/><os-log-metadata id="8"/>
+  </row>
+  <row>
+    <start-time>2000000</start-time><duration>1500000</duration><layout-id ref="1"/>
+    <signpost-name ref="2"/><category ref="3"/><subsystem ref="4"/><os-signpost-identifier>102</os-signpost-identifier>
+    <process ref="5"/><process ref="5"/><thread ref="6"/><thread ref="6"/>
+    <sentinel/><sentinel/><sentinel/><sentinel/><return-location ref="7"/><return-location/><os-log-metadata ref="8"/>
+  </row>
+</node>
+</trace-query-result>
+XML
+
 cat >"$TMP/hitches.xml" <<'XML'
 <?xml version="1.0"?>
 <trace-query-result>
@@ -267,6 +308,15 @@ common_args=(
   --build-config Debug
   --scenario list
 )
+
+python3 -I "$PARSER" "${common_args[@]}" "$TMP/cutoff.xml" >"$TMP/cutoff.json"
+python3 -I - "$TMP/cutoff.json" <<'PY'
+import json, sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    interval, = json.load(fh)["intervals"]
+assert (interval["name"], interval["count"], interval["total_ms"]) == ("heartbeat", 1, 1.5), interval
+PY
 
 python3 -I "$PARSER" "${common_args[@]}" "$TMP/signposts.xml" "$TMP/hitches.xml" >"$TMP/full.json"
 

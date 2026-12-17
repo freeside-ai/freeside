@@ -709,22 +709,32 @@ below to collect `OSSignposter` intervals.
 
 ### macOS `xctrace` Wrapper
 
-`app/scripts/perf-xctrace.sh` launches a built `FreesideMac.app` with existing
-`-FreesideMock YES` inputs under `xcrun xctrace record`, exports the signpost
-and hitch tables, and runs `python3 -I app/scripts/perf-xctrace-summary.py` to
-write `<out>/summary.json`. Build a Debug app with the command under
-[Capturing screenshots](#capturing-screenshots), then run from the repository
-root:
+`app/scripts/perf-xctrace.sh` runs the selected `FreesideMac.app` with
+`-FreesideMock YES`, exports the signpost and hitch tables, and runs
+`python3 -I app/scripts/perf-xctrace-summary.py` to write `<out>/summary.json`.
+Use a logged-in macOS desktop with Xcode, Developer Mode, and unified log
+access. Build under Xcode's DerivedData directory so Launch Services can
+register the app. On the live test Mac, the app under `/tmp` failed to
+register. Run from the repository root:
 
 ```sh
+dd_path=$(mktemp -d "$HOME/Library/Developer/Xcode/DerivedData/FreesideTrace.XXXXXXXX")
+xcodebuild -project app/Freeside.xcodeproj -scheme FreesideMac \
+  -destination 'platform=macOS' -skipPackagePluginValidation \
+  CODE_SIGNING_ALLOWED=NO -derivedDataPath "$dd_path" build
 bash app/scripts/perf-xctrace.sh \
-  --app /tmp/freeside-dd/Build/Products/Debug/FreesideMac.app \
+  --app "$dd_path/Build/Products/Debug/FreesideMac.app" \
   --scenario list \
   --out /tmp/perf-list \
   --duration 5 \
   --top 20
 ```
 
+- **Process selection:** Xcode 27.2 can resolve `xctrace record --launch`
+  to a different installed copy even with an absolute path. The wrapper
+  starts the supplied executable suspended, attaches by PID, and resumes it
+  on the recorder's start notification so startup is captured. It stops
+  and reaps its own mock process when recording finishes.
 - **Scenarios:** `list` (`-FreesideMock YES`), `task-page`
   (`-FreesideMock YES -FreesideSelect task-campaign-freeside-ready`), and
   `run-timeline` (`-FreesideMock YES -FreesideSelect run-freeside-657`). Every
@@ -747,7 +757,9 @@ bash app/scripts/perf-xctrace.sh \
   `build_config`, `scenario`; `git_sha` is `HEAD` of the checkout the wrapper
   runs from, not read from the `--app` bundle), `intervals` (top-N groups
   sorted by total duration with `category`, `name`, `count`, `total_ms`,
-  `mean_ms`, `p50_ms`, `p95_ms`, and `max_ms`), and `hitches`. When the trace
+  `mean_ms`, `p50_ms`, `p95_ms`, and `max_ms`), and `hitches`. A sentinel
+  in the end-process column marks an unfinished interval. The parser excludes
+  it even when the trace reports a duration up to the cutoff. When the trace
   exposes a `hitches` table, `hitches` reports `available: true`, `count`,
   `total_ms`, `max_ms`, and `top`; when no hitch table is available on macOS,
   `hitches` reports `{"available": false, "reason": "..."}` instead of failing.
