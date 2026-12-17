@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,12 +75,48 @@ func TestProcRoomScrubsEnvironment(t *testing.T) {
 	}
 }
 
+type manualDeadlineContext struct {
+	context.Context
+	expired chan struct{}
+}
+
+func (c manualDeadlineContext) Done() <-chan struct{} {
+	return c.expired
+}
+
+func (c manualDeadlineContext) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestProcRoomTimeoutIsAFailedStep(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "running"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, err := root.OpenFile("running", os.O_RDWR, 0)
+	if err := errors.Join(err, root.Close()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := manualDeadlineContext{Context: context.Background(), expired: make(chan struct{})}
+	go func() {
+		defer func() { _ = running.Close() }()
+		defer close(ctx.expired)
+		if _, err := running.Read(make([]byte, 1)); err != nil {
+			t.Errorf("wait for the child to run: %v", err)
+		}
+	}()
 	r := newProcRoom(t)
-	res, err := r.Run(ctx, t.TempDir(), []string{"sleep", "10"})
+	res, err := r.Run(ctx, dir, []string{"sh", "-c", "echo > running; exec sleep 60"})
 	if err != nil {
 		t.Fatalf("timed-out sleep returned a room error: %v", err)
 	}
