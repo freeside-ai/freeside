@@ -101,9 +101,7 @@ func TestNotifyTestReportsAFailureWithoutTheTopic(t *testing.T) {
 
 	t.Run("unreachable", func(t *testing.T) {
 		t.Parallel()
-		gone := httptest.NewServer(strayrequest.Ignore(http.NotFoundHandler()))
-		goneURL := gone.URL
-		gone.Close()
+		const goneURL = "http://127.0.0.1:1"
 		f := startNotifyTestFixture(t, goneURL)
 		f.pair(t, "phone", "Phone")
 
