@@ -9,23 +9,20 @@ struct PhoneNotificationSetup: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
-    var showsHeading = true
     var testNotificationServed = false
     var testNotificationState: DevicesModel.TestNotificationState = .idle
     var onSendTestNotification: (() -> Void)? = nil
     @State private var copiedTopic = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if showsHeading {
-                KeywordLabel(text: "Phone notifications")
-                    .accessibilityAddTraits(.isHeader)
-            }
-            step(Self.installStep) {
+        VStack(alignment: .leading, spacing: 16) {
+            KeywordLabel(text: "Set Up ntfy")
+                .accessibilityAddTraits(.isHeader)
+            step(1, title: "Allow notifications", detail: Self.installStep) {
                 Link("Get ntfy on the App Store", destination: Self.ntfyAppStoreURL)
-                    .buttonStyle(FreesideActionButtonStyle(tone: .tertiary))
+                    .buttonStyle(FreesideActionButtonStyle(tone: .tertiary, expands: false))
             }
-            step(Self.subscribeStep(for: subscription)) {
+            step(2, title: "Add a subscription", detail: Self.subscribeStep(for: subscription)) {
                 VStack(alignment: .leading, spacing: 8) {
                     if !subscription.usesHostedServer {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -43,44 +40,51 @@ struct PhoneNotificationSetup: View {
                         Clipboard.copy(subscription.topic)
                         copiedTopic = true
                     }
-                    .buttonStyle(FreesideActionButtonStyle(tone: .secondary))
+                    .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
                 }
             }
-            step(Self.testStep(served: testNotificationServed)) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if testNotificationServed {
+            step(3, title: "Test the connection", detail: Self.testStep(served: testNotificationServed)) {
+                if testNotificationServed {
+                    VStack(alignment: .leading, spacing: 8) {
                         let isSending = testNotificationState == .sending
                         Button(isSending ? "Sending Test Notification…" : "Send Test Notification") {
                             onSendTestNotification?()
                         }
-                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary))
+                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
                         .disabled(isSending)
                         if case .finished(let outcome) = testNotificationState {
-                            Text(outcome.message)
-                                .font(FreesideFont.cardBody)
-                                .foregroundStyle(outcome.isFailure ? Color.waxText : Color.inkDim)
-                                .fixedSize(horizontal: false, vertical: true)
+                            if outcome.isFailure {
+                                Notice(tone: .wax, keyword: "Test Failed", sentence: outcome.message)
+                                    .accessibilityElement(children: .combine)
+                            } else {
+                                Text(outcome.message)
+                                    .font(FreesideFont.cardBody)
+                                    .foregroundStyle(Color.inkDim)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                    }
-                    if let openedAt {
-                        FactRow(
-                            label: Self.openedLabel,
-                            value: FreesideFormat.shortTime(
-                                openedAt, now: pinnedNow ?? .now, locale: locale, timeZone: timeZone)
-                        )
-                        .exactInstant(openedAt)
-                    } else {
-                        FactRow(label: Self.openedLabel, value: "Never")
                     }
                 }
             }
+            ReaderRule()
+            if let openedAt {
+                FactRow(
+                    label: Self.openedLabel,
+                    value: FreesideFormat.shortTime(
+                        openedAt, now: pinnedNow ?? .now, locale: locale, timeZone: timeZone)
+                )
+                .exactInstant(openedAt)
+            } else {
+                FactRow(label: Self.openedLabel, value: "Never")
+            }
         }
+        .readerTreatment()
     }
 
-    static let installStep = "1. Install the ntfy app and allow its notifications."
+    static let installStep = "Install ntfy on this iPhone and allow its notifications."
     static let testStep =
-        "3. On the daemon's host, run freesided notify-test, then tap the notification it sends."
-    static let sendTestStep = "3. Send a test notification, then tap it when it arrives."
+        "On the daemon's host, run freesided notify-test, then open the notification it sends."
+    static let sendTestStep = "Send a test notification, then open it when it arrives."
 
     static func testStep(served: Bool) -> String {
         served ? sendTestStep : testStep
@@ -90,16 +94,25 @@ struct PhoneNotificationSetup: View {
 
     static func subscribeStep(for subscription: DeviceNtfySubscription) -> String {
         subscription.usesHostedServer
-            ? "2. In ntfy, add a subscription and paste this phone's topic."
-            : "2. In ntfy, add a subscription, paste this phone's topic, turn on Use another server, and enter this server."
+            ? "In ntfy, add a subscription and paste this phone's topic."
+            : "In ntfy, add a subscription, paste this phone's topic, turn on Use another server, and enter this server."
     }
 
-    private func step(_ sentence: String, @ViewBuilder control: () -> some View) -> some View {
+    private func step(
+        _ number: Int, title: String, detail: String, @ViewBuilder control: () -> some View
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(sentence)
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(number). \(title)")
+                    .font(FreesideFont.factLabel)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(detail)
+                    .font(FreesideFont.cardBody)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
             control()
         }
     }
