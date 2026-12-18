@@ -1005,30 +1005,30 @@ import Testing
         (
             Components.Schemas.AdjudicationProducer.model,
             Components.Schemas.AdjudicationConfidence?.some(.high),
-            "Proposed route (unverified)", "Agent · high", true, "Model proposal (unverified)",
+            "Proposed Route (unverified)", "Agent · high", true, "Model proposal (unverified)",
             String?.some("high confidence")
         ),
         (
             .model, .some(.medium),
-            "Proposed route (unverified)", "Agent · medium", true, "Model proposal (unverified)",
+            "Proposed Route (unverified)", "Agent · medium", true, "Model proposal (unverified)",
             "medium confidence"
         ),
         (
             .model, .some(.low),
-            "Proposed route (unverified)", "Agent · low", true, "Model proposal (unverified)",
+            "Proposed Route (unverified)", "Agent · low", true, "Model proposal (unverified)",
             "low confidence"
         ),
         (
-            .model, nil, "Proposed route (unverified)", "Agent", true,
+            .model, nil, "Proposed Route (unverified)", "Agent", true,
             "Model proposal (unverified)", nil
         ),
         (
             .engine_model, .some(.high),
-            "Proposed route (unverified)", "Agent · engine may fix", true,
+            "Proposed Route (unverified)", "Agent · engine may fix", true,
             "Model judgment with engine-authorized remediation", nil
         ),
-        (.engine, .some(.high), "Proposed route", "Daemon", false, "Daemon recommendation", nil),
-        (.human, nil, "Proposed route", "Human", false, "Human decision", nil),
+        (.engine, .some(.high), "Proposed Route", "Daemon", false, "Daemon recommendation", nil),
+        (.human, nil, "Proposed Route", "Human", false, "Human decision", nil),
     ])
     func findingAdjudicationProducersMapToKeywordMarkRegisterAndSentence(
         producer: Components.Schemas.AdjudicationProducer,

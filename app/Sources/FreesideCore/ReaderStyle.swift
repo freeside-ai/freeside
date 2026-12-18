@@ -2,6 +2,7 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var readerTreatment = false
+    @Entry var decisionReader = false
 }
 
 enum ReaderScale {
@@ -9,6 +10,7 @@ enum ReaderScale {
     static let sectionGap: CGFloat = 22
     static let groupGap: CGFloat = 12
     static let lineGap: CGFloat = 6
+    static let factLabel: CGFloat = 112
     static let blockRadius: CGFloat = 10
     static let blockPadding = EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
 }
@@ -16,6 +18,11 @@ enum ReaderScale {
 extension View {
     func readerTreatment(_ isOn: Bool = true) -> some View {
         environment(\.readerTreatment, isOn)
+    }
+
+    func decisionReader() -> some View {
+        readerTreatment()
+            .environment(\.decisionReader, true)
     }
 
     func readerBlock() -> some View {
@@ -56,6 +63,31 @@ struct ReaderRule: View {
         Color.rule
             .frame(height: 1)
             .accessibilityHidden(true)
+    }
+}
+
+struct ReaderFact<Value: View>: View {
+    let label: String
+    @ViewBuilder let value: Value
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout =
+            dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            Text(label)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : ReaderScale.factLabel, alignment: .leading)
+            value
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -201,5 +233,20 @@ struct QuietChoiceStyle: ButtonStyle {
             key: key, isSelected: isSelected,
             wash: configuration.isPressed ? .accentWashSoft : isHovered ? .hover : .clear,
             label: configuration.label)
+    }
+}
+
+private struct DecisionProse: ViewModifier {
+    let font: Font
+    @Environment(\.decisionReader) private var decisionReader
+
+    func body(content: Content) -> some View {
+        content.font(decisionReader ? FreesideFont.readerBody : font)
+    }
+}
+
+extension View {
+    func decisionProse(otherwise font: Font) -> some View {
+        modifier(DecisionProse(font: font))
     }
 }

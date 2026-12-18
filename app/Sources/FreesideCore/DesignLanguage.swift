@@ -729,8 +729,20 @@ struct QuoteBlock<Content: View>: View {
     var carriesInfo = false
     var rendersInteractiveControls = true
     @ViewBuilder let content: () -> Content
+    @Environment(\.decisionReader) private var decisionReader
 
     var body: some View {
+        if decisionReader {
+            quote
+        } else {
+            quote
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .quoteSurface()
+        }
+    }
+
+    private var quote: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let producer {
                 UnverifiedLabel(
@@ -740,12 +752,6 @@ struct QuoteBlock<Content: View>: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .padding(.leading, 3)
-        .background(alignment: .leading) { Color.quoteRule.frame(width: 3) }
-        .background(Color.quoteWash)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -1317,10 +1323,14 @@ struct FactRow: View {
     var valueColor: Color? = nil
     private(set) var chip: StateChip? = nil
     var drawn: Text? = nil
+    var isTechnical = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.decisionReader) private var decisionReader
 
     var body: some View {
-        if Self.stacks(value, at: dynamicTypeSize) {
+        if decisionReader {
+            ReaderFact(label: label) { valueContent }
+        } else if Self.stacks(value, at: dynamicTypeSize) {
             StackedFact(label: label) { valueContent }
         } else {
             HStack(alignment: .firstTextBaseline) {
@@ -1342,7 +1352,7 @@ struct FactRow: View {
             chip
         } else {
             (drawn ?? Text(value))
-                .font(FreesideFont.monoValue)
+                .font(decisionReader && !isTechnical ? FreesideFont.readerBody : FreesideFont.monoValue)
                 .foregroundStyle(valueColor ?? .ink)
         }
     }
@@ -1361,14 +1371,19 @@ private struct FactLabel: View {
 struct StackedFact<Value: View>: View {
     let label: String
     @ViewBuilder let value: Value
+    @Environment(\.decisionReader) private var decisionReader
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            FactLabel(label: label)
-            value
-                .fixedSize(horizontal: false, vertical: true)
+        if decisionReader {
+            ReaderFact(label: label) { value }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                FactLabel(label: label)
+                value
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .reportsFactRow()
         }
-        .reportsFactRow()
     }
 }
 
@@ -1392,11 +1407,14 @@ struct FactLinkRow: View {
     var accessibilityName: String? = nil
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.decisionReader) private var decisionReader
 
     var body: some View {
         Button(action: action) {
             Group {
-                if FactRow.stacks(value, at: dynamicTypeSize) {
+                if decisionReader {
+                    ReaderFact(label: label) { ReaderLink(title: Text(value)) }
+                } else if FactRow.stacks(value, at: dynamicTypeSize) {
                     VStack(alignment: .leading, spacing: 3) {
                         labelText
                         valueLink

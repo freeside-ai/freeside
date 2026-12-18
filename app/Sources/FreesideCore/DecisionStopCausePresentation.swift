@@ -133,7 +133,7 @@ struct DecisionStopCauseModuleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DecisionCardComposition.Scale.sectionGap) {
             Text(presentation.cause)
-                .font(FreesideFont.statement)
+                .font(FreesideFont.readerBody)
                 .foregroundStyle(Color.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .proseMeasure()
@@ -151,7 +151,7 @@ struct DecisionStopCauseModuleView: View {
                         rendersInteractiveControls: rendersInteractiveControls)
                     QuoteBlock {
                         Text(audit.explanation)
-                            .font(FreesideFont.message)
+                            .font(FreesideFont.readerBody)
                             .foregroundStyle(Color.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .proseMeasure()
@@ -175,7 +175,7 @@ struct DecisionStopCauseModuleView: View {
             }
             if let continuation = presentation.continuation {
                 Text(continuation)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerBody)
                     .foregroundStyle(Color.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
             }

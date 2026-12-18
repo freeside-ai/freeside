@@ -135,7 +135,7 @@ extension DecisionDetailView {
             ? try? AttributedString(
                 markdown: content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) : nil
         return Text(attributed ?? AttributedString(content))
-            .font(FreesideFont.callout)
+            .decisionProse(otherwise: FreesideFont.callout)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,15 +237,24 @@ extension DecisionDetailView {
                 locale: locale, timeZone: timeZone)
             let change = item.diff_stats?.value1
             let rows = placement.visible.filter {
-                change == nil || $0.label != AttentionDisplay.diffFactLabel
+                (change == nil || $0.label != AttentionDisplay.diffFactLabel)
+                    && !DecisionHeadline.states($0, for: item)
             }
-            if let change, placement.visible.count != rows.count {
+            if let change, placement.visible.contains(where: { $0.label == AttentionDisplay.diffFactLabel }) {
                 DecisionChangeRow(diff: change)
             }
             if !rows.isEmpty {
-                factSection(DecisionCardComposition.factsKeyword(for: item._type)) {
-                    ForEach(rows) { fact in
-                        factRow(fact)
+                if DecisionCardComposition.drawsReader(item._type) {
+                    FactGroup(spacing: ReaderScale.lineGap) {
+                        ForEach(rows) { fact in
+                            factRow(fact)
+                        }
+                    }
+                } else {
+                    factSection("Facts") {
+                        ForEach(rows) { fact in
+                            factRow(fact)
+                        }
                     }
                 }
             }
@@ -309,6 +318,7 @@ extension DecisionDetailView {
         if let changeSummary = graphics.changeSummary {
             cardSection("Change Summary", unverified: register) {
                 Text(changeSummary.text)
+                    .decisionProse(otherwise: FreesideFont.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .ignore)

@@ -5,7 +5,6 @@ enum DecisionCardModule: String, CaseIterable {
     case facts
     case foldedFacts
     case agentQuestion
-    case specRevision
     case specification
     case factBlock
     case findingFacts
@@ -24,22 +23,32 @@ enum DecisionCardModule: String, CaseIterable {
 }
 
 struct DecisionCardComposition: Equatable {
+    static func drawsReader(_ type: Components.Schemas.AttentionType) -> Bool {
+        switch type {
+        case .agent_question, .spec_approval, .execution_failure, .ready_for_final_review, .review_dispute,
+            .finding_adjudication, .review_diminishing_returns, .review_contradiction, .review_configuration:
+            true
+        case .publish_blocked, .task_proposal, .effect_proposal, .system_health, .blocked, .unknown:
+            false
+        }
+    }
+
+    static func joinsRecommendationToActions(_ type: Components.Schemas.AttentionType) -> Bool {
+        drawsReader(type) && type != .agent_question
+    }
+
     let modules: [DecisionCardModule]
     let actionInsertionIndex: Int
-    let reviewingActionInsertionIndex: Int?
     var leadsWithItsClaim = false
     var placesReadableClaimsInCard = false
     var drawsLeadClaimsInCard: Bool { leadsWithItsClaim || placesReadableClaimsInCard }
     var foldedModuleCount = 0
 
-    var leadModules: Range<Int> { 0..<controlGroupStart }
-    var controlGroupModules: Range<Int> { controlGroupStart..<actionInsertionIndex }
+    var leadModules: Range<Int> { 0..<actionInsertionIndex }
     var foldedModules: Range<Int> {
         actionInsertionIndex..<(actionInsertionIndex + foldedModuleCount)
     }
     var supportingModules: Range<Int> { foldedModules.upperBound..<modules.count }
-
-    private var controlGroupStart: Int { reviewingActionInsertionIndex ?? actionInsertionIndex }
 
     func claimsAreProminent(at moduleIndex: Int) -> Bool {
         guard let claimsIndex = modules.firstIndex(of: .claims) else { return false }
@@ -193,18 +202,6 @@ struct DecisionCardComposition: Equatable {
         for type: Components.Schemas.AttentionType
     ) -> Bool {
         type == .spec_approval
-    }
-
-    static func factsKeyword(for type: Components.Schemas.AttentionType) -> String {
-        switch type {
-        case .execution_failure:
-            return "Failure"
-        case .spec_approval, .agent_question, .review_diminishing_returns, .review_dispute,
-            .review_contradiction, .review_configuration, .finding_adjudication,
-            .ready_for_final_review, .publish_blocked, .task_proposal, .effect_proposal,
-            .system_health, .blocked, .unknown:
-            return "Facts"
-        }
     }
 
     static func leadClaimsKeyword(for type: Components.Schemas.AttentionType) -> String {
@@ -370,7 +367,9 @@ struct DecisionCardComposition: Equatable {
         for item: Components.Schemas.AttentionItem,
         in context: UnverifiedContext
     ) -> UnverifiedSlot? {
-        unverifiedSlots(for: item, in: context).first
+        let slots = unverifiedSlots(for: item, in: context)
+        guard item.status != .open, let answers = modules.firstIndex(of: .findingFacts) else { return slots.first }
+        return slots.first { $0 == .module(answers) } ?? slots.first
     }
 
     private func drawsUnverifiedInActionRegion(
@@ -443,7 +442,7 @@ struct DecisionCardComposition: Equatable {
             return context.hasComparison
         case .outcomes:
             return context.hasOutcomeFindings
-        case .foldedFacts, .specRevision, .specification, .checklist, .stageRail,
+        case .foldedFacts, .specification, .checklist, .stageRail,
             .yieldChart, .evidence, .details:
             return false
         }
@@ -527,15 +526,42 @@ struct DecisionCardComposition: Equatable {
     }
 
     static func readerPrimary(
-        for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking
+        for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking, holdsPick: Bool = false
     ) -> Components.Schemas.Action? {
-        guard item._type == .agent_question, ranking.recommended == nil else { return nil }
-        let answers: [Components.Schemas.Action] = [.answer_and_retry, .answer_without_retry]
-        guard let primary = answers.first(where: item.requested_decision.contains),
-            ranking.principal.contains(primary),
+        guard ranking.recommended == nil, !isStale(item),
+            let primary = forwardActions(item._type, holdsPick: holdsPick)
+                .first(where: item.requested_decision.contains),
+            ranking.principal.contains(primary) || ranking.reviewing == primary,
             AttentionDisplay.confirmationConsequence(primary, for: item) == nil
         else { return nil }
         return primary
+    }
+
+    static func readerActions(
+        for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking
+    ) -> [Components.Schemas.Action] {
+        let recommended = joinsRecommendationToActions(item._type) ? ranking.recommended : nil
+        let reviewing = [ranking.reviewing].compactMap(\.self)
+        let leading = isStale(item) ? [] : reviewing
+        let trailing = isStale(item) ? reviewing : []
+        return [recommended].compactMap(\.self) + leading + ranking.principal + trailing
+    }
+
+    private static func forwardActions(
+        _ type: Components.Schemas.AttentionType, holdsPick: Bool
+    ) -> [Components.Schemas.Action] {
+        switch type {
+        case .agent_question: [.answer_and_retry, .answer_without_retry]
+        case .spec_approval: [.approve]
+        case .ready_for_final_review: [.open_pr]
+        case .review_dispute: [.adjudicate_findings]
+        case .finding_adjudication: [holdsPick ? .choose_alternative_route : .accept_recommended_route]
+        case .review_contradiction: [.recover_review]
+        case .review_configuration: [.adopt_review_configuration]
+        case .execution_failure, .review_diminishing_returns, .publish_blocked, .task_proposal, .effect_proposal,
+            .system_health, .blocked, .unknown:
+            []
+        }
     }
 
     static func recommendationIsFilled(
@@ -550,6 +576,10 @@ struct DecisionCardComposition: Equatable {
         for type: Components.Schemas.AttentionType
     ) -> Set<Components.Schemas.Action> {
         type == .spec_approval ? [.discuss] : []
+    }
+
+    static func foldsReviewHistory(_ type: Components.Schemas.AttentionType) -> Bool {
+        type == .ready_for_final_review
     }
 
     static func foldsRoutineFacts(_ type: Components.Schemas.AttentionType) -> Bool {
@@ -571,20 +601,18 @@ struct DecisionCardComposition: Equatable {
         case .ready_for_final_review:
             return .init(
                 modules: [
-                    .recommendation, .summary, .reviewGuide, .facts, .checklist, .factBlock,
+                    .summary, .checklist, .facts, .reviewGuide, .factBlock, .recommendation,
                     .yieldChart, .outcomes, .claims, .evidence, .details,
                 ],
                 actionInsertionIndex: 6,
-                reviewingActionInsertionIndex: 5,
                 foldedModuleCount: 2)
         case .execution_failure:
             return .init(
                 modules: [
-                    .recommendation, .claims, .facts, .stageRail, .factBlock, .summary, .claims,
+                    .claims, .facts, .stageRail, .recommendation, .factBlock, .summary, .claims,
                     .evidence, .details,
                 ],
                 actionInsertionIndex: 4,
-                reviewingActionInsertionIndex: nil,
                 placesReadableClaimsInCard: true)
         case .review_dispute:
             return .init(
@@ -593,24 +621,21 @@ struct DecisionCardComposition: Equatable {
                     .details,
                 ],
                 actionInsertionIndex: 5,
-                reviewingActionInsertionIndex: nil,
                 leadsWithItsClaim: true)
         case .review_diminishing_returns:
             return .init(
                 modules: [
-                    .recommendation, .stopCause, .yieldChart, .facts, .factBlock, .summary,
+                    .stopCause, .yieldChart, .facts, .recommendation, .factBlock, .summary,
                     .claims, .evidence, .details,
                 ],
-                actionInsertionIndex: 4,
-                reviewingActionInsertionIndex: nil)
+                actionInsertionIndex: 4)
         case .finding_adjudication:
             return .init(
                 modules: [
                     .findingFacts, .facts, .recommendation, .summary, .claims, .evidence,
                     .details,
                 ],
-                actionInsertionIndex: 3,
-                reviewingActionInsertionIndex: nil)
+                actionInsertionIndex: 3)
         case .agent_question:
             return .init(
                 modules: [
@@ -618,16 +643,14 @@ struct DecisionCardComposition: Equatable {
                     .claims, .evidence, .details,
                 ],
                 actionInsertionIndex: 3,
-                reviewingActionInsertionIndex: nil,
                 foldedModuleCount: 1)
         case .spec_approval:
             return .init(
                 modules: [
-                    .recommendation, .summary, .specRevision, .specification, .facts, .factBlock,
+                    .summary, .specification, .facts, .recommendation, .factBlock,
                     .claims, .evidence, .details,
                 ],
-                actionInsertionIndex: 5,
-                reviewingActionInsertionIndex: nil)
+                actionInsertionIndex: 4)
         case .task_proposal:
             return .init(
                 modules: [
@@ -635,21 +658,23 @@ struct DecisionCardComposition: Equatable {
                     .details,
                 ],
                 actionInsertionIndex: 3,
-                reviewingActionInsertionIndex: nil,
                 placesReadableClaimsInCard: true)
-        case .review_contradiction, .review_configuration,
-            .publish_blocked, .effect_proposal:
+        case .review_contradiction, .review_configuration:
+            return .init(
+                modules: [
+                    .facts, .recommendation, .factBlock, .summary, .claims, .evidence, .details,
+                ],
+                actionInsertionIndex: 2)
+        case .publish_blocked, .effect_proposal:
             return .init(
                 modules: [
                     .recommendation, .facts, .factBlock, .summary, .claims, .evidence, .details,
                 ],
-                actionInsertionIndex: 2,
-                reviewingActionInsertionIndex: nil)
+                actionInsertionIndex: 2)
         case .system_health, .blocked, .unknown:
             return .init(
                 modules: [.recommendation, .facts, .factBlock, .claims, .evidence, .details],
-                actionInsertionIndex: 2,
-                reviewingActionInsertionIndex: nil)
+                actionInsertionIndex: 2)
         }
     }
 }
@@ -722,6 +747,8 @@ enum DecisionDisclosure: Hashable {
     case runDetails
     case otherAgents
     case recordedContext
+    case originalRequest
+    case reviewHistory
     case questionOptions(Int)
     case claimSource(label: String, digest: String)
 
@@ -1320,62 +1347,22 @@ struct DecisionFactPresentation: Equatable {
 }
 
 struct DecisionChangeRow: View {
-    enum Measure: Equatable {
-        case files(Int)
-        case lines
-    }
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let keyword: String
     let counts: DiffCounts
-    let measure: Measure
+    let files: String
 
     init(diff: Components.Schemas.DiffStats) {
-        keyword = "Change"
         counts = AttentionDisplay.diffCounts(diff)
-        measure = .files(diff.files_changed)
-    }
-
-    init(specification diff: Components.Schemas.SpecDiff, sinceVersion prior: Int) {
-        keyword = "Change Since Version \(prior)"
-        counts = .init(added: diff.lines_added, removed: diff.lines_removed)
-        measure = .lines
+        files = AttentionDisplay.fileCount(diff.files_changed)
     }
 
     var body: some View {
-        let layout =
-            dynamicTypeSize >= .accessibility1
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        layout {
-            KeywordLabel(text: keyword)
-            if dynamicTypeSize < .accessibility1 {
-                Spacer(minLength: 12)
-            }
-            Text("\(counts.text)\(trailing)")
-                .font(FreesideFont.monoValue)
-                .foregroundStyle(Color.ink)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(spokenLabel))
+        FactRow(label: "Change", value: files, drawn: Text("\(counts.text) · \(files)"), isTechnical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(spokenLabel))
     }
 
-    private var trailing: String {
-        switch measure {
-        case .files(let count): " · \(AttentionDisplay.fileCount(count))"
-        case .lines: " lines"
-        }
-    }
-
-    var spokenLabel: String {
-        switch measure {
-        case .files(let count):
-            "\(keyword): \(counts.spoken), \(AttentionDisplay.fileCount(count))"
-        case .lines:
-            "\(keyword): \(counts.added) lines added, \(counts.removed) removed"
-        }
-    }
+    var spokenLabel: String { "Change: \(counts.spoken), \(files)" }
 }
 
 struct DecisionChecklistModuleView: View {
@@ -1389,7 +1376,7 @@ struct DecisionChecklistModuleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.rowGap) {
-            KeywordLabel(text: "Readiness checklist")
+            KeywordLabel(text: "Readiness")
             verdictLine
             ForEach(presentation.leadingRows) { row in
                 checklistRow(row)
@@ -1409,10 +1396,8 @@ struct DecisionChecklistModuleView: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder))
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(presentation.accessibilitySummary))
     }
@@ -1506,10 +1491,10 @@ struct DecisionYieldChartModuleView: View {
                     GeometryReader { geometry in
                         HStack(spacing: 0) {
                             Rectangle()
-                                .fill(Color.accentBorder)
+                                .fill(Color.waterText)
                                 .frame(width: geometry.size.width * fill.new)
                             Rectangle()
-                                .fill(Color.waxText)
+                                .fill(Color.ruleStrong)
                                 .frame(width: geometry.size.width * fill.recurring)
                         }
                         .clipShape(Capsule())
@@ -1520,8 +1505,8 @@ struct DecisionYieldChartModuleView: View {
         }
         if presentation.drawsBars {
             HStack(spacing: 16) {
-                legendToken(color: .accentBorder, text: "new findings")
-                legendToken(color: .waxText, text: "recurring")
+                legendToken(color: .waterText, text: "new findings")
+                legendToken(color: .ruleStrong, text: "recurring")
             }
         }
     }
@@ -1530,7 +1515,7 @@ struct DecisionYieldChartModuleView: View {
         round.total == 0
             ? Text("no findings")
             : Text(
-                "\(Text("\(round.newFindings) new").foregroundStyle(Color.accentText)) · \(Text("\(round.recurringFindings) recurring").foregroundStyle(Color.waxText))"
+                "\(Text("\(round.newFindings) new").foregroundStyle(Color.ink)) · \(round.recurringFindings) recurring"
             )
     }
 

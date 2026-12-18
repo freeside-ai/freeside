@@ -13,8 +13,7 @@ private typealias CardScale = DecisionCardComposition.Scale
 extension DecisionDetailView {
     func eyebrow(
         _ item: Components.Schemas.AttentionItem,
-        register: UnverifiedRegister,
-        accessibilityLayout: Bool
+        register: UnverifiedRegister
     ) -> some View {
         let eyebrow = DecisionCardComposition.eyebrow(for: item)
         return CardEyebrow(
@@ -22,7 +21,9 @@ extension DecisionDetailView {
             carriesInfo: eyebrow.carriesInfo,
             rendersInteractiveControls: register.rendersInteractiveControls
         ) {
-            headerBadges(item, accessibilityLayout: accessibilityLayout)
+            if AttentionDisplay.showsLifecycleBadge(item.status) {
+                StatusBadge(status: item.status)
+            }
         }
         .copyMenu { eyebrowCopyMenu(item) }
     }
@@ -50,27 +51,6 @@ extension DecisionDetailView {
         let digests = AttentionDisplay.uniqueEvidenceDigests(item)
         return [EyebrowCopyItem(title: "Copy item ID", values: [item.id])]
             + (digests.isEmpty ? [] : [EyebrowCopyItem(title: "Copy evidence digest", values: digests)])
-    }
-
-    @ViewBuilder
-    private func headerBadges(
-        _ item: Components.Schemas.AttentionItem,
-        accessibilityLayout: Bool
-    ) -> some View {
-        let layout =
-            accessibilityLayout
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-        layout {
-            if item._type == .spec_approval, Self.priorSpecificationVersion(in: item) != nil,
-                let version = Self.specificationVersion(in: item)
-            {
-                StateChip(label: "Version \(version)", color: .inkDim)
-            }
-            if AttentionDisplay.showsLifecycleBadge(item.status) {
-                StatusBadge(status: item.status)
-            }
-        }
     }
 
     @ViewBuilder
@@ -160,23 +140,32 @@ extension DecisionDetailView {
                     }
                 }
             }
-            actionButton(
-                recommendation.action,
-                item: item,
-                effectProposalFacts: effectProposalFacts,
-                tone: recommendationTone(recommendation.action, item: item),
-                showsIcon: false,
-                expands: item._type != .agent_question
-            )
-            .onGeometryChange(for: Bool.self) { geometry in
-                Self.recommendationActionVisible(
-                    frame: geometry.frame(in: .named(Self.scrollSpace)),
-                    viewportHeight: geometry.bounds(of: .named(Self.scrollSpace))?.height)
-            } action: { visible in
-                recommendationVisible = visible
+            if !DecisionCardComposition.joinsRecommendationToActions(item._type) {
+                recommendedButton(
+                    recommendation.action, item: item, effectProposalFacts: effectProposalFacts,
+                    expands: item._type != .agent_question)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    func recommendedButton(
+        _ action: Components.Schemas.Action,
+        item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
+        expands: Bool
+    ) -> some View {
+        actionButton(
+            action, item: item, effectProposalFacts: effectProposalFacts,
+            tone: recommendationTone(action, item: item), showsIcon: false, expands: expands
+        )
+        .onGeometryChange(for: Bool.self) { geometry in
+            Self.recommendationActionVisible(
+                frame: geometry.frame(in: .named(Self.scrollSpace)),
+                viewportHeight: geometry.bounds(of: .named(Self.scrollSpace))?.height)
+        } action: { visible in
+            recommendationVisible = visible
+        }
     }
 
     static func recommendationActionVisible(
@@ -414,9 +403,9 @@ extension DecisionDetailView {
     func factRow(_ fact: AttentionDisplay.FactRow) -> some View {
         switch fact.form {
         case .plain:
-            factRow(fact.label, value: fact.value)
+            FactRow(label: fact.label, value: fact.value, isTechnical: fact.monospaced)
         case .diffs(let diffs):
-            FactRow(label: fact.label, value: fact.value, drawn: DiffCounts.text(diffs))
+            FactRow(label: fact.label, value: fact.value, drawn: DiffCounts.text(diffs), isTechnical: true)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("\(fact.label): \(DiffCounts.spoken(diffs))"))
         case .posture(let posture):
@@ -436,7 +425,7 @@ extension DecisionDetailView {
         case .prose:
             StackedFact(label: fact.label) {
                 Text(fact.value)
-                    .font(FreesideFont.cardBody)
+                    .decisionProse(otherwise: FreesideFont.cardBody)
                     .foregroundStyle(Color.ink)
             }
         case .offers(let offers):

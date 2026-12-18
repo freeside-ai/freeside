@@ -393,7 +393,7 @@ extension View {
 
     @ViewBuilder
     func decisionPageCard(for type: Components.Schemas.AttentionType, compact: Bool) -> some View {
-        if type == .agent_question {
+        if DecisionCardComposition.drawsReader(type) {
             frame(maxWidth: .infinity, alignment: .topLeading)
         } else {
             pageCard(compact: compact)
@@ -404,7 +404,7 @@ extension View {
     func decisionDetailCard(
         for type: Components.Schemas.AttentionType, compact: Bool, topMargin: CGFloat?
     ) -> some View {
-        if type == .agent_question {
+        if DecisionCardComposition.drawsReader(type) {
             pageColumn(compact: compact, topMargin: topMargin)
                 .background(Color.ground)
         } else {

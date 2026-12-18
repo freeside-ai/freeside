@@ -23,7 +23,7 @@ extension DecisionDetailView {
             VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
                 questionHeading(modules, foot: foot)
                 if foot.folds.aboveActions.contains(.evidence), evidenceExpanded.wrappedValue {
-                    questionEvidence(modules, claims: foot.evidenceClaims)
+                    cardEvidence(modules, claims: foot.evidenceClaims)
                 }
                 if let lead = ConclusionDisplay.leadSentence(item) {
                     Text(lead)
@@ -79,11 +79,11 @@ extension DecisionDetailView {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 questionTitle(title, item: item, carriesInfo: carriesInfo, register: modules.register)
                 Spacer(minLength: 0)
-                questionHeadingTrailing(item, foot: foot)
+                cardHeadingTrailing(item, foot: foot)
             }
             VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
                 questionTitle(title, item: item, carriesInfo: carriesInfo, register: modules.register)
-                questionHeadingTrailing(item, foot: foot)
+                cardHeadingTrailing(item, foot: foot)
             }
         }
         .copyMenu { eyebrowCopyMenu(item) }
@@ -103,7 +103,7 @@ extension DecisionDetailView {
     }
 
     @ViewBuilder
-    private func questionHeadingTrailing(
+    func cardHeadingTrailing(
         _ item: Components.Schemas.AttentionItem, foot: CardFoot
     ) -> some View {
         if AttentionDisplay.showsLifecycleBadge(item.status) {
@@ -118,7 +118,7 @@ extension DecisionDetailView {
         }
     }
 
-    private func questionEvidence(
+    func cardEvidence(
         _ modules: CardModules, claims: [Components.Schemas.AgentClaim]
     ) -> some View {
         let register = modules.register.withoutInfo

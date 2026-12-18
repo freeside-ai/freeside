@@ -619,17 +619,12 @@ extension DecisionDetailView {
         _ item: Components.Schemas.AttentionItem,
         effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         stackedLayout: Bool,
-        accessibilityLayout: Bool,
-        includesReviewing: Bool
+        accessibilityLayout: Bool
     ) -> some View {
         let ranking = actionRanking(item)
         let controlGap = CardScale.controlGap
-        let filledAction = DecisionCardComposition.filledAction(
-            for: item, ranking: ranking, holdsPick: holdsPick(item))
-        let filled =
-            (filledAction ?? DecisionCardComposition.readerPrimary(for: item, ranking: ranking))
-            .flatMap(ranking.principal.firstIndex(of:))
-        let drawsReaderRow = item._type == .agent_question && !stackedLayout
+        let drawsReader = DecisionCardComposition.drawsReader(item._type)
+        let drawsReaderRow = drawsReader && !stackedLayout
         VStack(alignment: .leading, spacing: controlGap) {
             if (ranking.principal + ranking.overflow).contains(.accept_recommended_route),
                 let scope = findingAcceptanceScope(.accept_recommended_route, item: item)
@@ -647,43 +642,27 @@ extension DecisionDetailView {
             }
 
             if drawsReaderRow {
-                HStack(alignment: .firstTextBaseline, spacing: controlGap) {
-                    Spacer(minLength: 0)
-                    ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
-                        actionButton(
-                            action, item: item, effectProposalFacts: effectProposalFacts,
-                            tone: index == filled ? .primary : .secondary, showsIcon: false, expands: false)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: controlGap) {
+                        Spacer(minLength: 0)
+                        readerButtons(
+                            item, ranking: ranking, effectProposalFacts: effectProposalFacts, expands: false)
+                        overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
                     }
-                    overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
+                    VStack(alignment: .trailing, spacing: controlGap) {
+                        readerButtons(
+                            item, ranking: ranking, effectProposalFacts: effectProposalFacts, expands: false)
+                        overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            } else if !ranking.principal.isEmpty {
-                if stackedLayout {
-                    VStack(alignment: .leading, spacing: controlGap) {
-                        ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
-                            actionButton(
-                                action, item: item, effectProposalFacts: effectProposalFacts,
-                                tone: index == filled ? .primary : .secondary,
-                                showsIcon: item._type != .agent_question)
-                        }
-                    }
-                } else {
-                    HStack(alignment: .top, spacing: controlGap) {
-                        ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
-                            actionButton(
-                                action, item: item, effectProposalFacts: effectProposalFacts,
-                                tone: index == filled ? .primary : .secondary)
-                        }
-                    }
-                }
-            }
-
-            if includesReviewing, let reviewing = ranking.reviewing {
-                reviewingActionRow(
-                    reviewing,
-                    item: item,
-                    effectProposalFacts: effectProposalFacts,
-                    tone: filledAction == reviewing ? .primary : .secondary,
+            } else if drawsReader {
+                readerButtons(
+                    item, ranking: ranking, effectProposalFacts: effectProposalFacts, expands: true,
                     accessibilityLayout: accessibilityLayout)
+            } else {
+                boxedButtons(
+                    item, ranking: ranking, effectProposalFacts: effectProposalFacts, stackedLayout: stackedLayout)
             }
 
             if !drawsReaderRow {
@@ -710,49 +689,77 @@ extension DecisionDetailView {
         }
     }
 
-    @ViewBuilder
-    func reviewingAction(
+    private func readerButtons(
         _ item: Components.Schemas.AttentionItem,
+        ranking: DecisionActionRanking,
         effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
-        accessibilityLayout: Bool
+        expands: Bool,
+        accessibilityLayout: Bool = false
     ) -> some View {
-        let ranking = actionRanking(item)
-        if let reviewing = ranking.reviewing {
-            reviewingActionRow(
-                reviewing,
-                item: item,
-                effectProposalFacts: effectProposalFacts,
-                tone: DecisionCardComposition.filledAction(
-                    for: item, ranking: ranking, holdsPick: holdsPick(item)) == reviewing
-                    ? .primary : .secondary,
-                accessibilityLayout: accessibilityLayout)
+        let filled =
+            DecisionCardComposition.filledAction(for: item, ranking: ranking, holdsPick: holdsPick(item))
+            ?? DecisionCardComposition.readerPrimary(for: item, ranking: ranking, holdsPick: holdsPick(item))
+        let order = DecisionCardComposition.readerActions(for: item, ranking: ranking)
+        return ForEach(Array(order.enumerated()), id: \.offset) { _, action in
+            if action == ranking.recommended {
+                linkedButton(action, item: item, expands: expands, stacks: accessibilityLayout) {
+                    recommendedButton(
+                        action, item: item, effectProposalFacts: effectProposalFacts, expands: expands)
+                }
+            } else {
+                linkedButton(action, item: item, expands: expands, stacks: accessibilityLayout) {
+                    actionButton(
+                        action, item: item, effectProposalFacts: effectProposalFacts,
+                        tone: action == filled ? .primary : .secondary, showsIcon: false, expands: expands)
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private func reviewingActionRow(
-        _ reviewing: Components.Schemas.Action,
-        item: Components.Schemas.AttentionItem,
-        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
-        tone: FreesideActionButtonStyle.Tone,
-        accessibilityLayout: Bool
+    private func linkedButton(
+        _ action: Components.Schemas.Action, item: Components.Schemas.AttentionItem, expands: Bool, stacks: Bool,
+        @ViewBuilder button: () -> some View
     ) -> some View {
-        if reviewing == .open_pr,
-            let link = DecisionCardComposition.copyablePullRequestLink(item)
-        {
-            if accessibilityLayout {
-                VStack(alignment: .leading, spacing: CardScale.controlGap) {
-                    actionButton(reviewing, item: item, effectProposalFacts: effectProposalFacts, tone: tone)
-                    PullRequestLinkCopyButton(link: link, expands: true)
-                }
-            } else {
-                HStack(spacing: CardScale.controlGap) {
-                    actionButton(reviewing, item: item, effectProposalFacts: effectProposalFacts, tone: tone)
-                    PullRequestLinkCopyButton(link: link, expands: false)
-                }
+        if action == .open_pr, let link = DecisionCardComposition.copyablePullRequestLink(item) {
+            let layout =
+                stacks
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: CardScale.controlGap))
+                : AnyLayout(HStackLayout(spacing: CardScale.controlGap))
+            layout {
+                button()
+                PullRequestLinkCopyButton(link: link, expands: stacks)
             }
         } else {
-            actionButton(reviewing, item: item, effectProposalFacts: effectProposalFacts, tone: tone)
+            button()
+        }
+    }
+
+    @ViewBuilder
+    private func boxedButtons(
+        _ item: Components.Schemas.AttentionItem,
+        ranking: DecisionActionRanking,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
+        stackedLayout: Bool
+    ) -> some View {
+        let filled = DecisionCardComposition.filledAction(for: item, ranking: ranking, holdsPick: holdsPick(item))
+        if !ranking.principal.isEmpty {
+            let layout =
+                stackedLayout
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: CardScale.controlGap))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: CardScale.controlGap))
+            layout {
+                ForEach(Array(ranking.principal.enumerated()), id: \.offset) { _, action in
+                    actionButton(
+                        action, item: item, effectProposalFacts: effectProposalFacts,
+                        tone: action == filled ? .primary : .secondary)
+                }
+            }
+        }
+        if let reviewing = ranking.reviewing {
+            actionButton(
+                reviewing, item: item, effectProposalFacts: effectProposalFacts,
+                tone: reviewing == filled ? .primary : .secondary)
         }
     }
 
@@ -800,7 +807,7 @@ extension DecisionDetailView {
                     }
                 }
             } label: {
-                if item._type == .agent_question {
+                if DecisionCardComposition.drawsReader(item._type) {
                     ReaderMenuLabel(title: "More Actions")
                 } else {
                     Text("More Actions \u{25BE}")

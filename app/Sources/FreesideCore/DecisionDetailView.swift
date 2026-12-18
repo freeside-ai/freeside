@@ -117,7 +117,6 @@ struct DecisionDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openURL) var openURL
     @Environment(\.taskPageHoldMarker) var pageHoldMarker
-    @ScaledMetric(relativeTo: .body) var findingEmphasisSize = FreesideLadder.current.body
     @State var model: DecisionModel
     @State var proposalEditor: ProposalEditor?
     @State var messageEditor: MessageEditor?
@@ -591,7 +590,7 @@ struct DecisionReasonLine: View {
 
     var body: some View {
         Text(DecisionCardComposition.reasonLine(text))
-            .font(FreesideFont.statement)
+            .decisionProse(otherwise: FreesideFont.statement)
             .foregroundStyle(Color.ink)
             .fixedSize(horizontal: false, vertical: true)
             .proseMeasure()
