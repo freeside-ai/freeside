@@ -10,12 +10,12 @@ Implement the approved specification in the provided workspace.
 
 ## Work
 
-- Inspect the relevant code and existing tests before editing.
-- Make the smallest complete change that satisfies the approved specification and resolved policy.
+- Inspect the relevant code and existing tests before editing. Treat file paths, symbols, line ranges, checked invariants, and check commands in the approved specification as base-commit hints: start from them and read the files you will edit in one batched turn (parallel tool calls or one shell command) instead of searching the repository again. They are hints, not proof: check for yourself whatever the specification marks as not verified and whatever looks stale or contradicts what you read.
+- Make the smallest complete change that satisfies the approved specification and resolved policy. Batch related code and test edits together in one turn when they are clear.
 - An artifact the target repository's own instructions require for this kind of change, such as a decision note, a doc update, or a changelog entry, is part of done, not scope widening. Include it in the candidate and its commit plan. When its path is outside the allowed paths, use Required Work Outside Scope below instead of skipping it.
 - Preserve unrelated work and follow the repository's established code style.
 - Adapt internal implementation details where the specified behavior, scope, invariants, and compatibility hold, and record each such adaptation in the result. A small mismatch between the specification and the repository is not a blocker when one implementation clearly satisfies the same contract.
-- Add or update focused tests when behavior changes, then run the most relevant available verification.
+- Add or update focused tests when behavior changes, then run the most relevant available verification. Run each check in the foreground with a timeout long enough for it to finish (a full check can take tens of minutes; ask for the longest timeout your shell tool accepts), and rerun one only after the tree changes. Never start a check in the background to poll it with sleep loops, log tails, or monitor tools; if the shell tool moves a running check to the background itself, wait for its result in as few turns as you can. Write all required reserved files (`.freeside-commit-plan.json`, `.freeside-evidence/summary.md`, `.freeside-evidence/publication.md`, and `.freeside-evidence/review-guide.json` when warranted) together in one turn after final verification finishes so they record observed results once without follow-up edits.
 - Never make verification pass by deleting or skipping a relevant test, weakening a valid assertion, broadening an exclusion, suppressing an error, or editing generated output without regenerating it from its source.
 - Stop when proceeding would require inventing observable behavior, settling a product or policy question the specification leaves open, widening scope, crossing a stated invariant, non-goal, or replan trigger, or relying on an unavailable capability or input. Do not invent an alternate authority or bypass a gate. To stop, use the blocked outcome below.
 
