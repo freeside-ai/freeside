@@ -246,7 +246,7 @@ func TestHostLaunchEnvironmentIsTheFixedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := strings.Split(strings.TrimSpace(string(transcript)), "\n")
-	want := agentEnv(f.cfg, layoutFor(f.cfg.RunsRoot, "env"))
+	want := foregroundCheckEnv(f.cfg, layoutFor(f.cfg.RunsRoot, "env"))
 	slices.Sort(env)
 	slices.Sort(want)
 	if !slices.Equal(env, want) {
