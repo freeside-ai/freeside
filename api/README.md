@@ -126,6 +126,13 @@ daemon and the app beside the digest, and `GET /health` reports them as
   prompt in place of the loaded one, so an older app that never sends it
   gets the same answers as before, and an older daemon ignores the
   parameter from a newer app.
+- **The transcript's required `format` field left the level and floor
+  unchanged.** It is an added response field, so an older app ignores it.
+  A newer app reading an older daemon's answer, which has no `format`,
+  decodes it as `unknown`, the same as a value it doesn't know, and shows
+  the transcript as inert raw lines rather than guessing a protocol. Only
+  the transcript response takes that fallback; every other required field
+  still fails to decode when it is missing.
 - **Level 5 kept the floor at 0.** It added the `CompleteTaskRecord`
   arm to `CommandResult.record`, a new `oneOf` arm in a response. Only an
   app that sends `complete_task` can get that record, so a level 4 app

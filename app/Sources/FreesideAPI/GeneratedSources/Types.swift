@@ -7121,6 +7121,17 @@ public enum Components {
             case withheld = "withheld"
             case unknown = "unknown"
         }
+        /// The stream protocol the invocation's agent CLI writes, set from its recorded admission: the admission kind and the agent binding's harness, never the bytes, the caller, or the current lineup. claude_stream_json for a Claude writer or reviewer, and for an execution admitted before bindings recorded a harness; codex_jsonl for Codex's JSON events; acp for an Antigravity writer's Agent Client Protocol stream; antigravity_stream_json for an Antigravity review's headless stream JSON. It names the protocol only: it says nothing about whether bytes are available, valid, or safe to trust, and it is the same for an invocation's live and kept bytes. The daemon never sends unknown. A client reads a value it doesn't know, or a response with no format from an older daemon, as unknown and shows the bytes as inert raw lines, never as another protocol's events.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/InvocationTranscriptFormat`.
+        @frozen public enum InvocationTranscriptFormat: String, Codable, Hashable, Sendable, CaseIterable {
+            case claude_stream_json = "claude_stream_json"
+            case codex_jsonl = "codex_jsonl"
+            case acp = "acp"
+            case antigravity_stream_json = "antigravity_stream_json"
+            case unknown = "unknown"
+        }
         /// One writer or reviewer invocation's transcript, prompt, and operator messages. None of it is verified evidence. The transcript and prompt are agent context: the transcript is the agent CLI's stream, and the prompt is the text the daemon rendered for the writer. The operator messages are what operators sent the writer. For an ended writer, the client fetches the transcript's bytes by digest from GET /attachments/{digest}. For a running writer or reviewer, `live` carries its records directly.
         ///
         ///
@@ -7132,6 +7143,8 @@ public enum Components {
             public var invocation_id: Swift.String
             /// - Remark: Generated from `#/components/schemas/InvocationTranscript/availability`.
             public var availability: Components.Schemas.InvocationTranscriptAvailability
+            /// - Remark: Generated from `#/components/schemas/InvocationTranscript/format`.
+            public var format: Components.Schemas.InvocationTranscriptFormat
             /// The invocation's agent-transcript claim, served only when availability is available; null when the invocation recorded none or the blob store no longer holds its bytes.
             ///
             ///
@@ -7200,6 +7213,7 @@ public enum Components {
             ///   - run_id:
             ///   - invocation_id:
             ///   - availability:
+            ///   - format:
             ///   - transcript: The invocation's agent-transcript claim, served only when availability is available; null when the invocation recorded none or the blob store no longer holds its bytes.
             ///   - live: A running writer's or reviewer's scanned records, served only when availability is live; null otherwise.
             ///   - prompt: The prompt the writer received, read from the stage driver's record and re-checked against the invocation's admission; null when none is held, the record fails that check, or the request set `omit_prompt`.
@@ -7208,6 +7222,7 @@ public enum Components {
                 run_id: Swift.String,
                 invocation_id: Swift.String,
                 availability: Components.Schemas.InvocationTranscriptAvailability,
+                format: Components.Schemas.InvocationTranscriptFormat,
                 transcript: Components.Schemas.InvocationTranscript.transcriptPayload? = nil,
                 live: Components.Schemas.InvocationTranscript.livePayload? = nil,
                 prompt: Swift.String? = nil,
@@ -7216,6 +7231,7 @@ public enum Components {
                 self.run_id = run_id
                 self.invocation_id = invocation_id
                 self.availability = availability
+                self.format = format
                 self.transcript = transcript
                 self.live = live
                 self.prompt = prompt
@@ -7225,6 +7241,7 @@ public enum Components {
                 case run_id
                 case invocation_id
                 case availability
+                case format
                 case transcript
                 case live
                 case prompt

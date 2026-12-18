@@ -565,7 +565,8 @@ public enum RunFixtures {
             start: after, end: Int64(bytes.count), records: .init(bytes[Int(after)...]),
             omitted_before: false, unreadable_records: 0)
         return .init(
-            run_id: runID, invocation_id: invocationID, availability: .live, transcript: nil,
+            run_id: runID, invocation_id: invocationID, availability: .live, format: .claude_stream_json,
+            transcript: nil,
             live: .init(value1: live), prompt: writerPrompt, operator_messages: [])
     }
 
@@ -573,8 +574,8 @@ public enum RunFixtures {
         runID: String, invocationID: String
     ) -> Components.Schemas.InvocationTranscript {
         .init(
-            run_id: runID, invocation_id: invocationID, availability: .withheld, transcript: nil, live: nil,
-            prompt: writerPrompt, operator_messages: [])
+            run_id: runID, invocation_id: invocationID, availability: .withheld, format: .claude_stream_json,
+            transcript: nil, live: nil, prompt: writerPrompt, operator_messages: [])
     }
 
     private static let transcriptlessRunIDs: Set<String> = ["run-oriole-121"]
@@ -591,7 +592,7 @@ public enum RunFixtures {
         guard ended, !transcriptlessRunIDs.contains(runID) else {
             return .init(
                 run_id: runID, invocation_id: invocation.invocation_id, availability: .unavailable,
-                transcript: nil, live: nil, prompt: nil, operator_messages: [])
+                format: .claude_stream_json, transcript: nil, live: nil, prompt: nil, operator_messages: [])
         }
         let finished = invocation.status == .completed
         let content = finished ? finishedTranscript : failedTranscript
@@ -611,7 +612,7 @@ public enum RunFixtures {
                 availability: .available))
         return .init(
             run_id: runID, invocation_id: invocation.invocation_id, availability: .available,
-            transcript: .init(value1: claim), live: nil, prompt: writerPrompt,
+            format: .claude_stream_json, transcript: .init(value1: claim), live: nil, prompt: writerPrompt,
             operator_messages: [])
     }
 

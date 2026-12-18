@@ -149,6 +149,7 @@ func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 		"OperatorMessageRefusal":      enumStrings(domain.AllOperatorMessageRefusals),
 
 		"InvocationTranscriptAvailability": enumStrings(signet.AllInvocationTranscriptAvailabilities),
+		"InvocationTranscriptFormat":       enumStrings(signet.AllInvocationTranscriptFormats),
 		"DeviceTestNotificationOutcome":    enumStrings(signet.AllDeviceTestNotificationOutcomes),
 	}
 	spec := map[string][]string{}

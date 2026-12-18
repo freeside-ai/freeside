@@ -23,6 +23,7 @@ struct AgentTranscriptSheet: View {
     let mediaType: String
     let title: String
     let outcome: Outcome
+    var format: AgentTranscriptPresentation.Format = .claude
     var workingTime: TimeInterval? = nil
     var prompt: String? = nil
     var running: Running? = nil
@@ -43,7 +44,8 @@ struct AgentTranscriptSheet: View {
 
     init(
         digest: String, bytes: [UInt8], mediaType: String, title: String, outcome: Outcome,
-        workingTime: TimeInterval? = nil, prompt: String? = nil, running: Running? = nil,
+        format: AgentTranscriptPresentation.Format = .claude, workingTime: TimeInterval? = nil, prompt: String? = nil,
+        running: Running? = nil,
         operatorMessages: [Components.Schemas.OperatorMessage] = [], composer: WriterMessageComposer? = nil,
         folds: AgentTranscriptFoldPreferences = .shared,
         presentation: AgentTranscriptPresentation? = nil, showsRaw: Bool = false,
@@ -54,6 +56,7 @@ struct AgentTranscriptSheet: View {
         self.mediaType = mediaType
         self.title = title
         self.outcome = outcome
+        self.format = format
         self.workingTime = workingTime
         self.prompt = prompt
         self.running = running
@@ -67,6 +70,7 @@ struct AgentTranscriptSheet: View {
     }
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
+    private var showsRawLines: Bool { showsRaw || !format.readsEvents }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -134,8 +138,9 @@ struct AgentTranscriptSheet: View {
         .task {
             guard running == nil, presentation == nil else { return }
             let bytes = bytes
+            let format = format
             let parsing = Task.detached(priority: .userInitiated) {
-                AgentTranscriptPresentation(bytes: bytes, streamEnded: true)
+                AgentTranscriptPresentation(bytes: bytes, streamEnded: true, format: format)
             }
             let parsed = await parsing.value
             guard !Task.isCancelled else { return }
@@ -144,7 +149,7 @@ struct AgentTranscriptSheet: View {
     }
 
     private var showsRunningConversation: Bool {
-        outcome == .running && !showsRaw && running?.presentation != nil
+        outcome == .running && !showsRawLines && running?.presentation != nil
     }
 
     private func scrollFromKey(_ press: KeyPress) -> KeyPress.Result {
@@ -166,11 +171,14 @@ struct AgentTranscriptSheet: View {
         }
     }
 
+    @ViewBuilder
     private var viewLink: some View {
-        Button(showsRaw ? "Conversation" : "Raw") { showsRaw.toggle() }
-            .buttonStyle(.plain)
-            .font(FreesideFont.noticeAction)
-            .foregroundStyle(Color.accentText)
+        if format.readsEvents {
+            Button(showsRaw ? "Conversation" : "Raw") { showsRaw.toggle() }
+                .buttonStyle(.plain)
+                .font(FreesideFont.noticeAction)
+                .foregroundStyle(Color.accentText)
+        }
     }
 
     private func noticeBanner(_ notice: String) -> some View {
@@ -215,7 +223,7 @@ struct AgentTranscriptSheet: View {
     @ViewBuilder
     private func scrolled(_ presentation: AgentTranscriptPresentation) -> some View {
         let content = Group {
-            if showsRaw {
+            if showsRawLines {
                 RawView(presentation: presentation, mediaType: mediaType, lazy: rendersScrollableContent)
             } else {
                 ConversationContent(
@@ -232,8 +240,8 @@ struct AgentTranscriptSheet: View {
         .padding(.top, 12)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        let anchor: UnitPoint = showsRaw ? .top : .bottom
-        if rendersScrollableContent, outcome == .running, !showsRaw {
+        let anchor: UnitPoint = showsRawLines ? .top : .bottom
+        if rendersScrollableContent, outcome == .running, !showsRawLines {
             ScrollView {
                 content
             }
@@ -251,7 +259,7 @@ struct AgentTranscriptSheet: View {
                 content
             }
             .defaultScrollAnchor(anchor, for: .initialOffset)
-            .id(showsRaw)
+            .id(showsRawLines)
         } else if let screenshotHeight {
             content
                 .fixedSize(horizontal: false, vertical: true)

@@ -2,6 +2,7 @@
   "run_id": "run-570",
   "invocation_id": "writer-570",
   "availability": "live",
+  "format": "claude_stream_json",
   "transcript": null,
   "live": {
     "start": 4096,

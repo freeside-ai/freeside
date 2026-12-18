@@ -37,10 +37,35 @@ func (a InvocationTranscriptAvailability) valid() bool {
 	}
 }
 
+type InvocationTranscriptFormat string
+
+const (
+	InvocationTranscriptClaudeStreamJSON      InvocationTranscriptFormat = "claude_stream_json"
+	InvocationTranscriptCodexJSONL            InvocationTranscriptFormat = "codex_jsonl"
+	InvocationTranscriptACP                   InvocationTranscriptFormat = "acp"
+	InvocationTranscriptAntigravityStreamJSON InvocationTranscriptFormat = "antigravity_stream_json"
+)
+
+var AllInvocationTranscriptFormats = []InvocationTranscriptFormat{
+	InvocationTranscriptClaudeStreamJSON, InvocationTranscriptCodexJSONL,
+	InvocationTranscriptACP, InvocationTranscriptAntigravityStreamJSON,
+}
+
+func (f InvocationTranscriptFormat) valid() bool {
+	switch f {
+	case InvocationTranscriptClaudeStreamJSON, InvocationTranscriptCodexJSONL,
+		InvocationTranscriptACP, InvocationTranscriptAntigravityStreamJSON:
+		return true
+	default:
+		return false
+	}
+}
+
 type InvocationTranscript struct {
 	RunID            domain.RunID                     `json:"run_id"`
 	InvocationID     domain.InvocationID              `json:"invocation_id"`
 	Availability     InvocationTranscriptAvailability `json:"availability"`
+	Format           InvocationTranscriptFormat       `json:"format"`
 	Transcript       *domain.AgentClaim               `json:"transcript"`
 	Live             *LiveTranscript                  `json:"live"`
 	Prompt           *string                          `json:"prompt"`
@@ -62,13 +87,16 @@ func (s *Service) GetInvocationTranscript(
 ) (InvocationTranscript, error) {
 	var claim *domain.AgentClaim
 	var servedLive bool
+	var format InvocationTranscriptFormat
 	var messages []domain.OperatorMessage
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		run, err := visibleRun(ctx, tx, runID)
 		if err != nil {
 			return err
 		}
-		admittedRun, reviewer, err := admittedInvocationRun(ctx, tx, invocationID)
+		var admittedRun domain.RunID
+		var reviewer bool
+		admittedRun, reviewer, format, err = admittedInvocation(ctx, tx, invocationID)
 		if err != nil {
 			return err
 		}
@@ -94,7 +122,7 @@ func (s *Service) GetInvocationTranscript(
 	}
 	out := InvocationTranscript{
 		RunID: runID, InvocationID: invocationID, Availability: InvocationTranscriptUnavailable,
-		OperatorMessages: messages,
+		Format: format, OperatorMessages: messages,
 	}
 	if out.OperatorMessages == nil {
 		out.OperatorMessages = []domain.OperatorMessage{}
@@ -115,24 +143,60 @@ func (s *Service) GetInvocationTranscript(
 	return out, err
 }
 
-func admittedInvocationRun(
+func admittedInvocation(
 	ctx context.Context, tx *store.ReadTx, id domain.InvocationID,
-) (runID domain.RunID, reviewer bool, err error) {
+) (runID domain.RunID, reviewer bool, format InvocationTranscriptFormat, err error) {
 	admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
 	if err == nil {
-		return admission.RunID, false, nil
+		var harness domain.HarnessClientKind
+		if admission.AgentBinding != nil {
+			harness = admission.AgentBinding.HarnessClient
+		}
+		format, err = executionTranscriptFormat(id, harness)
+		return admission.RunID, false, format, err
 	}
 	if !errors.Is(err, store.ErrNotFound) {
-		return "", false, err
+		return "", false, "", err
 	}
 	review, reviewErr := tx.GetReviewAdmission(ctx, id)
 	if errors.Is(reviewErr, store.ErrNotFound) {
-		return "", false, err
+		return "", false, "", err
 	}
 	if reviewErr != nil {
-		return "", false, reviewErr
+		return "", false, "", reviewErr
 	}
-	return review.RunID, true, nil
+	format, err = reviewTranscriptFormat(id, review.AgentBinding.HarnessClient)
+	return review.RunID, true, format, err
+}
+
+func executionTranscriptFormat(
+	id domain.InvocationID, harness domain.HarnessClientKind,
+) (InvocationTranscriptFormat, error) {
+	switch harness {
+	case "", domain.HarnessClientClaudeCode:
+		return InvocationTranscriptClaudeStreamJSON, nil
+	case domain.HarnessClientCodexCLI:
+		return InvocationTranscriptCodexJSONL, nil
+	case domain.HarnessClientAntigravityCLI:
+		return InvocationTranscriptACP, nil
+	}
+	return "", fmt.Errorf("invocation %s admission records harness %q: %w",
+		id, harness, domain.ErrInvalidHarnessClientKind)
+}
+
+func reviewTranscriptFormat(
+	id domain.InvocationID, harness domain.HarnessClientKind,
+) (InvocationTranscriptFormat, error) {
+	switch harness {
+	case "", domain.HarnessClientClaudeCode:
+		return InvocationTranscriptClaudeStreamJSON, nil
+	case domain.HarnessClientCodexCLI:
+		return InvocationTranscriptCodexJSONL, nil
+	case domain.HarnessClientAntigravityCLI:
+		return InvocationTranscriptAntigravityStreamJSON, nil
+	}
+	return "", fmt.Errorf("review %s admission records harness %q: %w",
+		id, harness, domain.ErrInvalidHarnessClientKind)
 }
 
 func recordedWriter(run domain.Run, id domain.InvocationID) bool {

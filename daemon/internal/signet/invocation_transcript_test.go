@@ -556,3 +556,83 @@ func TestInvocationTranscriptRefusesAClaimNotSensitiveHeadIndependentAndTextless
 		})
 	}
 }
+
+func (f transcriptFixture) seedHarnessReview(
+	t *testing.T, runID domain.RunID, invocation domain.InvocationID, harness domain.HarnessClientKind,
+) {
+	t.Helper()
+	admission := fake.SeededReviewAdmission(runID, invocation)
+	admission.AgentBinding.HarnessClient = harness
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(context.Background(), corpusRun(runID)); err != nil {
+			return err
+		}
+		return tx.PutReviewAdmission(context.Background(), *admission)
+	})
+}
+
+func TestInvocationTranscriptFormatFollowsTheAdmission(t *testing.T) {
+	t.Parallel()
+	f := newTranscriptFixture(t)
+	*f.prompts = stubPrompts{prompt: "Implement the approved work item.", found: true}
+	same := &stubLive{
+		availability: signet.InvocationTranscriptLive,
+		live:         &signet.LiveTranscript{End: 18, Records: []byte(`{"type":"result"}` + "\n")},
+	}
+	*f.live = same
+
+	f.seedWriter(t, "run-writer", "writer-legacy")
+	digest := f.storeBytes(t, []byte("stream\n"))
+	f.seedWriter(t, "run-kept", "writer-kept",
+		transcriptClaimFixture("writer-kept", "agent-transcript-writer-kept", digest, domain.EvidenceMediaApplicationJSONL))
+	gone := domain.Digest("sha256:" + strings.Repeat("e", 64))
+	f.seedWriter(t, "run-gone", "writer-gone",
+		transcriptClaimFixture("writer-gone", "agent-transcript-writer-gone", gone, domain.EvidenceMediaApplicationJSONL))
+	writer := f.mustGet(t, "run-writer", "writer-legacy")
+	for _, tc := range []struct {
+		harness domain.HarnessClientKind
+		want    signet.InvocationTranscriptFormat
+	}{
+		{"", signet.InvocationTranscriptClaudeStreamJSON},
+		{domain.HarnessClientClaudeCode, signet.InvocationTranscriptClaudeStreamJSON},
+		{domain.HarnessClientCodexCLI, signet.InvocationTranscriptCodexJSONL},
+		{domain.HarnessClientAntigravityCLI, signet.InvocationTranscriptAntigravityStreamJSON},
+	} {
+		runID := domain.RunID("run-review-" + string(tc.harness))
+		invocation := domain.InvocationID("review-" + string(tc.harness))
+		f.seedHarnessReview(t, runID, invocation, tc.harness)
+		review := f.mustGet(t, runID, invocation)
+		if review.Format != tc.want || !bytes.Equal(review.Live.Records, writer.Live.Records) {
+			t.Errorf("review with harness %q = %q, want %q", tc.harness, review.Format, tc.want)
+		}
+	}
+	if writer.Format != signet.InvocationTranscriptClaudeStreamJSON {
+		t.Errorf("writer without a binding over the same bytes = %q, want claude_stream_json", writer.Format)
+	}
+
+	withheld := &stubLive{availability: signet.InvocationTranscriptWithheld}
+	for _, tc := range []struct {
+		runID        domain.RunID
+		invocation   domain.InvocationID
+		query        string
+		live         signet.LiveTranscriptReader
+		availability signet.InvocationTranscriptAvailability
+	}{
+		{"run-kept", "writer-kept", "", same, signet.InvocationTranscriptAvailable},
+		{"run-gone", "writer-gone", "", same, signet.InvocationTranscriptUnavailable},
+		{"run-writer", "writer-legacy", "?omit_prompt=true", same, signet.InvocationTranscriptLive},
+		{"run-writer", "writer-legacy", "", withheld, signet.InvocationTranscriptWithheld},
+		{"run-writer", "writer-legacy", "", nil, signet.InvocationTranscriptUnavailable},
+	} {
+		*f.live = tc.live
+		code, body := f.getQuery(t, tc.runID, tc.invocation, tc.query)
+		var got signet.InvocationTranscript
+		if err := json.Unmarshal(body, &got); code != http.StatusOK || err != nil {
+			t.Fatalf("%s%s = %d %s", tc.invocation, tc.query, code, body)
+		}
+		if got.Availability != tc.availability ||
+			!bytes.Contains(body, []byte(`"format":"claude_stream_json"`)) {
+			t.Errorf("%s%s = %s, want %s and claude_stream_json", tc.invocation, tc.query, body, tc.availability)
+		}
+	}
+}

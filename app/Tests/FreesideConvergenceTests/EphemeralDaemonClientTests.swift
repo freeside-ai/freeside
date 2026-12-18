@@ -79,6 +79,7 @@ struct EphemeralDaemonClientTests {
             return answer
         }
         #expect(buffer.end > streamedEnd)
+        #expect(acknowledged.format == .claude_stream_json)
         let acknowledgedEntries = AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false).entries.count
         #expect(acknowledgedEntries > streamedEntries)
         let polled = try #require(acknowledged.operator_messages.first { $0.command_id == sent.command_id })

@@ -1,4 +1,5 @@
 import Foundation
+import FreesideAPI
 
 package struct AgentTranscriptPresentation: Sendable, Equatable {
     package struct Call: Identifiable, Sendable, Equatable {
@@ -188,8 +189,9 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
                 let start = consumedCount - unfinished.count
                 ranges.append(start..<consumedCount)
                 let number = ranges.count
-                let object = (try? JSONSerialization.jsonObject(with: Data(unfinished))) as? [String: Any]
-                if let object {
+                if !format.readsEvents {
+                    partial = !streamEnded
+                } else if let object = (try? JSONSerialization.jsonObject(with: Data(unfinished))) as? [String: Any] {
                     if !builder.apply(object) {
                         unreadable.append(Line(id: number, text: String(decoding: unfinished, as: UTF8.self)))
                     }
@@ -208,6 +210,7 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
         }
 
         private mutating func parseCompletedLine(_ line: some Collection<UInt8>, number: Int) {
+            guard format.readsEvents else { return }
             let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any]
             guard let object, builder.apply(object) else {
                 unreadable.append(Line(id: number, text: String(decoding: line, as: UTF8.self)))
@@ -235,15 +238,18 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
     }
 
     package enum Format: Sendable, Equatable {
-        case claude, codex, antigravity
+        case claude, codex, antigravity, raw
 
-        package init(reviewProvider: String?) {
-            switch reviewProvider {
-            case "openai": self = .codex
-            case "google": self = .antigravity
-            default: self = .claude
+        package init(_ tag: Components.Schemas.InvocationTranscriptFormat) {
+            switch tag {
+            case .claude_stream_json: self = .claude
+            case .codex_jsonl: self = .codex
+            case .antigravity_stream_json: self = .antigravity
+            case .acp, .unknown: self = .raw
             }
         }
+
+        package var readsEvents: Bool { self != .raw }
     }
 
     static let workspacePrefix = "/workspace"
@@ -295,6 +301,7 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
             case .claude: applyClaude(object)
             case .codex: applyCodex(object)
             case .antigravity: applyAntigravity(object)
+            case .raw: false
             }
         }
 

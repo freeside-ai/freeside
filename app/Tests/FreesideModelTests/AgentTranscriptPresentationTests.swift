@@ -1,4 +1,5 @@
 import Foundation
+import FreesideAPI
 import Testing
 
 @testable import FreesideModel
@@ -406,13 +407,30 @@ import Testing
         #"{"type":"turn.completed","usage":{"input_tokens":65818,"cached_input_tokens":43520,"cache_write_input_tokens":0,"output_tokens":285,"reasoning_output_tokens":22}}"#,
     ]
 
-    @Test func aCodexReviewersEventsReadAsItsConversation() throws {
-        #expect(Presentation.Format(reviewProvider: "openai") == .codex)
-        #expect(Presentation.Format(reviewProvider: "google") == .antigravity)
-        #expect(Presentation.Format(reviewProvider: "anthropic") == .claude)
-        #expect(Presentation.Format(reviewProvider: "unknown") == .claude)
-        #expect(Presentation.Format(reviewProvider: nil) == .claude)
+    @Test func anUnsupportedTagShowsClaudeLookingLinesAsInertRawLines() throws {
+        #expect(Presentation.Format(.claude_stream_json) == .claude)
+        #expect(Presentation.Format(.codex_jsonl) == .codex)
+        #expect(Presentation.Format(.antigravity_stream_json) == .antigravity)
+        #expect(Presentation.Format(.acp) == .raw)
+        #expect(Presentation.Format(.unknown) == .raw)
 
+        let finished =
+            try Self.assistant([["type": "text", "text": "Done."]]) + "\n"
+            + #"{"type":"result","subtype":"success","is_error":false,"result":"Done."}"# + "\n"
+        for streamEnded in [false, true] {
+            var parser = Presentation.Parser(format: .raw)
+            parser.append(Array(finished.utf8))
+            parser.append(Array(#"{"type":"assistant""#.utf8))
+            let bytes = Array((finished + #"{"type":"assistant""#).utf8)
+            let value = parser.presentation(of: bytes, streamEnded: streamEnded)
+            #expect(value.entries.isEmpty && value.result == nil && value.underWay == nil)
+            #expect(value.unreadable.isEmpty)
+            #expect(Array(value.lines) == finished.split(separator: "\n").map(String.init) + [#"{"type":"assistant""#])
+            #expect(value.endsWithPartialLine == !streamEnded)
+        }
+    }
+
+    @Test func aCodexReviewersEventsReadAsItsConversation() throws {
         let stream = Self.codexReviewLines.joined(separator: "\n") + "\n"
         let value = Presentation(bytes: Array(stream.utf8), streamEnded: true, format: .codex)
         #expect(value.unreadable.map(\.id) == [1, 2])
@@ -524,6 +542,8 @@ import Testing
                 #"{"event":"step_update","step_update":{"step_index":6,"step_type":"agent_response","state":"DONE","text_delta":"Checking café 🚀."}}"#,
                 at: 6)
             return lines
+        case .raw:
+            return try chunkedStreamLines(for: .claude)
         }
     }
 
@@ -537,7 +557,7 @@ import Testing
         return nil
     }
 
-    @Test(arguments: [AgentTranscriptPresentation.Format.claude, .codex, .antigravity])
+    @Test(arguments: [AgentTranscriptPresentation.Format.claude, .codex, .antigravity, .raw])
     func incrementalParsingMatchesOneShotAcrossChunkBoundaries(format: AgentTranscriptPresentation.Format) throws {
         let lines = try Self.chunkedStreamLines(for: format)
         let bytes = Array(lines.joined(separator: "\n").utf8)
