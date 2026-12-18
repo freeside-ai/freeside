@@ -43,7 +43,7 @@ type cordonedReviewConfig struct {
 	inputBlobs          runnerio.InputBlobSource
 	admit               func(context.Context, exec.ReviewRequest) error
 	readToken           func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
-	codexAccess         func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
+	codexAccess         codexAccessFunc
 	codexIdentity       domain.AuthIdentityID
 	antigravity         *antigravityReviews
 	prove               func(context.Context) error

@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
@@ -165,8 +166,8 @@ func runAuthAdoptCommand(
 		}
 	}
 
-	shared := func(identity domain.AuthIdentity, client domain.HarnessClientKind, route, owner string) ward.AuthAdoptionConfig {
-		return ward.AuthAdoptionConfig{
+	shared := func(identity domain.AuthIdentity, client domain.HarnessClientKind, route, owner string) credential.AuthAdoptionConfig {
+		return credential.AuthAdoptionConfig{
 			Identity:     identity,
 			EnrollmentID: domain.ClientEnrollmentID(string(identity.ID) + "/" + string(client)),
 			Route:        route, CostOwner: owner,
@@ -178,7 +179,7 @@ func runAuthAdoptCommand(
 		reportOut = stderr
 	}
 	var report authAdoptReport
-	claude, claudeErr := ward.AdoptClaudeAuth(ctx, ward.ClaudeAuthAdoptionConfig{
+	claude, claudeErr := credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
 		AuthAdoptionConfig: shared(claudeIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.CostOwner),
 		AccountBinding:     cfg.ClaudeAccount,
 		ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
@@ -193,7 +194,7 @@ func runAuthAdoptCommand(
 	}
 
 	var codexEnrollment, claudeReviewEnrollment *domain.ClientEnrollment
-	adoptReview := func(result ward.AuthAdoptionResult, adoptErr error) (*domain.ClientEnrollment, error) {
+	adoptReview := func(result credential.AuthAdoptionResult, adoptErr error) (*domain.ClientEnrollment, error) {
 		entry, err := adoptReportEntry(reviewIdentity, cfg.ReviewHarness, result, adoptErr)
 		if err != nil {
 			return nil, errors.Join(err, writeAdoptReport(reportOut, report))
@@ -214,7 +215,7 @@ func runAuthAdoptCommand(
 		}
 	case reviewID == claudeID:
 	case cfg.ReviewHarness == domain.HarnessClientClaudeCode:
-		review, reviewErr := ward.AdoptClaudeAuth(ctx, ward.ClaudeAuthAdoptionConfig{
+		review, reviewErr := credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
 			AuthAdoptionConfig: shared(reviewIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.ReviewCostOwner),
 			ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
 		})
@@ -222,7 +223,7 @@ func runAuthAdoptCommand(
 			return err
 		}
 	default:
-		codex, codexErr := ward.AdoptCodexAuth(ctx, ward.CodexAuthAdoptionConfig{
+		codex, codexErr := credential.AdoptCodexAuth(ctx, credential.CodexAuthAdoptionConfig{
 			AuthAdoptionConfig: shared(reviewIdentity, domain.HarnessClientCodexCLI, cfg.CodexRoute, cfg.ReviewCostOwner),
 			AuthStoreRoot:      cfg.AuthStoreRoot,
 		})
@@ -236,8 +237,8 @@ func runAuthAdoptCommand(
 	var secondEnrollment *domain.ClientEnrollment
 	var secondErr error
 	if secondID != "" {
-		var second ward.AuthAdoptionResult
-		second, secondErr = ward.AdoptClaudeAuth(ctx, ward.ClaudeAuthAdoptionConfig{
+		var second credential.AuthAdoptionResult
+		second, secondErr = credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
 			AuthAdoptionConfig: shared(secondIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.SecondCostOwner),
 			AccountBinding:     cfg.SecondClaudeAccount,
 			ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
@@ -399,11 +400,11 @@ func adoptableIdentity(
 }
 
 func adoptReportEntry(
-	identity domain.AuthIdentity, client domain.HarnessClientKind, result ward.AuthAdoptionResult, err error,
+	identity domain.AuthIdentity, client domain.HarnessClientKind, result credential.AuthAdoptionResult, err error,
 ) (authAdoptIdentity, error) {
 	entry := authAdoptIdentity{AuthIdentityID: identity.ID, Client: client}
 	switch {
-	case errors.Is(err, ward.ErrUnadoptable):
+	case errors.Is(err, credential.ErrUnadoptable):
 		entry.Status, entry.Reason = authAdoptUnadoptable, err.Error()
 		return entry, nil
 	case err != nil:

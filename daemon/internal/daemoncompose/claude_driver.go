@@ -964,7 +964,7 @@ func composeClaudeDriver(
 				Logger:     logger,
 			}.Read),
 		}
-		codexAccess = reviewerCodexAccess(cfg, reviewLifecycle, reviewConfig)
+		codexAccess = reviewerCodexAccess(cfg, st, reviewConfig)
 		reviewSource, err = newRoutedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
@@ -1129,7 +1129,7 @@ func composeClaudeDriver(
 						"%w: the reviewer line runs identity %s, and the daemon delivers only %s's credential",
 						runnerio.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
 				}
-				return codexAccess(ctx, cordonAdapterProofRunID)
+				return codexAccess(ctx, cordonAdapterProofRunID, nil)
 			}
 		}
 		if cordonBackend != nil {
@@ -1523,7 +1523,7 @@ func startClaudeConformance(
 	return startImage, overran, leftOut, nil
 }
 
-type codexAccessFunc func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
+type codexAccessFunc func(context.Context, domain.RunID, *credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error)
 
 func routedReviewerConfig(
 	cfg ClaudeDriverConfig, egress []string, adapters *wardstore.Adapters,
@@ -1541,25 +1541,40 @@ func routedReviewerConfig(
 	})
 }
 
-func reviewerCodexAccess(
-	cfg ClaudeDriverConfig, lifecycle *ward.CodexReviewLifecycle, reviewConfig ward.CodexReviewConfig,
-) codexAccessFunc {
+func reviewerCodexAccess(cfg ClaudeDriverConfig, st *store.Store, reviewConfig ward.CodexReviewConfig) codexAccessFunc {
 	if cfg.ReviewProvider.Vendor != domain.AgentVendorCodex {
 		return nil
 	}
-	return func(ctx context.Context, runID domain.RunID) (runnerio.CodexAccessSnapshot, error) {
-		return lifecycle.CordonedCodexAccessSnapshot(ctx, reviewConfig, ward.CordonedCodexAuth{
-			WorkflowRunID: runID, AuthMode: cfg.ReviewAuthMode,
-			AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
+	reader := credential.CodexAccessReader{Store: st, Auth: credential.CodexAuthConfig{
+		InputRoot:                   reviewConfig.InputRoot,
+		AccessTokenLifetimeFloor:    reviewConfig.AccessTokenLifetimeFloor,
+		AccessTokenRefreshThreshold: reviewConfig.AccessTokenRefreshThreshold,
+		AuthStoreLeaser:             reviewConfig.AuthStoreLeaser,
+		AuthRefresher:               reviewConfig.AuthRefresher,
+		AuthState:                   reviewConfig.AuthState,
+		Now:                         reviewConfig.Now,
+		ReleaseTimeout:              codexAccessReleaseTimeout,
+	}}
+	return func(
+		ctx context.Context, runID domain.RunID, admitted *credential.CodexAdmissionGeneration,
+	) (runnerio.CodexAccessSnapshot, error) {
+		return reader.Snapshot(ctx, credential.CodexAccessRequest{
+			Launch: credential.CodexAuthLaunch{
+				WorkflowRunID: runID, AuthMode: cfg.ReviewAuthMode,
+				AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
+			},
+			Admission: admitted,
 		})
 	}
 }
+
+const codexAccessReleaseTimeout = 2 * time.Minute
 
 func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuthRefresher {
 	if provider.Vendor != domain.AgentVendorCodex {
 		return nil
 	}
-	return ward.NewCodexAuthHTTPRefresher()
+	return credential.NewCodexAuthHTTPRefresher()
 }
 
 func newRoutedReviewSource(

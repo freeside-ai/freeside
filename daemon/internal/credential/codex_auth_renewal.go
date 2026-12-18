@@ -1,4 +1,4 @@
-package ward
+package credential
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const (
@@ -80,11 +81,11 @@ func RenewCodexAuth(ctx context.Context, cfg CodexAuthRenewalConfig) (_ CodexAut
 		identity.Interim.AuthStoreVolume != path {
 		return CodexAuthRenewalResult{}, errors.New("codex identity cannot renew the configured leased auth store; see freesided enroll-codex")
 	}
-	owner, err := newOwnershipLabel()
+	owner, err := newRandomToken()
 	if err != nil {
 		return CodexAuthRenewalResult{}, errors.New("mint Codex renewal lease holder")
 	}
-	holder := domain.InvocationID("codex-auth-renewal-" + owner.Value)
+	holder := domain.InvocationID("codex-auth-renewal-" + owner)
 	now := cfg.Now()
 	lease, err := cfg.AuthStoreLeaser.Acquire(ctx, cfg.AuthIdentityID, holder, now, now.Add(cfg.LeaseDuration))
 	if err != nil {
@@ -94,18 +95,18 @@ func RenewCodexAuth(ctx context.Context, cfg CodexAuthRenewalConfig) (_ CodexAut
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCodexAuthEnrollmentTeardown)
 		defer cancel()
 		err := cfg.AuthStoreLeaser.Release(releaseCtx, cfg.AuthIdentityID, holder, lease.Fence, cfg.Now())
-		if err != nil && !errors.Is(err, ErrLeaseWindowEnded) {
+		if err != nil && !errors.Is(err, runnerio.ErrLeaseWindowEnded) {
 			retErr = errors.Join(retErr, fmt.Errorf("release Codex renewal lease: %w", err))
 		}
 	}()
-	refreshCfg := CodexReviewConfig{
+	refreshCfg := CodexAuthConfig{
 		InputRoot: root, Now: cfg.Now, AuthStoreLeaser: cfg.AuthStoreLeaser, AuthRefresher: cfg.AuthRefresher,
 		AccessTokenLifetimeFloor: cfg.AccessTokenLifetimeFloor, AccessTokenRefreshThreshold: cfg.AccessTokenRefreshThreshold,
 	}
 	if err := verifyCodexAuthRefreshLease(ctx, refreshCfg, lease, cfg.AuthIdentityID, holder); err != nil {
 		return CodexAuthRenewalResult{}, err
 	}
-	_, body, metadata, err := readCodexReviewInputWithMetadata(root, path, maxCodexAuthSnapshotBytes)
+	_, body, metadata, err := ReadPrivateFile(root, path, runnerio.MaxCodexAuthSnapshotBytes)
 	if err != nil {
 		return CodexAuthRenewalResult{}, err
 	}
@@ -117,11 +118,11 @@ func RenewCodexAuth(ctx context.Context, cfg CodexAuthRenewalConfig) (_ CodexAut
 	if err != nil {
 		return CodexAuthRenewalResult{}, codexAuthRenewalRecoveryError(err)
 	}
-	_, body, metadata, err = readCodexReviewInputWithMetadata(root, path, maxCodexAuthSnapshotBytes)
+	_, body, metadata, err = ReadPrivateFile(root, path, runnerio.MaxCodexAuthSnapshotBytes)
 	if err != nil {
 		return CodexAuthRenewalResult{}, err
 	}
-	auth, expires, err := inspectCodexHostAuth(CodexAuthSubscription, body)
+	auth, expires, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, body)
 	if err != nil {
 		return CodexAuthRenewalResult{}, codexAuthRenewalRecoveryError(err)
 	}
@@ -132,7 +133,7 @@ func RenewCodexAuth(ctx context.Context, cfg CodexAuthRenewalConfig) (_ CodexAut
 		}
 		rotated = true
 	}
-	_, expires, err = InspectCodexAuthReadiness(root, path, CodexAuthSubscription, cfg.AuthIdentityID, cfg.Now(), cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold, true)
+	_, expires, err = InspectCodexAuthReadiness(root, path, runnerio.CodexAuthSubscription, cfg.AuthIdentityID, cfg.Now(), cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold, true)
 	if err != nil {
 		return CodexAuthRenewalResult{}, err
 	}

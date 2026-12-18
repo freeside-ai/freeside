@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -23,8 +24,8 @@ var enrollmentTestAt = time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 
 type fixedCodexRefresher struct{}
 
-func (fixedCodexRefresher) RefreshCodexAuth(context.Context, string) (ward.CodexAuthRefreshTokens, error) {
-	return ward.CodexAuthRefreshTokens{
+func (fixedCodexRefresher) RefreshCodexAuth(context.Context, string) (credential.CodexAuthRefreshTokens, error) {
+	return credential.CodexAuthRefreshTokens{
 		IDToken: "rotated-id", AccessToken: codexTestJWT(enrollmentTestAt.Add(4 * time.Hour)),
 		RefreshToken: "rotated-refresh",
 	}, nil
@@ -58,10 +59,10 @@ type codexEnrollmentRig struct {
 	st        *store.Store
 	adapters  wardstore.Adapters
 	storePath string
-	cfg       ward.CodexAuthEnrollmentConfig
+	cfg       credential.CodexAuthEnrollmentConfig
 }
 
-func newCodexEnrollmentRig(t *testing.T, account string, request *ward.CodexClientEnrollmentRequest) codexEnrollmentRig {
+func newCodexEnrollmentRig(t *testing.T, account string, request *credential.CodexClientEnrollmentRequest) codexEnrollmentRig {
 	t.Helper()
 	root := t.TempDir()
 	st := storetest.Open(t, filepath.Join(root, "freeside.db"), store.Options{})
@@ -81,7 +82,7 @@ func newCodexEnrollmentRig(t *testing.T, account string, request *ward.CodexClie
 	}
 	return codexEnrollmentRig{
 		st: st, adapters: *adapters, storePath: storePath,
-		cfg: ward.CodexAuthEnrollmentConfig{
+		cfg: credential.CodexAuthEnrollmentConfig{
 			InputRoot: inputRoot, InputFile: inputPath, AuthStoreRoot: storeRoot, AuthStorePath: storePath,
 			AuthIdentityID: "codex-primary", ProjectID: "project-1", Enrollment: request,
 			Journal: adapters.Enrollment, AuthStoreLeaser: adapters.Leaser,
@@ -97,7 +98,7 @@ type codexEnrollmentState struct {
 	storeBytes []byte
 }
 
-func (r codexEnrollmentRig) state(t *testing.T, result ward.CodexAuthEnrollmentResult) codexEnrollmentState {
+func (r codexEnrollmentRig) state(t *testing.T, result credential.CodexAuthEnrollmentResult) codexEnrollmentState {
 	t.Helper()
 	ctx := context.Background()
 	var state codexEnrollmentState
@@ -126,15 +127,15 @@ func (r codexEnrollmentRig) state(t *testing.T, result ward.CodexAuthEnrollmentR
 func TestCodexAuthAddMatchesEnrollCodex(t *testing.T) {
 	ctx := context.Background()
 	legacy := newCodexEnrollmentRig(t, "acct-fixture-0001", nil)
-	legacyResult, err := ward.EnrollCodexAuth(ctx, legacy.cfg)
+	legacyResult, err := credential.EnrollCodexAuth(ctx, legacy.cfg)
 	if err != nil {
 		t.Fatalf("enroll-codex sequence: %v", err)
 	}
-	request := &ward.CodexClientEnrollmentRequest{
+	request := &credential.CodexClientEnrollmentRequest{
 		EnrollmentID: "codex-primary/codex_cli", Route: "openai-subscription", CostOwner: "operator",
 	}
 	added := newCodexEnrollmentRig(t, "acct-fixture-0001", request)
-	addedResult, err := ward.EnrollCodexAuth(ctx, added.cfg)
+	addedResult, err := credential.EnrollCodexAuth(ctx, added.cfg)
 	if err != nil {
 		t.Fatalf("auth add sequence: %v", err)
 	}
@@ -205,10 +206,10 @@ func TestCodexAuthAddMatchesEnrollCodex(t *testing.T) {
 }
 
 func TestCodexAuthAddRefusesAuthWithoutAccountID(t *testing.T) {
-	rig := newCodexEnrollmentRig(t, "", &ward.CodexClientEnrollmentRequest{
+	rig := newCodexEnrollmentRig(t, "", &credential.CodexClientEnrollmentRequest{
 		EnrollmentID: "codex-primary/codex_cli", Route: "openai-subscription", CostOwner: "operator",
 	})
-	if _, err := ward.EnrollCodexAuth(context.Background(), rig.cfg); err == nil {
+	if _, err := credential.EnrollCodexAuth(context.Background(), rig.cfg); err == nil {
 		t.Fatal("enrollment without an account id succeeded")
 	}
 	if _, err := os.Stat(rig.storePath); !errors.Is(err, os.ErrNotExist) {
@@ -219,7 +220,7 @@ func TestCodexAuthAddRefusesAuthWithoutAccountID(t *testing.T) {
 
 func TestCodexAuthAddRefusesASecondIdentityForOneAccount(t *testing.T) {
 	ctx := context.Background()
-	rig := newCodexEnrollmentRig(t, "acct-fixture-0001", &ward.CodexClientEnrollmentRequest{
+	rig := newCodexEnrollmentRig(t, "acct-fixture-0001", &credential.CodexClientEnrollmentRequest{
 		EnrollmentID: "codex-primary/codex_cli", Route: "openai-subscription", CostOwner: "operator",
 	})
 	if err := rig.st.Write(ctx, func(tx *store.WriteTx) error {
@@ -230,7 +231,7 @@ func TestCodexAuthAddRefusesASecondIdentityForOneAccount(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ward.EnrollCodexAuth(ctx, rig.cfg); !errors.Is(err, domain.ErrAccountBindingTaken) {
+	if _, err := credential.EnrollCodexAuth(ctx, rig.cfg); !errors.Is(err, domain.ErrAccountBindingTaken) {
 		t.Fatalf("second identity for one account = %v, want ErrAccountBindingTaken", err)
 	}
 	assertNoIdentity(t, rig.st, "codex-primary")

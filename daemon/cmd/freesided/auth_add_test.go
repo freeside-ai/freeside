@@ -155,7 +155,7 @@ func TestAuthAddCodexEnrollsAndListsTheEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auth add: %v; stderr = %s", err, stderr.String())
 	}
-	var result ward.CodexAuthEnrollmentResult
+	var result credential.CodexAuthEnrollmentResult
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 		t.Fatalf("decode %q: %v", stdout.String(), err)
 	}
@@ -246,7 +246,7 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 		if err := runAuthAddCommand(ctx, addArgs, nil, &stdout, &stderr, deps); err != nil {
 			t.Fatalf("auth add (%s): %v; stderr = %s", verb, err, stderr.String())
 		}
-		var result ward.CodexAuthEnrollmentResult
+		var result credential.CodexAuthEnrollmentResult
 		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 			t.Fatalf("decode %q: %v", stdout.String(), err)
 		}

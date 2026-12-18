@@ -255,7 +255,6 @@ type (
 	SetupToken                  = runnerio.SetupToken
 	CodexAuthMode               = runnerio.CodexAuthMode
 	CodexAccessSnapshot         = runnerio.CodexAccessSnapshot
-	codexAuthTokens             = runnerio.CodexAuthTokens
 	codexAuthFile               = runnerio.CodexAuthFile
 	OutputScanRefusal           = runnerio.OutputScanRefusal
 	FailureEvidence             = runnerio.FailureEvidence
@@ -331,12 +330,6 @@ func inspectCodexAuthSnapshot(mode CodexAuthMode, body []byte) (*time.Time, erro
 func inspectCodexHostAuth(mode CodexAuthMode, body []byte) (codexAuthFile, *time.Time, error) {
 	return runnerio.InspectCodexHostAuth(mode, body)
 }
-
-func codexAuthTokensExpose(tokens *codexAuthTokens, secret string) bool {
-	return runnerio.CodexAuthTokensExpose(tokens, secret)
-}
-
-func jwtExpiry(token string) (time.Time, error) { return runnerio.JWTExpiry(token) }
 
 func HandoffCheckFailureOf(err error) *domain.HandoffCheckFailure {
 	return runnerio.HandoffCheckFailureOf(err)

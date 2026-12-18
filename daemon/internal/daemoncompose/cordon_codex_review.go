@@ -6,11 +6,11 @@ import (
 	"fmt"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var errNoCordonedCodexCLI = errors.New("the daemon's host pins no Codex CLI for a cordoned review")
@@ -42,10 +42,13 @@ func launchCodexCordonedReview(
 	ctx context.Context, s *cordonedReviewSource, start cordonedReviewStart,
 ) (cordonedReviewLaunch, error) {
 	req := start.req
-	snapshot, err := s.cfg.codexAccess(ctx, req.RunID)
+	binding := req.Admission.AgentBinding
+	snapshot, err := s.cfg.codexAccess(ctx, req.RunID, &credential.CodexAdmissionGeneration{
+		EnrollmentID: binding.EnrollmentID, Generation: binding.EnrollmentGeneration,
+	})
 	if err != nil {
 		return nil, &exec.ReviewSourceFailure{
-			Class: ward.ClassifyCodexLaunchFailure(err),
+			Class: credential.ClassifyCodexLaunchFailure(err),
 			Err:   fmt.Errorf("identity %s's access-only snapshot: %w", s.cfg.codexIdentity, err),
 		}
 	}

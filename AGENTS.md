@@ -1183,8 +1183,10 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/claudetoken/` (the daemon-owned host store for enrolled Claude
   setup tokens and its cordon probe file),
   `internal/credential/` (enrolls a Claude setup token on the host, reads
-  enrolled tokens for every launch and probe, and decides which stored
-  credentials are marked damaged),
+  enrolled tokens for every launch and probe, decides which stored
+  credentials are marked damaged, enrolls, refreshes, and renews a Codex
+  subscription store under its lease, and reads the admission-bound
+  access-only snapshot a cordoned Codex launch runs on),
   `internal/store/auth_identity.go`,
   `internal/store/codex_reenrollment*.go`, `internal/store/mint_audit.go`,
   `internal/store/installation_mint_audit.go`,

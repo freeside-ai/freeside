@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
@@ -1176,16 +1177,7 @@ func classifyCodexLaunchFailure(err error) domain.ReviewFailureClass {
 	if errors.Is(err, ErrMemoryLimit) && !errors.Is(err, ErrConformance) {
 		return domain.ReviewFailureConfiguration
 	}
-	if errors.Is(err, ErrCodexReviewOperational) {
-		return domain.ReviewFailureTransient
-	}
-	if errors.Is(err, ErrConformance) {
-		return domain.ReviewFailureContradiction
-	}
-	if errors.Is(err, ErrInvalidCodexReviewSpec) {
-		return domain.ReviewFailureConfiguration
-	}
-	return domain.ReviewFailureTransient
+	return credential.ClassifyCodexLaunchFailure(err)
 }
 
 func classifyCodexObservationFailure(err error) domain.ReviewFailureClass {

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -30,7 +31,7 @@ type authAddDeps struct {
 
 func productionAuthAddDeps() authAddDeps {
 	return authAddDeps{
-		codexRefresher: ward.NewCodexAuthHTTPRefresher(),
+		codexRefresher: credential.NewCodexAuthHTTPRefresher(),
 		runtime:        func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
 		codexModelDiscovery: func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer {
 			return daemoncompose.ProductionCodexModelDiscoverer(runtime, nil, "")
@@ -108,17 +109,17 @@ func runAuthAddCommand(
 	case domain.HarnessClientClaudeCode:
 		return errors.New("claude_code enrolls on the host, not through the container runtime")
 	case domain.HarnessClientCodexCLI:
-		result, err = ward.EnrollCodexAuth(ctx, ward.CodexAuthEnrollmentConfig{
+		result, err = credential.EnrollCodexAuth(ctx, credential.CodexAuthEnrollmentConfig{
 			InputRoot: cfg.InputRoot, InputFile: cfg.InputFile,
 			AuthStoreRoot: cfg.AuthStoreRoot, AuthStorePath: cfg.AuthStorePath,
 			AuthIdentityID: identityID, ProjectID: domain.ProjectID(cfg.ProjectID),
-			Enrollment: &ward.CodexClientEnrollmentRequest{
+			Enrollment: &credential.CodexClientEnrollmentRequest{
 				EnrollmentID: enrollmentID, Route: cfg.Route, CostOwner: cfg.CostOwner,
 			},
 			Journal: adapters.Enrollment, AuthStoreLeaser: adapters.Leaser,
 			AuthRefresher: deps.codexRefresher,
 		})
-		if errors.Is(err, ward.ErrCodexAuthAlreadyEnrolled) {
+		if errors.Is(err, credential.ErrCodexAuthAlreadyEnrolled) {
 			result, err = adoptEnrolledCodexStore(ctx, adapters, cfg, identityID, enrollmentID, stderr)
 		}
 		if err == nil {
@@ -153,37 +154,37 @@ func writeEnrollmentResult(stdout io.Writer, result any) error {
 func adoptEnrolledCodexStore(
 	ctx context.Context, adapters *wardstore.Adapters, cfg authAddConfig,
 	identityID domain.AuthIdentityID, enrollmentID domain.ClientEnrollmentID, stderr io.Writer,
-) (ward.CodexAuthEnrollmentResult, error) {
+) (credential.CodexAuthEnrollmentResult, error) {
 	stored, err := adapters.Leaser.GetIdentity(ctx, identityID)
 	if err != nil {
-		return ward.CodexAuthEnrollmentResult{}, err
+		return credential.CodexAuthEnrollmentResult{}, err
 	}
 	costOwner := cfg.CostOwner
 	if costOwner == "" {
 		costOwner = stored.CostOwner
 	}
 	if costOwner == "" {
-		return ward.CodexAuthEnrollmentResult{}, fmt.Errorf(
+		return credential.CodexAuthEnrollmentResult{}, fmt.Errorf(
 			"auth identity %s has no cost owner; name one with -cost-owner to enroll it", identityID)
 	}
 	identity, err := adoptableIdentity(ctx, adapters, identityID, costOwner)
 	if err != nil {
-		return ward.CodexAuthEnrollmentResult{}, err
+		return credential.CodexAuthEnrollmentResult{}, err
 	}
-	adopted, err := ward.AdoptCodexAuth(ctx, ward.CodexAuthAdoptionConfig{
-		AuthAdoptionConfig: ward.AuthAdoptionConfig{
+	adopted, err := credential.AdoptCodexAuth(ctx, credential.CodexAuthAdoptionConfig{
+		AuthAdoptionConfig: credential.AuthAdoptionConfig{
 			Identity: identity, EnrollmentID: enrollmentID, Route: cfg.Route, CostOwner: costOwner,
 			Store: adapters.Adoption, AuthStoreLeaser: adapters.Leaser,
 		},
 		AuthStoreRoot: cfg.AuthStoreRoot,
 	})
 	if err != nil {
-		return ward.CodexAuthEnrollmentResult{}, err
+		return credential.CodexAuthEnrollmentResult{}, err
 	}
 	verb := "recorded"
 	if adopted.Reused {
 		if adopted.Enrollment.Route != cfg.Route {
-			return ward.CodexAuthEnrollmentResult{}, fmt.Errorf(
+			return credential.CodexAuthEnrollmentResult{}, fmt.Errorf(
 				"auth identity %s is already enrolled as %s on route %q, not %q",
 				identityID, adopted.Enrollment.ID, adopted.Enrollment.Route, cfg.Route)
 		}
@@ -194,10 +195,10 @@ func adoptEnrolledCodexStore(
 		identityID, verb, adopted.Enrollment.ID)
 	generation := adopted.Generation
 	if generation.StoreManifestDigest == nil {
-		return ward.CodexAuthEnrollmentResult{}, fmt.Errorf("client enrollment %s generation %d: %w",
+		return credential.CodexAuthEnrollmentResult{}, fmt.Errorf("client enrollment %s generation %d: %w",
 			adopted.Enrollment.ID, generation.Ordinal, domain.ErrGenerationUndigested)
 	}
-	result := ward.CodexAuthEnrollmentResult{
+	result := credential.CodexAuthEnrollmentResult{
 		AuthIdentityID: identityID, AuthStorePath: generation.AuthStoreVolume,
 		LeaseFence: generation.LeaseFence, AuthStoreDigest: *generation.StoreManifestDigest,
 		EnrollmentID: adopted.Enrollment.ID,

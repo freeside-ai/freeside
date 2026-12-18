@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -32,7 +33,7 @@ func runRenewCodexCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {
 	deps := productionAuthAddDeps()
-	return runRenewCodexCommandWithDeps(ctx, args, stdout, stderr, ward.NewCodexAuthHTTPRefresher(),
+	return runRenewCodexCommandWithDeps(ctx, args, stdout, stderr, credential.NewCodexAuthHTTPRefresher(),
 		deps.runtime, deps.codexModelDiscovery)
 }
 
@@ -103,13 +104,13 @@ func runRenewCodexCommandWithDeps(
 	if err != nil {
 		return err
 	}
-	result, err := ward.RenewCodexAuth(ctx, ward.CodexAuthRenewalConfig{
+	result, err := credential.RenewCodexAuth(ctx, credential.CodexAuthRenewalConfig{
 		AuthStoreRoot: *authStoreRoot, AuthStorePath: *authStorePath,
 		AuthIdentityID: domain.AuthIdentityID(*authIdentityID),
 		AuthState:      adapters.AuthState, AuthStoreLeaser: adapters.Leaser,
 		AuthRefresher:               refresher,
-		AccessTokenLifetimeFloor:    ward.CodexAuthProductionLifetimeFloor,
-		AccessTokenRefreshThreshold: ward.CodexAuthProductionRefreshThreshold,
+		AccessTokenLifetimeFloor:    credential.CodexAuthProductionLifetimeFloor,
+		AccessTokenRefreshThreshold: credential.CodexAuthProductionRefreshThreshold,
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrUnapprovedRecipe) {

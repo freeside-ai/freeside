@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
@@ -39,12 +39,12 @@ func TestLiveCodexAuthEnrollmentSpendsAndReplaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := ward.EnrollCodexAuth(ctx, ward.CodexAuthEnrollmentConfig{
+	result, err := credential.EnrollCodexAuth(ctx, credential.CodexAuthEnrollmentConfig{
 		InputRoot: inputRoot, InputFile: inputFile,
 		AuthStoreRoot: storeRoot, AuthStorePath: storePath,
 		AuthIdentityID: "codex-enrollment-live", ProjectID: "codex-enrollment-live",
 		Journal: adapters.Enrollment, AuthStoreLeaser: adapters.Leaser,
-		AuthRefresher: ward.NewCodexAuthHTTPRefresher(),
+		AuthRefresher: credential.NewCodexAuthHTTPRefresher(),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
@@ -366,7 +367,9 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 	access := testCodexAccessSnapshot(t)
 	source, err := newCordonedReviewSource(cordonedReviewConfig{
 		vendor: vendor, codexIdentity: fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-0").AuthIdentityID,
-		codexAccess: func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) { return access, nil },
+		codexAccess: func(context.Context, domain.RunID, *credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error) {
+			return access, nil
+		},
 		antigravity: &antigravityReviews{
 			homes: antigravityHomes{store: h.st, now: now}, admitted: h.admissions.get,
 			public: func(context.Context, int64) error { return h.publicErr },
@@ -666,7 +669,7 @@ func TestCordonedCodexReviewRefusesBeforeItLaunches(t *testing.T) {
 		},
 		"a snapshot that won't cover the review": {
 			setup: func(h *cordonedReviewHarness) {
-				h.source.cfg.codexAccess = func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) {
+				h.source.cfg.codexAccess = func(context.Context, domain.RunID, *credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error) {
 					return runnerio.CodexAccessSnapshot{}, fmt.Errorf("%w: the access token expires too soon", runnerio.ErrInvalidCodexReviewSpec)
 				}
 			},
@@ -674,7 +677,7 @@ func TestCordonedCodexReviewRefusesBeforeItLaunches(t *testing.T) {
 		},
 		"a refresh that didn't finish": {
 			setup: func(h *cordonedReviewHarness) {
-				h.source.cfg.codexAccess = func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) {
+				h.source.cfg.codexAccess = func(context.Context, domain.RunID, *credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error) {
 					return runnerio.CodexAccessSnapshot{}, errors.New("the identity lease is held")
 				}
 			},
