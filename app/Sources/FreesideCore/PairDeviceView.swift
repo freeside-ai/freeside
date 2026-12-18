@@ -73,7 +73,20 @@
             }
         }
 
+        static let minimumHeight: CGFloat = 400
+
         var body: some View {
+            ScrollsBelowNaturalHeight(floor: Self.minimumHeight) {
+                ViewThatFits(in: .vertical) {
+                    content.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { content }
+                }
+            }
+            .frame(width: 420)
+            .background(Color.ground)
+        }
+
+        private var content: some View {
             VStack(alignment: .leading, spacing: 22) {
                 Text("Pair a Device")
                     .font(FreesideFont.ask)
@@ -306,6 +319,20 @@
                 .padding(.vertical, 8)
                 .background(Color.ground2, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.rule, lineWidth: 1))
+        }
+    }
+
+    private struct ScrollsBelowNaturalHeight: Layout {
+        let floor: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let natural = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).height
+            let height = min(natural, max(proposal.height ?? natural, floor))
+            return subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
         }
     }
 #endif
