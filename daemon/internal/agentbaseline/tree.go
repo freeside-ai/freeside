@@ -23,6 +23,7 @@ type Selection struct {
 type TreeInput struct {
 	ClaudeEnrollment       domain.ClientEnrollment
 	CodexEnrollment        *domain.ClientEnrollment
+	CodexImplementer       *domain.ClientEnrollment
 	ClaudeReviewEnrollment *domain.ClientEnrollment
 	Writers                map[domain.RoleName]Selection
 	SpecifierEscalated     *Selection
@@ -77,6 +78,11 @@ func Tree(in TreeInput) (agenttree.Tree, error) {
 	roles := map[domain.RoleName]domain.AgentSelectionNames{}
 	if err := writerSelections(roles, in, in.ClaudeEnrollment); err != nil {
 		return agenttree.Tree{}, err
+	}
+	if in.CodexImplementer != nil {
+		if err := addCodexImplementer(&tree, roles, in); err != nil {
+			return agenttree.Tree{}, err
+		}
 	}
 	if in.SecondClaudeEnrollment != nil {
 		if err := writerSelections(map[domain.RoleName]domain.AgentSelectionNames{}, in, *in.SecondClaudeEnrollment); err != nil {
@@ -193,6 +199,9 @@ func writerSelections(
 	roles map[domain.RoleName]domain.AgentSelectionNames, in TreeInput, enrollment domain.ClientEnrollment,
 ) error {
 	for _, role := range WriterRoles {
+		if role == domain.RoleImplementer && in.CodexImplementer != nil {
+			continue
+		}
 		selection := in.Writers[role]
 		names, err := claudeSelection("writer role "+string(role), enrollment, selection.Model, selection.Effort)
 		if err != nil {
@@ -286,19 +295,54 @@ func addCodexReview(tree *agenttree.Tree, roles map[domain.RoleName]domain.Agent
 	if err != nil {
 		return err
 	}
-	route, err := sealRoute(domain.RouteFragment{
-		EncodingVersion: domain.AgentFragmentEncodingVersion,
-		ServiceOperator: "openai", Protocol: "chatgpt_backend",
-		InferenceAuthorities: []string{"chatgpt.com:443"},
-		BillingMode:          "subscription", FallbackPolicy: "fail_closed",
-		TermsBasisDate: in.TermsBasisDate,
-	})
+	if err := addCodexRoute(tree, enrollment.Route, in.TermsBasisDate); err != nil {
+		return err
+	}
+	tree.Adapters = append(tree.Adapters, agenttree.Adapter{Name: CodexAdapterName, Fragment: adapter})
+	roles[domain.RoleReviewer] = names
+	return nil
+}
+
+func addCodexImplementer(
+	tree *agenttree.Tree, roles map[domain.RoleName]domain.AgentSelectionNames, in TreeInput,
+) error {
+	enrollment := *in.CodexImplementer
+	if enrollment.HarnessClient != domain.HarnessClientCodexCLI {
+		return errors.New("baseline tree: the Codex implementer enrollment is not a codex_cli enrollment")
+	}
+	selection := in.Writers[domain.RoleImplementer]
+	names, err := selectionNames("Codex implementer", enrollment, domain.HarnessClientCodexCLI,
+		selection.Model, selection.Effort)
 	if err != nil {
 		return err
 	}
-	tree.Routes = append(tree.Routes, agenttree.Route{Name: enrollment.Route, Fragment: route})
-	tree.Adapters = append(tree.Adapters, agenttree.Adapter{Name: CodexAdapterName, Fragment: adapter})
-	roles[domain.RoleReviewer] = names
+	adapter, err := CodexImplementationAdapter()
+	if err != nil {
+		return err
+	}
+	if err := addCodexRoute(tree, enrollment.Route, in.TermsBasisDate); err != nil {
+		return err
+	}
+	tree.Adapters = append(tree.Adapters, agenttree.Adapter{Name: CodexImplementationAdapterName, Fragment: adapter})
+	roles[domain.RoleImplementer] = names
+	return nil
+}
+
+func addCodexRoute(tree *agenttree.Tree, name, termsBasisDate string) error {
+	route, err := CodexSubscriptionRoute(termsBasisDate)
+	if err != nil {
+		return err
+	}
+	for _, existing := range tree.Routes {
+		switch {
+		case existing.Name != name:
+		case existing.Fragment.Digest == route.Digest:
+			return nil
+		default:
+			return fmt.Errorf("baseline tree: route %q is both the ChatGPT subscription route and another route", name)
+		}
+	}
+	tree.Routes = append(tree.Routes, agenttree.Route{Name: name, Fragment: route})
 	return nil
 }
 

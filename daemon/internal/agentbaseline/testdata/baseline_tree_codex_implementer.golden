@@ -1,0 +1,22 @@
+=== agents.lock
+adapter claude_code_ward_v1 sha256:f41bbe7b4410ac02faddf827d6148172283dd0d40d7ac70eed27f034cfa860f1
+adapter codex_implementation_v1 sha256:5ebbdf3b40000cf43da705af136a70de6004a63b5bcbe400f68836a29caa7980
+route anthropic_claude_subscription sha256:c9f50a440a9d5e6520051465ea4932800abf5f8413bac859f14a81f14e6691b6
+route anthropic_review sha256:c9f50a440a9d5e6520051465ea4932800abf5f8413bac859f14a81f14e6691b6
+route openai_chatgpt_codex sha256:d219cf830f10769891a12cc948c27c8d235983980adaaaf665997eb9574c04a3
+=== fragments/adapters/claude_code_ward_v1
+{"encoding_version":1,"adapter_build":"claude_code_ward_v1","harness_build":"claude-code 2.1.319","client_kind":"claude_code","vendor":"claude","launch_capabilities":["context_severance","instruction_delivery","mutation_tools","read_tools","route_store_contract","structured_output"],"sendable_efforts":["harness_default","low","medium","high","max"],"digest":"sha256:f41bbe7b4410ac02faddf827d6148172283dd0d40d7ac70eed27f034cfa860f1"}
+=== fragments/adapters/codex_implementation_v1
+{"encoding_version":1,"adapter_build":"codex_implementation_v1","harness_build":"codex-cli 0.162.1","client_kind":"codex_cli","vendor":"codex","launch_capabilities":["context_severance","instruction_delivery","mutation_tools","route_store_contract","structured_output"],"sendable_efforts":["harness_default","low","medium","high","max"],"digest":"sha256:5ebbdf3b40000cf43da705af136a70de6004a63b5bcbe400f68836a29caa7980"}
+=== fragments/routes/anthropic_claude_subscription
+{"encoding_version":1,"service_operator":"anthropic","protocol":"anthropic_messages","inference_authorities":["api.anthropic.com:443"],"billing_mode":"subscription","fallback_policy":"fail_closed","terms_basis_date":"2026-10-01","digest":"sha256:c9f50a440a9d5e6520051465ea4932800abf5f8413bac859f14a81f14e6691b6"}
+=== fragments/routes/anthropic_review
+{"encoding_version":1,"service_operator":"anthropic","protocol":"anthropic_messages","inference_authorities":["api.anthropic.com:443"],"billing_mode":"subscription","fallback_policy":"fail_closed","terms_basis_date":"2026-10-01","digest":"sha256:c9f50a440a9d5e6520051465ea4932800abf5f8413bac859f14a81f14e6691b6"}
+=== fragments/routes/openai_chatgpt_codex
+{"encoding_version":1,"service_operator":"openai","protocol":"chatgpt_backend","inference_authorities":["chatgpt.com:443"],"billing_mode":"subscription","fallback_policy":"fail_closed","terms_basis_date":"2026-10-01","digest":"sha256:d219cf830f10769891a12cc948c27c8d235983980adaaaf665997eb9574c04a3"}
+=== lineup
+specifier claude-a/claude_code/claude-specifier-test/high/specifier@sha256:f439053fceb98b72892c216b82d1849ee67b054223c17c95d27fcb9d1a837689
+implementer codex-a/codex_cli/gpt-5.6-sol/high/implementer@sha256:d3d7ca6ce0ae2ceb8c67aa18d1f3f56f34006b316b0189ad23a3534c2d18f3e2
+remediator claude-a/claude_code/claude-implementer-test/high/remediator@sha256:a5b9bf362481e50131f487314723473471c0ceb6d41a7343b01295226b7b25fb
+reviewer claude-r/claude_code/claude-review-test/high/review@sha256:c97ace4c8fef2cee8fa0f3c9f52aab18dbd4f42438afe362ffb8f75ce4c04b84
+shadow_reviewer claude-a/claude_code/claude-shadow-review-test/high/shadow-review@sha256:3b1ea038aba7e43b8448a4f68b2cda9ed62b5c068d2590f5f954a85e218f8438

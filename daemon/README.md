@@ -5981,6 +5981,36 @@ them, so an alias and the model it resolves to are different ids.
 `agents.lock` does not cover the list; the tree revision (the lineup
 revision) does, so an edit to it changes the lineup revision.
 
+**A Codex implementer runs only on the cordon, after its own proof.** A
+tree may give the implementer line a `codex_cli` enrollment, which launches
+through the `codex_implementation_v1` adapter, the one Codex adapter that
+declares mutation tools.
+
+- **What admission requires.** Admission and the prelaunch check refuse a
+  Codex writer line on any role but `implementer` (`agent_role`), on any
+  adapter but that pinned build (`agent_launch_coverage`), and on anything
+  but an OpenAI identity whose ChatGPT OAuth login is held as a contained
+  subscription that can hand a run a read-only snapshot of its store, on the
+  ChatGPT subscription route (`agent_resolution`). Admission also refuses it
+  under any runner class but `cordoned_host_process`. The route model list,
+  catalog, account binding, integrity mark, and expiry checks apply as they
+  do to any line.
+- **Registration proves nothing.** Adding the adapter to a tree records no
+  conformance row, and nothing yet proves its `implementation` launch, so a
+  Codex implementer is refused under `agent_launch_coverage` until the
+  Codex implementation stage (#408) adds that proof.
+- **One egress set and one vendor file per deployment.** A lineup that
+  mixes a Codex implementer with Claude writers still refuses one side, on
+  its egress or its vendor instructions, and `preflight` refuses it because
+  its writers mount different credential volumes; #408 owns that wiring.
+  `freesided auth adopt` writes no Codex implementer line.
+- **It stalls the Claude cordon proofs.** The Claude adapter's cordoned
+  `implementation` and `review` proofs pick their candidate from the
+  implementer line. With a Codex implementer that line runs no Claude
+  candidate, so a Claude reviewer or remediator on the cordon keeps only its
+  last proof, and a Codex line that fails to resolve records a failed row for
+  both. #408 owns separating them.
+
 **Upgrade a lineup that names agents.** The new build refuses a lineup line
 in the earlier form, `<agent-name>@<agent-digest>/<prompt-name>@<prompt-digest>`,
 naming the line, so the daemon, `preflight`, and `freesided auth prepare`

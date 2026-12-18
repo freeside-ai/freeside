@@ -676,10 +676,14 @@ lists only the names resolved against it. All under `daemon/`:
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
   `internal/engine/agent_admission.go` (choosing an agent chooses which
-  credential runs), `internal/engine/admission.go` (the runner capability
-  floor), `internal/engine/specification_egress.go` (decides which egress a
-  recorded specification or discussion admission may start under, for its
-  runner class), `internal/domain/capability.go`,
+  credential runs), `internal/engine/codex_writer_admission.go` (admits a
+  Codex writer only as the implementer, on the pinned adapter, a ChatGPT
+  subscription login, and the cordon),
+  `internal/agentbaseline/codex_writer_pin.go` (the adapter and route that
+  join compares against), `internal/engine/admission.go` (the
+  runner capability floor), `internal/engine/specification_egress.go`
+  (decides which egress a recorded specification or discussion admission
+  may start under, for its runner class), `internal/domain/capability.go`,
   `internal/domain/execution.go` (`RequiredCapabilities`, the per-class
   unattended minimum), `internal/domain/conformance.go`
   (`ProvableCapabilities`, the class ceiling the store refuses over-claims

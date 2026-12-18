@@ -310,8 +310,9 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	claude := must(agentbaseline.ClaudeWardAdapter())
 	codex := must(agentbaseline.CodexReviewAdapter())
 	codexV1 := must(agentbaseline.CodexReviewAdapterV1())
+	codexWriter := must(agentbaseline.CodexImplementationAdapter())
 	byDigest := map[domain.Digest]domain.AdapterConformance{}
-	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1} {
+	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1, codexWriter} {
 		byDigest[adapter.Digest] = must(domain.NewAdapterConformance(domain.AdapterConformanceInput{
 			AdapterDigest: adapter.Digest, RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
 			ProvedCapabilities: adapter.LaunchCapabilities, ProvedAt: provedAt,
@@ -319,8 +320,10 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	}
 	for _, stage := range []domain.StageName{domain.StageNameSpecification, domain.StageNameImplementation} {
 		launch := must(agentbaseline.Launch(stage))
-		if err := domain.ValidateAdapterLaunchCoverage(byDigest[claude.Digest], claude.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch); err != nil {
-			t.Fatalf("%s launch on the Claude adapter: %v", stage, err)
+		for _, adapter := range []domain.AdapterFragment{claude, codexWriter} {
+			if err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch); err != nil {
+				t.Fatalf("%s launch on %s: %v", stage, adapter.AdapterBuild, err)
+			}
 		}
 		for _, adapter := range []domain.AdapterFragment{codex, codexV1} {
 			err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch)
@@ -330,6 +333,13 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 		}
 	}
 	review := must(agentbaseline.Launch(domain.StageNameReview))
+	missingCodexWriter := domain.MissingLaunchCapabilities(codexWriter.LaunchCapabilities, review.RequiredCapabilities())
+	if !slices.Equal(missingCodexWriter, []domain.LaunchCapability{
+		domain.LaunchCapAuxiliaryInferenceControl, domain.LaunchCapReadTools,
+	}) {
+		t.Fatalf("review launch on the Codex writer adapter misses %v, want read tools and auxiliary-inference control",
+			missingCodexWriter)
+	}
 	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1} {
 		err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, review)
 		if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
@@ -547,6 +557,141 @@ func TestBaselineTreeAddsTheSecondWriterBesideTheFirst(t *testing.T) {
 				if line, _ := lineup.Line(role); line.Names.Enrollment == string(secondEnrollment.ID) {
 					t.Fatalf("role %s line names the second writer's enrollment: %+v", role, line)
 				}
+			}
+		})
+	}
+}
+
+const codexImplementerModel = "gpt-5.6-sol"
+
+func codexImplementerInput() agentbaseline.TreeInput {
+	in := claudeReviewInput()
+	codex, _ := codexRecords()
+	in.CodexImplementer = &codex
+	in.Writers[domain.RoleImplementer] = agentbaseline.Selection{Model: codexImplementerModel, Effort: domain.EffortHigh}
+	return in
+}
+
+func adapterNamed(t *testing.T, tree agenttree.Tree, name string) domain.AdapterFragment {
+	t.Helper()
+	for _, adapter := range tree.Adapters {
+		if adapter.Name == name {
+			return adapter.Fragment
+		}
+	}
+	t.Fatalf("tree carries no adapter %s", name)
+	return domain.AdapterFragment{}
+}
+
+func TestBaselineTreeRunsACodexImplementer(t *testing.T) {
+	in := codexImplementerInput()
+	golden.Assert(t, "baseline_tree_codex_implementer", renderedTree(t, in))
+	tree := must(agentbaseline.Tree(in))
+	parsed := must(agenttree.Parse(must(agenttree.Render(tree))))
+	if !reflect.DeepEqual(parsed, tree) {
+		t.Fatalf("baseline tree changed across its round trip:\n%+v\n%+v", parsed, tree)
+	}
+	claude, _ := claudeRecords()
+	codex, codexIdentity := codexRecords()
+	review, _ := claudeReviewRecords()
+	assertLines(t, parsed, map[domain.RoleName]domain.AgentSelectionNames{
+		domain.RoleSpecifier:   names(claude, specifierModel, "high"),
+		domain.RoleImplementer: names(codex, codexImplementerModel, "high"),
+		domain.RoleRemediator:  names(claude, implementerModel, "high"),
+		domain.RoleReviewer:    names(review, claudeReviewModel, "high"),
+	})
+	lineup := must(parsed.ResolveLineup())
+	line, _ := lineup.Line(domain.RoleImplementer)
+	selection := resolveLine(t, parsed, line.Names, must(agentbaseline.Launch(domain.StageNameImplementation)),
+		codex, codexIdentity)
+	if selection.AdapterDigest != must(agentbaseline.CodexImplementationAdapter()).Digest {
+		t.Fatalf("Codex implementer line resolves on adapter %s", selection.AdapterDigest)
+	}
+	if _, err := parsed.AdapterForLaunch(domain.HarnessClientCodexCLI,
+		must(agentbaseline.Launch(domain.StageNameReview)), line.Names.Effort,
+		domain.LaunchCapAuxiliaryInferenceControl); !errors.Is(err, domain.ErrNoAdapterForLaunch) {
+		t.Fatalf("review launch on the Codex writer adapter = %v, want %v", err, domain.ErrNoAdapterForLaunch)
+	}
+
+	assertTreeExtends(t, renderedFiles(claudeReviewInput()), renderedFiles(in))
+}
+
+func assertTreeExtends(t *testing.T, base, extended agenttree.Files) {
+	t.Helper()
+	for path, body := range base {
+		switch path {
+		case "lineup":
+		case "agents.lock":
+			for _, line := range strings.SplitAfter(string(body), "\n") {
+				if !strings.Contains(string(extended[path]), line) {
+					t.Fatalf("agents.lock lost %q", line)
+				}
+			}
+		default:
+			if string(extended[path]) != string(body) {
+				t.Fatalf("%s differs from the base tree's:\n%s\n%s", path, extended[path], body)
+			}
+		}
+	}
+}
+
+func TestBaselineTreeCarriesBothCodexAdaptersOnOneRoute(t *testing.T) {
+	in := input(true)
+	codex, codexIdentity := codexRecords()
+	in.CodexImplementer = &codex
+	in.Writers[domain.RoleImplementer] = agentbaseline.Selection{Model: codexImplementerModel, Effort: domain.EffortHigh}
+	tree := must(agenttree.Parse(renderedFiles(in)))
+	assertTreeExtends(t, renderedFiles(input(true)), renderedFiles(in))
+	var codexRoutes int
+	for _, route := range tree.Routes {
+		if route.Name == codex.Route {
+			codexRoutes++
+		}
+	}
+	if codexRoutes != 1 {
+		t.Fatalf("tree carries %d %s routes, want one", codexRoutes, codex.Route)
+	}
+	lineup := must(tree.ResolveLineup())
+	review, _ := lineup.Line(domain.RoleReviewer)
+	reviewAdapter := must(tree.AdapterForLaunch(domain.HarnessClientCodexCLI,
+		must(agentbaseline.Launch(domain.StageNameReview)), review.Names.Effort,
+		domain.LaunchCapAuxiliaryInferenceControl))
+	if reviewAdapter.Digest != adapterNamed(t, tree, agentbaseline.CodexAdapterName).Digest {
+		t.Fatalf("review line runs on %s", reviewAdapter.AdapterBuild)
+	}
+	implementer, _ := lineup.Line(domain.RoleImplementer)
+	selection := resolveLine(t, tree, implementer.Names, must(agentbaseline.Launch(domain.StageNameImplementation)),
+		codex, codexIdentity)
+	if selection.AdapterDigest != adapterNamed(t, tree, agentbaseline.CodexImplementationAdapterName).Digest {
+		t.Fatalf("implementer line resolves on adapter %s", selection.AdapterDigest)
+	}
+}
+
+func TestBaselineTreeRefusesAnUnfitCodexImplementer(t *testing.T) {
+	claude, _ := claudeRecords()
+	for name, edit := range map[string]func(*agentbaseline.TreeInput){
+		"a Claude enrollment": func(in *agentbaseline.TreeInput) { in.CodexImplementer = &claude },
+		"the Claude writer's route": func(in *agentbaseline.TreeInput) {
+			codex := *in.CodexImplementer
+			codex.Route = claude.Route
+			in.CodexImplementer = &codex
+		},
+		"the native default effort": func(in *agentbaseline.TreeInput) {
+			in.Writers[domain.RoleImplementer] = agentbaseline.Selection{
+				Model: codexImplementerModel, Effort: domain.EffortHarnessDefault,
+			}
+		},
+		"the Claude native-default model": func(in *agentbaseline.TreeInput) {
+			in.Writers[domain.RoleImplementer] = agentbaseline.Selection{
+				Model: domain.ClaudeCodeNativeDefaultRouteModelID, Effort: domain.EffortHigh,
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := codexImplementerInput()
+			edit(&in)
+			if tree, err := agentbaseline.Tree(in); err == nil {
+				t.Fatalf("Tree = %+v, want a refusal", tree.Lineup)
 			}
 		})
 	}

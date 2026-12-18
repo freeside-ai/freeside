@@ -31,6 +31,9 @@
 //   - admission.go, agent_admission.go
 //     per-stage admission environment, runner capability floor, and agent
 //     admission refusals
+//   - codex_writer_admission.go join a Codex writer must meet: the
+//     implementer role, the pinned adapter, a ChatGPT subscription login, and
+//     the cordon
 //   - project_authority.go per-task view of a project's current settings for
 //     admission, publication, and hand-back gates
 //   - project_readiness_gate.go gate refusing new work when a project is not
