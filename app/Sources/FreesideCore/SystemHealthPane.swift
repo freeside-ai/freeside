@@ -13,6 +13,14 @@ struct UnattendedGatePresentation: Equatable {
     let isWax: Bool
     let line: String
 
+    var wordColor: Color {
+        switch chip {
+        case .open: .waterText
+        case .stopped: isWax ? .waxText : .ink
+        case .checking, .unknown: .inkDim
+        }
+    }
+
     var chipLabel: String {
         switch chip {
         case .open: "Open"
@@ -120,7 +128,7 @@ struct SystemHealthPane: View {
             SettingsSection(keyword: "Open Findings") {
                 if findings.open.isEmpty {
                     Text("No open findings.")
-                        .font(FreesideFont.cardBody)
+                        .font(FreesideFont.readerContext)
                         .foregroundStyle(Color.inkDim)
                 } else {
                     findingGroup(findings.open, now: now)
@@ -142,11 +150,9 @@ struct SystemHealthPane: View {
         return SettingsSection(keyword: "Unattended Operation") {
             SettingsGroup(["gate"]) { _ in
                 SettingsRow(label: "Admission", line: gate.line) {
-                    switch (gate.chip, gate.isWax) {
-                    case (.stopped, true): StateChip(label: gate.chipLabel, color: .waxText)
-                    case (.unknown, _): StateChip(label: gate.chipLabel, cut: .faint)
-                    case (.open, _), (.checking, _), (.stopped, false): StateChip(label: gate.chipLabel, cut: .ink)
-                    }
+                    Text(gate.chipLabel)
+                        .font(FreesideFont.readerHeading)
+                        .foregroundStyle(gate.wordColor)
                 }
             }
         }
@@ -188,6 +194,7 @@ struct FindingRow: View {
     var isFirst = false
     var isLast = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.readerTreatment) private var readerTreatment
 
     static func isMarkedBlocking(_ item: Components.Schemas.AttentionItem) -> Bool {
         item.status == .open && SystemHealthFindings.isBlocking(item)
@@ -198,13 +205,13 @@ struct FindingRow: View {
         HStack(alignment: .center, spacing: 0) {
             row(marked: marked)
             Text("›")
-                .font(FreesideFont.factLabel)
-                .foregroundStyle(Color.accentText)
-                .padding(.trailing, Self.chevronTrailingPadding)
+                .font(readerTreatment ? FreesideFont.readerBody : FreesideFont.factLabel)
+                .foregroundStyle(readerTreatment ? Color.inkDim : Color.accentText)
+                .padding(.trailing, readerTreatment ? 0 : Self.chevronTrailingPadding)
                 .accessibilityHidden(true)
         }
         .background {
-            if marked {
+            if marked, !readerTreatment {
                 Rectangle()
                     .fill(Color.waxText)
                     .frame(width: Self.ruleWidth)
@@ -226,7 +233,7 @@ struct FindingRow: View {
             keyword: .init(
                 text: SystemHealthFindings.keyword(item), color: marked ? .waxText : .inkDim, isStrong: marked,
                 effect: SystemHealthFindings.effect(item)),
-            time: time, grouped: true
+            time: time, grouped: !readerTreatment
         ) {
             EmptyView()
         } title: {
@@ -284,10 +291,12 @@ struct SystemHealthCardSeat: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onBack) {
                 Text("‹ System Health")
-                    .font(FreesideFont.noticeAction)
-                    .foregroundStyle(Color.accentText)
+                    .font(FreesideFont.readerHeading)
+                    .foregroundStyle(Color.ink)
+                    .readerTapTarget()
             }
             .buttonStyle(.plain)
+            .freesideFocusRing(cornerRadius: 4)
             .accessibilityLabel("Back to System Health")
             .padding(.top, SettingsPaneInsets.grammar(.mac).top)
             .padding(.leading, DecisionCardComposition.Scale.paneMargin(compact: false).leading)

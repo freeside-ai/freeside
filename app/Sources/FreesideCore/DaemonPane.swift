@@ -36,33 +36,32 @@ struct DaemonPane: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var confirmsStop = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsPaneInsets.sectionSpacing(client)) {
-            SettingsPaneHead(title: "Daemon")
+            SettingsPaneHead(title: "Daemon", line: "The service this device syncs with.")
             hostRow
             if let sync {
                 syncSection(sync)
                 if sync.hosts.served {
                     ExecutionHostsSection(model: sync.hosts)
+                        .readerTreatment(false)
                 }
             } else {
                 Text("Pair with this daemon to see sync.")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
             #if os(macOS)
                 if let mac, mac.state != .unsupervised {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Button(action: mac.openApprovalSettings) {
-                            Text("Open Login Items ›")
-                                .font(FreesideFont.noticeAction)
-                                .foregroundStyle(Color.accentText)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open Login Items")
+                    Button(action: mac.openApprovalSettings) {
+                        ReaderLink(title: Text("Open Login Items"))
+                            .readerTapTarget()
                     }
+                    .buttonStyle(.plain)
+                    .freesideFocusRing(cornerRadius: 4)
+                    .accessibilityLabel("Open Login Items")
                 }
             #endif
         }
@@ -88,29 +87,32 @@ struct DaemonPane: View {
 
     #if os(macOS)
         private func macHostRow(_ mac: MacDaemon) -> some View {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
                 let layout =
                     dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                    : AnyLayout(HStackLayout(spacing: 16))
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
                 layout {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(host ?? "No daemon address")
-                            .font(FreesideFont.factLabel)
-                            .foregroundStyle(Color.ink)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(host ?? "No daemon address")
+                                .font(FreesideFont.monoValue)
+                                .foregroundStyle(Color.ink)
+                            DaemonStateWord(state: mac.state)
+                        }
                         if case .running(let health, _) = mac.state {
                             Text(
-                                "freesided \(health.version) · from "
+                                "freesided \(health.version) · started "
                                     + FreesideFormat.shortTime(
                                         health.startedAt, now: pinnedNow ?? .now, locale: locale,
                                         timeZone: timeZone)
                             )
-                            .font(FreesideFont.trailingSummary)
+                            .font(FreesideFont.readerContext)
                             .foregroundStyle(Color.inkDim)
                             .exactInstant(health.startedAt)
                         } else if let explanation = mac.state.explanation {
                             Text(explanation)
-                                .font(FreesideFont.cardBody)
+                                .font(FreesideFont.readerContext)
                                 .foregroundStyle(Color.inkDim)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -118,26 +120,29 @@ struct DaemonPane: View {
                     if !dynamicTypeSize.isAccessibilitySize {
                         Spacer(minLength: 0)
                     }
-                    HStack(spacing: 10) {
-                        mac.state.chip
-                        lifecycleButton(mac)
-                    }
+                    lifecycleButton(mac)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+                .padding(ReaderScale.blockPadding)
+                .readerBlock()
                 if let actionError = mac.actionError {
                     Notice(tone: .wax, keyword: "Failed", sentence: actionError)
                         .accessibilityElement(children: .combine)
                 }
                 if case .running(let health, _) = mac.state, let incompatibility = health.incompatibility {
                     Notice(
-                        tone: .accent, keyword: "Update needed",
+                        tone: .accent, keyword: "Update Needed",
                         sentence: CompatibilityWords(incompatibility: incompatibility, platform: .mac).notice
                     )
                     .accessibilityElement(children: .combine)
                 }
+            }
+            .confirmationDialog(
+                DaemonStopConfirmation.title, isPresented: $confirmsStop, titleVisibility: .visible
+            ) {
+                Button(DaemonStopConfirmation.confirm, role: .destructive, action: mac.stop)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(DaemonStopConfirmation.message)
             }
         }
 
@@ -145,10 +150,10 @@ struct DaemonPane: View {
         private func lifecycleButton(_ mac: MacDaemon) -> some View {
             switch mac.state.lifecycleControl {
             case .start:
-                Button("Start", action: mac.start)
+                Button("Start Daemon", action: mac.start)
                     .buttonStyle(FreesideActionButtonStyle(tone: .primary, compact: true, expands: false))
             case .stop:
-                Button("Stop", action: mac.stop)
+                Button(DaemonStopConfirmation.request) { confirmsStop = true }
                     .buttonStyle(FreesideActionButtonStyle(tone: .secondary, compact: true, expands: false))
             case nil:
                 EmptyView()
@@ -162,7 +167,7 @@ struct DaemonPane: View {
                 switch row {
                 case .state:
                     SettingsRow(label: "State", line: stateLine(sync)) {
-                        freshnessChip(sync.freshness)
+                        freshnessWord(sync.freshness)
                     }
                     .modifier(LastChangeInstant(date: sync.lastUpdatedAt))
                 case .projects:
@@ -172,7 +177,7 @@ struct DaemonPane: View {
                     ) {
                         if !sync.projects.isEmpty {
                             Text("\(sync.projects.count) known")
-                                .font(FreesideFont.trailingSummary)
+                                .font(FreesideFont.readerContext)
                                 .foregroundStyle(Color.inkDim)
                         }
                     }
@@ -193,14 +198,17 @@ struct DaemonPane: View {
         return parts.isEmpty ? "Not synced yet" : parts.joined(separator: " · ")
     }
 
-    private func freshnessChip(_ freshness: InboxStore.Freshness) -> StateChip {
-        let label = SettingsSummary.daemon(freshness)
-        return switch freshness {
-        case .fresh: StateChip(label: label, cut: .ink)
-        case .unvalidated: StateChip(label: label, cut: .faint)
-        case .incompatible: StateChip(label: label, cut: .attention)
-        case .unreachable, .syncFailing, .unauthenticated: StateChip(label: label, color: .waxText)
-        }
+    private func freshnessWord(_ freshness: InboxStore.Freshness) -> some View {
+        let color: Color =
+            switch freshness {
+            case .fresh: .waterText
+            case .unvalidated: .inkDim
+            case .incompatible: .accentText
+            case .unreachable, .syncFailing, .unauthenticated: .waxText
+            }
+        return Text(SettingsSummary.daemon(freshness))
+            .font(FreesideFont.readerHeading)
+            .foregroundStyle(color)
     }
 }
 

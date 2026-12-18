@@ -259,6 +259,21 @@ import Testing
             let withoutStop = panel(stopped: nil).keyboardOrder
             #expect(!withoutStop.contains(.stopAction))
         }
+
+        @Test func stoppingTheDaemonFromTheKeyboardPassesThroughItsConfirmation() {
+            func panel(_ state: DaemonMenuState) -> DaemonMenuPanel {
+                DaemonMenuPanel(
+                    state: state, actionError: nil, needsYou: nil,
+                    actions: .init(
+                        openApp: {}, showNeedsYou: {}, showSystemHealth: {}, openStopItem: { _ in },
+                        pairDevice: {}, start: {}, stop: {}, openApprovalSettings: {}, quit: {}))
+            }
+            let running = panel(.running(DaemonHealth(version: "1.0.0", startedAt: .now), restartObserved: false))
+            #expect(running.keyboardOrder.suffix(2) == [.control, .quit])
+            #expect(
+                running.screenshotConfirmingStop().keyboardOrder.suffix(3) == [.cancelStop, .confirmStop, .quit])
+            #expect(!panel(.stopped).screenshotConfirmingStop().confirmsStop)
+        }
     #endif
 
     @Test func theGearBadgeIsThePanesOpenCount() async throws {

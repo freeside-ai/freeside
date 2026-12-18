@@ -6,7 +6,7 @@ struct DecisionFlowSettingsView: View {
 
     var body: some View {
         @Bindable var preferences = preferences
-        SettingsSection(keyword: "Decision flow") {
+        SettingsSection(keyword: "Decision Flow") {
             SettingsGroup(["advance"]) { _ in
                 SettingsRow(
                     label: "Advance to the next item",

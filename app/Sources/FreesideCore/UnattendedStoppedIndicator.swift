@@ -209,7 +209,8 @@ extension SyncCoordinator {
 
         init(_ presentation: UnattendedStoppedPresentation) {
             keyword = presentation.keyword
-            tone = presentation.tone
+            title = presentation.title
+            tone = presentation.noticeTone
             sentence = presentation.message
             actionTitle = presentation.actionTitle
             itemID = presentation.itemID
