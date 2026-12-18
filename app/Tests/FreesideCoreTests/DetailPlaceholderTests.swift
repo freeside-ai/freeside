@@ -90,19 +90,32 @@
                 return
             }
 
-            #expect(settledLines(in: host) { $0.contains("Choose a task") }.contains("Connecting to the daemon…"))
+            func expectLines(_ expected: [String], absent: [String] = [], after state: String) async throws {
+                let (lines, samples) = try await linesAwaitingTheMainActor(in: host) { lines in
+                    expected.allSatisfy(lines.contains) && !absent.contains(where: lines.contains)
+                }
+                let markers = [
+                    "Connecting to the daemon…", "Can't reach the daemon", "All Projects", "Choose a task",
+                    "Daemon Unreachable", "Unattended Work Stopped", "Open Finding",
+                ]
+                let seen =
+                    "after \(state): \(samples) samples, window visible "
+                    + "\(window.occlusionState.contains(.visible)), drawn \(markers.filter(lines.contains))"
+                for line in expected { #expect(lines.contains(line), "\(line) missing \(seen)") }
+                for line in absent { #expect(!lines.contains(line), "\(line) still drawn \(seen)") }
+            }
+
+            try await expectLines(["Choose a task", "Connecting to the daemon…"], after: "loading")
             expectTheSameSize(after: "loading")
             coordinator.store.publish(.unreachable)
-            #expect(settledLines(in: host) { $0.contains("Can't reach the daemon") }.contains("Choose a task"))
+            try await expectLines(
+                ["Can't reach the daemon", "Choose a task", "Daemon Unreachable"], after: "failing to connect")
             expectTheSameSize(after: "failing to connect")
             await coordinator.bootstrap()
-            let synced = try await linesAwaitingTheMainActor(in: host) {
-                $0.contains("All Projects") && $0.contains("Unattended Work Stopped")
-            }
             #expect(coordinator.store.freshness == .fresh)
             #expect(coordinator.unattendedOperation?.admission == .stopped)
-            #expect(synced.contains("All Projects"))
-            #expect(synced.contains("Unattended Work Stopped"))
+            try await expectLines(
+                ["All Projects", "Unattended Work Stopped"], absent: ["Daemon Unreachable"], after: "the first sync")
             expectTheSameSize(after: "the first sync")
         }
 
@@ -165,7 +178,7 @@
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
-            window.orderBack(nil)
+            window.orderFront(nil)
             return (session, window, host)
         }
 
@@ -204,15 +217,18 @@
 
         private func linesAwaitingTheMainActor(
             in host: NSView, until done: ([String]) -> Bool
-        ) async throws -> [String] {
+        ) async throws -> (lines: [String], samples: Int) {
             var lines: [String] = []
+            var samples = 0
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             repeat {
                 try await Task.sleep(for: .milliseconds(10))
                 host.layoutSubtreeIfNeeded()
+                host.window?.displayIfNeeded()
                 lines = mountedText(in: host)
+                samples += 1
             } while !done(lines) && ContinuousClock.now < deadline
-            return lines
+            return (lines, samples)
         }
 
         private func mountedText(in view: NSView) -> [String] {
