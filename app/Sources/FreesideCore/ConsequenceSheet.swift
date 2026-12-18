@@ -1,74 +1,79 @@
 import FreesideAPI
+import FreesideModel
 import SwiftUI
 
 struct ConsequenceSheet: View {
     let action: Components.Schemas.Action
     let item: Components.Schemas.AttentionItem
+    var rendersScrollableContent = true
     let submit: () -> Void
     let cancel: () -> Void
 
     @Environment(\.executionHostNames) private var hosts
 
-    #if !os(macOS)
-        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    #endif
-
     var body: some View {
-        #if os(macOS)
-            content.frame(width: 380)
-        #else
-            ViewThatFits(in: .vertical) {
-                content
-                ScrollView { content }
-            }
-            .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(Color.ground2)
-        #endif
+        ReaderConfirmationSheet(
+            title: title,
+            subject: subject,
+            consequence: AttentionDisplay.confirmationConsequence(action, for: item) ?? "",
+            submitLabel: actionLabel,
+            submitsOnReturn: true,
+            rendersScrollableContent: rendersScrollableContent,
+            submit: submit,
+            cancel: cancel
+        ) {
+            if action == .declare_host_lost { hostLoss }
+        }
     }
 
-    private var content: some View {
+    private var hostLoss: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: actionLabel, ask: title, consequence: consequence, binding: bindingLine,
-                askLineLimit: nil)
-            if !covered.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(covered) { FactRow(label: $0.label, value: $0.value) }
+            ReaderHeading(title: "Affected Launches")
+                .padding(.bottom, 8)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(AttentionDisplay.hostLossLaunchRows(item)) { launch in
+                    LaunchRow(invocation: launch.label, signIn: launch.value)
+                    ReaderRule().padding(.horizontal, 6)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                if let signIns = AttentionDisplay.hostLossSignInRow(item) {
+                    LaunchRow(invocation: signIns.label, signIn: signIns.value, isSummary: true)
+                }
             }
-            FreesideSheetActionRow(
-                submitLabel: actionLabel,
-                tone: .destructive,
-                submitHint: consequence,
-                submit: submit,
-                cancel: cancel)
+            .readerBlock()
         }
-        .background(Color.ground2)
     }
 
     private var actionLabel: String {
         AttentionDisplay.label(action, for: item)
     }
 
-    private var covered: [AttentionDisplay.FactRow] {
-        action == .declare_host_lost ? AttentionDisplay.hostLossRows(item, hosts: hosts) : []
+    private var hostName: String? {
+        action == .declare_host_lost ? AttentionDisplay.hostLossName(item, hosts: hosts) : nil
     }
 
     private var title: String {
         switch action {
         case .stop: "\(actionLabel) this run?"
+        case .stop_unattended: "Stop unattended operation?"
         case .decline: "\(actionLabel) this proposal?"
         case .dismiss: "\(actionLabel) this item?"
-        case .declare_host_lost: "Declare this host lost?"
+        case .declare_host_lost: "Declare \(hostName ?? "this host") lost?"
         default: "Confirm \(actionLabel.lowercased())?"
         }
     }
 
-    private var consequence: String? {
-        AttentionDisplay.confirmationConsequence(action, for: item)
+    private var subject: ReaderSheetSubject {
+        let names = AttentionDisplay.rowContext(item)
+        let type = AttentionDisplay.title(item)
+        if action == .stop_unattended {
+            return .init(name: "Unattended Operation", context: "Every project · \(type)", reference: bindingLine)
+        }
+        if let workUnit = names.workUnit {
+            return .init(
+                name: workUnit.value, context: "\(names.project.value) · \(type)", reference: bindingLine,
+                isAgentClaim: workUnit.isAgentClaim)
+        }
+        return .init(name: hostName ?? names.project.value, context: type, reference: bindingLine)
     }
 
     private var bindingLine: String {
@@ -82,5 +87,42 @@ struct ConsequenceSheet: View {
             subjectID = task.subject_id
         }
         return "\(subjectID) · item version \(item.item_version)"
+    }
+}
+
+private struct LaunchRow: View {
+    let invocation: String
+    let signIn: String
+    var isSummary = false
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                label
+                Spacer(minLength: 0)
+                value
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                label
+                value
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var label: some View {
+        Text(invocation)
+            .font(isSummary ? FreesideFont.readerHeading : FreesideFont.monoValue)
+            .foregroundStyle(Color.ink)
+    }
+
+    private var value: some View {
+        Text(signIn)
+            .font(isSummary ? FreesideFont.readerHeading : FreesideFont.readerContext)
+            .foregroundStyle(isSummary ? Color.ink : Color.inkDim)
     }
 }

@@ -49,7 +49,8 @@ struct RolePickerView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ScrollView { sections }
+            ScrollView { sections(opensMenus: true) }
+                .scrollBounceBehavior(.basedOnSize)
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(RolePickerLayout.space))
                 } action: {
@@ -58,61 +59,68 @@ struct RolePickerView: View {
             footer
         }
         .coordinateSpace(.named(RolePickerLayout.space))
-        .background(Color.ground2)
+        .background(Color.ground)
+        .readerTreatment()
         .onChange(of: catalog) { picker.absorb(catalog: catalog) }
     }
 
     var content: some View {
         VStack(spacing: 0) {
             header
-            sections
+            sections(opensMenus: false)
             footer
         }
-        .background(Color.ground2)
+        .background(Color.ground)
+        .readerTreatment()
     }
 
     private var header: some View {
-        FreesideSheetHeader(eyebrow: isDraft ? "Agent" : "Change agent", ask: title, askLineLimit: nil)
+        ReaderSheetHeader(
+            title: title,
+            context: isDraft
+                ? "Choose the agent for this task." : "The change applies from this role's next attempt.")
     }
 
-    private var sections: some View {
+    private func sections(opensMenus: Bool) -> some View {
         TimeFormatEnvironment { locale, timeZone in
-            sections(locale: locale, timeZone: timeZone)
+            sections(opensMenus: opensMenus, locale: locale, timeZone: timeZone)
         }
     }
 
-    private func sections(locale: Locale, timeZone: TimeZone) -> some View {
+    private func sections(opensMenus: Bool, locale: Locale, timeZone: TimeZone) -> some View {
         let current = current
         let now = now ?? Date()
-        return VStack(alignment: .leading, spacing: 18) {
-            section("Enrollment") {
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                ReaderHeading(title: "Enrollment")
                 ChoiceList(
                     accessibilityLabel: "\(title) enrollment",
                     options: current.enrollmentRows(
                         catalog: catalog, policy: policy, pools: pools, now: now, locale: locale, timeZone: timeZone
-                    ).map { row in
+                    ).enumerated().map { index, row in
                         .init(
-                            value: row.id, label: row.label, consequence: row.detail, register: .item,
+                            value: row.id, label: row.label, consequence: row.detail, key: .number(index + 1),
+                            register: .item,
                             isEnabled: row.isEnabled,
                             detail: row.usage.map {
                                 AnyView(EnrollmentUsageLine(usage: $0, isEnabled: row.isEnabled))
                             },
                             accessibilityValue: row.usage?.spoken)
                     },
-                    selection: Binding(get: { current.chosenRow }, set: { choose($0) }))
+                    selection: Binding(get: { current.chosenRow }, set: { choose($0) }),
+                    style: .quiet)
             }
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .named(RolePickerLayout.space))
             } action: {
                 layoutReport?(.enrollment, $0)
             }
-            section("Model") {
-                pills(current.modelPills(catalog: catalog), named: "model") {
+            VStack(spacing: 0) {
+                setting("Model", options: current.modelPills(catalog: catalog), opensMenu: opensMenus) {
                     picker.pick(.model($0), catalog: catalog)
                 }
-            }
-            section("Effort") {
-                pills(current.effortPills(catalog: catalog), named: "effort") {
+                ReaderRule()
+                setting("Effort", options: current.effortPills(catalog: catalog), opensMenu: opensMenus) {
                     picker.pick(.effort($0), catalog: catalog)
                 }
             }
@@ -120,14 +128,11 @@ struct RolePickerView: View {
                 let note = AgentChoiceDisplay.discoveryNote(
                     on: enrollment, catalog: catalog, now: now, locale: locale, timeZone: timeZone)
             {
-                Text(note)
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-                    .fixedSize(horizontal: false, vertical: true)
+                ReaderSheetNote(text: note)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ReaderSheetScale.inset)
         .padding(.bottom, 16)
     }
 
@@ -139,31 +144,27 @@ struct RolePickerView: View {
         }
     }
 
-    private func section(_ keyword: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            KeywordLabel(text: keyword)
-                .accessibilityAddTraits(.isHeader)
-            content()
-        }
-    }
-
     @ViewBuilder
-    private func pills(
-        _ pills: [RolePicker.Pill], named noun: String, pick: @escaping (String) -> Void
+    private func setting(
+        _ name: String, options: [RolePicker.Pill], opensMenu: Bool, pick: @escaping (String) -> Void
     ) -> some View {
-        if pills.isEmpty {
-            Text("Choose an enrollment to choose its \(noun).")
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
-        } else {
-            WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
-                ForEach(pills) { pill in
-                    RolePickerPill(pill: pill) { pick(pill.id) }
-                }
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(name)
+                .font(FreesideFont.readerChoice)
+                .foregroundStyle(Color.ink)
+            Spacer(minLength: 0)
+            if options.isEmpty {
+                Text("Choose an enrollment first")
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+                    .multilineTextAlignment(.trailing)
+            } else {
+                RolePickerMenu(
+                    options: options, opensMenu: opensMenu,
+                    accessibilityLabel: "\(title) \(name.lowercased())", pick: pick)
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(title) \(noun)")
         }
+        .padding(.vertical, 8)
     }
 
     private var footer: some View {
@@ -191,29 +192,26 @@ struct RolePickerView: View {
                     .accessibilityElement(children: .combine)
                 }
                 if let reason {
-                    Text(reason)
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ReaderSheetNote(text: reason)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ReaderSheetScale.inset)
             .padding(.vertical, 12)
             FreesideSheetActionRow(
                 submitLabel: isDraft ? "Done" : "Change \(title)",
                 isSubmitEnabled: reason == nil,
+                placement: .trailing,
                 submit: {
                     if case .ready(let selection) = confirmation, unavailableReason == nil { onConfirm(selection) }
                 },
                 cancel: onCancel)
         }
-        .background(Color.ground2)
     }
 
     private func footerText(_ text: String) -> some View {
         Text(text)
-            .font(FreesideFont.trailingSummary)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.ink)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -282,26 +280,52 @@ private struct EnrollmentUsageLine: View {
     }
 }
 
-private struct RolePickerPill: View {
-    let pill: RolePicker.Pill
-    let pick: () -> Void
+private struct RolePickerMenu: View {
+    let options: [RolePicker.Pill]
+    let opensMenu: Bool
+    let accessibilityLabel: String
+    let pick: (String) -> Void
+
+    private var chosen: RolePicker.Pill? { options.first(where: \.isChosen) }
+
+    private static var minHeight: CGFloat {
+        #if os(iOS)
+            44
+        #else
+            30
+        #endif
+    }
 
     var body: some View {
-        Button(action: pick) {
-            Text(pill.label)
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(pill.isEnabled ? Color.ink : Color.inkFaint)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 10)
-                .composerPill(isActive: pill.isChosen)
-                #if os(iOS)
-                    .frame(minHeight: 44)
-                #endif
-                .contentShape(Rectangle())
+        if opensMenu {
+            Menu {
+                ForEach(options) { option in
+                    Toggle(option.label, isOn: Binding(get: { option.isChosen }, set: { _ in pick(option.id) }))
+                        .disabled(!option.isEnabled)
+                }
+            } label: {
+                value
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(chosen?.label ?? "")
+        } else {
+            value
         }
-        .buttonStyle(.plain)
-        .disabled(!pill.isEnabled)
-        .accessibilityAddTraits(pill.isChosen ? .isSelected : [])
+    }
+
+    private var value: some View {
+        ReaderMenuLabel(title: chosen?.label ?? "Choose")
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(chosen?.isEnabled == false ? Color.waxText : Color.ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .frame(minHeight: Self.minHeight)
+            .background(Color.ground2, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder))
+            .contentShape(Rectangle())
     }
 }
 

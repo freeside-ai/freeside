@@ -405,6 +405,11 @@ extension DecisionDetailView {
         "You answered this before: \(previous.text)"
     }
 
+    static func discussAsk(_ snapshot: Components.Schemas.ConversationSnapshot?) -> String {
+        snapshot?.conversation.messages.isEmpty == false
+            ? "What is your reply to the agent?" : "What do you want to ask the agent?"
+    }
+
     static func answerAsk(_ answers: [Components.Schemas.QuestionAnswer]?) -> String {
         guard let answers else { return "What is your answer?" }
         return AgentQuestionPresentation.needsNote(answers)

@@ -97,6 +97,10 @@ struct DecisionDetailView: View {
         var id: String { "\(action.rawValue)@\(reviewedSnapshot.item.item_version)" }
     }
 
+    private var proposalName: String? {
+        (model.snapshot?.item).flatMap { AttentionDisplay.rowContext($0).workUnit?.value }
+    }
+
     enum ProposalEditor: String, Identifiable {
         case revision
         case effectRevision
@@ -312,7 +316,7 @@ struct DecisionDetailView: View {
                 switch editor {
                 case .revision:
                     if let facts = model.proposalFacts {
-                        TaskProposalRevisionSheet(facts: facts) { revision in
+                        TaskProposalRevisionSheet(facts: facts, proposalName: proposalName) { revision in
                             await model.submitTaskProposalRevision(revision)
                         }
                     }
@@ -323,7 +327,7 @@ struct DecisionDetailView: View {
                         }
                     }
                 case .snooze:
-                    TaskProposalSnoozeSheet { until in
+                    TaskProposalSnoozeSheet(proposalName: proposalName) { until in
                         await model.snooze(until: until)
                     }
                 }
@@ -334,8 +338,7 @@ struct DecisionDetailView: View {
                 switch editor {
                 case .discuss:
                     MessageComposerSheet(
-                        eyebrow: AttentionDisplay.label(.discuss),
-                        ask: "What do you want to ask the agent?",
+                        ask: Self.discussAsk(model.conversation),
                         consequence: "The item stays open while the agent replies.",
                         submitLabel: "Send",
                         thread: model.conversation.map {
@@ -349,7 +352,6 @@ struct DecisionDetailView: View {
                     }
                 case .requestChanges:
                     MessageComposerSheet(
-                        eyebrow: AttentionDisplay.label(.request_changes),
                         ask: "What should the specification change?",
                         submitLabel: AttentionDisplay.label(.request_changes),
                         byteLimit: 8192
@@ -359,7 +361,6 @@ struct DecisionDetailView: View {
                 case .answerAndRetry:
                     let answers = chosenQuestionAnswers(model.snapshot?.item)
                     MessageComposerSheet(
-                        eyebrow: AttentionDisplay.label(.answer_and_retry),
                         ask: Self.answerAsk(answers),
                         submitLabel: answers.map {
                             AgentQuestionPresentation.confirmLabel(.answer_and_retry, answers: $0)
@@ -381,7 +382,6 @@ struct DecisionDetailView: View {
                 case .answerWithoutRetry:
                     let answers = chosenQuestionAnswers(model.snapshot?.item)
                     MessageComposerSheet(
-                        eyebrow: AttentionDisplay.label(.answer_without_retry),
                         ask: Self.answerAsk(answers),
                         consequence: "The question concludes without restarting work.",
                         submitLabel: answers.map {
@@ -398,7 +398,6 @@ struct DecisionDetailView: View {
                     }
                 case .returnToAgent:
                     MessageComposerSheet(
-                        eyebrow: AttentionDisplay.label(.return_to_agent),
                         ask: "What should the agent change?",
                         consequence: "The work returns for review after the agent changes it.",
                         submitLabel: AttentionDisplay.label(.return_to_agent), byteLimit: 8192

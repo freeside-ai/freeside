@@ -312,103 +312,69 @@ struct TaskStopConfirmationView: View {
         + "Existing history and PRs remain. The daemon must confirm that execution has stopped."
 
     let entry: PendingTaskStop
+    var rendersScrollableContent = true
     let onConfirm: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView { facts }
-            actionRow
-        }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        .frame(idealWidth: 460, minHeight: 340)
-    }
-
-    var content: some View {
-        VStack(spacing: 0) {
-            facts
-            actionRow
-        }
-        .background(Color.ground2)
-    }
-
-    private var facts: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: "Stop task", ask: "Stop this task?", consequence: Self.consequence,
-                binding: entry.taskID, askLineLimit: nil)
-            FactGroup(spacing: 11) {
-                FactRow(label: "Task", value: entry.taskName)
-                FactRow(label: "Project", value: entry.projectName)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-        }
-    }
-
-    private var actionRow: some View {
-        FreesideSheetActionRow(
-            submitLabel: "Stop Task", tone: .destructive, submitHint: Self.consequence,
-            submitsOnReturn: false, submit: onConfirm, cancel: { dismiss() })
+        ReaderConfirmationSheet(
+            title: "Stop this task?",
+            subject: .init(name: entry.taskName, context: entry.projectName, reference: entry.taskID),
+            consequence: Self.consequence,
+            submitLabel: "Stop Task",
+            rendersScrollableContent: rendersScrollableContent,
+            submit: onConfirm,
+            cancel: { dismiss() }
+        )
     }
 }
 
 struct TaskStopRecoveryView: View {
     let coordinator: SyncCoordinator
+    var rendersScrollableContent = true
     @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollView { entries }
-            FreesideSheetActionRow.done { dismiss() }
-        }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        .frame(idealWidth: 480, minHeight: 340)
-    }
-
-    var content: some View {
-        VStack(spacing: 0) {
-            entries
-            FreesideSheetActionRow.done {}
-        }
-        .background(Color.ground2)
-    }
 
     private var pending: [PendingTaskStop] { coordinator.taskStop.pending }
 
+    var body: some View {
+        VStack(spacing: 0) {
+            ReaderSheetScroll(scrolls: rendersScrollableContent) { entries }
+            FreesideSheetActionRow.done(placement: .trailing) { dismiss() }
+        }
+        .readerSheet(width: rendersScrollableContent ? ReaderSheetScale.formWidth : nil)
+    }
+
     private var entries: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: "Stop requests",
-                chip: StateChip(label: "\(pending.count)", cut: .attention),
-                ask: "Pending Stops",
-                consequence:
-                    "Saved requests stay here until their results are recovered. Opening this view never sends them.",
-                askLineLimit: nil)
-            VStack(alignment: .leading, spacing: 12) {
+            ReaderSheetHeader(title: "Pending Stops")
+            VStack(alignment: .leading, spacing: 14) {
+                ReaderSheetProse(
+                    text:
+                        "Saved requests stay here until their results are recovered. Opening this view never sends them."
+                )
                 ForEach(pending, id: \.command.command_id) { entry in
-                    VStack(alignment: .leading, spacing: 11) {
-                        FactGroup(spacing: 11) {
-                            FactRow(label: "Task", value: entry.taskName)
-                            FactRow(label: "Project", value: entry.projectName)
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.taskName)
+                                .font(FreesideFont.readerChoice)
+                                .foregroundStyle(Color.ink)
+                            Text(entry.projectName)
+                                .font(FreesideFont.readerContext)
+                                .foregroundStyle(Color.inkDim)
                         }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityElement(children: .combine)
                         TaskStopView(coordinator: coordinator, taskID: entry.taskID)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Color.ground, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+                    .padding(ReaderScale.blockPadding)
+                    .readerBlock()
                 }
                 if pending.isEmpty {
-                    Text("No pending Stop requests.")
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
+                    ReaderSheetNote(text: "No pending Stop requests.")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, ReaderSheetScale.inset)
+            .padding(.bottom, 20)
         }
     }
 }

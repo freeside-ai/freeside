@@ -20,7 +20,7 @@
                 ?? .systemFont(ofSize: FreesideFont.statementSize)
         }
 
-        static func height(lines: Int) -> CGFloat {
+        static func height(lines: Int, font: NSFont = TaskPromptEditor.font) -> CGFloat {
             CGFloat(lines) * NSLayoutManager().defaultLineHeight(for: font)
         }
 

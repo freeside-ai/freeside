@@ -1897,16 +1897,28 @@ package enum AttentionDisplay {
     package static func hostLossRows(
         _ item: Components.Schemas.AttentionItem, hosts: ExecutionHostNames
     ) -> [FactRow] {
-        guard let loss = item.host_loss_binding?.value1 else { return [] }
+        guard let host = hostLossName(item, hosts: hosts), let signIns = hostLossSignInRow(item) else { return [] }
+        return [.init("Host", host)] + hostLossLaunchRows(item) + [signIns]
+    }
+
+    package static func hostLossName(
+        _ item: Components.Schemas.AttentionItem, hosts: ExecutionHostNames
+    ) -> String? {
+        item.host_loss_binding.map { ExecutionHostDisplay.name($0.value1.host_id, in: hosts) }
+    }
+
+    package static func hostLossLaunchRows(_ item: Components.Schemas.AttentionItem) -> [FactRow] {
+        (item.host_loss_binding?.value1.launches ?? []).map {
+            .init($0.invocation_id, $0.auth_identity_id.map { "Sign-in \($0)" } ?? "No sign-in")
+        }
+    }
+
+    package static func hostLossSignInRow(_ item: Components.Schemas.AttentionItem) -> FactRow? {
+        guard item.host_loss_binding != nil else { return nil }
         let signIns = hostLossSignIns(item)
         let rotates = item.status == .open || item.conclusion?.value1.decision?.value1.action == .declare_host_lost
-        return [.init("Host", ExecutionHostDisplay.name(loss.host_id, in: hosts))]
-            + loss.launches.map { .init($0.invocation_id, $0.auth_identity_id.map { "Sign-in \($0)" } ?? "No sign-in") }
-            + [
-                .init(
-                    rotates ? "Sign-ins to Rotate" : "Sign-ins",
-                    signIns.isEmpty ? "None" : signIns.joined(separator: ", "))
-            ]
+        return .init(
+            rotates ? "Sign-ins to Rotate" : "Sign-ins", signIns.isEmpty ? "None" : signIns.joined(separator: ", "))
     }
 
     private static func hostLossSignIns(_ item: Components.Schemas.AttentionItem) -> [String] {

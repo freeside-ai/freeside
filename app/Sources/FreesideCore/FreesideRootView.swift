@@ -94,6 +94,7 @@ public struct FreesideRootView: View {
         .preferredColorScheme(launchColorScheme)
         .background(Color.ground)
         .tint(.accentText)
+        .measuresSheetPresenter()
         #if os(macOS)
             .toolbarBackground(.hidden, for: .windowToolbar)
             .navigationSubtitle(windowSubtitle ?? "")
