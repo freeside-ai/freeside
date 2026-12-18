@@ -5052,7 +5052,7 @@
                         operation: findingStopped, lastUpdatedAt: stoppedFresh, colorScheme: scheme,
                         paintsGround: true,
                         content: AnyView(
-                            ReaderEmptyState(clear) { _ in }.emptyStateSeat(.detailColumn))))
+                            ReaderEmptyState(clear) { _ in }.scrollingEmptyStateSeat(.detailColumn))))
                 try surfaces.append(
                     stoppedSurface(
                         name: "unattended-stopped-clear-phone" + suffix, width: 390,

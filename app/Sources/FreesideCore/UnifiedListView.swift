@@ -99,7 +99,7 @@ struct UnifiedListView: View {
                 firstLoadView
             case .failed(let message):
                 ReaderEmptyState(title: "Couldn't load the list", description: message)
-                    .emptyStateSeat(.pane)
+                    .scrollingEmptyStateSeat(.pane)
             case .loaded:
                 VStack(spacing: 0) {
                     tools(list)
@@ -197,10 +197,10 @@ struct UnifiedListView: View {
                         startFailureDetails(failure, now: now)
                     }
                 }
-                .emptyStateSeat(.pane)
+                .scrollingEmptyStateSeat(.pane)
             } else {
                 ReaderEmptyState(title: title, description: description)
-                    .emptyStateSeat(.pane)
+                    .scrollingEmptyStateSeat(.pane)
             }
         }
     }

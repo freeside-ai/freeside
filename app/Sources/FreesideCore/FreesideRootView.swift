@@ -335,10 +335,10 @@ public struct FreesideRootView: View {
                         feedback: feedback,
                         onView: viewConcludedItem,
                         placement: .detailColumn)
-                    let notices =
-                        standingNoticesDrawInDetailColumn
-                        ? standingNotices(coordinator, placement: .detailColumn) : nil
-                    StandingDetailColumn(notices: notices) { topMargin in
+                    StandingDetailColumn(
+                        notices: standingNoticesDrawInDetailColumn
+                            ? standingNotices(coordinator, placement: .detailColumn) : nil
+                    ) { topMargin in
                         Group {
                             if Self.showsRevokedPane(
                                 freshness: coordinator.store.freshness, path: navigation.path)
@@ -764,7 +764,7 @@ public struct FreesideRootView: View {
                     coordinator.store.clearListFilters()
                 }
             }
-            .emptyStateSeat(.detailColumn)
+            .scrollingEmptyStateSeat(.detailColumn)
         }
 
         private struct TaskPageMount: Hashable {
@@ -913,7 +913,7 @@ struct RevokedPane: View {
             Button("Pair Again", action: onRePair)
                 .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
         }
-        .emptyStateSeat(.detailColumn)
+        .scrollingEmptyStateSeat(.detailColumn)
     }
 }
 

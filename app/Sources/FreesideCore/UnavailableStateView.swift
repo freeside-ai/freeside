@@ -46,6 +46,13 @@ extension View {
                 .frame(maxWidth: .infinity, alignment: DecisionCardComposition.Scale.columnAlignment)
         }
     }
+
+    func scrollingEmptyStateSeat(_ seat: UnavailableStateView.Seat) -> some View {
+        ViewThatFits(in: .vertical) {
+            emptyStateSeat(seat)
+            ScrollView { emptyStateSeat(seat) }
+        }
+    }
 }
 
 struct EmptyStateBlock: View {
