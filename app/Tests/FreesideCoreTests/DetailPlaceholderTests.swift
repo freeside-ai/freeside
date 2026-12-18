@@ -142,6 +142,43 @@
             #expect(document.frame.height > scroll.contentView.bounds.height)
         }
 
+        @Test func aDetailColumnMountedOnceRedrawsItsNoticesFromTheCoordinator() async throws {
+            let session = try mockedSession(server: MockServer())
+            guard case .ready(let coordinator) = session.phase else {
+                Issue.record("The session never became ready")
+                return
+            }
+            coordinator.store.publish(.unreachable)
+            let host = NSHostingView(
+                rootView: StandingDetailColumn(
+                    notices: StandingNotices(
+                        freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
+                        operation: coordinator.unattendedOperation,
+                        reason: { coordinator.store.openItemReason($0) }, onOpenSystemHealth: { _ in },
+                        placement: .detailColumn)
+                ) { _ in Text("Choose a task") }
+                .textSelection(.enabled))
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 600), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.close() }
+
+            let offline = try await linesAwaitingTheMainActor(in: host) { $0.contains("Daemon Unreachable") }
+            #expect(offline.lines.contains("Daemon Unreachable"), "drawn \(offline.lines)")
+            await coordinator.bootstrap()
+            #expect(coordinator.store.freshness == .fresh)
+            #expect(coordinator.unattendedOperation?.admission == .stopped)
+            let synced = try await linesAwaitingTheMainActor(in: host) {
+                $0.contains("Unattended Work Stopped") && !$0.contains("Daemon Unreachable")
+            }
+            #expect(
+                synced.lines.contains("Unattended Work Stopped"), "\(synced.samples) samples, drawn \(synced.lines)")
+            #expect(!synced.lines.contains("Daemon Unreachable"), "\(synced.samples) samples, drawn \(synced.lines)")
+            #expect(synced.lines.contains("Choose a task"))
+        }
+
         @Test func panesOutsideAScrollViewKeepAWindowShort() throws {
             func minimumHeight(_ view: some View) -> CGFloat {
                 NSHostingController(rootView: view).sizeThatFits(in: .zero).height
@@ -189,19 +226,23 @@
         private func mockedRoot(
             showsInboxClearResult: Bool, server: MockServer
         ) throws -> (AppSession, FreesideRootView) {
+            let session = try mockedSession(server: server)
+            let root = FreesideRootView(
+                session: session, navigation: NavigationModel(launchInputs: .standard()),
+                showsInboxClearResult: showsInboxClearResult)
+            return (session, root)
+        }
+
+        private func mockedSession(server: MockServer) throws -> AppSession {
             let credentials = InMemoryCredentialStore()
             try credentials.save(
                 try #require(
                     DeviceCredential(
                         deviceID: "device-1", token: testDeviceToken(for: "device-1"),
                         ntfySubscription: .mock)))
-            let session = AppSession(
+            return AppSession(
                 client: APIClientFactory.mock(server: server), credentials: credentials,
                 cache: InMemoryCacheStore(), cacheRoot: nil)
-            let root = FreesideRootView(
-                session: session, navigation: NavigationModel(launchInputs: .standard()),
-                showsInboxClearResult: showsInboxClearResult)
-            return (session, root)
         }
 
         private func settledLines(in host: NSView, until done: ([String]) -> Bool) -> [String] {

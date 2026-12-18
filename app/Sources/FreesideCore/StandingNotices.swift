@@ -190,10 +190,19 @@ struct StandingNotices: View {
 }
 
 struct StandingDetailColumn<Content: View>: View {
-    let notices: StandingNotices?
-    @ViewBuilder let content: (CGFloat?) -> Content
+    let makeNotices: () -> StandingNotices?
+    let content: (CGFloat?) -> Content
+
+    init(
+        notices: @escaping @autoclosure () -> StandingNotices?,
+        @ViewBuilder content: @escaping (CGFloat?) -> Content
+    ) {
+        makeNotices = notices
+        self.content = content
+    }
 
     var body: some View {
+        let notices = makeNotices()
         TimelineView(
             .periodic(from: notices?.lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
         ) { context in

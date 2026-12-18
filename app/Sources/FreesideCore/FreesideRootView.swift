@@ -335,10 +335,10 @@ public struct FreesideRootView: View {
                         feedback: feedback,
                         onView: viewConcludedItem,
                         placement: .detailColumn)
-                    let notices =
-                        standingNoticesDrawInDetailColumn
-                        ? standingNotices(coordinator, placement: .detailColumn) : nil
-                    StandingDetailColumn(notices: notices) { topMargin in
+                    StandingDetailColumn(
+                        notices: standingNoticesDrawInDetailColumn
+                            ? standingNotices(coordinator, placement: .detailColumn) : nil
+                    ) { topMargin in
                         Group {
                             if Self.showsRevokedPane(
                                 freshness: coordinator.store.freshness, path: navigation.path)
