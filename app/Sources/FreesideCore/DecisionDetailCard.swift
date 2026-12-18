@@ -268,6 +268,9 @@ extension DecisionDetailView {
                 }
             }
         }
+        if item.status != .open {
+            closedConsequence(item)
+        }
         if item.status != .open, !onPage, let taskID = ConclusionDisplay.timelineTaskID(for: item, in: tasks) {
             let link = FreesideLink(title: "Open task page", face: FreesideFont.noticeAction)
             if rendersInteractiveControls {
@@ -491,55 +494,14 @@ extension DecisionDetailView {
                 }
             }
         case .facts:
-            factsSection(
-                item,
-                includesCommitPlan: !composition.modules.contains(.checklist),
-                drawsFold: !composition.modules.contains(.foldedFacts))
-            if let proposalFacts {
-                factSection("Facts") {
-                    proposalRows(proposalFacts)
-                }
-                if let prior = proposalFacts.supersedes?.value1 {
-                    factSection("Revision Context") {
-                        proposalRevisionRows(prior)
-                    }
-                }
+            if item.status == .open || !Self.drawsClosedConsequence(item._type) {
+                factsSection(
+                    item,
+                    includesCommitPlan: !composition.modules.contains(.checklist),
+                    drawsFold: !composition.modules.contains(.foldedFacts))
             }
-            if let effectProposalFacts,
-                let binding = AttentionDisplay.effectBinding(effectProposalFacts)
-            {
-                Text(
-                    "\(binding.lead)\(Text(binding.head).font(FreesideFont.monoValue))\(binding.outcome)"
-                )
-                .font(FreesideFont.statement)
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .proseMeasure()
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isStaticText)
-                .accessibilityLabel(Text(binding.plain))
-            }
-            if let effectProposalFacts,
-                case let effectRows = AttentionDisplay.effectProposalCardRows(effectProposalFacts),
-                !effectRows.isEmpty
-            {
-                factSection("Facts") {
-                    ForEach(effectRows) { fact in
-                        factRow(fact)
-                    }
-                }
-            }
-            if let effectProposalFacts,
-                let proposed = AttentionDisplay.proposedIssueText(effectProposalFacts)
-            {
-                if let title = proposed.title {
-                    proposedIssueTextSection("Proposed title", text: title, unverified: register)
-                    proposedIssueTextSection(
-                        "Proposed body", text: proposed.body, unverified: register.withoutInfo)
-                } else {
-                    proposedIssueTextSection("Proposed comment", text: proposed.body, unverified: register)
-                }
-            }
+            consequenceFacts(
+                item, proposalFacts: proposalFacts, effectProposalFacts: effectProposalFacts, register: register)
         case .agentQuestion:
             questionPrompts(item, register: register)
         case .specification:

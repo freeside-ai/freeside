@@ -247,9 +247,16 @@ import Testing
         #expect(DecisionCardComposition.reasonLead(for: other) == nil)
     }
 
-    @Test(arguments: [Components.Schemas.AttentionType.task_proposal, .effect_proposal])
-    func aProposalReasonFoldsOnlyAtItsPlannedGate(type: Components.Schemas.AttentionType) {
-        var item = AttentionFixtures.fixture(type: type).item
+    @Test func aTaskProposalAlwaysShowsWhyItWaits() {
+        var item = AttentionFixtures.fixture(type: .task_proposal).item
+        for interruption: Components.Schemas.InterruptionClass in [.planned_gate, .exceptional] {
+            item.interruption_class = interruption
+            #expect(DecisionCardComposition.reasonPlacement(for: item) == .underAsk)
+        }
+    }
+
+    @Test func anEffectProposalReasonFoldsOnlyAtItsPlannedGate() {
+        var item = AttentionFixtures.fixture(type: .effect_proposal).item
         item.interruption_class = .planned_gate
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .recordedContext)
         #expect(DecisionCardComposition.reason(for: item)?.text == item.reason)

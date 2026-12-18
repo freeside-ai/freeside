@@ -26,9 +26,10 @@ struct DecisionCardComposition: Equatable {
     static func drawsReader(_ type: Components.Schemas.AttentionType) -> Bool {
         switch type {
         case .agent_question, .spec_approval, .execution_failure, .ready_for_final_review, .review_dispute,
-            .finding_adjudication, .review_diminishing_returns, .review_contradiction, .review_configuration:
+            .finding_adjudication, .review_diminishing_returns, .review_contradiction, .review_configuration,
+            .publish_blocked, .task_proposal, .effect_proposal, .system_health:
             true
-        case .publish_blocked, .task_proposal, .effect_proposal, .system_health, .blocked, .unknown:
+        case .blocked, .unknown:
             false
         }
     }
@@ -265,13 +266,13 @@ struct DecisionCardComposition: Equatable {
         for type: Components.Schemas.AttentionType
     ) -> ReasonPlacement {
         switch type {
-        case .agent_question, .ready_for_final_review, .finding_adjudication, .task_proposal,
-            .effect_proposal:
+        case .agent_question, .ready_for_final_review, .finding_adjudication, .effect_proposal:
             return .recordedContext
         case .blocked:
             return .detailsOnly
         case .review_dispute, .spec_approval, .execution_failure, .review_diminishing_returns,
-            .review_contradiction, .review_configuration, .publish_blocked, .system_health, .unknown:
+            .review_contradiction, .review_configuration, .publish_blocked, .task_proposal, .system_health,
+            .unknown:
             return .underAsk
         }
     }
@@ -279,9 +280,7 @@ struct DecisionCardComposition: Equatable {
     static func reasonPlacement(
         for item: Components.Schemas.AttentionItem
     ) -> ReasonPlacement {
-        if item._type == .task_proposal || item._type == .effect_proposal,
-            item.interruption_class != .planned_gate
-        {
+        if item._type == .effect_proposal, item.interruption_class != .planned_gate {
             return .underAsk
         }
         if item._type == .agent_question, rendersAsk(for: item) { return .underAsk }
@@ -532,6 +531,7 @@ struct DecisionCardComposition: Equatable {
             let primary = forwardActions(item._type, holdsPick: holdsPick)
                 .first(where: item.requested_decision.contains),
             ranking.principal.contains(primary) || ranking.reviewing == primary,
+            primary != .rerun_trust_evaluation || item.pr_reference == nil,
             AttentionDisplay.confirmationConsequence(primary, for: item) == nil
         else { return nil }
         return primary
@@ -542,8 +542,9 @@ struct DecisionCardComposition: Equatable {
     ) -> [Components.Schemas.Action] {
         let recommended = joinsRecommendationToActions(item._type) ? ranking.recommended : nil
         let reviewing = [ranking.reviewing].compactMap(\.self)
-        let leading = isStale(item) ? [] : reviewing
-        let trailing = isStale(item) ? reviewing : []
+        let reviewingTrails = isStale(item) || ranking.reviewing == .inspect_trust_failure
+        let leading = reviewingTrails ? [] : reviewing
+        let trailing = reviewingTrails ? reviewing : []
         return [recommended].compactMap(\.self) + leading + ranking.principal + trailing
     }
 
@@ -558,8 +559,11 @@ struct DecisionCardComposition: Equatable {
         case .finding_adjudication: [holdsPick ? .choose_alternative_route : .accept_recommended_route]
         case .review_contradiction: [.recover_review]
         case .review_configuration: [.adopt_review_configuration]
-        case .execution_failure, .review_diminishing_returns, .publish_blocked, .task_proposal, .effect_proposal,
-            .system_health, .blocked, .unknown:
+        case .task_proposal: [.start]
+        case .effect_proposal: [.approve]
+        case .publish_blocked: [.open_pr, .rerun_trust_evaluation]
+        case .system_health: [.acknowledge]
+        case .execution_failure, .review_diminishing_returns, .blocked, .unknown:
             []
         }
     }
@@ -654,24 +658,22 @@ struct DecisionCardComposition: Equatable {
         case .task_proposal:
             return .init(
                 modules: [
-                    .recommendation, .claims, .facts, .factBlock, .summary, .claims, .evidence,
+                    .claims, .facts, .recommendation, .factBlock, .summary, .claims, .evidence,
                     .details,
                 ],
                 actionInsertionIndex: 3,
                 placesReadableClaimsInCard: true)
-        case .review_contradiction, .review_configuration:
+        case .review_contradiction, .review_configuration, .publish_blocked, .effect_proposal:
             return .init(
                 modules: [
                     .facts, .recommendation, .factBlock, .summary, .claims, .evidence, .details,
                 ],
                 actionInsertionIndex: 2)
-        case .publish_blocked, .effect_proposal:
+        case .system_health:
             return .init(
-                modules: [
-                    .recommendation, .facts, .factBlock, .summary, .claims, .evidence, .details,
-                ],
+                modules: [.facts, .recommendation, .factBlock, .claims, .evidence, .details],
                 actionInsertionIndex: 2)
-        case .system_health, .blocked, .unknown:
+        case .blocked, .unknown:
             return .init(
                 modules: [.recommendation, .facts, .factBlock, .claims, .evidence, .details],
                 actionInsertionIndex: 2)

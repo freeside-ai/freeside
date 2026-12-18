@@ -9,8 +9,16 @@ enum DecisionHeadline {
         return openSentence(item) ?? AttentionDisplay.ask(item, effectProposalFacts: effectProposalFacts)
     }
 
-    static func originalRequest(_ item: Components.Schemas.AttentionItem) -> String {
-        openSentence(item) ?? AttentionDisplay.ask(item)
+    static func originalRequest(
+        _ item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot? = nil
+    ) -> String {
+        openSentence(item) ?? AttentionDisplay.ask(item, effectProposalFacts: effectProposalFacts)
+    }
+
+    static func attribution(for item: Components.Schemas.AttentionItem) -> String? {
+        guard item.status == .open, AttentionDisplay.proposedTaskNameIsAgentWritten(item) else { return nil }
+        return "An agent wrote this title. The daemon didn't check it."
     }
 
     static func failureQuestion(for item: Components.Schemas.AttentionItem) -> String? {
@@ -21,6 +29,7 @@ enum DecisionHeadline {
     }
 
     static func states(_ fact: AttentionDisplay.FactRow, for item: Components.Schemas.AttentionItem) -> Bool {
+        if item._type == .system_health { return item.status == .open && fact.label == "Diagnostic" }
         guard item.interpretation_failure == nil, let failure = item.execution_failure?.value1,
             failure.outcome != .unknown
         else { return false }
@@ -166,7 +175,11 @@ enum DecisionHeadline {
         case .review_configuration: "review configuration change"
         case .finding_adjudication: "finding adjudication"
         case .ready_for_final_review: "final review"
-        case .agent_question, .publish_blocked, .task_proposal, .effect_proposal, .system_health, .blocked, .unknown:
+        case .publish_blocked: "publication block"
+        case .task_proposal: "task proposal"
+        case .effect_proposal: "proposal"
+        case .system_health: "notice"
+        case .agent_question, .blocked, .unknown:
             nil
         }
     }
