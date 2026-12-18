@@ -94,7 +94,7 @@
 
         var body: some View {
             if case .incompatible(let incompatibility) = coordinator.store.freshness {
-                CompatibilityRefusalView(incompatibility: incompatibility)
+                CompatibilityRefusalView(incompatibility: incompatibility, checkAgain: coordinator.refresh)
                     .frame(width: SettingsWindowContent.width)
                     .frame(minHeight: 520)
             } else {

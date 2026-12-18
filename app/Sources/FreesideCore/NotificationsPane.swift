@@ -9,7 +9,7 @@ struct NotificationsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsPaneInsets.sectionSpacing(client)) {
             SettingsPaneHead(
-                title: "Notifications", line: "Delivered by ntfy. The daemon publishes; each iPhone subscribes.")
+                title: "Notifications", line: "The daemon publishes to ntfy. Each iPhone subscribes separately.")
             if let failure = model.notificationsFailure {
                 Notice(tone: .wax, keyword: "Failed", sentence: failure)
                     .accessibilityElement(children: .combine)
@@ -20,7 +20,7 @@ struct NotificationsPane: View {
                     .font(FreesideFont.cardBody)
                     .foregroundStyle(Color.inkDim)
             case .failed(let reason):
-                Notice(tone: .wax, keyword: "Failed", sentence: reason)
+                Notice(tone: .wax, keyword: "Couldn't Load Notifications", sentence: reason)
                     .accessibilityElement(children: .combine)
             case .loaded:
                 if let device = model.currentDevice {
@@ -32,7 +32,7 @@ struct NotificationsPane: View {
                     }
                     if client != .mac, device.notificationsEnabled, let subscription = model.notificationSubscription {
                         PhoneNotificationSetup(
-                            subscription: subscription, openedAt: openedAt, showsHeading: false,
+                            subscription: subscription, openedAt: openedAt,
                             testNotificationServed: model.testNotificationServed,
                             testNotificationState: model.testNotificationState,
                             onSendTestNotification: { Task { await model.sendTestNotification() } })
@@ -40,12 +40,16 @@ struct NotificationsPane: View {
                 }
             }
         }
+        .readerTreatment()
     }
 
     private func line(_ row: DevicesModel.Row) -> String {
         switch client {
         case .mac: "Nothing on this Mac listens for notifications yet."
-        case .iPhone, .iPad: row.notificationsEnabled ? "On" : "Off"
+        case .iPhone, .iPad:
+            row.notificationsEnabled
+                ? "The daemon notifies this device through ntfy."
+                : "Off. Turn this on to set up ntfy on this device."
         }
     }
 }

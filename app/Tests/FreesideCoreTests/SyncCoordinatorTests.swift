@@ -1234,7 +1234,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await coordinator.refresh()
         #expect(
             coordinator.store.freshness
-                == .incompatible(.daemonBelowLevel(level: level, daemonVersion: "mock")))
+                == .incompatible(.daemonBelowLevel(reportedLevel: level, daemonVersion: "mock")))
         #expect(await operations.recorded == ["getHealth"])
 
         await server.setBeforeRespond(nil)
@@ -1269,7 +1269,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let newer = makeCoordinator(server: server)
         newer.appCompatibilityLevel = 1
         await newer.refresh()
-        #expect(newer.store.freshness == .incompatible(.daemonBelowLevel(level: 0, daemonVersion: "mock")))
+        #expect(newer.store.freshness == .incompatible(.daemonBelowLevel(reportedLevel: nil, daemonVersion: "mock")))
     }
 
     @Test func answered200WithUndecodableBodySurfacesSyncFailing() async throws {

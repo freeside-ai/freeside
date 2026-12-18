@@ -391,7 +391,7 @@ import Testing
                 == .failing(title: "App needs an update", lastAttemptAt: tried))
         #expect(
             UnifiedListView.firstLoadState(
-                freshness: .incompatible(.daemonBelowLevel(level: 1, daemonVersion: "1.0.0")),
+                freshness: .incompatible(.daemonBelowLevel(reportedLevel: 1, daemonVersion: "1.0.0")),
                 lastAttemptAt: tried)
                 == .failing(title: "Daemon needs an update", lastAttemptAt: tried))
     }

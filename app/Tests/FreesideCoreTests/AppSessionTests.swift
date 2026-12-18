@@ -244,6 +244,9 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         await model.refreshFacts()
         #expect(model.facts == nil)
         #expect(model.preview == .refused)
+        let refusedNotice = try #require(PairingView.previewFailureNotice(for: model.preview))
+        #expect(refusedNotice.keyword == "Code Unavailable")
+        #expect(!refusedNotice.offersCheckAgain)
         model.pairingCode = "483912"
         #expect(model.preview == .idle)
 
@@ -294,14 +297,16 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(model.facts == nil)
         #expect(model.preview == .unreachable)
         let unreachableNotice = try #require(PairingView.previewFailureNotice(for: model.preview))
-        #expect(unreachableNotice.keyword == "Unreachable")
+        #expect(unreachableNotice.keyword == "Couldn't Reach the Daemon")
+        #expect(unreachableNotice.offersCheckAgain)
 
         transport.set(.respond(status: .badGateway, contentType: "text/plain", body: "bad gateway"))
         await model.refreshFacts()
         #expect(model.facts == nil)
         #expect(model.preview == .unexpectedAnswer(statusCode: 502))
         let statusNotice = try #require(PairingView.previewFailureNotice(for: model.preview))
-        #expect(statusNotice.keyword == "Failed")
+        #expect(statusNotice.keyword == "Unexpected Answer")
+        #expect(statusNotice.offersCheckAgain)
         #expect(statusNotice.sentence.contains("HTTP 502"))
 
         transport.set(.respond(status: .ok, contentType: "application/json", body: "not-json"))
@@ -466,6 +471,8 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(!model.canSubmit)
         #expect(await model.pair() == nil)
         #expect(PairingModel.scopeLabel(scope).hasSuffix("this app needs an operator code"))
+        #expect(PairingView.scopeNotice(for: scope)?.keyword == "Operator Code Required")
+        #expect(PairingView.scopeNotice(for: ._operator) == nil)
     }
 
     @Test func deviceNamePrefillRemainsEditable() {

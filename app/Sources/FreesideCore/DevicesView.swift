@@ -16,19 +16,21 @@ struct DevicesView: View {
     var body: some View {
         content
             .confirmationDialog(
-                confirming.map { Self.confirmationTitle(for: $0) } ?? "",
+                confirming.map { Self.confirmationTitle(for: $0, client: client) } ?? "",
                 isPresented: Binding(
                     get: { confirming != nil },
                     set: { if !$0 { confirming = nil } }),
                 titleVisibility: .visible,
                 presenting: confirming
             ) { row in
-                Button(row.isCurrent ? "Revoke and Sign Out" : "Revoke", role: .destructive) {
+                Button(Self.confirmationAction(for: row), role: .destructive) {
                     Task { await model.revoke(row.id) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { row in
-                Text(Self.confirmationMessage(for: row, unresolvedActionCount: unresolvedActionCount))
+                Text(
+                    Self.confirmationMessage(
+                        for: row, client: client, unresolvedActionCount: unresolvedActionCount))
             }
     }
 
@@ -49,13 +51,25 @@ struct DevicesView: View {
                     .font(FreesideFont.cardBody)
                     .foregroundStyle(Color.inkDim)
             case .failed(let reason):
-                Notice(tone: .wax, keyword: "Failed", sentence: reason)
+                Notice(tone: .wax, keyword: "Couldn't Load Devices", sentence: reason)
                     .accessibilityElement(children: .combine)
             case .loaded:
-                let active = [model.currentDevice].compactMap(\.self) + model.otherDevices
-                if !active.isEmpty {
-                    SettingsGroup(active) { row in
-                        activeRow(row)
+                if let current = model.currentDevice {
+                    SettingsSection(keyword: "This Device") {
+                        SettingsGroup([current]) { row in
+                            activeRow(row)
+                        }
+                    }
+                }
+                SettingsSection(keyword: "Other Devices") {
+                    if model.otherDevices.isEmpty {
+                        Text("No other device is paired with this daemon.")
+                            .font(FreesideFont.cardBody)
+                            .foregroundStyle(Color.inkDim)
+                    } else {
+                        SettingsGroup(model.otherDevices) { row in
+                            activeRow(row)
+                        }
                     }
                 }
                 if !model.revokedDevices.isEmpty {
@@ -80,6 +94,7 @@ struct DevicesView: View {
                 .buttonStyle(FreesideActionButtonStyle(tone: .tertiary, expands: false))
             }
         }
+        .readerTreatment()
     }
 
     private func activeRow(_ row: DevicesModel.Row) -> some View {
@@ -101,19 +116,16 @@ struct DevicesView: View {
 
     private func activeHead(_ row: DevicesModel.Row) -> some View {
         SettingsRow(label: row.name, line: activeLine(row)) {
-            HStack(spacing: 10) {
-                if row.isCurrent {
-                    StateChip(label: "This Device", cut: .faint)
-                }
-                Button(model.revokingID == row.id ? "Revoking…" : "Revoke…") {
-                    confirming = row
-                }
-                .font(FreesideFont.noticeAction)
-                .foregroundStyle(Color.waxText)
-                .buttonStyle(.plain)
-                .disabled(model.revokingID != nil)
-                .accessibilityLabel("Revoke \(row.name)")
+            Button(model.revokingID == row.id ? "Revoking…" : "Revoke Access…") {
+                confirming = row
             }
+            .font(FreesideFont.noticeAction)
+            .foregroundStyle(Color.waxText)
+            .buttonStyle(.plain)
+            .readerTapTarget()
+            .freesideFocusRing(cornerRadius: 4)
+            .disabled(model.revokingID != nil)
+            .accessibilityLabel("Revoke access for \(row.name)")
         }
         .exactInstants(activeInstants(row))
     }
@@ -138,17 +150,33 @@ struct DevicesView: View {
         [("Paired", row.pairedAt)] + (row.revokedAt.map { [("Revoked", $0)] } ?? [])
     }
 
-    static func confirmationTitle(for row: DevicesModel.Row) -> String {
-        row.isCurrent ? "Revoke this device?" : "Revoke \(row.name)?"
+    static func confirmationTitle(for row: DevicesModel.Row, client: SettingsClient) -> String {
+        row.isCurrent ? "Revoke access for \(row.name), \(Self.lowercased(client))?" : "Revoke access for \(row.name)?"
     }
 
-    static func confirmationMessage(for row: DevicesModel.Row, unresolvedActionCount: Int) -> String {
+    private static func lowercased(_ client: SettingsClient) -> String {
+        switch client {
+        case .mac: "this Mac"
+        case .iPhone: "this iPhone"
+        case .iPad: "this iPad"
+        }
+    }
+
+    static func confirmationAction(for row: DevicesModel.Row) -> String {
+        row.isCurrent ? "Revoke and Sign Out" : "Revoke Access"
+    }
+
+    static func confirmationMessage(
+        for row: DevicesModel.Row, client: SettingsClient, unresolvedActionCount: Int
+    ) -> String {
         guard row.isCurrent else {
             return
-                "It stops reading from and acting on this daemon right away. It can connect again only by pairing with a new code."
+                "\(row.name) stops reading from and acting on this daemon right away. \(client.name) stays connected. "
+                + "Pairing \(row.name) again takes a new code."
         }
         let base =
-            "This app signs out and returns to pairing. Connecting again takes a new pairing code from the daemon's host."
+            "This app signs out and returns to pairing once the daemon confirms. Other devices keep their access. "
+            + "Connecting again takes a new pairing code from the daemon's host."
         guard unresolvedActionCount > 0 else { return base }
         let actions =
             unresolvedActionCount == 1 ? "1 unresolved action" : "\(unresolvedActionCount) unresolved actions"

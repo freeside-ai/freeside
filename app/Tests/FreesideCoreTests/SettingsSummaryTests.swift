@@ -52,7 +52,7 @@
                 SettingsSummary.daemon(.incompatible(.appBelowFloor(floor: 1, daemonVersion: "1.0.0")))
                     == "Update needed")
             #expect(
-                SettingsSummary.daemon(.incompatible(.daemonBelowLevel(level: 0, daemonVersion: "1.0.0")))
+                SettingsSummary.daemon(.incompatible(.daemonBelowLevel(reportedLevel: 0, daemonVersion: "1.0.0")))
                     == "Update needed")
             #expect(SettingsSummary.daemon(.unauthenticated) == "Revoked")
         }

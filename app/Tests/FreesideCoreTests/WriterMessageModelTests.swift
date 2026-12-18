@@ -213,7 +213,7 @@ import Testing
             (.unauthenticated, "Pair this device again before sending a message."),
             (.syncFailing, "The run isn't current. Refresh before sending a message."),
             (
-                .incompatible(.daemonBelowLevel(level: 1, daemonVersion: "0.1")),
+                .incompatible(.daemonBelowLevel(reportedLevel: 1, daemonVersion: "0.1")),
                 "Update the app or the daemon before sending a message."
             ),
         ]

@@ -20,12 +20,13 @@ import Testing
     }
 
     @Test func aDaemonBelowThisAppsLevelNeedsAnUpdate() {
-        #expect(verdict(level: 2, floor: 0, app: 3) == .daemonBelowLevel(level: 2, daemonVersion: "1.2.3"))
+        #expect(verdict(level: 2, floor: 0, app: 3) == .daemonBelowLevel(reportedLevel: 2, daemonVersion: "1.2.3"))
     }
 
     @Test func omittedFieldsReadAsZero() {
         #expect(verdict(level: nil, floor: nil, app: 0) == nil)
-        #expect(verdict(level: nil, floor: nil, app: 1) == .daemonBelowLevel(level: 0, daemonVersion: "1.2.3"))
+        #expect(
+            verdict(level: nil, floor: nil, app: 1) == .daemonBelowLevel(reportedLevel: nil, daemonVersion: "1.2.3"))
         #expect(verdict(level: 1, floor: nil, app: 1) == nil)
     }
 
