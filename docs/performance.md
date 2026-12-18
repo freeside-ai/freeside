@@ -181,9 +181,62 @@ seconds. Include rolled-back transactions once. Compare the two medians
 on the same connected windows. Report wait totals, client bootstrap time
 including decoding, allocation rate, and GC counts alongside them.
 
+## Measuring Tokens per Ready PR
+
+Raw tokens count every token of every provider turn: uncached input, cache
+creation, cache reads, and output, from submission through the first ready
+pull request, including every attempt, retry, and repeat review. Judgment
+calls are counted separately as output tokens.
+
+- **Turns times context is the cost.** Each turn replays the whole context.
+  On the #4818 baseline, a turn replayed 66,000 to 87,000 tokens, most of it
+  the project's and operator's instructions, which Freeside does not own.
+  Profile a stage by its turns and its first-turn context before changing
+  anything: a stage's total is close to its turn count times its context.
+- **Score pairs, not runs.** `python3 -I scripts/token-report.py --paired
+  PAIRS.json` scores a list of cases, each with a `baseline` and a
+  `candidate` sample of one task: its `freesided inspect task` record, its
+  transcripts, its review records, its inference-budget ledger, a cutoff
+  time, and its `conditions`. It refuses a pair whose conditions differ, a
+  role whose provider, model, or effort differs between the sides, a reused
+  submission, incomplete usage, and a ready task without a passing
+  verification and a review of the published head. It reports each task's
+  stages (turns, first-turn input, the four token metrics, total), first-pass
+  success, and the reduction of the candidate median against the baseline
+  median over pairs where both sides reached ready. A side that failed is
+  listed and leaves its pair out of the reduction, so read the matched count
+  and each failure beside the number; the report enforces no minimum.
+- **Freeze before optimizing.** Fix the cases, the split into tuning and
+  held-out validation, the scoring script, and the stop rules first, then
+  reproduce the baseline. Keep validation cases unread while tuning. Match
+  the base commit, input, models, effort, cache state, and review policy,
+  and keep project and operator instructions byte-for-byte equal across a
+  pair.
+- **Report everything.** Report every submission, including failed and
+  refused ones, and each change's incremental gain. Three baseline runs of
+  one #4818 tuning case spread from 2.43M to 2.93M tokens, so one candidate
+  run inside that spread proves nothing.
+
 ## Measurement Traps
 
-Eight Freeside-specific behaviors mislead naive profiling or timing if ignored:
+Eleven Freeside-specific behaviors mislead naive profiling or timing if ignored:
+
+- **A loaded host adds agent turns.** A writer runs the project's checks on
+  the benchmark host. A competing test run there makes a timing-sensitive
+  test flake, and the writer spends turns rerunning it, each one a full
+  context replay. Keep the host quiet while a measured writer stage runs.
+- **The lineup pins each stage prompt.** `policy/lineup` in the operator's
+  agent tree names each prompt by digest, and admission refuses a launch
+  whose prompt differs. A candidate with a changed prompt needs a lineup
+  that differs from the baseline's in those digests alone. Record that
+  difference beside the pair's conditions and name it in the report; it is
+  the change under test, and nothing else about the lineup may differ.
+- **The Claude CLI moves a long shell command to the background.** A
+  foreground command that outlives its limit keeps running in the
+  background, and the agent polls it a turn at a time
+  ([`daemon/README.md`, Cordoned Launches](../daemon/README.md#cordoned-launches)). A transcript
+  with wake-up or sleep-and-tail turns around one check is this trap, not
+  work.
 
 - **Exclusive SQLite lock on live databases:** Supervised `prod` and `dev`
   daemons open writable `freeside.db` with `Options.ExclusiveLocking`, which

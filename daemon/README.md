@@ -11016,6 +11016,21 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   a finished launch's directory removes them. Only writers receive them
   (#4419 and #4420 cover the other roles). Decision record:
   `devlog/2026-12-09-1959-cordoned-input-files.md`.
+- **A cordoned Claude launch names its tools and its shell limits.** The CLI
+  sends every offered tool's definition with each turn, so a cordoned
+  writer launches with `--tools Bash,Edit,Read,Write,WebFetch,WebSearch,Task`
+  and a cordoned specifier with `--tools Bash,Read,Task`; the specifier keeps
+  its structured-output tool, which `--json-schema` adds, and gets no web
+  tool (`docs/plan.md` §5.4, Research for the specifier).
+  The lists drop the scheduling, worktree, notebook, messaging, tool-search,
+  workflow, and built-in skill tools, which no stage's prompt asks for. The
+  launch environment sets
+  `BASH_DEFAULT_TIMEOUT_MS=600000` and `BASH_MAX_TIMEOUT_MS=3600000`, so a
+  project's full check runs in one foreground command instead of moving to
+  the background at ten minutes, where the agent polls it a turn at a time.
+  The adapter proofs launch with the same arguments and environment. The
+  warded launch and the review launches are unchanged. Decision record:
+  `devlog/2026-12-17-2245-cut-turns-and-turn-context.md`.
 - **Uncordoned Classes.** A project with the `simulator` or
   `desktop_control` setting on (Store Instance And Project Settings) admits
   a writer that resolves to the cordon on its uncordoned class instead:
