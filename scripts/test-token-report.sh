@@ -8,6 +8,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 - "$root/scripts/token-report.py" <<'PY'
 import atexit
 import collections
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -381,5 +382,112 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
     code = m.main(["--db", "x.db", "--repo", "o/r"])
 expect("old record exit", code, 1)
 expect("old record message", "freeside-task-record-v19" in err.getvalue(), True)
+
+
+def sample(task_id, retry=False):
+    claude = dict(agent(), native_effort="high")
+    codex = dict(agent("codex_cli", "gpt-6.1-sol"), native_effort="high")
+    counts = dict(input_tokens=10, output_tokens=2, cache_creation_input_tokens=5,
+                  cache_read_input_tokens=20)
+    observations = []
+    runs = []
+    for inv, prefix, hour in [("s", "specify-", 7), ("f", "implement-", 8),
+                              ("w", "implement-", 9), ("r", "review", 10),
+                              ("later", "review", 14)]:
+        if inv == "f" and not retry:
+            continue
+        rid = "run-" + inv
+        review = prefix == "review"
+        adm = dict(admission(inv, prefix + rid, codex if review else claude),
+                   admitted_at=t(hour), role="reviewer" if review else "writer")
+        totals = (tokens(input_tokens=100, cached_input_tokens=80, output_tokens=7)
+                  if review else tokens(**counts))
+        row = run(rid, [] if review else [adm], [adm] if review else [],
+                  [usage(inv, toks=totals)], {inv: "failed" if inv == "f" else "completed"},
+                  pr=hour if review else None)
+        if review:
+            row["publication"].update(ready_item_id=inv, evidence_snapshot_present=True)
+            row["publication"]["outcome"].update(head_sha="a" * 40, evidence_eligible=True)
+            row["verifications"] = [dict(result="passed", finished_at=t(hour))]
+        runs.append(row)
+        turns = [counts]
+        if review:
+            turns = [m.codex_usage(dict(input_tokens=n, cached_input_tokens=c, output_tokens=o))
+                     for n, c, o in [(30, 20, 2), (100, 80, 7)]]
+        observations.append(dict(run_id=rid, invocation_id=inv, turns=turns,
+                                 mode="cumulative" if review else "delta"))
+    rec = record(task_id, runs, {"run-later": t(15), "run-r": t(12)})
+    rec["task"] = {"created_at": t(6)}
+    calls = [dict(ledger["calls"][0], id=str(i), root_lineage="run-r", called_at=t(i))
+             for i in (11, 13)]
+    return dict(record=rec, observations=observations, cutoff=t(16), conditions="same",
+                reviews=[dict(invocation_id="r", run_id="run-r", completed_at=t(11),
+                              completion_evidence="sha256:" + "b" * 64, head_sha="a" * 40)],
+                ledger=dict(version=m.LEDGER_VERSIONS[0], calls=calls))
+
+
+pair = dict(case="one", baseline=sample("base", True), candidate=sample("head"))
+failed = sample("timeout")
+failed["cutoff"] = t(9)
+path = data / "pairs.json"
+path.write_text(json.dumps([pair, dict(case="two", baseline=sample("base2"), candidate=failed)]))
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    expect("paired exit", m.main(["--paired", str(path)]), 0)
+result = json.loads(out.getvalue())
+expect("matched only", result["matched"], 1)
+expect("first pass over all submissions", result["first_pass"], {"baseline": 1, "candidate": 1})
+expect("failure retained", result["tasks"][1]["candidate"]["total"], 74)
+expect("retry, first ready cutoff and judgment output", result["reduction"], 1 - 221 / 258)
+review = result["tasks"][0]["candidate"]["stages"][-1]
+expect("cumulative input includes cache once", (review["turns"], review["first_turn_input"],
+       review["input_tokens"], review["cache_read_input_tokens"], review["total"]), (2, 30, 20, 80, 107))
+
+stream = sample("nested")
+observation = stream["observations"][0]
+parent = observation.pop("turns")[0]
+child = dict(parent, input_tokens=3, output_tokens=4)
+turn = dict(type="assistant", message=dict(id="parent", usage=parent))
+nested = dict(type="assistant", message=dict(id="child", usage=child), parent_tool_use_id="tool")
+model_counts = dict(inputTokens=13, outputTokens=6, cacheCreationInputTokens=10, cacheReadInputTokens=40)
+summary = dict(type="result", usage=parent, modelUsage={"model": model_counts},
+               model_usage_since_last_result={"model": model_counts.copy()})
+observation.update(mode="claude_stream", events=[turn, turn, nested, summary])
+stage = m.benchmark_task(stream)["stages"][0]
+expect("nested Claude usage and repeated message", (stage["turns"], stage["total"]), (2, 69))
+for corrupt in ([turn, summary], [turn, nested, summary, summary],
+                [turn, nested, dict(summary, model_usage_since_last_result={})]):
+    observation["events"] = corrupt
+    try:
+        m.benchmark_task(stream)
+    except m.ReportError:
+        continue
+    raise AssertionError("accepted incomplete or repeated Claude usage")
+
+for label, corrupt in [
+    ("duplicate usage", lambda s: s["record"]["runs"][0]["usage"].extend([usage("s")])),
+    ("missing usage", lambda s: s["record"]["runs"][0]["usage"].clear()),
+    ("partial", lambda s: s["record"]["runs"][0]["usage"][0].update(coverage="partial")),
+    ("missing transcript", lambda s: s["observations"].pop(0)),
+    ("duplicate transcript", lambda s: s["observations"].append(s["observations"][0])),
+    ("wrong invocation", lambda s: s["observations"][0].update(invocation_id="r")),
+    ("counter mismatch", lambda s: s["observations"][0]["turns"][0].update(input_tokens=9)),
+    ("missing judgment", lambda s: s["ledger"]["calls"][0].update(identity=None)),
+    ("unverified ready", lambda s: s["record"]["runs"][-2]["publication"].clear()),
+    ("wrong head", lambda s: s["reviews"][0].update(head_sha="c" * 40)),
+    ("missing review", lambda s: s["reviews"].clear()),
+    ("failed verification", lambda s: s["record"]["runs"][-2]["verifications"][0].update(result="failed")),
+    ("missing ledger", lambda s: s["ledger"]["calls"].clear()),
+    ("different effort", lambda s: s["record"]["runs"][0]["admissions"][0]["agent"].update(native_effort="low")),
+    ("reused task", lambda s: s["record"].update(task_id="base")),
+    ("different conditions", lambda s: s.update(conditions="warm")),
+]:
+    broken = copy.deepcopy(pair)
+    corrupt(broken["candidate"])
+    try:
+        m.paired_report([broken])
+    except m.ReportError:
+        continue
+    raise AssertionError(f"accepted {label}")
 print("token-report: all checks passed")
 PY
