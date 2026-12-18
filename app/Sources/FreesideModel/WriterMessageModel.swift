@@ -14,6 +14,7 @@ package final class WriterMessageModel {
     package var draft = ""
     package private(set) var sending = false
     private var lastRefusal: String?
+    private var retryRefusal: String?
     package private(set) var sent: [Components.Schemas.OperatorMessage] = []
     private var unanswered: Components.Schemas.ClientCommand?
 
@@ -53,7 +54,11 @@ package final class WriterMessageModel {
     }
 
     package static func isSendable(_ text: String) -> Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= maxTextBytes
+        !isBlank(text) && text.utf8.count <= maxTextBytes
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var retryable: Components.Schemas.ClientCommand? {
@@ -65,8 +70,25 @@ package final class WriterMessageModel {
     package var hasUnanswered: Bool { retryable != nil }
 
     package var failure: String? {
-        hasUnanswered ? "The daemon didn’t answer. Retry sends the same message again." : lastRefusal
+        if sending { return nil }
+        guard hasUnanswered else { return lastRefusal }
+        return retryRefusal ?? "The daemon didn’t answer. Retry sends the same message again."
     }
+
+    package enum Exit: Equatable {
+        case close
+        case awaitAnswer
+        case discardDraft
+        case abandonUnanswered
+    }
+
+    package var exit: Exit {
+        if sending { return .awaitAnswer }
+        if unanswered != nil { return .abandonUnanswered }
+        return hasText ? .discardDraft : .close
+    }
+
+    package var hasText: Bool { !Self.isBlank(draft) }
 
     package var canRetry: Bool { hasUnanswered && !sending && unavailableReason == nil }
 
@@ -91,7 +113,8 @@ package final class WriterMessageModel {
     private func submit(_ command: Components.Schemas.ClientCommand) async {
         sending = true
         lastRefusal = nil
-        unanswered = nil
+        retryRefusal = nil
+        let isRetry = command.command_id == unanswered?.command_id
         defer { sending = false }
         let output: Operations.submitCommand.Output
         do {
@@ -109,6 +132,7 @@ package final class WriterMessageModel {
                 return
             }
             let message = Self.message(record)
+            if isRetry || message.state != .refused { unanswered = nil }
             switch message.state {
             case .recorded, .delivered:
                 if case .send_writer_message(let payload) = command.payload, draft == payload.text { draft = "" }
@@ -119,17 +143,26 @@ package final class WriterMessageModel {
             case .unknown:
                 sent.append(message)
             }
+        case .badRequest(let refusal) where isRetry:
+            retryRefusal = Self.stillUncertain(
+                CommandRefusal.retryMessage(refusal, otherwise: "The daemon refused the retry (status 400)."))
         case .badRequest(let refusal):
             let reason = (try? refusal.body.json.message).map { "The daemon refused the message: \($0)" }
             lastRefusal = CommandRefusal.message(
                 refusal, otherwise: reason ?? "The daemon refused the message (status 400). Nothing was sent.")
         case .unauthorized, .forbidden, .notFound, .conflict, .contentTooLarge, .internalServerError, .undocumented:
             switch output.statusCode {
+            case 404 where isRetry:
+                retryRefusal = Self.stillUncertain("The daemon no longer knows this run’s writer.")
             case 404: lastRefusal = "The daemon no longer knows this run’s writer. Nothing was sent."
             case 401, 403: coordinator.store.publish(.unauthenticated)
             default: keepForRetry(command)
             }
         }
+    }
+
+    private static func stillUncertain(_ refusal: String) -> String {
+        "\(refusal) The first send may still have arrived."
     }
 
     private func keepForRetry(_ command: Components.Schemas.ClientCommand) {
@@ -141,6 +174,7 @@ package final class WriterMessageModel {
             let message = polled.first(where: { $0.command_id == unanswered.command_id })
         else { return }
         self.unanswered = nil
+        retryRefusal = nil
         guard case .send_writer_message(let payload) = unanswered.payload, draft == payload.text else { return }
         switch message.state {
         case .recorded, .delivered: draft = ""
@@ -179,7 +213,7 @@ package final class WriterMessageModel {
 
     package nonisolated static func stateLabel(_ message: Components.Schemas.OperatorMessage) -> String {
         switch message.state {
-        case .recorded: "Waiting"
+        case .recorded: "Recorded, waiting for delivery"
         case .delivered: "Delivered"
         case .refused: "Refused: \(refusalLabel(message.refusal?.value1))"
         case .unknown: "Status unknown"

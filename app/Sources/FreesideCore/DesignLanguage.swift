@@ -541,6 +541,7 @@ struct UnverifiedLabel: View {
     enum Attribution {
         case written
         case spokenOnly
+        case abbreviated
     }
 
     @State private var showsExplanation = false
@@ -554,6 +555,9 @@ struct UnverifiedLabel: View {
                 KeywordLabel(text: text)
                     .accessibilityLabel("\(text) (unverified)")
                     .accessibilityAddTraits(.isHeader)
+            case .abbreviated:
+                KeywordLabel(text: "Unverified")
+                    .accessibilityLabel("\(text) (unverified)")
             }
             if carriesInfo {
                 infoControl

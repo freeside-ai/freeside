@@ -20,6 +20,9 @@
             case structuredFailed
             case steering
             case steeringWaiting
+            case steeringDraft
+            case steeringRetry
+            case unsent
 
             var surface: String {
                 switch self {
@@ -34,6 +37,9 @@
                 case .structuredFailed: "agent-transcript-structured-failed"
                 case .steering: "agent-transcript-steering"
                 case .steeringWaiting: "agent-transcript-steering-waiting"
+                case .steeringDraft: "agent-transcript-steering-draft"
+                case .steeringRetry: "agent-transcript-steering-retry"
+                case .unsent: "agent-transcript-unsent"
                 }
             }
         }
@@ -41,7 +47,10 @@
         static let digest = "sha256:" + String(repeating: "a1", count: 32)
 
         static func sheet(_ state: State) -> AnyView {
-            if state == .running || state == .steering || state == .steeringWaiting { return runningSheet(state) }
+            switch state {
+            case .running, .steering, .steeringWaiting, .steeringDraft, .steeringRetry: return runningSheet(state)
+            case .finished, .open, .failed, .end, .unreadable, .raw, .structured, .structuredFailed, .unsent: break
+            }
             let structured = state == .structured || state == .structuredFailed
             let failed = state == .failed || state == .structuredFailed
             let bytes = Array((structured ? structuredTranscript() : transcript(state)).utf8)
@@ -52,6 +61,10 @@
                 outcome: failed ? .failed : .finished,
                 workingTime: structured ? 3 * 60 : failed ? 9 * 60 : 16 * 60,
                 prompt: state == .raw ? nil : structured ? specificationPrompt : prompt,
+                unsent: state == .unsent
+                    ? UnsentWriterMessage(
+                        text: followUp, reason: "The agent stopped before this message was sent.",
+                        rendersInteractiveControls: false) : nil,
                 folds: AgentTranscriptFoldPreferences(defaults: nil, open: [digest: openFolds(state, presentation)]),
                 presentation: presentation, showsRaw: state == .raw, rendersScrollableContent: false,
                 screenshotHeight: state == .end || state == .raw ? 560 : nil)
@@ -81,15 +94,25 @@
             default:
                 messages = []
             }
+            let draft =
+                switch state {
+                case .steering, .steeringRetry: followUp
+                case .steeringDraft: longDraft
+                default: ""
+                }
+            let notice: String? =
+                switch state {
+                case .steering: "Not sent. The agent had finished its turn and stopped taking messages."
+                case .steeringRetry: "The daemon didn’t answer. Retry sends the same message again."
+                default: nil
+                }
             let composer =
                 state == .running
                 ? nil
                 : WriterMessageComposer(
-                    draft: .constant(state == .steering ? followUp : ""),
-                    canSend: state == .steering, showsRetry: false, canRetry: false, sending: false,
-                    notice: state == .steering
-                        ? "Not sent. The agent had finished its turn and stopped taking messages." : nil,
-                    send: {}, retry: {}, rendersInteractiveControls: false)
+                    draft: .constant(draft), canSend: !draft.isEmpty, showsRetry: state == .steeringRetry,
+                    canRetry: true, sending: false, notice: notice, send: {}, retry: {},
+                    rendersInteractiveControls: false)
             return AnyView(
                 AgentTranscriptSheet(
                     digest: digest, bytes: [], mediaType: "application/jsonl", title: "Implementation · Attempt 1",
@@ -99,6 +122,8 @@
         }
 
         private static let steer = "Keep the probe’s retry as it is; only move the bind."
+        private static let longDraft =
+            "Before you finish:\n1. Run go vet on rig/.\n2. Say which tests you skipped, and why the staging database was needed for them."
         private static let followUp = "Also run go vet on rig/ before you finish."
 
         private static func operatorMessage(
@@ -117,7 +142,8 @@
                 return nil
             }
             switch state {
-            case .finished, .failed, .raw, .running, .structured, .structuredFailed, .steering, .steeringWaiting:
+            case .finished, .failed, .raw, .running, .structured, .structuredFailed, .steering, .steeringWaiting,
+                .steeringDraft, .steeringRetry, .unsent:
                 return []
             case .unreadable:
                 return ["unreadable"]

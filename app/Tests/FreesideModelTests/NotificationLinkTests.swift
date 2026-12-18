@@ -224,6 +224,103 @@ import Testing
         #expect(navigation.path == [.task("task-other")])
     }
 
+    @Test func anItemLinkOverUnsentWorkReportsItsReceiptAndShowsItsCardOnceTheSheetCloses() async throws {
+        let server = server()
+        let session = try session(server)
+        let navigation = NavigationModel(launchInputs: .standard())
+        let opens = NotificationOpenLog(defaults: nil)
+        navigation.route(to: .task("task-1"))
+        var hasUnsentWork = true
+        navigation.holdLinks(for: UUID()) { hasUnsentWork }
+
+        await session.open(
+            .attentionItem(itemID: Self.itemID, channel: "ntfy", attempt: 1), in: navigation, recording: opens)
+        #expect(navigation.path == [.task("task-1")])
+        #expect(navigation.holdsLink)
+        #expect(try await openedAttempts(server) == [1])
+        #expect(opens.openedAt(deviceID: "device-7") != nil)
+
+        navigation.showHeldLink()
+        #expect(navigation.path == [.task("task-1")] && navigation.holdsLink)
+
+        hasUnsentWork = false
+        #expect(navigation.path == [.task("task-1")])
+        navigation.showHeldLink()
+        #expect(navigation.path == [.attentionItem(Self.itemID)])
+        #expect(navigation.linkedItemID == Self.itemID)
+        #expect(!navigation.holdsLink)
+    }
+
+    @Test func theInboxLinkOverUnsentWorkWaitsForTheSheetToClose() async throws {
+        let session = try session(server())
+        let navigation = NavigationModel(launchInputs: .standard())
+        navigation.route(to: .run(taskID: "task-1", runID: "run-1"))
+        let held = navigation.path
+        let sheet = UUID()
+        navigation.holdLinks(for: sheet) { true }
+
+        await session.open(.inbox, in: navigation)
+        #expect(navigation.path == held)
+
+        navigation.stopHoldingLinks(for: sheet)
+        navigation.showHeldLink()
+        #expect(navigation.path.isEmpty)
+    }
+
+    @Test func aSheetWithNothingUnsentDoesNotHoldALink() async throws {
+        let session = try session(server())
+        let navigation = NavigationModel(launchInputs: .standard())
+        navigation.route(to: .task("task-1"))
+        navigation.holdLinks(for: UUID()) { false }
+
+        await session.open(
+            .attentionItem(itemID: Self.itemID, channel: "ntfy", attempt: 1), in: navigation)
+
+        #expect(navigation.path == [.attentionItem(Self.itemID)])
+        #expect(!navigation.holdsLink)
+    }
+
+    @Test(arguments: [false, true])
+    func theNewestLinkWinsAmongThoseHeld(olderReceiptIsLate: Bool) async throws {
+        let server = server()
+        let session = try session(server)
+        let navigation = NavigationModel(launchInputs: .standard())
+        navigation.route(to: .task("task-1"))
+        let sheet = UUID()
+        navigation.holdLinks(for: sheet) { true }
+        let (older, release) = await openWithHeldReceipt(session, server, in: navigation)
+        if !olderReceiptIsLate {
+            await release.open()
+            await older.value
+        }
+
+        await session.open(
+            .attentionItem(itemID: "item-newer", channel: "ntfy", attempt: 1), in: navigation)
+        await release.open()
+        await older.value
+        navigation.stopHoldingLinks(for: sheet)
+        navigation.showHeldLink()
+
+        #expect(navigation.path == [.attentionItem("item-newer")])
+    }
+
+    @Test func operatorNavigationDropsAHeldLink() async throws {
+        let session = try session(server())
+        let navigation = NavigationModel(launchInputs: .standard())
+        navigation.route(to: .task("task-1"))
+        let sheet = UUID()
+        navigation.holdLinks(for: sheet) { true }
+        await session.open(
+            .attentionItem(itemID: Self.itemID, channel: "ntfy", attempt: 1), in: navigation)
+
+        navigation.route(to: .task("task-other"))
+        #expect(!navigation.holdsLink)
+        navigation.stopHoldingLinks(for: sheet)
+        navigation.showHeldLink()
+
+        #expect(navigation.path == [.task("task-other")])
+    }
+
     @Test(arguments: [
         NotificationLink.inbox,
         .attentionItem(itemID: "item-spec_approval", channel: "ntfy", attempt: 1),

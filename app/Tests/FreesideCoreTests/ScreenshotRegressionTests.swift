@@ -5123,7 +5123,7 @@
                             rendersScrollableContent: false))))
 
             for state in AgentTranscriptScreenshots.State.allCases {
-                for (platform, width) in [("", CGFloat(720)), ("-phone", 390)] {
+                for (platform, width) in [("", CGFloat(780)), ("-phone", 390)] {
                     for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                         surfaces.append(
                             Surface(

@@ -29,6 +29,8 @@ struct AgentTranscriptSheet: View {
     var running: Running? = nil
     var operatorMessages: [Components.Schemas.OperatorMessage] = []
     var composer: WriterMessageComposer? = nil
+    var unsent: UnsentWriterMessage? = nil
+    var close: (() -> Void)? = nil
     var folds: AgentTranscriptFoldPreferences = .shared
     var rendersScrollableContent = true
     var screenshotHeight: CGFloat? = nil
@@ -40,6 +42,12 @@ struct AgentTranscriptSheet: View {
     @State private var runningScroll = UnobservedScrollGeometry()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var offeredHeight: CGFloat = .infinity
+    @ScaledMetric(relativeTo: .body) private var shortPhoneHeight: CGFloat = screenshotMetricBase(
+        290, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var shortWideHeight: CGFloat = screenshotMetricBase(190, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var tightHeight: CGFloat = screenshotMetricBase(110, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var closeGlyph: CGFloat = screenshotMetricBase(14, relativeTo: .body)
     @Environment(\.locale) private var locale
 
     init(
@@ -47,6 +55,7 @@ struct AgentTranscriptSheet: View {
         format: AgentTranscriptPresentation.Format = .claude, workingTime: TimeInterval? = nil, prompt: String? = nil,
         running: Running? = nil,
         operatorMessages: [Components.Schemas.OperatorMessage] = [], composer: WriterMessageComposer? = nil,
+        unsent: UnsentWriterMessage? = nil, close: (() -> Void)? = nil,
         folds: AgentTranscriptFoldPreferences = .shared,
         presentation: AgentTranscriptPresentation? = nil, showsRaw: Bool = false,
         rendersScrollableContent: Bool = true, screenshotHeight: CGFloat? = nil
@@ -62,6 +71,8 @@ struct AgentTranscriptSheet: View {
         self.running = running
         self.operatorMessages = operatorMessages
         self.composer = composer
+        self.unsent = unsent
+        self.close = close
         self.folds = folds
         self.rendersScrollableContent = rendersScrollableContent
         self.screenshotHeight = screenshotHeight
@@ -71,37 +82,20 @@ struct AgentTranscriptSheet: View {
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
     private var showsRawLines: Bool { showsRaw || !format.readsEvents }
+    private var isShort: Bool { offeredHeight < (isCompact ? shortPhoneHeight : shortWideHeight) }
+    private var isTight: Bool { offeredHeight < tightHeight }
+    private var margin: CGFloat { isCompact ? 16 : 28 }
+    private var shownPresentation: AgentTranscriptPresentation? { running.map(\.presentation) ?? presentation }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if isCompact {
-                HStack {
-                    viewLink
-                    Spacer(minLength: 12)
-                    Button("Done") { dismiss() }
-                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
-                        .keyboardShortcut(.cancelAction)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-            }
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
-                    KeywordLabel(text: "Agent transcript · Unverified")
-                    Text(title)
-                        .font(FreesideFont.sheetAsk)
-                        .foregroundStyle(Color.ink)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !isCompact { viewLink }
-            }
-            .padding(.horizontal, isCompact ? 16 : 20)
-            .padding(.top, isCompact ? 14 : 16)
-            .padding(.bottom, 8)
+            header
+                .padding(.horizontal, margin)
+                .padding(.top, isShort ? (isTight ? 8 : 12) : isCompact ? 18 : 20)
+                .padding(.bottom, isShort ? (isTight ? 2 : 8) : 14)
+            ReaderRule()
             Group {
-                if let presentation = running.map(\.presentation) ?? presentation {
+                if let presentation = shownPresentation {
                     if let notice = running?.notice {
                         VStack(alignment: .leading, spacing: 0) {
                             noticeBanner(notice)
@@ -114,28 +108,34 @@ struct AgentTranscriptSheet: View {
                     noticed(notice)
                 } else if !operatorMessages.isEmpty {
                     noticed("Reading the transcript…")
+                } else if isShort {
+                    ScrollView { underTitle(reading).padding(margin) }
                 } else {
-                    ProgressView("Reading the transcript…")
-                        .font(FreesideFont.cardBody)
-                        .padding(isCompact ? 16 : 20)
+                    reading.padding(margin)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .modifier(MacTranscriptFocus(applies: rendersScrollableContent, scroll: scrollFromKey))
             if let composer {
                 composer
-                    .padding(.horizontal, isCompact ? 16 : 20)
-                    .padding(.vertical, 12)
-                    .overlay(alignment: .top) { Hairline() }
-            }
-            if !isCompact {
-                FreesideSheetActionRow.done { dismiss() }
+                    .padding(.horizontal, isCompact ? 12 : margin)
+                    .padding(.top, isTight ? 6 : 10)
+                    .padding(.bottom, isTight ? 6 : isCompact ? 12 : 20)
+                    .layoutPriority(1)
+            } else if let unsent {
+                unsent
+                    .padding(.horizontal, margin)
+                    .padding(.vertical, 14)
+                    .overlay(alignment: .top) { ReaderRule() }
+                    .layoutPriority(1)
             }
         }
-        .background(Color.ground2)
+        .modifier(OfferedHeight(applies: rendersScrollableContent, height: $offeredHeight))
+        .readerTreatment()
+        .background(Color.ground)
         .freesideSheetPresentation()
-        .modifier(MacSheetSize(applies: rendersScrollableContent))
-        .task {
+        .modifier(MacSheetSize(applies: rendersScrollableContent && !isCompact))
+        .task(id: running == nil ? digest : nil) {
             guard running == nil, presentation == nil else { return }
             let bytes = bytes
             let format = format
@@ -171,48 +171,168 @@ struct AgentTranscriptSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var viewLink: some View {
-        if format.readsEvents {
-            Button(showsRaw ? "Conversation" : "Raw") { showsRaw.toggle() }
-                .buttonStyle(.plain)
-                .font(FreesideFont.noticeAction)
-                .foregroundStyle(Color.accentText)
+    private var reading: some View {
+        ProgressView("Reading the transcript…")
+            .font(FreesideFont.readerBody)
+    }
+
+    private var heading: some View {
+        Text(title)
+            .font(FreesideFont.readerTitle)
+            .foregroundStyle(Color.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func underTitle(_ content: some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if isShort {
+                heading
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 16)
+            }
+            content
         }
     }
 
+    private func attribution(_ form: UnverifiedLabel.Attribution = .written) -> some View {
+        UnverifiedLabel(
+            text: "Agent Transcript", carriesInfo: true, rendersInteractiveControls: rendersScrollableContent,
+            attribution: form)
+    }
+
+    private var shortHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            shortHeaderRow(.written)
+            if isTight { shortHeaderRow(.abbreviated) }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 12) {
+                    modeButton.minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
+                    closeButton
+                }
+                attribution(isTight ? .abbreviated : .written)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func shortHeaderRow(_ form: UnverifiedLabel.Attribution) -> some View {
+        HStack(spacing: 12) {
+            attribution(form).fixedSize()
+            Spacer(minLength: 0)
+            modeButton.fixedSize()
+            closeButton
+        }
+    }
+
+    @ViewBuilder private var header: some View {
+        if isShort {
+            shortHeader
+        } else if isCompact {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    heading.frame(maxWidth: .infinity, alignment: .leading)
+                    closeButton
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        attribution().fixedSize()
+                        Spacer(minLength: 0)
+                        modeButton.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        attribution().fixedSize(horizontal: false, vertical: true)
+                        modeButton.fixedSize()
+                    }
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    attribution()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 10) {
+                    modeButton.fixedSize()
+                    closeButton
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var modeButton: some View {
+        if format.readsEvents {
+            Button(showsRaw ? "Conversation" : "Raw") { showsRaw.toggle() }
+                .buttonStyle(.plain)
+                .font(FreesideFont.readerAction)
+                .foregroundStyle(shownPresentation == nil ? Color.inkFaint : Color.ink)
+                .lineLimit(1)
+                .readerTapTarget()
+                .freesideFocusRing(cornerRadius: 4)
+                .disabled(shownPresentation == nil)
+                .accessibilityHint(showsRaw ? "Shows the conversation" : "Shows the raw stream")
+        }
+    }
+
+    private var closeButton: some View {
+        Button {
+            if let close { close() } else { dismiss() }
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: min(closeGlyph, 24), weight: .medium))
+                .foregroundStyle(Color.ink)
+                .frame(width: Self.closeSide, height: Self.closeSide)
+                .freesideHover()
+                .contentShape(Rectangle().inset(by: -6))
+        }
+        .buttonStyle(.plain)
+        .freesideFocusRing()
+        .keyboardShortcut(.cancelAction)
+        .accessibilityLabel(Self.closeLabel)
+        .help(Self.closeLabel)
+        .padding(.trailing, -8)
+        .padding(.vertical, -2)
+    }
+
+    static let closeLabel = "Close transcript"
+    private static let closeSide: CGFloat = 32
+
     private func noticeBanner(_ notice: String) -> some View {
         Text(notice)
-            .font(FreesideFont.factLabel)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.accentText)
-            .lineLimit(1)
-            .truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, isCompact ? 16 : 20)
+            .padding(.horizontal, margin)
             .padding(.vertical, 7)
+            .scrollsWhenCramped(rendersScrollableContent)
             .background(Color.noticeAccentWash)
-            .overlay(alignment: .top) { Hairline() }
-            .overlay(alignment: .bottom) { Hairline() }
+            .overlay(alignment: .bottom) { ReaderRule() }
     }
 
     @ViewBuilder
     private func noticed(_ notice: String) -> some View {
-        let content = VStack(alignment: .leading, spacing: 13) {
-            Text(notice)
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(operatorMessages, id: \.command_id) { message in
-                OperatorMessageBubble(message: message)
+        let content = underTitle(
+            VStack(alignment: .leading, spacing: TranscriptLayout.entryGap) {
+                Text(notice)
+                    .font(FreesideFont.readerBody)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(operatorMessages, id: \.command_id) { message in
+                    OperatorMessageBubble(message: message)
+                }
             }
-        }
-        .font(FreesideFont.factLabel)
+        )
+        .font(FreesideFont.readerContext)
         .textSelection(.enabled)
-        .padding(.horizontal, isCompact ? 16 : 20)
-        .padding(.top, 12)
+        .padding(.horizontal, margin)
+        .padding(.top, 18)
         .padding(.bottom, operatorMessages.isEmpty ? 0 : 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        if rendersScrollableContent, !operatorMessages.isEmpty {
+        if rendersScrollableContent, isShort || !operatorMessages.isEmpty {
             ScrollView { content }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
@@ -222,7 +342,8 @@ struct AgentTranscriptSheet: View {
 
     @ViewBuilder
     private func scrolled(_ presentation: AgentTranscriptPresentation) -> some View {
-        let content = Group {
+        let openAtFirst = outcome == .failed ? presentation.finalFailureFolds : []
+        let shown = Group {
             if showsRawLines {
                 RawView(presentation: presentation, mediaType: mediaType, lazy: rendersScrollableContent)
             } else {
@@ -230,16 +351,19 @@ struct AgentTranscriptSheet: View {
                     presentation: presentation, outcome: outcome, workingTime: workingTime, prompt: prompt,
                     running: running, operatorMessages: operatorMessages, lazy: rendersScrollableContent,
                     fold: { key in
-                        Binding(
-                            get: { folds.isOpen(key, transcript: digest) },
-                            set: { folds.setOpen($0, fold: key, transcript: digest) })
+                        let startsOpen = openAtFirst.contains(key)
+                        let held = startsOpen ? "closed-\(key)" : key
+                        return Binding(
+                            get: { folds.isOpen(held, transcript: digest) != startsOpen },
+                            set: { folds.setOpen($0 != startsOpen, fold: held, transcript: digest) })
                     })
             }
         }
-        .padding(.horizontal, isCompact ? 16 : 20)
-        .padding(.top, 12)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let content = underTitle(shown)
+            .padding(.horizontal, margin)
+            .padding(.top, 18)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         let anchor: UnitPoint = showsRawLines ? .top : .bottom
         if rendersScrollableContent, outcome == .running, !showsRawLines {
             ScrollView {
@@ -274,19 +398,121 @@ struct AgentTranscriptSheet: View {
     }
 }
 
+private struct OfferedHeight: ViewModifier {
+    let applies: Bool
+    @Binding var height: CGFloat
+
+    func body(content: Content) -> some View {
+        if applies {
+            content
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    height = $0
+                }
+        } else {
+            content
+        }
+    }
+}
+
+struct UpToIdealHeight: Layout {
+    var minimum: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        guard let offered = proposal.height else { return ideal }
+        return CGSize(width: ideal.width, height: min(ideal.height, max(offered, minimum)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+struct SharedHeightStack: Layout {
+    var spacing: CGFloat = 8
+
+    private func heights(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGFloat] {
+        let ideals = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).height }
+        guard let offered = proposal.height, ideals.count == 2 else {
+            return ideals.map { min($0, max(proposal.height ?? $0, 0)) }
+        }
+        let shared = max(offered - spacing, 0)
+        guard ideals[0] + ideals[1] > shared else { return ideals }
+        let least = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: 0)).height }
+        let fair = min(ideals[0], max(shared - ideals[1], shared / 2))
+        let first = max(min(fair, shared - least[1]), least[0])
+        return [first, max(shared - first, least[1])]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let heights = heights(proposal, subviews)
+        let width = zip(subviews, heights).map {
+            $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: $1)).width
+        }
+        return CGSize(
+            width: width.max() ?? 0,
+            height: heights.reduce(0, +) + spacing * CGFloat(max(heights.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var top = bounds.minY
+        for (subview, height) in zip(subviews, heights(ProposedViewSize(bounds.size), subviews)) {
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: top), proposal: ProposedViewSize(width: bounds.width, height: height))
+            top += height + spacing
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder func scrollsWhenCramped(_ scrolls: Bool) -> some View {
+        if scrolls {
+            UpToIdealHeight {
+                ScrollView { self }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+        } else {
+            self
+        }
+    }
+}
+
 private struct MacSheetSize: ViewModifier {
     let applies: Bool
 
     func body(content: Content) -> some View {
         #if os(macOS)
             if applies {
-                content.frame(minWidth: 480, idealWidth: 720, minHeight: 420, idealHeight: 640)
+                content
+                    .frame(minWidth: 480, idealWidth: 780, minHeight: 420, idealHeight: 640)
+                    .presentationSizing(.fitted)
             } else {
                 content
             }
         #else
             content
         #endif
+    }
+}
+
+private enum TranscriptLayout {
+    static let entryGap: CGFloat = 16
+    static let measure: CGFloat = 590
+    static let outputRadius: CGFloat = 9
+}
+
+extension AgentTranscriptPresentation {
+    fileprivate var finalFailureFolds: Set<String> {
+        let failures = entries.flatMap { entry -> [(work: Work, call: Call)] in
+            guard case .work(let work) = entry else { return [] }
+            return work.calls.filter(\.failed).map { (work, $0) }
+        }
+        guard let final = failures.last(where: { $0.call.kind == .run }) ?? failures.last else { return [] }
+        return ["work-\(final.work.id)", "call-\(final.call.id)"]
     }
 }
 
@@ -344,7 +570,7 @@ private struct ConversationContent: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        TranscriptStack(lazy: lazy, spacing: 13) {
+        TranscriptStack(lazy: lazy, spacing: TranscriptLayout.entryGap) {
             if let prompt {
                 PromptBubble(text: prompt)
             }
@@ -356,11 +582,11 @@ private struct ConversationContent: View {
                     Text(AgentTranscriptSheetText.worked(workingTime, locale: locale))
                         .foregroundStyle(Color.inkDim)
                 }
-                .padding(.bottom, 9)
-                .overlay(alignment: .bottom) { Hairline() }
+                .padding(.bottom, 12)
+                .overlay(alignment: .bottom) { ReaderRule() }
                 if fold("worked").wrappedValue {
                     entries
-                    if presentation.result?.message != nil || presentation.result?.answer != nil { Hairline() }
+                    if presentation.result?.message != nil || presentation.result?.answer != nil { ReaderRule() }
                 }
                 ending
                 messages
@@ -368,16 +594,18 @@ private struct ConversationContent: View {
                 entries
                 ending
                 messages
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(AgentTranscriptSheetText.failed(workingTime, locale: locale))
-                        .font(FreesideFont.cardBody(strong: true, code: false))
+                        .font(FreesideFont.readerChoice)
                         .foregroundStyle(Color.waxText)
                     Text(presentation.failedEnding)
-                        .foregroundStyle(Color.inkDim)
+                        .foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.top, 11)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .top) { Hairline() }
+                .background(Color.waxWash, in: RoundedRectangle(cornerRadius: ReaderScale.blockRadius))
             case .running:
                 if running?.omittedBefore == true {
                     Text("Earlier activity isn't shown")
@@ -394,11 +622,11 @@ private struct ConversationContent: View {
             }
             if outcome == .running {
                 WorkingFoot(startedAt: running?.startedAt, now: running?.now)
-                    .padding(.top, 11)
-                    .overlay(alignment: .top) { Hairline() }
+                    .padding(.top, 14)
+                    .overlay(alignment: .top) { ReaderRule() }
             }
         }
-        .font(FreesideFont.factLabel)
+        .font(FreesideFont.readerContext)
         .textSelection(.enabled)
     }
 
@@ -449,11 +677,8 @@ private struct ConversationContent: View {
                     Text("Line \(line.id.formatted())").foregroundStyle(Color.inkDim)
                     Text(line.text).foregroundStyle(Color.ink)
                 }
-                .font(FreesideFont.trailingSummary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.ground, in: RoundedRectangle(cornerRadius: 6))
+                .font(FreesideFont.monoValue)
+                .outputSurface()
             }
         }
     }
@@ -534,10 +759,43 @@ private struct MessageText: View {
 
     var body: some View {
         Text(AgentTranscriptSheetText.inertMarkdown(text))
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerBody)
             .foregroundStyle(Color.ink)
+            .lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: TranscriptLayout.measure, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SentBubble: View {
+    let text: Text
+    let caption: String
+    var captionColor: Color = .inkDim
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private static let shape = UnevenRoundedRectangle(
+        topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            text
+                .font(FreesideFont.readerBody)
+                .foregroundStyle(Color.ink)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color.ground2, in: Self.shape)
+            Text(verbatim: caption)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(captionColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.leading, horizontalSizeClass == .compact ? 28 : 136)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .ignore)
     }
 }
 
@@ -545,16 +803,7 @@ private struct PromptBubble: View {
     let text: String
 
     var body: some View {
-        Text(verbatim: text)
-            .font(FreesideFont.cardBody)
-            .foregroundStyle(Color.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Color.ground3, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.leading, 48)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .accessibilityElement(children: .ignore)
+        SentBubble(text: Text(verbatim: text), caption: "Prompt")
             .accessibilityLabel("Prompt: \(text)")
     }
 }
@@ -563,25 +812,13 @@ private struct OperatorMessageBubble: View {
     let message: Components.Schemas.OperatorMessage
 
     var body: some View {
-        let state = WriterMessageModel.stateLabel(message)
-        VStack(alignment: .trailing, spacing: 4) {
-            Text(AgentTranscriptSheetText.operatorMessage(message.text))
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.accentWashSoft, in: RoundedRectangle(cornerRadius: 10))
-            Text(verbatim: AgentTranscriptSheetText.operatorMessageCaption(message))
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(message.state == .refused ? Color.waxText : Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(.trailing)
-        }
-        .padding(.leading, 48)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "Your message, \(state): \(message.text)"))
+        SentBubble(
+            text: Text(AgentTranscriptSheetText.operatorMessage(message.text)),
+            caption: AgentTranscriptSheetText.operatorMessageCaption(message),
+            captionColor: message.state == .refused ? .waxText : .inkDim
+        )
+        .accessibilityLabel(
+            Text(verbatim: "Your message, \(WriterMessageModel.stateLabel(message)): \(message.text)"))
     }
 }
 
@@ -597,11 +834,14 @@ private struct FoldRow<Label: View>: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     label()
-                    Chevron(isOpen: isOpen)
+                    ReaderDisclosureMark(isExpanded: isOpen)
                 }
+                .padding(.vertical, 6)
                 .contentShape(Rectangle())
+                .padding(.vertical, -6)
             }
             .buttonStyle(.plain)
+            .freesideFocusRing(cornerRadius: 4)
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -610,20 +850,18 @@ private struct FoldRow<Label: View>: View {
     }
 }
 
-private struct Chevron: View {
-    let isOpen: Bool
-
-    var body: some View {
-        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
-            .font(FreesideFont.disclosureGlyph)
-            .foregroundStyle(Color.inkFaint)
-            .accessibilityHidden(true)
+extension View {
+    fileprivate func nestedWork() -> some View {
+        padding(.leading, 14)
+            .overlay(alignment: .leading) { Color.secondaryBorder.frame(width: 1) }
     }
-}
 
-private struct Hairline: View {
-    var body: some View {
-        Rectangle().fill(Color.rule).frame(height: 1).frame(maxWidth: .infinity)
+    fileprivate func outputSurface() -> some View {
+        fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color.ground2, in: RoundedRectangle(cornerRadius: TranscriptLayout.outputRadius))
     }
 }
 
@@ -632,7 +870,7 @@ private struct ReasoningRow: View {
     @Binding var isOpen: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
             FoldRow(isOpen: $isOpen) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text("Thought").foregroundStyle(Color.inkDim).fixedSize()
@@ -644,8 +882,10 @@ private struct ReasoningRow: View {
             if isOpen {
                 Text(reasoning.text)
                     .foregroundStyle(Color.inkDim)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 14)
+                    .frame(maxWidth: TranscriptLayout.measure, alignment: .leading)
+                    .nestedWork()
             }
         }
     }
@@ -658,12 +898,12 @@ private struct WorkGroup: View {
     var body: some View {
         if let summary = work.summary {
             let isOpen = fold("work-\(work.id)")
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 10) {
                 FoldRow(isOpen: isOpen) {
                     Text(summary).foregroundStyle(Color.inkDim)
                 }
                 if isOpen.wrappedValue {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 8) {
                         ForEach(work.steps) { step in
                             switch step {
                             case .call(let call):
@@ -673,7 +913,7 @@ private struct WorkGroup: View {
                             }
                         }
                     }
-                    .padding(.leading, 14)
+                    .nestedWork()
                 }
             }
         } else if let call = work.calls.first {
@@ -700,8 +940,9 @@ private struct CallRow: View {
                         Text(identifier)
                             .font(FreesideFont.monoValue)
                             .foregroundStyle(Color.ink)
-                            .lineLimit(1)
+                            .lineLimit(output != nil && !isOpen.wrappedValue ? 1 : nil)
                             .truncationMode(.tail)
+                            .multilineTextAlignment(.leading)
                             .copyMenu {
                                 Button("Copy") { Clipboard.copy(identifier) }
                             }
@@ -747,12 +988,8 @@ private struct OutputBlock: View {
                 Text(output.text).foregroundStyle(Color.ink)
             }
         }
-        .font(FreesideFont.trailingSummary)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color.ground, in: RoundedRectangle(cornerRadius: 6))
+        .font(FreesideFont.monoValue)
+        .outputSurface()
     }
 }
 
@@ -761,13 +998,9 @@ private struct AnswerBlock: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(FreesideFont.trailingSummary)
+            .font(FreesideFont.monoValue)
             .foregroundStyle(Color.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Color.ground, in: RoundedRectangle(cornerRadius: 6))
+            .outputSurface()
     }
 }
 
@@ -797,7 +1030,7 @@ private struct RawView: View {
                 }
             }
         }
-        .font(FreesideFont.trailingSummary)
+        .font(FreesideFont.monoValue)
         .textSelection(.enabled)
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 @MainActor
@@ -105,6 +106,20 @@ public final class NavigationModel {
     public private(set) var launchComposer: LaunchComposerRequest?
     public private(set) var slotWaitersRequest: String?
     public private(set) var operatorNavigationRevision = 0
+
+    package struct LinkArrival {
+        fileprivate let revision: Int
+        fileprivate let order: Int
+    }
+
+    private struct HeldLink {
+        let arrival: LinkArrival
+        let show: () -> Void
+    }
+
+    @ObservationIgnored private var unsentWorkChecks: [UUID: () -> Bool] = [:]
+    @ObservationIgnored private var linkArrivals = 0
+    private var heldLink: HeldLink?
 
     public init(launchInputs: LaunchInputs) {
         path = []
@@ -408,6 +423,38 @@ public final class NavigationModel {
 
     package func recordOperatorNavigation() {
         operatorNavigationRevision += 1
+    }
+
+    package var holdsLink: Bool { heldLink?.arrival.revision == operatorNavigationRevision }
+
+    package func linkArrived() -> LinkArrival {
+        linkArrivals += 1
+        return LinkArrival(revision: operatorNavigationRevision, order: linkArrivals)
+    }
+
+    package func holdLinks(for sheet: UUID, whileUnsent hasUnsentWork: @escaping () -> Bool) {
+        unsentWorkChecks[sheet] = hasUnsentWork
+    }
+
+    package func stopHoldingLinks(for sheet: UUID) {
+        unsentWorkChecks[sheet] = nil
+    }
+
+    package func showHeldLink() {
+        guard let link = heldLink else { return }
+        heldLink = nil
+        showLink(link.arrival, link.show)
+    }
+
+    package func showLink(_ arrival: LinkArrival, _ show: @escaping () -> Void) {
+        guard operatorNavigationRevision == arrival.revision else { return }
+        if let heldLink, heldLink.arrival.order > arrival.order { return }
+        if unsentWorkChecks.values.contains(where: { $0() }) {
+            heldLink = HeldLink(arrival: arrival, show: show)
+        } else {
+            heldLink = nil
+            show()
+        }
     }
 
     package func advanceAfterConclusion(

@@ -874,7 +874,12 @@ import Testing
             page.navigation.route(toLinkedItem: Page.question.item.id)
             try await page.settleUntilGliding(from: readingOffset)
             page.reveal.request = .init(itemID: Page.question.item.id, nonce: UUID())
-            try await page.settle(until: { page.reveal.request == nil })
+            try await page.settle(until: {
+                guard page.reveal.request == nil, let target = page.probe.holdTops["page:identifiers"] else {
+                    return false
+                }
+                return abs(page.offset - min(target, page.maxOffset)) <= 1
+            })
             try await page.settle(1)
             let footer = try #require(page.probe.holdTops["page:identifiers"])
             #expect(page.disclosures.isExpanded(.identifiers, taskID: page.task.task.id))
