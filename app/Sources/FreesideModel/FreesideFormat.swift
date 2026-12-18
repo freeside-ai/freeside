@@ -7,12 +7,19 @@ package enum FreesideFormat {
         locale: Locale = .current,
         timeZone: TimeZone = .current
     ) -> String {
+        let day = shortDate(date, now: now, locale: locale, timeZone: timeZone)
+        return "\(day), \(clockTime(date, locale: locale, timeZone: timeZone))"
+    }
+
+    package static func clockTime(
+        _ date: Date,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
         var calendar = locale.calendar
         calendar.timeZone = timeZone
-        let clock = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
-            .hour().minute()
-        let day = shortDate(date, now: now, locale: locale, timeZone: timeZone)
-        return "\(day), \(date.formatted(clock))"
+        return date.formatted(
+            Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute())
     }
 
     package static func shortDate(

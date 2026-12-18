@@ -51,8 +51,7 @@ struct RunTimelineView: View {
     @ViewBuilder var body: some View {
         if let screenshotTimeline {
             composition(screenshotTimeline)
-                .foregroundStyle(Color.ink)
-                .timelinePage(compact: horizontalSizeClass == .compact, topMargin: topMargin)
+                .readerPage(compact: horizontalSizeClass == .compact, topMargin: topMargin)
         } else {
             liveContent
         }
@@ -86,7 +85,7 @@ struct RunTimelineView: View {
     }
 
     private func liveColumn(scrollProxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
             header
             if let timeline {
                 sections(timeline, scrollProxy: scrollProxy)
@@ -99,14 +98,13 @@ struct RunTimelineView: View {
             } else {
                 ProgressView("Loading timeline…")
                     .tint(.waterText)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
                     .frame(maxWidth: .infinity, minHeight: 180)
             }
             folds(hold: timeline?.hold?.value1)
         }
-        .foregroundStyle(Color.ink)
-        .timelinePage(compact: horizontalSizeClass == .compact, topMargin: topMargin)
+        .readerPage(compact: horizontalSizeClass == .compact, topMargin: topMargin)
     }
 
     private var requestKey: TimelineRequestKey {
@@ -137,7 +135,7 @@ struct RunTimelineView: View {
     }
 
     private func composition(_ timeline: Components.Schemas.RunTimeline) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
             header
             sections(timeline, persistsFolds: false)
             folds(hold: timeline.hold?.value1)
@@ -153,8 +151,11 @@ struct RunTimelineView: View {
         if let hold = timeline.hold?.value1 {
             holdCallout(hold)
         }
+        ReaderRule()
         reviewSection(timeline, persistsFolds: persistsFolds)
+        ReaderRule()
         timelineSection(timeline, identifiesRows: scrollProxy != nil)
+        ReaderRule()
         invocationSection(timeline)
     }
 
@@ -205,24 +206,26 @@ struct RunTimelineView: View {
         )
         .padding(.top, 18)
         .overlay(alignment: .top) {
-            Color.rule.frame(height: 1)
+            ReaderRule()
         }
     }
 
     var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            eyebrow
-            Text(RunDisplay.timelineTitle(snapshot.run))
-                .font(FreesideFont.ask)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                .truncationMode(.middle)
+        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            titleRow
+            TaskNameLabel(
+                name: TaskDisplay.name(for: snapshot.run, tasks: coordinator.tasks),
+                font: FreesideFont.readerContext,
+                monoFont: FreesideFont.trailingSummary,
+                color: .inkDim,
+                lineLimit: 3)
             if let identity = RunTimelineView.identityLine(
                 snapshot.run, task: task, attentionItems: coordinator.store.orderedSnapshots,
                 timeline: timeline)
             {
                 Text(identity)
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(Color.inkDim)
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -237,8 +240,9 @@ struct RunTimelineView: View {
                     Text("Spend: \(spend)")
                 }
             }
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -274,6 +278,7 @@ struct RunTimelineView: View {
         return RunReviewSection(
             coordinator: coordinator, runID: snapshot.run.id, facts: timeline.review?.value1,
             stages: snapshot.run.stages,
+            isPageSection: true,
             folds: !persistsFolds
                 ? nil
                 : .init(
@@ -323,36 +328,22 @@ struct RunTimelineView: View {
         RunDisplay.specificationRowLabel(snapshot.run, approval: specificationApproval)
     }
 
-    private var eyebrow: some View {
-        let keyword = KeywordLabel(text: "Run timeline")
+    private var titleRow: some View {
+        let title = Text(RunDisplay.timelineTitle(snapshot.run))
+            .font(dynamicTypeSize.isAccessibilitySize ? FreesideFont.readerQuestion : FreesideFont.readerTitle)
             .accessibilityAddTraits(.isHeader)
-        let chip = RunOutcomeBadge(outcome: snapshot.run.outcome)
+        let outcome = RunOutcomeLabel(outcome: snapshot.run.outcome)
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    keyword
-                        .fixedSize()
-                    Text("·")
-                        .font(FreesideFont.keyword)
-                        .foregroundStyle(Color.inkDim)
-                        .accessibilityHidden(true)
-                    eyebrowName(lineLimit: 1)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                title
+                    .lineLimit(1)
                 Spacer(minLength: 0)
-                chip
+                outcome
             }
             VStack(alignment: .leading, spacing: 4) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    keyword
-                    chip
-                } else {
-                    HStack(alignment: .center, spacing: 12) {
-                        keyword
-                        Spacer(minLength: 0)
-                        chip
-                    }
-                }
-                eyebrowName(lineLimit: 2)
+                title
+                    .fixedSize(horizontal: false, vertical: true)
+                outcome
             }
         }
         .copyMenu {
@@ -362,15 +353,6 @@ struct RunTimelineView: View {
         }
     }
 
-    private func eyebrowName(lineLimit: Int) -> some View {
-        TaskNameLabel(
-            name: TaskDisplay.name(for: snapshot.run, tasks: coordinator.tasks),
-            font: FreesideFont.cardBody,
-            monoFont: FreesideFont.trailingSummary,
-            color: .inkDim,
-            lineLimit: lineLimit)
-    }
-
     private func holdCallout(_ hold: Components.Schemas.RunHold) -> some View {
         SystemCallout {
             if let round = RunDisplay.stageHeading(
@@ -378,7 +360,7 @@ struct RunTimelineView: View {
                 openReviewRound: RunTimelineView.openReviewRound(timeline))?.round
             {
                 Text(round)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
             }
             Text(RunTimelineView.holdSentence(hold, run: snapshot.run))
                 .font(FreesideFont.statement)
@@ -387,18 +369,18 @@ struct RunTimelineView: View {
             }
             if let fact = RunDisplay.holdFact(hold, runID: snapshot.run.id, hosts: hosts) {
                 Text(fact)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
             }
             ForEach(RunDisplay.holdHosts(hold, runID: snapshot.run.id, hosts: hosts)) { host in
                 Text("\(host.name): \(host.state)")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
             }
             Text(
                 "Observed \(shortTime(hold.first_observed_at)) to "
                     + hold.last_observed_at.formatted(
                         Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone))
             )
-            .font(FreesideFont.trailingSummary)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
             .exactInstants(hold.first_observed_at, to: hold.last_observed_at)
         }
@@ -421,11 +403,11 @@ struct RunTimelineView: View {
         _ timeline: Components.Schemas.RunTimeline, identifiesRows: Bool = false
     ) -> some View {
         let rows = milestoneRows(timeline)
-        return VStack(alignment: .leading, spacing: 11) {
-            KeywordLabel(text: "Milestones")
+        return VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            ReaderSectionHeading(title: "Milestones")
             if rows.isEmpty {
                 Text("No stage, round, or decision history recorded.")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             } else {
                 TimelineRail(rows: rows, identifiesRows: identifiesRows)
@@ -438,13 +420,40 @@ struct RunTimelineView: View {
             invocations: timeline.invocations, stages: snapshot.run.stages,
             reviewRounds: timeline.review?.value1.rounds ?? [],
             milestones: timeline.milestones)
-        return VStack(alignment: .leading, spacing: 11) {
-            KeywordLabel(text: "Invocations")
-            ForEach(groups) { group in
-                Text(group.label)
-                    .font(FreesideFont.cardBody)
+        return VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            let heading = ReaderSectionHeading(title: "Invocations")
+            let count = Text(RunHistoryPresentation.invocationCount(timeline.invocations.count))
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+            if timeline.invocations.isEmpty {
+                heading
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        heading
+                        Spacer(minLength: 0)
+                        count
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        heading
+                        count
+                    }
+                }
+            }
+            if groups.isEmpty {
+                Text("No invocations recorded.")
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
+            }
+            ForEach(groups) { group in
+                if groups.count > 1 {
+                    ReaderHeading(title: group.label)
+                        .padding(.top, group.id == groups.first?.id ? 0 : 10)
+                }
                 ForEach(group.invocations, id: \.invocation_id) { invocation in
+                    if invocation.invocation_id != group.invocations.first?.invocation_id {
+                        ReaderRule()
+                    }
                     invocationRow(invocation, in: timeline)
                 }
             }
@@ -455,35 +464,34 @@ struct RunTimelineView: View {
         _ invocation: Components.Schemas.InvocationObservation, in timeline: Components.Schemas.RunTimeline
     ) -> some View {
         let presentation = InvocationPresentation(invocation, asOf: timeline.as_of)
-        let chip = StateChip(label: presentation.label, color: presentation.color, glyph: presentation.glyph)
+        let status = ReaderStatus(
+            label: presentation.label, color: presentation.color, glyph: presentation.glyph)
         let admission = RunDisplay.admission(for: invocation.invocation_id, in: timeline)
         let title = attemptContext(invocationID: invocation.invocation_id, in: timeline) ?? invocation.invocation_id
-        let lines = VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(FreesideFont.rowTitle)
-            if let line = admission.flatMap({ RunDisplay.admissionLine($0, hosts: hosts) }) {
-                Text(line)
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(Color.inkDim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text("Observed \(shortTime(invocation.observed_at))")
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(Color.inkDim)
-                .exactInstant(invocation.observed_at)
-        }
         return VStack(alignment: .leading, spacing: 8) {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
-                    lines
-                    chip
+            VStack(alignment: .leading, spacing: 3) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        invocationTitle(title)
+                        Spacer(minLength: 0)
+                        status
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        invocationTitle(title)
+                            .fixedSize(horizontal: false, vertical: true)
+                        status
+                    }
                 }
-            } else {
-                HStack {
-                    lines
-                    Spacer()
-                    chip
+                Group {
+                    if let line = admission.flatMap({ RunDisplay.admissionLine($0, hosts: hosts) }) {
+                        Text(line)
+                    }
+                    Text("Observed \(shortTime(invocation.observed_at))")
+                        .exactInstant(invocation.observed_at)
                 }
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if RunHistoryPresentation.transcriptOpens(
                 invocation, stages: snapshot.run.stages, reviewRounds: timeline.review?.value1.rounds ?? [])
@@ -500,7 +508,6 @@ struct RunTimelineView: View {
                         clocks: timeline.clocks?.value1),
                     rendersInteractiveControls: screenshotTimeline == nil
                 )
-                .padding(.leading, 19)
             }
             if let admission {
                 let rows = RunDisplay.admissionDetailRows(admission, hosts: hosts)
@@ -516,9 +523,14 @@ struct RunTimelineView: View {
                         }
                     }
                 }
-                .padding(.leading, 19)
             }
         }
+    }
+
+    private func invocationTitle(_ title: String) -> some View {
+        Text(title)
+            .font(FreesideFont.readerAction)
+            .foregroundStyle(Color.ink)
     }
 
     private func admissionExpanded(_ invocationID: String) -> Binding<Bool> {
@@ -544,6 +556,10 @@ struct RunTimelineView: View {
 }
 
 enum RunHistoryPresentation {
+    static func invocationCount(_ count: Int) -> String {
+        count == 1 ? "1 invocation" : "\(count) invocations"
+    }
+
     static func rows(
         milestones: [Components.Schemas.RunMilestone],
         context: (String?) -> String?,
@@ -963,13 +979,11 @@ struct InvocationPresentation {
     }
 }
 
-struct RunOutcomeBadge: View {
+struct RunOutcomeLabel: View {
     let outcome: Components.Schemas.RunOutcome
 
     var body: some View {
-        StateChip(
-            label: RunDisplay.label(outcome), color: color, dashed: outcome == .unobserved,
-            glyph: outcome == .published ? "✓" : nil)
+        ReaderStatus(label: RunDisplay.label(outcome), color: color)
     }
 
     private var color: Color {

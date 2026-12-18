@@ -405,20 +405,10 @@ extension View {
         }
     }
 
-    func timelinePage(compact: Bool, topMargin: CGFloat? = nil) -> some View {
-        var margin = compact ? EdgeInsets() : CardScale.paneMargin(compact: false)
-        if !compact, let topMargin { margin.top = topMargin }
-        let inset =
-            compact
-            ? EdgeInsets(top: 24, leading: 24, bottom: 24, trailing: 24)
-            : CardScale.padding(compact: false)
-        return padding(inset)
-            .frame(maxWidth: compact ? 820 : .infinity, alignment: compact ? .leading : .topLeading)
-            .background {
-                if !compact { Color.clear.freesideCard(cornerRadius: CardScale.cornerRadius) }
-            }
-            .frame(maxWidth: compact ? nil : CardScale.columnCap, alignment: .topLeading)
-            .padding(margin)
-            .frame(maxWidth: compact ? nil : .infinity, alignment: CardScale.columnAlignment)
+    func readerPage(compact: Bool, topMargin: CGFloat? = nil) -> some View {
+        foregroundStyle(Color.ink)
+            .readerTreatment()
+            .pageColumn(compact: compact, topMargin: topMargin)
+            .background(Color.ground)
     }
 }

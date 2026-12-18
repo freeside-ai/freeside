@@ -777,10 +777,10 @@ public struct FreesideRootView: View {
                 BackToTaskLink { navigation.closeRun() }
                 Spacer()
             }
-            .frame(maxWidth: DecisionCardComposition.Scale.columnCap)
+            .frame(maxWidth: ReaderScale.columnCap)
             .padding(.horizontal, 24)
             .padding(.top, topMargin ?? 20)
-            .frame(maxWidth: .infinity, alignment: DecisionCardComposition.Scale.columnAlignment)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     #endif
 

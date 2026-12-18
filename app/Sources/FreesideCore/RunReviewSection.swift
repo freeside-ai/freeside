@@ -59,11 +59,12 @@ struct RunReviewSection: View {
     }
     private let folds: Folds?
     private let previousRoundLine: Bool
+    private let isPageSection: Bool
 
     init(
         coordinator: SyncCoordinator, runID: String, facts: Components.Schemas.RunReviewFacts?,
         stages: [Components.Schemas.Stage] = [], hasTimeline: Bool = true, startsExpanded: Bool = false,
-        previousRoundLine: Bool = false, folds: Folds? = nil
+        previousRoundLine: Bool = false, isPageSection: Bool = false, folds: Folds? = nil
     ) {
         self.coordinator = coordinator
         self.runID = runID
@@ -71,6 +72,7 @@ struct RunReviewSection: View {
         self.stages = stages
         self.hasTimeline = hasTimeline
         self.previousRoundLine = previousRoundLine
+        self.isPageSection = isPageSection
         self.folds = folds
         _expandedFacts = State(
             initialValue: startsExpanded ? Set(facts?.rounds.map(\.invocation_id) ?? []) : [])
@@ -79,14 +81,18 @@ struct RunReviewSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            KeywordLabel(text: "Review")
+            if isPageSection {
+                ReaderSectionHeading(title: "Review")
+            } else {
+                ReaderHeading(title: "Review")
+            }
             let state = coordinator.timelineLoadStates[runID]
             let availability = Self.availabilityMessage(
                 hasTimeline: hasTimeline, state: state,
                 answered: coordinator.answeredRunTimelineIDs.contains(runID),
                 freshness: coordinator.store.freshness)
             if let availability {
-                Text(availability).font(FreesideFont.cardBody).foregroundStyle(Color.inkDim)
+                Text(availability).font(FreesideFont.readerContext).foregroundStyle(Color.inkDim)
             }
             let rounds = RunHistoryPresentation.rounds(facts)
             if let current = rounds.first {
@@ -100,7 +106,7 @@ struct RunReviewSection: View {
                 }
             } else if hasTimeline && availability == nil {
                 Text("No review requested yet")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
             if Self.showsRetry(state: state) {
@@ -109,6 +115,7 @@ struct RunReviewSection: View {
             }
         }
         .foregroundStyle(Color.ink)
+        .readerTreatment()
         .sheet(item: $selection) { selection in
             ReviewEvidenceView(coordinator: coordinator, runID: runID, round: selection.round)
         }
@@ -169,7 +176,7 @@ struct RunReviewSection: View {
                 if let note = ReviewRoundPresentation.evidenceNote(round) {
                     evidenceNote(note)
                 } else if round.evidence.availability == .available {
-                    evidenceLink("Inspect reviewer output", round: round)
+                    evidenceLink("Inspect Reviewer Output", round: round)
                 }
             }
         }
@@ -188,9 +195,11 @@ struct RunReviewSection: View {
                 Text(ReviewRoundPresentation.title(round, in: rounds, stages: stages))
                     .font(FreesideFont.eventTitle)
                     .foregroundStyle(isCurrent ? Color.ink : Color.inkDim)
-                StateChip(
+                ReaderStatus(
                     label: ReviewRoundPresentation.verdict(round, now: now),
-                    cut: ReviewRoundPresentation.cut(round, isCurrent: isCurrent, hasOpenAdjudication: attention))
+                    color: ReviewRoundPresentation.cut(
+                        round, isCurrent: isCurrent, hasOpenAdjudication: attention
+                    ).text)
             }
         }
         let expanded =
@@ -225,52 +234,52 @@ struct RunReviewSection: View {
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 if let identity = ReviewRoundPresentation.identity(round) {
-                    Text(identity).font(FreesideFont.cardBody)
+                    Text(identity).font(FreesideFont.readerContext)
                 }
                 ForEach(ReviewRoundPresentation.resultLines(round), id: \.self) { line in
-                    Text(line).font(FreesideFont.cardBody)
+                    Text(line).font(FreesideFont.readerContext)
                 }
                 if let counts = round.dispositions?.value1 {
                     Text(
                         "\(counts.fixed) fixed · \(counts.declined) declined · \(counts.deferred) deferred · \(counts.open) open"
                     )
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                 }
                 if let failure = round.failure?.value1 {
                     Text("\(failure._class.capitalized): \(failure.reason)")
-                        .font(FreesideFont.cardBody)
+                        .font(FreesideFont.readerContext)
                         .textSelection(.enabled)
                 }
                 if round.retry_pending {
-                    Text("Retry pending").font(FreesideFont.cardBody)
+                    Text("Retry pending").font(FreesideFont.readerContext)
                 }
                 if let remediation = ReviewRoundPresentation.remediationLine(round) {
-                    Text(remediation).font(FreesideFont.cardBody)
+                    Text(remediation).font(FreesideFont.readerContext)
                     if let decided = round.remediation?.value1.decided_at {
                         Text("Adjudication decided: \(formattedTime(decided))")
-                            .font(FreesideFont.cardBody)
+                            .font(FreesideFont.readerContext)
                             .exactInstant(decided)
                     }
                 }
                 if let requested = round.requested_at {
                     Text("Requested: \(formattedTime(requested))")
-                        .font(FreesideFont.cardBody)
+                        .font(FreesideFont.readerContext)
                         .exactInstant(requested)
                 } else {
-                    Text("Request time unavailable").font(FreesideFont.cardBody)
+                    Text("Request time unavailable").font(FreesideFont.readerContext)
                 }
                 if let completed = round.completed_at {
                     Text("Completed: \(formattedTime(completed))")
-                        .font(FreesideFont.cardBody)
+                        .font(FreesideFont.readerContext)
                         .exactInstant(completed)
                 } else if let missing = ReviewRoundPresentation.missingCompletionLine(round) {
-                    Text(missing).font(FreesideFont.cardBody)
+                    Text(missing).font(FreesideFont.readerContext)
                 }
                 Text(Self.sourceLabel(round.source.kind))
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
                 if let status = round.source.status {
-                    Text("Source status: \(status)").font(FreesideFont.cardBody)
+                    Text("Source status: \(status)").font(FreesideFont.readerContext)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -286,20 +295,14 @@ struct RunReviewSection: View {
         let source = ReviewRoundPresentation.sourceRound(of: round, in: rounds)
             .flatMap { $0.evidence.availability == .available ? $0 : nil }
         if note != nil || hasOutput || source != nil {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "arrowtriangle.right.fill")
-                    .font(FreesideFont.disclosureGlyph)
-                    .hidden()
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    if let note {
-                        evidenceNote(note)
-                    } else if hasOutput {
-                        evidenceLink("Inspect reviewer output", round: round)
-                    }
-                    if let source {
-                        evidenceLink("Findings from Review \(source.round)", round: source)
-                    }
+            VStack(alignment: .leading, spacing: 6) {
+                if let note {
+                    evidenceNote(note)
+                } else if hasOutput {
+                    evidenceLink("Inspect Reviewer Output", round: round)
+                }
+                if let source {
+                    evidenceLink("Findings from Review \(source.round)", round: source)
                 }
             }
         }
@@ -309,16 +312,18 @@ struct RunReviewSection: View {
         Button {
             selection = Selection(round: round)
         } label: {
-            FreesideLink(title: title, face: FreesideFont.noticeAction)
+            ReaderLink(title: Text(title))
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .readerTapTarget()
         }
         .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
     }
 
     private func evidenceNote(_ text: String) -> some View {
         Text(text)
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -422,19 +427,21 @@ struct CurrentRunReview: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 switch line.chip {
-                case .water(let label)?: StateChip(label: label, color: .waterText)
-                case .cut(let label, let cut)?: StateChip(label: label, cut: cut)
+                case .water(let label)?: ReaderStatus(label: label, color: .waterText)
+                case .cut(let label, let cut)?: ReaderStatus(label: label, color: cut.text)
                 case nil: EmptyView()
                 }
                 if line.linksReviewerOutput {
                     Button {
                         selection = Selection(round: line.round)
                     } label: {
-                        FreesideLink(title: "Reviewer output", face: FreesideFont.noticeAction)
+                        ReaderLink(title: Text("Reviewer Output"))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
+                            .readerTapTarget()
                     }
                     .buttonStyle(.plain)
+                    .freesideFocusRing(cornerRadius: 4)
                 }
                 if let transcript = liveReviewer, transcript.invocationID == line.round.invocation_id {
                     CurrentRunTranscriptChip(

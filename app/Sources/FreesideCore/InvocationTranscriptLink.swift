@@ -36,6 +36,7 @@ struct InvocationTranscriptLink: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var opened: Opened?
     @State private var followsRunning = false
     @State private var isOpening = false
@@ -43,13 +44,23 @@ struct InvocationTranscriptLink: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            let layout =
+                dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+            layout {
                 if rendersInteractiveControls {
-                    Button("Open Transcript") { open() }
-                        .buttonStyle(.plain)
-                        .disabled(isOpening)
+                    Button {
+                        open()
+                    } label: {
+                        ReaderLink(title: Text("Open Transcript"))
+                            .readerTapTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .freesideFocusRing(cornerRadius: 4)
+                    .disabled(isOpening)
                 } else {
-                    Text("Open Transcript")
+                    ReaderLink(title: Text("Open Transcript"))
                 }
                 Text("unverified")
                     .font(FreesideFont.trailingSummary)

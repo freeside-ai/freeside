@@ -7,6 +7,7 @@ package final class TaskTimelineDisclosurePreferences {
     package enum Section: Hashable {
         case campaign(String?)
         case run(String)
+        case runRow(String)
         case runDetails(String)
         case roundFacts(String)
         case priorRounds(String)
@@ -20,6 +21,7 @@ package final class TaskTimelineDisclosurePreferences {
             switch self {
             case .campaign(let campaignID): campaignID.map { "campaign:\($0)" } ?? "outside-campaign"
             case .run(let runID): "run:\(runID)"
+            case .runRow(let runID): "run-row:\(runID)"
             case .runDetails(let runID): "details:\(runID)"
             case .roundFacts(let invocationID): "facts:\(invocationID)"
             case .priorRounds(let runID): "rounds:\(runID)"

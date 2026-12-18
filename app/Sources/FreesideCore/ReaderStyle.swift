@@ -102,6 +102,34 @@ struct ReaderHeading: View {
     }
 }
 
+struct ReaderStatus: View {
+    let label: String
+    let color: Color
+    var glyph: String?
+
+    var body: some View {
+        Text((glyph.map { "\($0) " } ?? "") + label)
+            .font(FreesideFont.readerHeading)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(label)
+    }
+}
+
+struct ReaderSectionHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(FreesideFont.readerQuestion)
+            .foregroundStyle(Color.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct ReaderDisclosureMark: View {
     let isExpanded: Bool
 
