@@ -675,6 +675,8 @@ lists only the names resolved against it. All under `daemon/`:
   entries the ward's start-up sweep deletes, and runs that sweep).
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
+  `internal/acp/` (decides which of an Antigravity session's calls run, and
+  which turns its result reports as completed),
   `internal/engine/agent_admission.go` (choosing an agent chooses which
   credential runs), `internal/engine/codex_writer_admission.go` (admits a
   Codex writer only as the implementer, on the pinned adapter, a ChatGPT
