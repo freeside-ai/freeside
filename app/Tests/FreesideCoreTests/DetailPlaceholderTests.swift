@@ -91,16 +91,14 @@
             }
 
             func expectLines(_ expected: [String], absent: [String] = [], after state: String) async throws {
-                let (lines, samples) = try await linesAwaitingTheMainActor(in: host) { lines in
+                func met(_ lines: [String]) -> Bool {
                     expected.allSatisfy(lines.contains) && !absent.contains(where: lines.contains)
                 }
-                let markers = [
-                    "Connecting to the daemon…", "Can't reach the daemon", "All Projects", "Choose a task",
-                    "Daemon Unreachable", "Unattended Work Stopped", "Open Finding",
-                ]
+                let (lines, samples) = try await linesAwaitingTheMainActor(in: host, until: met)
                 let seen =
                     "after \(state): \(samples) samples, window visible "
-                    + "\(window.occlusionState.contains(.visible)), drawn \(markers.filter(lines.contains))"
+                    + "\(window.occlusionState.contains(.visible)), drawn \(Self.markers.filter(lines.contains))"
+                    + (met(lines) ? "" : "; \(stalledLayers(in: window, host: host, coordinator: coordinator))")
                 for line in expected { #expect(lines.contains(line), "\(line) missing \(seen)") }
                 for line in absent { #expect(!lines.contains(line), "\(line) still drawn \(seen)") }
             }
@@ -270,6 +268,68 @@
                 samples += 1
             } while !done(lines) && ContinuousClock.now < deadline
             return (lines, samples)
+        }
+
+        private static let markers = [
+            "Connecting to the daemon…", "Can't reach the daemon", "All Projects", "Choose a task",
+            "Daemon Unreachable", "Unattended Work Stopped", "Open Finding",
+        ]
+        private static let titleMarkers = ["Daemon Unreachable", "Unattended Work Stopped"]
+
+        private func stalledLayers(in window: NSWindow, host: NSView, coordinator: SyncCoordinator) -> String {
+            let backing = StandingNotices(
+                freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
+                operation: coordinator.unattendedOperation, reason: { coordinator.store.openItemReason($0) },
+                onOpenSystemHealth: { _ in }, placement: .detailColumn
+            ).entries(at: .now).map(entryName)
+            let admission = coordinator.unattendedOperation?.admission.rawValue ?? "none"
+            let panes = splitPanes(in: host).map { pane in
+                let drawn = Self.markers.filter(mountedText(in: pane).contains).joined(separator: ", ")
+                return "\(Int(pane.frame.width))x\(Int(pane.frame.height))\(pane.isHidden ? " hidden" : ""): \(drawn)"
+            }.joined(separator: " | ")
+            func titles() -> [String] { Self.titleMarkers.filter(mountedText(in: host).contains) }
+            _ = host.fittingSize
+            for pane in splitPanes(in: host) { pane.layoutSubtreeIfNeeded() }
+            host.layoutSubtreeIfNeeded()
+            let afterLayout = titles()
+            window.display()
+            let afterDisplay = titles()
+            turnTheMainRunLoopOnce()
+            host.layoutSubtreeIfNeeded()
+            let afterRunLoop = titles()
+            return
+                "window.isVisible \(window.isVisible), model \(freshnessName(coordinator.store.freshness)) \(admission), "
+                + "backing \(backing), panes [\(panes)], titles after fitting and pane layout "
+                + "\(afterLayout), after display \(afterDisplay), after a run loop pass \(afterRunLoop)"
+        }
+
+        private func entryName(_ entry: StandingNotices.Entry) -> String {
+            switch entry {
+            case .connection: "connection"
+            case .outOfDate: "out of date"
+            case .stopped: "stopped"
+            case .historyNotSaved: "history not saved"
+            }
+        }
+
+        private func freshnessName(_ freshness: InboxStore.Freshness) -> String {
+            switch freshness {
+            case .unvalidated: "unvalidated"
+            case .fresh: "fresh"
+            case .unreachable: "unreachable"
+            case .syncFailing: "sync failing"
+            case .incompatible: "incompatible"
+            case .unauthenticated: "unauthenticated"
+            }
+        }
+
+        private func splitPanes(in view: NSView) -> [NSView] {
+            if let split = view as? NSSplitView { return split.arrangedSubviews }
+            return view.subviews.lazy.map(splitPanes).first { !$0.isEmpty } ?? []
+        }
+
+        private func turnTheMainRunLoopOnce() {
+            RunLoop.main.run(mode: .default, before: .distantPast)
         }
 
         private func mountedText(in view: NSView) -> [String] {
