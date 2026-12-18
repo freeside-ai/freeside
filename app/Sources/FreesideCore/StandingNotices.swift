@@ -40,6 +40,24 @@ struct StandingNotices: View {
             }
         }
 
+        enum Identity: Hashable {
+            case connection
+            case pairing
+            case stopped(itemID: String?)
+            case outOfDate
+            case historyNotSaved
+        }
+
+        var identity: Identity {
+            switch self {
+            case .connection(.unauthenticated): .pairing
+            case .connection: .connection
+            case .stopped(let stop): .stopped(itemID: stop.itemID)
+            case .outOfDate: .outOfDate
+            case .historyNotSaved: .historyNotSaved
+            }
+        }
+
         static func mostConsequentialFirst(_ entries: [Entry]) -> [Entry] {
             entries.sorted { $0.consequence < $1.consequence }
         }
@@ -113,7 +131,7 @@ struct StandingNotices: View {
         let condensesToOne = condensesToOne(entries)
         let shown = condensesToOne && !isExpanded ? Array(entries.prefix(1)) : entries
         return VStack(spacing: 0) {
-            ForEach(Array(shown.enumerated()), id: \.offset) { index, entry in
+            ForEach(Array(shown.enumerated()), id: \.element.identity) { index, entry in
                 if index > 0 { ReaderRule().padding(.horizontal, 14) }
                 notice(
                     entry, isAlone: entries.count == 1,

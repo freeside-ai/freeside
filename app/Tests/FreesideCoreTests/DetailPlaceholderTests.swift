@@ -90,6 +90,7 @@
                 return
             }
 
+            var offlineTitle: NSView?
             func expectLines(_ expected: [String], absent: [String] = [], after state: String) async throws {
                 func met(_ lines: [String]) -> Bool {
                     expected.allSatisfy(lines.contains) && !absent.contains(where: lines.contains)
@@ -98,7 +99,9 @@
                 let seen =
                     "after \(state): \(samples) samples, window visible "
                     + "\(window.occlusionState.contains(.visible)), drawn \(Self.markers.filter(lines.contains))"
-                    + (met(lines) ? "" : "; \(stalledLayers(in: window, host: host, coordinator: coordinator))")
+                    + (met(lines)
+                        ? ""
+                        : "; \(stalledLayers(in: window, host: host, coordinator: coordinator, offlineTitle: offlineTitle))")
                 for line in expected { #expect(lines.contains(line), "\(line) missing \(seen)") }
                 for line in absent { #expect(!lines.contains(line), "\(line) still drawn \(seen)") }
             }
@@ -108,6 +111,7 @@
             coordinator.store.publish(.unreachable)
             try await expectLines(
                 ["Can't reach the daemon", "Choose a task", "Daemon Unreachable"], after: "failing to connect")
+            offlineTitle = selectableView(carrying: "Daemon Unreachable", in: host)
             expectTheSameSize(after: "failing to connect")
             await coordinator.bootstrap()
             #expect(coordinator.store.freshness == .fresh)
@@ -147,6 +151,25 @@
         @Test func aDetailColumnHeldAtOneTickRedrawsItsNoticesFromTheCoordinator() async throws {
             let tick = Date()
             try await expectAMountedColumnFollowsItsCoordinator { $0.column(at: tick) }
+        }
+
+        @Test func aNoticeMovingToTheTopKeepsItsOwnTitleView() async throws {
+            guard let (coordinator, window, host) = try liveColumn({ $0 }) else { return }
+            defer { window.close() }
+            coordinator.promptHistory.saveWarning = "The disk is full."
+            let offlineLines = try await linesAwaitingTheMainActor(in: host) {
+                $0.contains("Daemon Unreachable") && $0.contains("Prompt History Wasn't Saved")
+            }
+            #expect(offlineLines.lines.contains("Daemon Unreachable"))
+            let offline = try #require(selectableView(carrying: "Daemon Unreachable", in: host))
+            let heldHistory = try #require(selectableView(carrying: "Prompt History Wasn't Saved", in: host))
+            coordinator.store.publish(.fresh)
+            let recovered = try await linesAwaitingTheMainActor(in: host) { !$0.contains("Daemon Unreachable") }
+            #expect(recovered.lines.contains("Prompt History Wasn't Saved"))
+            #expect(!recovered.lines.contains("Daemon Unreachable"))
+            let history = try #require(selectableView(carrying: "Prompt History Wasn't Saved", in: host))
+            #expect(history !== offline, "the history notice took over the offline notice's title view")
+            #expect(history === heldHistory, "the history notice lost its own title view when it moved to the top")
         }
 
         @Test func panesOutsideAScrollViewKeepAWindowShort() throws {
@@ -196,25 +219,7 @@
         private func expectAMountedColumnFollowsItsCoordinator<Mounted: View>(
             _ mount: (StandingDetailColumn<Text>) -> Mounted
         ) async throws {
-            let session = try mockedSession(server: MockServer())
-            guard case .ready(let coordinator) = session.phase else {
-                Issue.record("The session never became ready")
-                return
-            }
-            coordinator.store.publish(.unreachable)
-            let column = StandingDetailColumn(
-                notices: StandingNotices(
-                    freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
-                    operation: coordinator.unattendedOperation,
-                    reason: { coordinator.store.openItemReason($0) }, onOpenSystemHealth: { _ in },
-                    placement: .detailColumn)
-            ) { _ in Text("Choose a task") }
-            let host = NSHostingView(rootView: mount(column).textSelection(.enabled))
-            let window = NSWindow(
-                contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 600), styleMask: [.borderless],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
+            guard let (coordinator, window, host) = try liveColumn(mount) else { return }
             defer { window.close() }
 
             let offline = try await linesAwaitingTheMainActor(in: host) { $0.contains("Daemon Unreachable") }
@@ -229,6 +234,32 @@
                 synced.lines.contains("Unattended Work Stopped"), "\(synced.samples) samples, drawn \(synced.lines)")
             #expect(!synced.lines.contains("Daemon Unreachable"), "\(synced.samples) samples, drawn \(synced.lines)")
             #expect(synced.lines.contains("Choose a task"))
+        }
+
+        private func liveColumn<Mounted: View>(
+            _ mount: (StandingDetailColumn<Text>) -> Mounted
+        ) throws -> (SyncCoordinator, NSWindow, NSView)? {
+            let session = try mockedSession(server: MockServer())
+            guard case .ready(let coordinator) = session.phase else {
+                Issue.record("The session never became ready")
+                return nil
+            }
+            coordinator.store.publish(.unreachable)
+            let column = StandingDetailColumn(
+                notices: StandingNotices(
+                    saveWarning: coordinator.promptHistory.saveWarning,
+                    freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
+                    operation: coordinator.unattendedOperation,
+                    reason: { coordinator.store.openItemReason($0) }, onOpenSystemHealth: { _ in },
+                    placement: .detailColumn)
+            ) { _ in Text("Choose a task") }
+            let host = NSHostingView(rootView: mount(column).textSelection(.enabled))
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 600), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            return (coordinator, window, host)
         }
 
         private func mockedRoot(
@@ -286,7 +317,9 @@
         ]
         private static let titleMarkers = ["Daemon Unreachable", "Unattended Work Stopped"]
 
-        private func stalledLayers(in window: NSWindow, host: NSView, coordinator: SyncCoordinator) -> String {
+        private func stalledLayers(
+            in window: NSWindow, host: NSView, coordinator: SyncCoordinator, offlineTitle: NSView?
+        ) -> String {
             let backing = StandingNotices(
                 freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
                 operation: coordinator.unattendedOperation, reason: { coordinator.store.openItemReason($0) },
@@ -297,6 +330,16 @@
                 let drawn = Self.markers.filter(mountedText(in: pane).contains).joined(separator: ", ")
                 return "\(Int(pane.frame.width))x\(Int(pane.frame.height))\(pane.isHidden ? " hidden" : ""): \(drawn)"
             }.joined(separator: " | ")
+            let heldTitle =
+                offlineTitle.map { view in
+                    let drawing = Self.titleMarkers.first { $0 == ownText(of: view) } ?? "neither title"
+                    let drawnOffline =
+                        selectableView(carrying: "Daemon Unreachable", in: host).map {
+                            $0 === view ? "drawn by that view" : "drawn by another view"
+                        } ?? "not drawn"
+                    return "offline title view draws \(drawing), in a window \(view.window != nil), "
+                        + "Daemon Unreachable \(drawnOffline)"
+                } ?? "no offline title view held"
             func titles() -> [String] { Self.titleMarkers.filter(mountedText(in: host).contains) }
             _ = host.fittingSize
             for pane in splitPanes(in: host) { pane.layoutSubtreeIfNeeded() }
@@ -309,7 +352,7 @@
             let afterRunLoop = titles()
             return
                 "window.isVisible \(window.isVisible), model \(freshnessName(coordinator.store.freshness)) \(admission), "
-                + "backing \(backing), panes [\(panes)], titles after fitting and pane layout "
+                + "backing \(backing), panes [\(panes)], \(heldTitle), titles after fitting and pane layout "
                 + "\(afterLayout), after display \(afterDisplay), after a run loop pass \(afterRunLoop)"
         }
 
@@ -343,17 +386,18 @@
         }
 
         private func mountedText(in view: NSView) -> [String] {
-            let own: [String]
-            if let field = view as? NSTextField {
-                own = [field.stringValue]
-            } else if view.accessibilityRole() == .staticText,
-                let string = view.accessibilityValue() as? String
-            {
-                own = [string]
-            } else {
-                own = []
-            }
-            return own + view.subviews.flatMap { mountedText(in: $0) }
+            (ownText(of: view).map { [$0] } ?? []) + view.subviews.flatMap { mountedText(in: $0) }
+        }
+
+        private func selectableView(carrying text: String, in view: NSView) -> NSView? {
+            ownText(of: view) == text
+                ? view : view.subviews.lazy.compactMap { selectableView(carrying: text, in: $0) }.first
+        }
+
+        private func ownText(of view: NSView) -> String? {
+            if let field = view as? NSTextField { return field.stringValue }
+            guard view.accessibilityRole() == .staticText else { return nil }
+            return view.accessibilityValue() as? String
         }
     }
 #endif
