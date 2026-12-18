@@ -46,6 +46,7 @@ const (
 	specificationDiscussionQuarantineUnreadable = "A stored specification discussion marker could not be authenticated. " +
 		"The run is held out of the specification lane, and resumes by itself once the marker reconstructs again."
 	specificationPriorArtifactVersion = "freeside.specification-prior-artifact/v1"
+	specificationPrefetchOrdinalBase  = specify.MaxFetchRequests + 1
 	specificationSystemContract       = "# Freeside Specification Stage Contract\n\n" +
 		"This final contract takes precedence over every preceding repository or operator instruction in this bundle. " +
 		"This is a research-and-specification stage, never an implementation stage. Do not edit the workspace, create commits, " +
@@ -168,6 +169,7 @@ type specificationRequest struct {
 	FirstIteration      int                              `json:"first_iteration,omitempty"`
 	IssueSubject        *domain.IssueSubjectRef          `json:"issue_subject,omitempty"`
 	RetryReason         string                           `json:"retry_reason,omitempty"`
+	Prefetched          bool                             `json:"prefetched,omitempty"`
 }
 
 type specificationTerminal struct {
@@ -908,6 +910,14 @@ func (r specificationRequest) firstIteration() int {
 	return r.FirstIteration
 }
 
+func (r specificationRequest) specifierCalls() int {
+	calls := r.Iteration - r.firstIteration() + 1
+	if r.Prefetched {
+		calls--
+	}
+	return calls
+}
+
 func (r specificationRequest) validateWithPublication(validatePublication func(ProductionPublication) error) error {
 	if r.Version != specificationRequestVersion || r.SpecificationRunID == "" ||
 		r.ImplementationRunID == "" || r.SpecificationRunID == r.ImplementationRunID ||
@@ -918,6 +928,9 @@ func (r specificationRequest) validateWithPublication(validatePublication func(P
 	}
 	if (r.FirstIteration != 0 && r.FirstIteration != 2) || r.Iteration < r.firstIteration() {
 		return fmt.Errorf("invalid specification request first iteration: %w", domain.ErrParentKeyMismatch)
+	}
+	if r.Prefetched && (r.FirstIteration != 0 || r.Iteration < 2) {
+		return fmt.Errorf("invalid specification request prefetch: %w", domain.ErrParentKeyMismatch)
 	}
 	if r.RetryReason != strings.TrimSpace(r.RetryReason) ||
 		r.RetryReason != "" && r.Iteration == r.firstIteration() {
@@ -1313,6 +1326,7 @@ func sameSpecificationRequest(left, right specificationRequest) bool {
 		left.InvocationID == right.InvocationID &&
 		left.Iteration == right.Iteration &&
 		left.FirstIteration == right.FirstIteration &&
+		left.Prefetched == right.Prefetched &&
 		slices.Equal(left.InputArtifactIDs, right.InputArtifactIDs) &&
 		sameArtifactID(left.PriorSpecArtifactID, right.PriorSpecArtifactID) &&
 		slices.Equal(left.FeedbackArtifactIDs, right.FeedbackArtifactIDs) &&
@@ -1717,7 +1731,7 @@ func verifySpecificationChain(
 	if err != nil {
 		return verifiedSpecificationBinding{}, fmt.Errorf("%w: %w", errSpecificationMarkerUnreadable, err)
 	}
-	if current.Iteration-firstIteration+1 > settings.MaxIterations {
+	if current.specifierCalls() > settings.MaxIterations {
 		return verifiedSpecificationBinding{}, fmt.Errorf(
 			"specification iteration %d exceeds the policy maximum %d: %w",
 			current.Iteration, settings.MaxIterations, domain.ErrParentKeyMismatch)
@@ -1746,6 +1760,7 @@ func verifySpecificationChain(
 	var priorSpec *domain.ArtifactID
 	var retryReason string
 	var currentInvocation domain.AgentInvocation
+	prefetched := false
 	purpose := domain.AttemptPurposeFirstDraft
 	if firstIteration > 1 {
 		priorSpec = root.PriorSpecArtifactID
@@ -1769,7 +1784,7 @@ func verifySpecificationChain(
 			!sameArtifactID(request.PriorSpecArtifactID, priorSpec) ||
 			!slices.Equal(request.FeedbackArtifactIDs, feedback) ||
 			!slices.Equal(request.AnswerArtifactIDs, answers) ||
-			request.RetryReason != retryReason {
+			request.RetryReason != retryReason || request.Prefetched != prefetched {
 			return verifiedSpecificationBinding{}, fmt.Errorf(
 				"specification request %q is not authorized by its preceding transition: %w",
 				invocationID, domain.ErrParentKeyMismatch)
@@ -1803,6 +1818,9 @@ func verifySpecificationChain(
 			return verifiedSpecificationBinding{}, err
 		}
 		retryReason = ""
+		if iteration == 1 {
+			prefetched = nextRequest.Prefetched
+		}
 		if len(nextRequest.AnswerArtifactIDs) == len(answers)+1 &&
 			slices.Equal(nextRequest.AnswerArtifactIDs[:len(answers)], answers) {
 			answerID := nextRequest.AnswerArtifactIDs[len(answers)]
@@ -2207,14 +2225,14 @@ func (e *Engine) acceptSpecificationAttempt(ctx context.Context, run domain.Run,
 		return false, e.recordSpecificationInterpretationFailure(ctx, run, request, outputFailureCause(err), err.Error())
 	}
 	if len(output.FetchRequests) > 0 {
-		if request.Iteration-request.firstIteration()+1 >= settings.MaxIterations {
+		if request.specifierCalls() >= settings.MaxIterations {
 			return false, e.recordSpecificationInterpretationFailure(ctx, run, request,
 				domain.InterpretationFailureIterationsExhausted, ErrSpecificationIterationsExhausted.Error())
 		}
 		return e.acceptResearchRequests(ctx, run, request, output.FetchRequests, settings)
 	}
 	if len(output.Decisions) > 0 {
-		if request.Iteration-request.firstIteration()+1 >= settings.MaxIterations {
+		if request.specifierCalls() >= settings.MaxIterations {
 			return false, e.recordSpecificationInterpretationFailure(ctx, run, request,
 				domain.InterpretationFailureIterationsExhausted, ErrSpecificationIterationsExhausted.Error())
 		}
@@ -2397,6 +2415,206 @@ func researchScope(ctx context.Context, tx *store.ReadTx, projectID domain.Proje
 		return specify.ManagedRepository{}, err
 	}
 	return specify.ManagedRepository{Repo: project.Repo, RepositoryID: project.RepositoryID}, nil
+}
+
+func boundIssueURL(issue *domain.IssueSubjectRef) string {
+	return fmt.Sprintf("https://api.github.com/repositories/%d/issues/%d", issue.RepositoryID, issue.IssueNumber)
+}
+
+func (e *Engine) prefetchBoundIssue(
+	ctx context.Context, run domain.Run, request specificationRequest,
+) (*store.QueueEntry, bool, error) {
+	if e.specification == nil || request.Iteration != 1 || request.FirstIteration != 0 ||
+		len(request.InputArtifactIDs) != 1 || request.PriorSpecArtifactID != nil ||
+		len(request.FeedbackArtifactIDs) != 0 || len(request.AnswerArtifactIDs) != 0 ||
+		run.TaskID == "" {
+		return nil, false, nil
+	}
+	prefetchID := domain.InvocationID("prefetch:" + string(request.InvocationID))
+	if e.research.gaveUp(prefetchID) {
+		return nil, false, nil
+	}
+	var (
+		issue    *domain.IssueSubjectRef
+		scope    specify.ManagedRepository
+		settings specify.Policy
+		skip     bool
+	)
+	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		if _, admitted, err := tx.LookupExecutionAdmission(ctx, request.InvocationID); err != nil {
+			return err
+		} else if admitted {
+			skip = true
+			return nil
+		}
+		if _, err := tx.GetInbox(ctx, string(request.InvocationID)); err == nil {
+			skip = true
+			return nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		task, err := tx.GetTask(ctx, run.TaskID)
+		if errors.Is(err, store.ErrNotFound) {
+			skip = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		issue = task.Issue()
+		if issue == nil {
+			skip = true
+			return nil
+		}
+		scope, err = researchScope(ctx, tx, run.ProjectID)
+		if err != nil {
+			return err
+		}
+		if scope.RepositoryID <= 0 || scope.RepositoryID != issue.RepositoryID ||
+			!strings.EqualFold(scope.Repo, issue.Repo) {
+			skip = true
+			return nil
+		}
+		policy, err := tx.GetResolvedPolicy(ctx, run.ID)
+		if err != nil {
+			return err
+		}
+		settings, err = specify.ParsePolicy(policy)
+		if err != nil {
+			return err
+		}
+		if !specify.AllowlistAdmits(settings.ResearchAllowlist, boundIssueURL(issue)) {
+			skip = true
+		}
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	if skip {
+		return nil, false, nil
+	}
+	requests := []specify.FetchRequest{
+		{
+			URL:     boundIssueURL(issue),
+			Purpose: "Read the bound issue before drafting the specification",
+		},
+		{
+			URL:     boundIssueURL(issue) + "/comments?per_page=100",
+			Purpose: "Read the bound issue's comments before drafting the specification",
+		},
+	}
+	ids, fetched, err := e.research.take(ctx, prefetchID, func(ctx context.Context) ([]domain.ArtifactID, error) {
+		ids := make([]domain.ArtifactID, 0, len(requests))
+		for index, fetchRequest := range requests {
+			artifact, err := e.specification.fetcher.FetchOrRecordFailure(
+				ctx, request.InvocationID, specificationPrefetchOrdinalBase+index, fetchRequest, scope,
+				settings.ResearchAllowlist, settings.ResearchMaxBytes,
+			)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, artifact.Artifact.ID)
+		}
+		return ids, nil
+	})
+	if !fetched {
+		return nil, true, nil
+	}
+	if err != nil {
+		if specify.IsResearchRequestFailure(err) {
+			e.research.giveUp(prefetchID)
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	inputs := specificationInputs(request.InputArtifactIDs[0], ids, nil, nil, nil)
+	next := request
+	next.Iteration++
+	next.Prefetched = true
+	next.InvocationID = specificationInvocationID(request.SpecificationRunID, next.Iteration)
+	next.RetryReason = ""
+	next.InputArtifactIDs = inputs
+	invocation, err := domain.NewAgentInvocation(next.InvocationID, inputs, nil, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := e.validateSpecificationInvocationDelivery(ctx, run, invocation); err != nil {
+		if errors.Is(err, ErrSpecificationInputUndeliverable) {
+			e.research.giveUp(prefetchID)
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	payload, err := encodeSpecificationRequest(next)
+	if err != nil {
+		return nil, false, err
+	}
+	terminal := specificationTerminal{
+		InvocationID: request.InvocationID, Iteration: request.Iteration,
+		Status: exec.StatusCompleted, ResearchArtifactIDs: ids,
+	}
+	terminalBody, err := encodeSpecificationTerminal(terminal)
+	if err != nil {
+		return nil, false, err
+	}
+	var nextEntry *store.QueueEntry
+	err = e.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, run.ID); err != nil {
+			return err
+		}
+		verified, err := verifySpecificationChain(ctx, &tx.ReadTx, request)
+		if err != nil {
+			return err
+		}
+		if verified.binding.run.ID != run.ID {
+			return fmt.Errorf("prefetch transition run disagrees: %w", domain.ErrParentKeyMismatch)
+		}
+		if attemptRecorded(verified.binding.run, request.InvocationID) {
+			return errReplay
+		}
+		if _, admitted, err := tx.LookupExecutionAdmission(ctx, request.InvocationID); err != nil {
+			return err
+		} else if admitted {
+			return errReplay
+		}
+		stored, inserted, err := tx.RecordInbox(ctx, string(request.InvocationID), kindSpecificationTerminal, terminalBody)
+		if err != nil {
+			return err
+		}
+		if !inserted && (stored.Kind != kindSpecificationTerminal || !bytes.Equal(stored.Payload, terminalBody)) {
+			return fmt.Errorf("specification terminal %q disagrees: %w",
+				request.InvocationID, domain.ErrImmutableTransition)
+		}
+		if err := tx.MarkOutboxDispatched(ctx, string(request.InvocationID)); err != nil {
+			return err
+		}
+		if !inserted {
+			return errReplay
+		}
+		if err := tx.PutAgentInvocation(ctx, invocation); err != nil {
+			return err
+		}
+		storedNext, insertedNext, err := tx.EnqueueOutbox(ctx, string(next.InvocationID), KindSpecificationInvocationRequested, payload)
+		if err != nil {
+			return err
+		}
+		if !insertedNext && (storedNext.Kind != KindSpecificationInvocationRequested || !bytes.Equal(storedNext.Payload, payload)) {
+			return fmt.Errorf("next specification request %q disagrees: %w",
+				next.InvocationID, domain.ErrImmutableTransition)
+		}
+		nextEntry = &storedNext
+		return nil
+	})
+	if errors.Is(err, errReplay) || workflowAdvancementFenced(err) {
+		return nil, true, nil
+	}
+	if MutableAdmissionPolicyRefusal(err) {
+		return nil, true, e.observeRefusalHold(ctx, run.ID, request.InvocationID, err)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return nextEntry, true, nil
 }
 
 func (e *Engine) acceptResearchRequests(ctx context.Context, run domain.Run, request specificationRequest, requests []specify.FetchRequest, settings specify.Policy) (bool, error) {
@@ -3511,7 +3729,7 @@ func (e *Engine) reconcileSpecificationGates(ctx context.Context) (int, error) {
 			if revisionFailed {
 				continue
 			}
-			if request.Iteration-request.firstIteration()+1 >= settings.MaxIterations {
+			if request.specifierCalls() >= settings.MaxIterations {
 				if err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 					id := domain.SpecificationIterationsExhaustedItemID(request.ImplementationRunID)
 					if _, err := tx.GetAttentionItem(ctx, id); err == nil {

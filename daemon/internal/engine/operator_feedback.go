@@ -435,7 +435,7 @@ func (e *Engine) enqueueSpecificationAnswer(
 	if err != nil {
 		return false, err
 	}
-	if request.Iteration-request.firstIteration()+1 >= settings.MaxIterations {
+	if request.specifierCalls() >= settings.MaxIterations {
 		return false, e.recordSpecificationRevisionFailure(ctx, run, request,
 			domain.InterpretationFailureIterationsExhausted, ErrSpecificationIterationsExhausted.Error())
 	}

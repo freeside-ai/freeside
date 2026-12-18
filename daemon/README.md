@@ -3681,9 +3681,16 @@ read that names a label-intake task still fails on a miss.
 
 A task bound to an issue (label intake, or a bare issue URL submitted) can
 be specified from that issue's planning-stage plan without asking the owner.
-The specifier prompt asks for the issue's first page of comments
-(`.../issues/<n>/comments?per_page=100`) with the issue; the daemon fetches
-nothing on its own. When the daemon renders that page for the specifier, and
+Before the first specification model call on a managed bound issue (when
+the research allowlist is one the fetcher accepts and it admits
+`https://api.github.com`), the daemon prefetches the issue and its first page
+of comments (`.../issues/<n>/comments?per_page=100`) through the
+repository-scoped research fetcher and delivers both as immutable `research`
+artifacts. The prefetch is not a specifier call, so it doesn't count against
+`max_iterations`. Unbound or ambiguous work items stay on the existing path,
+and the specifier prompt requests any GitHub issue not already supplied in a
+`research` block. When
+the daemon renders that page for the specifier, and
 exactly one comment on it starts with the current-plan marker
 (`docs/coordination.md`, Stages) and was written by the repository's owner, a
 member, or a collaborator, the research block carries that comment's ID as

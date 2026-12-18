@@ -144,7 +144,7 @@ func retrySpecificationRun(
 			return fmt.Errorf("specification failure card %q is %q: %w", card.ID, card.Status, ErrSpecificationNotRetryable)
 		}
 		next := nextSpecificationRetryRequest(latest, spec.Reason)
-		if next.Iteration-next.firstIteration()+1 > verified.settings.MaxIterations {
+		if next.specifierCalls() > verified.settings.MaxIterations {
 			return fmt.Errorf("specification iteration %d exceeds the policy maximum %d: %w",
 				next.Iteration, verified.settings.MaxIterations, ErrSpecificationIterationsExhausted)
 		}
@@ -349,7 +349,7 @@ func specificationRetryWithinBudget(
 		return false, err
 	}
 	next := nextSpecificationRetryRequest(request, "budget")
-	return next.Iteration-next.firstIteration()+1 <= verified.settings.MaxIterations, nil
+	return next.specifierCalls() <= verified.settings.MaxIterations, nil
 }
 
 func specificationFailureItemID(invocationID domain.InvocationID) domain.ItemID {

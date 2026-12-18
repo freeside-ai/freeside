@@ -10,11 +10,12 @@ import (
 )
 
 type researchFetches struct {
-	runs  keyedrun.Group[domain.InvocationID]
-	wake  *wakeSignal
-	wakes sync.WaitGroup
-	mu    sync.Mutex
-	done  map[domain.InvocationID]fetchedResearch
+	runs      keyedrun.Group[domain.InvocationID]
+	wake      *wakeSignal
+	wakes     sync.WaitGroup
+	mu        sync.Mutex
+	done      map[domain.InvocationID]fetchedResearch
+	abandoned map[domain.InvocationID]struct{}
 }
 
 type fetchedResearch struct {
@@ -45,6 +46,22 @@ func (r *researchFetches) take(
 		r.done[id] = fetchedResearch{ids: ids, err: err}
 	}))
 	return nil, false, nil
+}
+
+func (r *researchFetches) giveUp(id domain.InvocationID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.abandoned == nil {
+		r.abandoned = map[domain.InvocationID]struct{}{}
+	}
+	r.abandoned[id] = struct{}{}
+}
+
+func (r *researchFetches) gaveUp(id domain.InvocationID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.abandoned[id]
+	return ok
 }
 
 func (r *researchFetches) wait() {

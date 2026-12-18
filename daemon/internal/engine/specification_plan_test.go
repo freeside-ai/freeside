@@ -2,14 +2,18 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	specifyfake "github.com/freeside-ai/freeside/daemon/internal/specify/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -90,9 +94,11 @@ func TestCurrentPlanCommentID(t *testing.T) {
 
 type plannedIssueTransport struct {
 	comments string
+	requests atomic.Int64
 }
 
 func (tr *plannedIssueTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	tr.requests.Add(1)
 	status, body := http.StatusNotFound, `{"message":"Not Found"}`
 	if request.Header.Get("Authorization") == "Bearer "+researchTokenNeedle {
 		switch request.URL.Path {
@@ -214,4 +220,482 @@ func TestSpecificationOfAnUnplannedIssueRendersAsBefore(t *testing.T) {
 			t.Fatalf("block %d = %s, want no plan_comment_id", index, body)
 		}
 	}
+}
+
+func TestSpecificationPrefetchesBoundIssueBeforeFirstModelCall(t *testing.T) {
+	t.Parallel()
+	registerProject := func(t *testing.T, st *store.Store) {
+		t.Helper()
+		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.RegisterProject(t.Context(), domain.Project{
+				ID: "project-1", Repo: "owner/repo", RepositoryID: 1,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("bound issue skips call 1 and delivers plan_comment_id", func(t *testing.T) {
+		t.Parallel()
+		comments := commentsPage(t, planComment(11, "OWNER", implementationPlanMarker+"\nPlan for #7."))
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		transport := &plannedIssueTransport{comments: comments}
+		f.researchTransport = transport
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		firstID := specificationInvocationID("specification-run", 1)
+		secondID := specificationInvocationID("specification-run", 2)
+		if err := specifyfake.Script(driver, secondID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if _, ran := capturing.prompt(firstID); ran {
+			t.Fatalf("first invocation %s ran the model; want prefetch to skip call 1", firstID)
+		}
+		prompt, ok := capturing.prompt(secondID)
+		if !ok || len(prompt.bodies) != 2 {
+			t.Fatalf("second invocation captured = %t with %d prior artifacts, want 2", ok, len(prompt.bodies))
+		}
+		issueBlock, commentsBlock := decodePriorEnvelope(t, prompt.bodies[0]), decodePriorEnvelope(t, prompt.bodies[1])
+		if issueBlock.Role != "research" || issueBlock.PlanCommentID != 0 {
+			t.Fatalf("issue block = %+v, want research without plan_comment_id", issueBlock)
+		}
+		if commentsBlock.Role != "research" || commentsBlock.PlanCommentID != 11 {
+			t.Fatalf("comments block = %+v, want research with plan_comment_id 11", commentsBlock)
+		}
+		if _, err := f.run("implementation-run"); err != nil {
+			t.Fatalf("implementation run after prefetched specification: %v", err)
+		}
+	})
+
+	t.Run("prefetch spends none of the specifier's calls", func(t *testing.T) {
+		t.Parallel()
+		f := newSpecificationFixtureAllowing(t, false, 1, "https://api.github.com")
+		registerProject(t, f.store)
+		f.researchTransport = &plannedIssueTransport{comments: commentsPage(t)}
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		secondID := specificationInvocationID("specification-run", 2)
+		if err := specifyfake.Script(driver, secondID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if prompt, ok := capturing.prompt(secondID); !ok || len(prompt.bodies) != 2 {
+			t.Fatalf("second invocation captured = %t, want the prefetched issue and comments", ok)
+		}
+		if _, err := f.run("implementation-run"); err != nil {
+			t.Fatalf("implementation run under max_iterations 1 after a prefetch: %v", err)
+		}
+	})
+
+	t.Run("an answer and a retry after a prefetch fit a two-call policy", func(t *testing.T) {
+		t.Parallel()
+		f := newSpecificationFixtureAllowing(t, false, 2, "https://api.github.com")
+		registerProject(t, f.store)
+		f.researchTransport = &plannedIssueTransport{comments: commentsPage(t)}
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		secondID := specificationInvocationID("specification-run", 2)
+		thirdID := specificationInvocationID("specification-run", 3)
+		if err := specifyfake.Script(driver, secondID, 0, 0, specify.Output{Decisions: decisionsFixture()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := specifyfake.Script(driver, thirdID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		second := f.request(t, 2)
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			within, err := specificationRetryWithinBudget(t.Context(), tx, second)
+			if err == nil && !within {
+				t.Error("retry of the first specifier call is outside a two-call policy after a prefetch")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.answerQuestion(t, domain.ItemID("question-"+string(secondID)), "answer-after-prefetch", "Rename it.")
+		if created, err := engine.reconcileOperatorFeedback(t.Context()); err != nil || created != 1 {
+			t.Fatalf("reconcileOperatorFeedback = %d, %v, want the answer accepted", created, err)
+		}
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile after the answer: %v", err)
+		}
+		if _, err := f.run("implementation-run"); err != nil {
+			t.Fatalf("implementation run after an answered question under max_iterations 2: %v", err)
+		}
+	})
+
+	t.Run("unbound work item stays on call 1 with no prefetch", func(t *testing.T) {
+		t.Parallel()
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		transport := &privateIssueTransport{repositoryID: "1"}
+		f.researchTransport = transport
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		firstID := specificationInvocationID("specification-run", 1)
+		if err := specifyfake.Script(driver, firstID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if seen := transport.requests(); len(seen) != 0 {
+			t.Fatalf("unbound work item fetched %+v, want none", seen)
+		}
+		prompt, ok := capturing.prompt(firstID)
+		if !ok || len(prompt.bodies) != 0 {
+			t.Fatalf("first invocation captured = %t with %d prior artifacts, want 0", ok, len(prompt.bodies))
+		}
+	})
+
+	t.Run("unavailable private issue records failure evidence without leaking token", func(t *testing.T) {
+		t.Parallel()
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		f.researchTransport = &plannedIssueTransport{}
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		secondID := specificationInvocationID("specification-run", 2)
+		if err := specifyfake.Script(driver, secondID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 404})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		prompt, ok := capturing.prompt(secondID)
+		if !ok || len(prompt.bodies) != 2 {
+			t.Fatalf("second invocation captured = %t with %d prior artifacts, want 2", ok, len(prompt.bodies))
+		}
+		for i, raw := range prompt.bodies {
+			if strings.Contains(string(raw), researchTokenNeedle) {
+				t.Fatalf("block %d leaked token", i)
+			}
+			env := decodePriorEnvelope(t, raw)
+			if env.Body != "" || env.Source == nil || env.Source.Status != http.StatusNotFound || env.Source.Failure == "" {
+				t.Fatalf("block %d = %+v, want 404 failure evidence", i, env)
+			}
+		}
+	})
+
+	t.Run("recovery after stored research avoids duplicate fetch", func(t *testing.T) {
+		t.Parallel()
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		transport := &privateIssueTransport{repositoryID: "1"}
+		f.researchTransport = transport
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		firstID := specificationInvocationID("specification-run", 1)
+		secondID := specificationInvocationID("specification-run", 2)
+		if err := specifyfake.Script(driver, secondID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fetcher, err := specify.NewFetcherWithIssueTokens(f.store, f.blobs, transport, f.issueTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope := specify.ManagedRepository{Repo: "owner/repo", RepositoryID: 1}
+		for index, req := range []specify.FetchRequest{
+			{URL: "https://api.github.com/repositories/1/issues/7", Purpose: "Read the bound issue before drafting the specification"},
+			{URL: "https://api.github.com/repositories/1/issues/7/comments?per_page=100", Purpose: "Read the bound issue's comments before drafting the specification"},
+		} {
+			if _, err := fetcher.FetchOrRecordFailure(t.Context(), firstID, specificationPrefetchOrdinalBase+index, req, scope, []string{"https://api.github.com"}, 131072); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := len(transport.requests())
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if after := len(transport.requests()); after != before {
+			t.Fatalf("recovery issued %d duplicate requests, want 0", after-before)
+		}
+		if _, ok := capturing.prompt(secondID); !ok {
+			t.Fatalf("second invocation %s was not dispatched after recovery", secondID)
+		}
+	})
+
+	t.Run("undeliverable bound issue research records input_undeliverable interpretation failure", func(t *testing.T) {
+		t.Parallel()
+		comments := commentsPage(t, planComment(11, "OWNER", implementationPlanMarker+"\nPlan for #7."))
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		f.researchTransport = &plannedIssueTransport{comments: comments}
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		firstID := specificationInvocationID("specification-run", 1)
+		if err := specifyfake.Script(driver, firstID, 0, 0, specify.Output{FetchRequests: []specify.FetchRequest{
+			{URL: "https://api.github.com/repos/owner/repo/issues/7", Purpose: "read the source issue"},
+			{URL: "https://api.github.com/repos/owner/repo/issues/7/comments?per_page=100", Purpose: "read the issue comments"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		engine.specification.validateDelivery = func(_ context.Context, spec exec.StartSpec) error {
+			if spec.StageInputs != nil && len(spec.StageInputs.PriorArtifactDigests) > 0 {
+				return errors.Join(ErrSpecificationInputUndeliverable, exec.ErrInputTooLarge)
+			}
+			return nil
+		}
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("replay reconcile: %v", err)
+		}
+		failure, _ := f.item(t, specificationFailureItemID(firstID))
+		requireInterpretationFailure(t, failure, domain.InterpretationFailureInputUndeliverable, firstID)
+		assertSpecificationFailedWithoutImplementation(t, f, firstID)
+	})
+
+	t.Run("partial prefetch failure falls back without colliding with model research", func(t *testing.T) {
+		t.Parallel()
+		oversizedComments := commentsPage(t, planComment(11, "OWNER", strings.Repeat("x", 2048)))
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		f.researchTransport = &plannedIssueTransport{comments: oversizedComments}
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		driver, capturing := newCapturingResearchDriver(t, f)
+		firstID := specificationInvocationID("specification-run", 1)
+		if err := specifyfake.Script(driver, firstID, 0, 0, specify.Output{FetchRequests: []specify.FetchRequest{
+			{URL: "https://api.github.com/repos/owner/repo/issues/7", Purpose: "read the source issue"},
+			{URL: "https://api.github.com/repos/owner/repo/issues/7/comments?per_page=100", Purpose: "read the issue comments"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if _, err := reconcileSettled(t, engine); err != nil {
+			t.Fatalf("replay reconcile: %v", err)
+		}
+		failure, _ := f.item(t, specificationFailureItemID(firstID))
+		requireInterpretationFailure(t, failure, domain.InterpretationFailureResearchTooLarge, firstID)
+		assertSpecificationFailedWithoutImplementation(t, f, firstID)
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			_, err := tx.GetArtifact(t.Context(),
+				domain.ArtifactID(fmt.Sprintf("research-%s-%d", firstID, specificationPrefetchOrdinalBase)))
+			return err
+		}); err != nil {
+			t.Fatalf("partial prefetch artifact was not stored before fallback: %v", err)
+		}
+	})
+
+	t.Run("failed prefetch is not fetched again while the first call waits", func(t *testing.T) {
+		t.Parallel()
+		transport := &plannedIssueTransport{
+			comments: commentsPage(t, planComment(11, "OWNER", strings.Repeat("x", 2048))),
+		}
+		f := newSpecificationFixtureAllowing(t, false, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		f.researchTransport = transport
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		_, capturing := newCapturingResearchDriver(t, f)
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		engine := f.newEngine(t, capturing)
+		request := specificationRequest{
+			SpecificationRunID: run.ID, ProjectID: run.ProjectID, Iteration: 1,
+			InvocationID:     specificationInvocationID(run.ID, 1),
+			InputArtifactIDs: []domain.ArtifactID{"work-item"},
+		}
+		if _, handled, err := engine.prefetchBoundIssue(t.Context(), run, request); err != nil || !handled {
+			t.Fatalf("first pass = handled %t, %v; want the fetch started", handled, err)
+		}
+		engine.research.wait()
+		fetched := transport.requests.Load()
+		for pass := range 3 {
+			entry, handled, err := engine.prefetchBoundIssue(t.Context(), run, request)
+			if err != nil || handled || entry != nil {
+				t.Fatalf("pass %d after the failure = %v, handled %t, %v; want the model path", pass, entry, handled, err)
+			}
+			engine.research.wait()
+		}
+		if again := transport.requests.Load() - fetched; again != 0 {
+			t.Fatalf("a failed prefetch sent %d more requests while its first call waited, want 0", again)
+		}
+	})
+
+	t.Run("restart after prefetch commit dispatches invocation 2 once without re-entering prefetch", func(t *testing.T) {
+		t.Parallel()
+		f := newSpecificationFixtureAllowing(t, true, 3, "https://api.github.com")
+		registerProject(t, f.store)
+		transport := &privateIssueTransport{repositoryID: "1"}
+		f.researchTransport = transport
+		f.issueTokens = &fakeResearchTokens{repositoryID: 1}
+		firstID := specificationInvocationID("specification-run", 1)
+		secondID := specificationInvocationID("specification-run", 2)
+		f.submit(t)
+		run, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.SetTaskSubmittedIssue(t.Context(), run.TaskID,
+				domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 7})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, capturingBefore := newCapturingResearchDriver(t, f)
+		engineBefore := f.newEngine(t, capturingBefore)
+		var firstEntry store.QueueEntry
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			firstEntry, err = tx.GetOutbox(t.Context(), string(firstID))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		req, binding, err := engineBefore.loadSpecificationBinding(t.Context(), firstEntry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nextEntry, handled, err := engineBefore.prefetchBoundIssue(t.Context(), binding.run, req)
+		if err != nil || !handled || nextEntry != nil {
+			t.Fatalf("first prefetch call = (%v, %t, %v), want (nil, true, nil)", nextEntry, handled, err)
+		}
+		engineBefore.waitOffPass()
+		nextEntry, handled, err = engineBefore.prefetchBoundIssue(t.Context(), binding.run, req)
+		if err != nil || !handled || nextEntry == nil || nextEntry.IdempotencyKey != string(secondID) {
+			t.Fatalf("second prefetch call = (%v, %t, %v), want (%s, true, nil)", nextEntry, handled, err, secondID)
+		}
+		beforeRestart := len(transport.requests())
+		f = f.reopen(t)
+		driverAfter, capturingAfter := newCapturingResearchDriver(t, f)
+		if err := specifyfake.Script(driverAfter, secondID, 0, 0, plannedSpecification); err != nil {
+			t.Fatal(err)
+		}
+		engineAfter := f.newEngine(t, capturingAfter)
+		res1, err := reconcileSettled(t, engineAfter)
+		if err != nil {
+			t.Fatalf("reconcile after restart: %v", err)
+		}
+		res2, err := reconcileSettled(t, engineAfter)
+		if err != nil {
+			t.Fatalf("replay reconcile after restart: %v", err)
+		}
+		if afterRestart := len(transport.requests()); afterRestart != beforeRestart {
+			t.Fatalf("restart issued %d research requests, want 0", afterRestart-beforeRestart)
+		}
+		if res1.InvocationsStarted != 1 || res2.InvocationsStarted != 0 {
+			t.Fatalf("invocations started = %d then %d, want 1 then 0", res1.InvocationsStarted, res2.InvocationsStarted)
+		}
+		if _, ran := capturingAfter.prompt(firstID); ran {
+			t.Fatalf("first invocation %s ran after restart", firstID)
+		}
+		if prompt, ok := capturingAfter.prompt(secondID); !ok || len(prompt.bodies) != 2 {
+			t.Fatalf("second invocation captured = %t with %d prior artifacts, want 2", ok, len(prompt.bodies))
+		}
+		reloaded, err := f.run("specification-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage, ok := findSpecificationStage(reloaded)
+		if !ok || len(stage.Attempts) != 1 || stage.Attempts[0].InvocationID != secondID {
+			t.Fatalf("specification attempts = %+v, want one attempt for %s", stage.Attempts, secondID)
+		}
+	})
 }

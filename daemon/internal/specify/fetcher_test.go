@@ -359,3 +359,21 @@ func response(request *http.Request, status int, contentType, body string) *http
 		Body: io.NopCloser(strings.NewReader(body)), Request: request,
 	}
 }
+
+func TestAllowlistAdmitsRefusesAListTheFetcherWouldReject(t *testing.T) {
+	t.Parallel()
+	const issue = "https://api.github.com/repositories/1/issues/7"
+	for _, tc := range []struct {
+		name      string
+		allowlist []string
+		want      bool
+	}{
+		{"listed origin", []string{"https://api.github.com"}, true},
+		{"unlisted origin", []string{"https://docs.example"}, false},
+		{"malformed entry beside the origin", []string{"https://api.github.com", "http://docs.example"}, false},
+	} {
+		if got := specify.AllowlistAdmits(tc.allowlist, issue); got != tc.want {
+			t.Errorf("%s: AllowlistAdmits = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
