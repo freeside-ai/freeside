@@ -4266,14 +4266,15 @@
                                     "review-evidence-\(name)-\(Int(width))-\(colorScheme == .dark ? "dark" : "light")",
                                 width: width, colorScheme: colorScheme, nativeAppearance: true,
                                 view: AnyView(
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        ReviewEvidenceContent.sheetHeader(for: round)
+                                    ReaderDocumentSheet(
+                                        title: ReviewEvidenceContent.title,
+                                        context: ReviewEvidenceContent.context(for: round), reading: .still
+                                    ) {
                                         ReviewEvidenceContent(
-                                            round: round, evidence: evidence, presentation: presentation
-                                        )
-                                        .padding(.horizontal, 16)
-                                        .padding(.bottom, 16)
-                                    }.background(Color.ground2))))
+                                            round: round, evidence: evidence, presentation: presentation,
+                                            expandsSupportingOutput: name.hasSuffix("diagnostic")
+                                                || name.hasSuffix("failed"))
+                                    })))
                     }
                     surfaces.append(
                         Surface(

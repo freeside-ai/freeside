@@ -82,6 +82,7 @@ struct ConversationView: View {
 
     let snapshot: Components.Schemas.ConversationSnapshot?
     var showsKeyword = true
+    var namesSpeakers = false
     var priorExchanges: [PriorExchange] = []
     var reply: Reply? = nil
     let attachments: AttachmentLoader
@@ -93,6 +94,7 @@ struct ConversationView: View {
     init(
         snapshot: Components.Schemas.ConversationSnapshot?,
         showsKeyword: Bool = true,
+        namesSpeakers: Bool = false,
         priorExchanges: [PriorExchange] = [],
         reply: Reply? = nil,
         attachments: AttachmentLoader,
@@ -103,6 +105,7 @@ struct ConversationView: View {
     ) {
         self.snapshot = snapshot
         self.showsKeyword = showsKeyword
+        self.namesSpeakers = namesSpeakers
         self.priorExchanges = priorExchanges
         self.reply = reply
         self.attachments = attachments
@@ -224,7 +227,7 @@ struct ConversationView: View {
 
     private func messageContent(_ message: Components.Schemas.Message) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if message.author == .daemon {
+            if namesSpeakers || message.author == .daemon {
                 KeywordLabel(text: ConversationPresentation.authorLabel(message.author))
                     .accessibilityHidden(true)
             }

@@ -1154,6 +1154,7 @@ struct TaskPageView: View {
                     ConversationView(
                         snapshot: thread.conversation,
                         showsKeyword: false,
+                        namesSpeakers: true,
                         attachments: coordinator.store.attachments,
                         loadsAttachments: screenshotTimeline == nil,
                         now: now,

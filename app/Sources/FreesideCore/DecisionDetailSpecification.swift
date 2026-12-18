@@ -207,33 +207,21 @@ extension DecisionDetailView {
         }
     }
 
-    private func specApprovalReaderSheetHeader(
-        _ reader: SpecApprovalReader,
-        item: Components.Schemas.AttentionItem
-    ) -> some View {
-        FreesideSheetHeader(
-            eyebrow: reader.keyword,
-            chip: SpecApprovalReader.versionChip(Self.specificationVersion(in: item)),
-            ask: reader == .specification ? "Specification" : "Specification changes")
-    }
-
-    @ViewBuilder
     func specApprovalReaderSheet(
         _ reader: SpecApprovalReader,
         item: Components.Schemas.AttentionItem
     ) -> some View {
-        VStack(spacing: 0) {
-            specApprovalReaderSheetHeader(reader, item: item)
-            SpecApprovalReaderViewport {
-                specApprovalReaderContent(reader, item: item)
-            }
-            FreesideSheetActionRow.done { specApprovalReader = nil }
+        ReaderDocumentSheet(
+            title: reader.title, context: Self.specApprovalReaderContext(reader, item: item)
+        ) {
+            specApprovalReaderContent(reader, item: item)
         }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        #if os(macOS)
-            .frame(minWidth: 480, idealWidth: 720, minHeight: 420, idealHeight: 640)
-        #endif
+    }
+
+    static func specApprovalReaderContext(
+        _ reader: SpecApprovalReader, item: Components.Schemas.AttentionItem
+    ) -> String {
+        reader.context(version: specificationVersion(in: item), priorVersion: priorSpecificationVersion(in: item))
     }
 
     @ViewBuilder
@@ -417,8 +405,10 @@ extension DecisionDetailView {
         expandsTechnicalDetails: Bool = false,
         expandsLaterHunks: Bool = false
     ) -> some View {
-        VStack(spacing: 0) {
-            specApprovalReaderSheetHeader(reader, item: item)
+        ReaderDocumentSheet(
+            title: reader.title, context: Self.specApprovalReaderContext(reader, item: item),
+            reading: .still
+        ) {
             specApprovalReaderContent(
                 reader,
                 item: item,
@@ -426,11 +416,7 @@ extension DecisionDetailView {
                 expandsTechnicalDetails: expandsTechnicalDetails,
                 expandsLaterHunks: expandsLaterHunks
             )
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            FreesideSheetActionRow.done {}
         }
-        .background(Color.ground2)
     }
 
 }
