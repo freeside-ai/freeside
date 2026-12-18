@@ -11,20 +11,22 @@ const (
 const ClaudeCallHarnessBuild = "claude-code 2.1.267"
 
 const (
-	ClaudeWardAdapterBuild        = "claude_code_ward_v1"
-	ClaudeCallAdapterBuild        = "claude_code_call_v2"
-	ClaudeCallAdapterV1Build      = "claude_code_call_v1"
-	CodexReviewAdapterBuild       = "codex_review_v2"
-	CodexReviewAdapterV1Build     = "codex_review_v1"
-	AntigravityReviewAdapterBuild = "antigravity_review_v1"
+	ClaudeWardAdapterBuild          = "claude_code_ward_v1"
+	ClaudeCallAdapterBuild          = "claude_code_call_v2"
+	ClaudeCallAdapterV1Build        = "claude_code_call_v1"
+	CodexReviewAdapterBuild         = "codex_review_v2"
+	CodexReviewAdapterV1Build       = "codex_review_v1"
+	CodexImplementationAdapterBuild = "codex_implementation_v1"
+	AntigravityReviewAdapterBuild   = "antigravity_review_v1"
 )
 
 const (
-	ClaudeAdapterName     = ClaudeWardAdapterBuild
-	ClaudeCallAdapterName = ClaudeCallAdapterBuild
-	CodexAdapterName      = CodexReviewAdapterBuild
-	DefaultClaudeRoute    = "anthropic_claude_subscription"
-	DefaultCodexRoute     = "openai_chatgpt_codex"
+	ClaudeAdapterName              = ClaudeWardAdapterBuild
+	ClaudeCallAdapterName          = ClaudeCallAdapterBuild
+	CodexAdapterName               = CodexReviewAdapterBuild
+	CodexImplementationAdapterName = CodexImplementationAdapterBuild
+	DefaultClaudeRoute             = "anthropic_claude_subscription"
+	DefaultCodexRoute              = "openai_chatgpt_codex"
 )
 
 func ClaudeWardAdapter() (domain.AdapterFragment, error) {
@@ -122,9 +124,13 @@ func Adapters() ([]domain.AdapterFragment, error) {
 	if err != nil {
 		return nil, err
 	}
+	codexWriter, err := CodexImplementationAdapter()
+	if err != nil {
+		return nil, err
+	}
 	antigravity, err := AntigravityReviewAdapter()
 	if err != nil {
 		return nil, err
 	}
-	return []domain.AdapterFragment{claude, codex, codexV1, antigravity}, nil
+	return []domain.AdapterFragment{claude, codex, codexV1, codexWriter, antigravity}, nil
 }
