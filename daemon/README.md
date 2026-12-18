@@ -1685,6 +1685,31 @@ The full reports are in [PR #1878](https://github.com/freeside-ai/freeside/pull/
 These are one pair of observations; timing varies with machine and run
 conditions, and five-second sampling can miss brief competing test activity.
 
+### Profiling Integration Replay Preparation
+
+The default publication harness builds a replay once per distinct set of
+workspace files and import options in each test process. The first build
+exports the files, clones the base, imports the change, and checks the commit
+author. Each case gets a private handoff copy, manifest, and blob store.
+Tests that supply their own base or need the imported Git checkout use
+`newProductionPublicationHarnessFromBase` and run the entire setup.
+
+Run the integration profile twice to separate Git call counts from the
+time spent in the counting wrapper. Repeat the focused tests in one process
+to exercise reuse.
+
+```sh
+out=$(mktemp -d)
+python3 scripts/daemon-test-report.py --out "$out/counted" --tests 0 ./internal/integration
+python3 scripts/daemon-test-report.py --no-git-count --out "$out/uncounted" --tests 0 ./internal/integration
+bash scripts/check.sh daemon test -- ./internal/integration \
+  -run 'TestProductionReplayTemplate|TestPublishedFeedbackRetryPreservesFailedAttemptAndInput|TestProductionExecutionPublishesOnlyAfterCleanVerification|TestHandoffAtATipThatAlreadyIsTheHeadBlocksWithoutAMerge' \
+  -count=2
+```
+
+Use the [cordoned benchmark](#benchmarking-cordoned-verification) with
+`--fresh-change` to measure the effect on a new change.
+
 ## Benchmarks
 
 Run the hot-path package and hermetic integration benchmarks offline from the

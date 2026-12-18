@@ -58,12 +58,18 @@ or evidence.
   - **Integrity guard:** Unchanged snapshot correctness, revision and
     content-digest consistency, no dropped attention items or silent stale
     renders, and unchanged decision-first card ordering and accessibility.
-- **CI and test suite wall time** (#1877): Measures local test runtime and
+- **CI and test suite wall time** (#1877, #4817): Measures local test runtime and
   pull request workflow duration across daemon, app, and convergence jobs.
+  [Profile integration replay preparation](../daemon/README.md#profiling-integration-replay-preparation)
+  to count Git calls separately from timing the tests. Compare whole
+  verification runs with `--fresh-change` to exclude Go result reuse for the
+  engine and integration partitions.
   - **Integrity guard:** Unchanged test coverage, shard completeness
     ([`daemon/README.md`, CI Shards And Coverage Evidence](../daemon/README.md#ci-shards-and-coverage-evidence)),
-    race, lint, and vet checks, and screenshot regression determinism. Never
-    skip, weaken, or exclude a failing or slow check to lower wall time.
+    race, lint, and vet checks, and screenshot regression determinism. Each
+    integration case needs private writable fixtures and must run its own
+    verification and publication steps. Never skip, weaken, or exclude a
+    failing or slow check to lower wall time.
 
 ## Where Each Measure Comes From
 
