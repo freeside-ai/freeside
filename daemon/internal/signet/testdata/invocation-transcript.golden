@@ -2,6 +2,7 @@
   "run_id": "run-569",
   "invocation_id": "writer-569",
   "availability": "available",
+  "format": "claude_stream_json",
   "transcript": {
     "label": "agent-transcript",
     "artifact_id": "artifact-failed-transcript-writer-569",

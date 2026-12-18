@@ -4774,6 +4774,24 @@ components:
         before its claim is recorded. A client holding live records drops
         them on any answer that isn't live.
       enum: ["available", "unavailable", "live", "withheld", "unknown"]
+    InvocationTranscriptFormat:
+      type: "string"
+      description: >
+        The stream protocol the invocation's agent CLI writes, set from its
+        recorded admission: the admission kind and the agent binding's
+        harness, never the bytes, the caller, or the current lineup.
+        claude_stream_json for a Claude writer or reviewer, and for an
+        execution admitted before bindings recorded a harness; codex_jsonl
+        for Codex's JSON events; acp for an Antigravity writer's Agent
+        Client Protocol stream; antigravity_stream_json for an Antigravity
+        review's headless stream JSON. It names the protocol only: it says
+        nothing about whether bytes are available, valid, or safe to trust,
+        and it is the same for an invocation's live and kept bytes. The
+        daemon never sends unknown. A client reads a value it doesn't know,
+        or a response with no format from an older daemon, as unknown and
+        shows the bytes as inert raw lines, never as another protocol's
+        events.
+      enum: ["claude_stream_json", "codex_jsonl", "acp", "antigravity_stream_json", "unknown"]
     InvocationTranscript:
       type: "object"
       description: >
@@ -4784,7 +4802,7 @@ components:
         are what operators sent the writer. For an ended writer, the client fetches the transcript's
         bytes by digest from GET /attachments/{digest}. For a running writer
         or reviewer, `live` carries its records directly.
-      required: ["run_id", "invocation_id", "availability", "transcript", "live", "prompt", "operator_messages"]
+      required: ["run_id", "invocation_id", "availability", "format", "transcript", "live", "prompt", "operator_messages"]
       properties:
         run_id:
           type: "string"
@@ -4792,6 +4810,8 @@ components:
           type: "string"
         availability:
           $ref: "#/components/schemas/InvocationTranscriptAvailability"
+        format:
+          $ref: "#/components/schemas/InvocationTranscriptFormat"
         transcript:
           description: >
             The invocation's agent-transcript claim, served only when

@@ -2,6 +2,7 @@ package signet
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -329,7 +330,7 @@ func TestSignetWireGoldens(t *testing.T) {
 			name: "invocation-transcript-withheld",
 			value: InvocationTranscript{
 				RunID: "run-570", InvocationID: "writer-570", Availability: InvocationTranscriptWithheld,
-				OperatorMessages: []domain.OperatorMessage{},
+				Format: InvocationTranscriptClaudeStreamJSON, OperatorMessages: []domain.OperatorMessage{},
 			},
 		},
 		{
@@ -422,11 +423,38 @@ func invocationTranscriptFixture(t *testing.T) InvocationTranscript {
 	if InvocationTranscriptAvailability("").valid() {
 		t.Fatal("zero availability is valid")
 	}
+	for _, format := range AllInvocationTranscriptFormats {
+		if !format.valid() {
+			t.Fatalf("registered format %q is invalid", format)
+		}
+	}
+	if InvocationTranscriptFormat("").valid() {
+		t.Fatal("zero format is valid")
+	}
+	for harness, want := range map[domain.HarnessClientKind][2]InvocationTranscriptFormat{
+		"":                                 {InvocationTranscriptClaudeStreamJSON, InvocationTranscriptClaudeStreamJSON},
+		domain.HarnessClientClaudeCode:     {InvocationTranscriptClaudeStreamJSON, InvocationTranscriptClaudeStreamJSON},
+		domain.HarnessClientCodexCLI:       {InvocationTranscriptCodexJSONL, InvocationTranscriptCodexJSONL},
+		domain.HarnessClientAntigravityCLI: {InvocationTranscriptACP, InvocationTranscriptAntigravityStreamJSON},
+	} {
+		writer, writerErr := executionTranscriptFormat(invocation, harness)
+		review, reviewErr := reviewTranscriptFormat(invocation, harness)
+		if writerErr != nil || reviewErr != nil || [2]InvocationTranscriptFormat{writer, review} != want {
+			t.Fatalf("harness %q formats = %q, %q (%v, %v), want %q", harness, writer, review, writerErr, reviewErr, want)
+		}
+	}
+	for _, format := range []func(domain.InvocationID, domain.HarnessClientKind) (InvocationTranscriptFormat, error){
+		executionTranscriptFormat, reviewTranscriptFormat,
+	} {
+		if got, err := format(invocation, "gemini_cli"); !errors.Is(err, domain.ErrInvalidHarnessClientKind) {
+			t.Fatalf("unknown harness format = %q, %v, want ErrInvalidHarnessClientKind", got, err)
+		}
+	}
 	prompt := "Implement the approved work item."
 	return InvocationTranscript{
 		RunID: "run-569", InvocationID: invocation,
-		Availability: InvocationTranscriptAvailable, Transcript: transcript, Prompt: &prompt,
-		OperatorMessages: []domain.OperatorMessage{},
+		Availability: InvocationTranscriptAvailable, Format: InvocationTranscriptClaudeStreamJSON,
+		Transcript: transcript, Prompt: &prompt, OperatorMessages: []domain.OperatorMessage{},
 	}
 }
 
@@ -463,6 +491,7 @@ func liveInvocationTranscriptFixture(t *testing.T) InvocationTranscript {
 	prompt := "Implement the approved work item."
 	return InvocationTranscript{
 		RunID: "run-570", InvocationID: "writer-570", Availability: InvocationTranscriptLive,
+		Format: InvocationTranscriptClaudeStreamJSON,
 		Live: &LiveTranscript{
 			Start: 4096, End: 4160,
 			Records:           []byte("{\"type\":\"assistant\"}\n{\"type\":\"user\"}\n"),

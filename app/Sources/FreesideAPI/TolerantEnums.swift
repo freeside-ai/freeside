@@ -36,6 +36,7 @@ extension Components.Schemas.ReviewProgressState: UnknownTolerantEnum {}
 extension Components.Schemas.ReviewEvidenceAvailability: UnknownTolerantEnum {}
 extension Components.Schemas.ReviewSubjectKind: UnknownTolerantEnum {}
 extension Components.Schemas.InvocationTranscriptAvailability: UnknownTolerantEnum {}
+extension Components.Schemas.InvocationTranscriptFormat: UnknownTolerantEnum {}
 extension Components.Schemas.RunMilestoneKind: UnknownTolerantEnum {}
 extension Components.Schemas.RunHoldReason: UnknownTolerantEnum {}
 extension Components.Schemas.ImageUpkeepPending: UnknownTolerantEnum {}
@@ -162,6 +163,7 @@ public enum TolerantEnums {
         Components.Schemas.ReviewEvidenceAvailability.self,
         Components.Schemas.ReviewSubjectKind.self,
         Components.Schemas.InvocationTranscriptAvailability.self,
+        Components.Schemas.InvocationTranscriptFormat.self,
         Components.Schemas.RunMilestoneKind.self,
         Components.Schemas.RunHoldReason.self,
         Components.Schemas.ImageUpkeepPending.self,
