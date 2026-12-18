@@ -17,6 +17,7 @@ struct InvocationTranscriptLink: View {
         let digest: String
         let mediaType: String
         let bytes: [UInt8]
+        let format: AgentTranscriptPresentation.Format
         let prompt: String?
         let operatorMessages: [Components.Schemas.OperatorMessage]
     }
@@ -72,7 +73,7 @@ struct InvocationTranscriptLink: View {
         .sheet(item: $opened) { opened in
             AgentTranscriptSheet(
                 digest: opened.digest, bytes: opened.bytes, mediaType: opened.mediaType, title: title,
-                outcome: outcome, workingTime: workingTime, prompt: opened.prompt,
+                outcome: outcome, format: opened.format, workingTime: workingTime, prompt: opened.prompt,
                 operatorMessages: opened.operatorMessages)
         }
     }
@@ -115,7 +116,8 @@ struct InvocationTranscriptLink: View {
             }
             opened = Opened(
                 digest: claim.digest, mediaType: claim.metadata.media_type.rawValue, bytes: Array(bytes),
-                prompt: read.prompt, operatorMessages: read.operator_messages)
+                format: AgentTranscriptPresentation.Format(read.format), prompt: read.prompt,
+                operatorMessages: read.operator_messages)
         }
     }
 }

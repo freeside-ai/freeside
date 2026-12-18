@@ -42,9 +42,11 @@ struct RunningTranscriptSheet: View {
         let bytes: [UInt8]
         let prompt: String?
         let outcome: AgentTranscriptSheet.Outcome
+        let format: AgentTranscriptPresentation.Format
     }
 
     @State private var buffer = LiveTranscriptBuffer()
+    @State private var format = AgentTranscriptPresentation.Format.raw
     @State private var running = AgentTranscriptSheet.Running()
     @State private var prompt: String?
     @State private var operatorMessages: [Components.Schemas.OperatorMessage] = []
@@ -58,12 +60,13 @@ struct RunningTranscriptSheet: View {
         if let kept {
             AgentTranscriptSheet(
                 digest: kept.digest, bytes: kept.bytes, mediaType: kept.mediaType, title: title,
-                outcome: kept.outcome, workingTime: workingTime, prompt: kept.prompt,
+                outcome: kept.outcome, format: kept.format, workingTime: workingTime, prompt: kept.prompt,
                 operatorMessages: messages.messages(merging: operatorMessages))
         } else {
             AgentTranscriptSheet(
                 digest: invocationID, bytes: [], mediaType: "application/jsonl", title: title, outcome: .running,
-                prompt: prompt, running: running, operatorMessages: messages.messages(merging: operatorMessages),
+                format: format, prompt: prompt, running: running,
+                operatorMessages: messages.messages(merging: operatorMessages),
                 composer: composer, folds: folds
             )
             .task(id: endedOutcome) { await follow() }
@@ -81,13 +84,6 @@ struct RunningTranscriptSheet: View {
             draft: Bindable(model).draft, canSend: model.canSend, showsRetry: model.hasUnanswered,
             canRetry: model.canRetry, sending: model.sending, notice: model.unavailableReason ?? model.failure,
             send: { Task { await model.send() } }, retry: { Task { await model.retry() } })
-    }
-
-    private var format: AgentTranscriptPresentation.Format {
-        let round = coordinator.timelinesByRunID[runID]?.review?.value1.rounds.first {
-            $0.invocation_id == invocationID
-        }
-        return AgentTranscriptPresentation.Format(reviewProvider: round?.provider)
     }
 
     private func follow() async {
@@ -121,6 +117,8 @@ struct RunningTranscriptSheet: View {
             return
         }
         prompt = Self.heldPrompt(prompt, answered: answer.prompt, after: after)
+        format = AgentTranscriptPresentation.Format(answer.format)
+        let format = format
         operatorMessages = answer.operator_messages
         messages.settle(polled: answer.operator_messages)
         var next = buffer
@@ -132,7 +130,6 @@ struct RunningTranscriptSheet: View {
             }
             await present(next, format: format)
         case .unchanged:
-            let format = format
             if next.presentedFormat != format {
                 await present(next, format: format)
             } else {
@@ -142,7 +139,7 @@ struct RunningTranscriptSheet: View {
             }
         case .keep:
             clear(notice: nil)
-            await keep(answer)
+            await keep(answer, format: format)
         case .withheld:
             clear(notice: "Freeside stopped showing this transcript")
         case .notKept:
@@ -191,7 +188,9 @@ struct RunningTranscriptSheet: View {
         running.notice = notice
     }
 
-    private func keep(_ answer: Components.Schemas.InvocationTranscript) async {
+    private func keep(
+        _ answer: Components.Schemas.InvocationTranscript, format: AgentTranscriptPresentation.Format
+    ) async {
         guard let claim = answer.transcript?.value1 else { return }
         let attachments = coordinator.store.attachments
         await attachments.load(claim.digest, reference: AttachmentReference(claim.metadata))
@@ -208,8 +207,9 @@ struct RunningTranscriptSheet: View {
         let outcome: AgentTranscriptSheet.Outcome
         if let endedOutcome {
             outcome = endedOutcome
+        } else if !format.readsEvents {
+            outcome = .finished
         } else {
-            let format = format
             let finished = await Task.detached(priority: .userInitiated) {
                 AgentTranscriptPresentation(bytes: held, streamEnded: true, format: format).result?.isError == false
             }.value
@@ -218,6 +218,6 @@ struct RunningTranscriptSheet: View {
         guard !Task.isCancelled else { return }
         kept = Kept(
             digest: claim.digest, mediaType: claim.metadata.media_type.rawValue, bytes: held,
-            prompt: prompt, outcome: outcome)
+            prompt: prompt, outcome: outcome, format: format)
     }
 }

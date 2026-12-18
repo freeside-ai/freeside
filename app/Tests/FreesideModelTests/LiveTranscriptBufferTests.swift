@@ -112,6 +112,19 @@ import Testing
         #expect(buffer.take(Self.answer(.live, live: Self.live("", start: 0, end: 0))) == .showLive)
     }
 
+    @Test func aChangedFormatReparsesTheHeldRecords() {
+        var buffer = LiveTranscriptBuffer()
+        let message = #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hi"}]}}"#
+        buffer.append(Self.live(message + "\n", start: 0))
+        let claude = buffer.presentation(format: .claude)
+        #expect(claude.entries.count == 1)
+        let raw = buffer.presentation(format: .raw)
+        #expect(buffer.presentedFormat == .raw)
+        #expect(raw.entries.isEmpty && raw.unreadable.isEmpty)
+        #expect(Array(raw.lines) == [message])
+        #expect(buffer.presentation(format: .claude) == claude)
+    }
+
     @Test func aNonContiguousLiveAnswerResetsAndRebuildsPresentation() {
         var buffer = LiveTranscriptBuffer()
         let first = Self.assistantMessage("Before jump.")

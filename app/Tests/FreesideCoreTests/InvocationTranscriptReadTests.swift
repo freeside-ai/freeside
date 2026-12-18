@@ -116,6 +116,7 @@ private actor HeldTranscriptTransport: ClientTransport {
         #expect(finished.transcript?.value1.metadata.media_type == .application_sol_jsonl)
         #expect(Self.producer(finished) == completed)
         #expect(finished.prompt == RunFixtures.writerPrompt)
+        #expect(finished.format == .claude_stream_json)
 
         let failedID = "inv-\(RunFixtures.refreshedRunID)-1"
         let failed = try await coordinator.invocationTranscript(
@@ -179,6 +180,31 @@ private actor HeldTranscriptTransport: ClientTransport {
             object["live"] = live
         }).invocationTranscript(runID: runID, invocationID: invocationID)
         #expect(skipped.live?.value1.start == 9)
+    }
+
+    @Test func aMissingOrUnknownFormatReadsAsUnknownAndANullOneFails() async throws {
+        let runID = RunFixtures.activeRunID
+        let invocationID = "inv-\(runID)-2"
+        let cases: [(@Sendable (inout [String: Any]) -> Void, Components.Schemas.InvocationTranscriptFormat)] = [
+            ({ $0["format"] = nil }, .unknown),
+            ({ $0["format"] = "jsonrpc_v9" }, .unknown),
+            ({ $0["format"] = "acp" }, .acp),
+        ]
+        for (rewrite, format) in cases {
+            let answer = try await coordinator(rewrite: rewrite).invocationTranscript(
+                runID: runID, invocationID: invocationID)
+            #expect(answer.format == format)
+            #expect(Array(answer.live?.value1.records.data ?? []) == Array(RunFixtures.runningTranscript.utf8))
+            #expect(AgentTranscriptPresentation.Format(answer.format) == .raw)
+        }
+        await #expect(throws: (any Error).self) {
+            try await coordinator(rewrite: { $0["format"] = NSNull() }).invocationTranscript(
+                runID: runID, invocationID: invocationID)
+        }
+        await #expect(throws: (any Error).self) {
+            try await coordinator(rewrite: { $0["availability"] = nil }).invocationTranscript(
+                runID: runID, invocationID: invocationID)
+        }
     }
 
     @Test func notFoundReadsAsUnavailable() async throws {
