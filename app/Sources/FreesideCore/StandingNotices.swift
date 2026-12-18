@@ -57,34 +57,50 @@ struct StandingNotices: View {
     var diagnosticCode: (String) -> String? = { _ in nil }
     var onOpenSystemHealth: ((String?) -> Void)?
     var placement = StandingNoticePlacement.window
+    fileprivate var columnDate: Date?
     @State private var isRefreshing = false
     @State var isExpanded = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        TimelineView(
-            .periodic(from: lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
-        ) { context in
-            let entries = entries(at: context.date)
-            if !entries.isEmpty {
-                Group {
-                    if condensesToOne(entries) {
-                        ViewThatFits(in: .vertical) {
-                            block(entries)
-                            ScrollView { block(entries) }
-                        }
-                    } else {
-                        block(entries)
-                    }
-                }
-                .background(
-                    entries.count == 1 ? tone(entries[0]).wash : .ground2,
-                    in: RoundedRectangle(cornerRadius: ReaderScale.blockRadius)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: ReaderScale.blockRadius))
-                .standingNoticeInset(placement)
-                .readerTreatment()
+        if let columnDate {
+            notices(at: columnDate)
+        } else {
+            TimelineView(
+                .periodic(from: lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
+            ) { context in
+                notices(at: context.date)
             }
+        }
+    }
+
+    fileprivate func inColumn(at date: Date) -> StandingNotices {
+        var notices = self
+        notices.columnDate = date
+        return notices
+    }
+
+    @ViewBuilder
+    private func notices(at date: Date) -> some View {
+        let entries = entries(at: date)
+        if !entries.isEmpty {
+            Group {
+                if condensesToOne(entries) {
+                    ViewThatFits(in: .vertical) {
+                        block(entries)
+                        ScrollView { block(entries) }
+                    }
+                } else {
+                    block(entries)
+                }
+            }
+            .background(
+                entries.count == 1 ? tone(entries[0]).wash : .ground2,
+                in: RoundedRectangle(cornerRadius: ReaderScale.blockRadius)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: ReaderScale.blockRadius))
+            .standingNoticeInset(placement)
+            .readerTreatment()
         }
     }
 
@@ -202,15 +218,29 @@ struct StandingDetailColumn<Content: View>: View {
     }
 
     var body: some View {
-        let notices = makeNotices()
         TimelineView(
-            .periodic(from: notices?.lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
+            .periodic(from: makeNotices()?.lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
         ) { context in
+            column(at: context.date)
+        }
+    }
+
+    func column(at date: Date) -> some View {
+        Column(date: date, makeNotices: makeNotices, content: content)
+    }
+
+    private struct Column: View {
+        let date: Date
+        let makeNotices: () -> StandingNotices?
+        let content: (CGFloat?) -> Content
+
+        var body: some View {
+            let notices = makeNotices()
             let scale = DecisionCardComposition.Scale.self
-            let showing = notices?.isShowing(at: context.date) ?? false
+            let showing = notices?.isShowing(at: date) ?? false
             VStack(spacing: 0) {
                 if let notices {
-                    notices
+                    notices.inColumn(at: date)
                         .padding(
                             .top,
                             showing ? scale.paneMargin(compact: false).top - scale.moduleGap : 0

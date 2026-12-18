@@ -141,40 +141,12 @@
         }
 
         @Test func aDetailColumnMountedOnceRedrawsItsNoticesFromTheCoordinator() async throws {
-            let session = try mockedSession(server: MockServer())
-            guard case .ready(let coordinator) = session.phase else {
-                Issue.record("The session never became ready")
-                return
-            }
-            coordinator.store.publish(.unreachable)
-            let host = NSHostingView(
-                rootView: StandingDetailColumn(
-                    notices: StandingNotices(
-                        freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
-                        operation: coordinator.unattendedOperation,
-                        reason: { coordinator.store.openItemReason($0) }, onOpenSystemHealth: { _ in },
-                        placement: .detailColumn)
-                ) { _ in Text("Choose a task") }
-                .textSelection(.enabled))
-            let window = NSWindow(
-                contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 600), styleMask: [.borderless],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
-            defer { window.close() }
+            try await expectAMountedColumnFollowsItsCoordinator { $0 }
+        }
 
-            let offline = try await linesAwaitingTheMainActor(in: host) { $0.contains("Daemon Unreachable") }
-            #expect(offline.lines.contains("Daemon Unreachable"), "drawn \(offline.lines)")
-            await coordinator.bootstrap()
-            #expect(coordinator.store.freshness == .fresh)
-            #expect(coordinator.unattendedOperation?.admission == .stopped)
-            let synced = try await linesAwaitingTheMainActor(in: host) {
-                $0.contains("Unattended Work Stopped") && !$0.contains("Daemon Unreachable")
-            }
-            #expect(
-                synced.lines.contains("Unattended Work Stopped"), "\(synced.samples) samples, drawn \(synced.lines)")
-            #expect(!synced.lines.contains("Daemon Unreachable"), "\(synced.samples) samples, drawn \(synced.lines)")
-            #expect(synced.lines.contains("Choose a task"))
+        @Test func aDetailColumnHeldAtOneTickRedrawsItsNoticesFromTheCoordinator() async throws {
+            let tick = Date()
+            try await expectAMountedColumnFollowsItsCoordinator { $0.column(at: tick) }
         }
 
         @Test func panesOutsideAScrollViewKeepAWindowShort() throws {
@@ -219,6 +191,44 @@
 
         private func scrollViews(in view: NSView) -> [NSScrollView] {
             ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+
+        private func expectAMountedColumnFollowsItsCoordinator<Mounted: View>(
+            _ mount: (StandingDetailColumn<Text>) -> Mounted
+        ) async throws {
+            let session = try mockedSession(server: MockServer())
+            guard case .ready(let coordinator) = session.phase else {
+                Issue.record("The session never became ready")
+                return
+            }
+            coordinator.store.publish(.unreachable)
+            let column = StandingDetailColumn(
+                notices: StandingNotices(
+                    freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
+                    operation: coordinator.unattendedOperation,
+                    reason: { coordinator.store.openItemReason($0) }, onOpenSystemHealth: { _ in },
+                    placement: .detailColumn)
+            ) { _ in Text("Choose a task") }
+            let host = NSHostingView(rootView: mount(column).textSelection(.enabled))
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 1_000, height: 600), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.close() }
+
+            let offline = try await linesAwaitingTheMainActor(in: host) { $0.contains("Daemon Unreachable") }
+            #expect(offline.lines.contains("Daemon Unreachable"), "drawn \(offline.lines)")
+            await coordinator.bootstrap()
+            #expect(coordinator.store.freshness == .fresh)
+            #expect(coordinator.unattendedOperation?.admission == .stopped)
+            let synced = try await linesAwaitingTheMainActor(in: host) {
+                $0.contains("Unattended Work Stopped") && !$0.contains("Daemon Unreachable")
+            }
+            #expect(
+                synced.lines.contains("Unattended Work Stopped"), "\(synced.samples) samples, drawn \(synced.lines)")
+            #expect(!synced.lines.contains("Daemon Unreachable"), "\(synced.samples) samples, drawn \(synced.lines)")
+            #expect(synced.lines.contains("Choose a task"))
         }
 
         private func mockedRoot(
