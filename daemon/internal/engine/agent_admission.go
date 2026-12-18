@@ -167,6 +167,9 @@ func CheckTaskLineSelection(
 		if err != nil {
 			return hideCause(nil, "no one adapter launches its selection", err)
 		}
+		if _, err := checkCodexWriterJoin(role, agent, adapter, spec); err != nil {
+			return err
+		}
 		_, err = agent.Select(adapter)
 		return err
 	})
@@ -1066,6 +1069,12 @@ func resolveAgentAdmissionOn(
 		}
 	}
 	refused.Agent = agent.refusalAgent()
+	if check, err := checkCodexWriterJoin(role, agent, adapter, launch); err != nil {
+		return refuse(check, "%v", err)
+	}
+	if err := checkCodexWriterClass(agent, launch, class); err != nil {
+		return refuse(domain.AdmissionCheckAgentLaunchCoverage, "%v", err)
+	}
 	enrollment, generation := agent.Enrollment, agent.Generation
 	if agent.Line.PromptDigest != promptDigest {
 		return refuse(domain.AdmissionCheckAgentPrompt, "the lineup selects prompt %s, the attempt runs %s", agent.Line.PromptDigest, promptDigest)
