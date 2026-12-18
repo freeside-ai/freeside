@@ -165,6 +165,11 @@ func TestSupervisorRequestCheckRefusesAnotherLaunchsRequest(t *testing.T) {
 	if err := recordRequest("run-req").check("run-req"); err != nil {
 		t.Fatalf("check refused a valid request: %v", err)
 	}
+	session := recordRequest("run-req")
+	session.Kind, session.Simulator, session.Model = kindAntigravitySession, nil, "gemini-4-neon-high"
+	if err := session.check("run-req"); err != nil {
+		t.Fatalf("check refused a valid session request: %v", err)
+	}
 	for name, change := range map[string]func(r *supervisorRequest){
 		"an older version":                    func(r *supervisorRequest) { r.Version = "freeside.cordon.supervise/v3" },
 		"another run":                         func(r *supervisorRequest) { r.RunID = "another-run" },
@@ -177,6 +182,16 @@ func TestSupervisorRequestCheckRefusesAnotherLaunchsRequest(t *testing.T) {
 		"a probe's Simulator part":            func(r *supervisorRequest) { r.Kind = kindProbe },
 		"another run's Simulator prefix":      func(r *supervisorRequest) { r.Simulator.Prefix = simulatorPrefix("another-run") },
 		"a Simulator part with no simctl env": func(r *supervisorRequest) { r.Simulator.Env = nil },
+		"a writer that names a model":         func(r *supervisorRequest) { r.Model = "gemini-4-neon-high" },
+		"a session with no model": func(r *supervisorRequest) {
+			r.Kind, r.Simulator = kindAntigravitySession, nil
+		},
+		"a session with another vendor's model": func(r *supervisorRequest) {
+			r.Kind, r.Simulator, r.Model = kindAntigravitySession, nil, "claude-opus-5-5-high"
+		},
+		"a session with an option as its model": func(r *supervisorRequest) {
+			r.Kind, r.Simulator, r.Model = kindAntigravitySession, nil, "--yolo"
+		},
 	} {
 		r := recordRequest("run-req")
 		change(&r)

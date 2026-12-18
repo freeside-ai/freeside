@@ -84,12 +84,14 @@ const (
 	kindReview      launchKind = "review"
 	kindCodexReview launchKind = "codex_review"
 
-	kindAntigravityReview launchKind = "antigravity_review"
-	kindAntigravityCall   launchKind = "antigravity_call"
+	kindAntigravityReview  launchKind = "antigravity_review"
+	kindAntigravityCall    launchKind = "antigravity_call"
+	kindAntigravitySession launchKind = "antigravity_session"
 )
 
 var allLaunchKinds = []launchKind{
 	kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall,
+	kindAntigravitySession,
 }
 
 func (k launchKind) isReview() bool {
@@ -98,7 +100,8 @@ func (k launchKind) isReview() bool {
 
 func (k launchKind) valid() bool {
 	switch k {
-	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall:
+	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall,
+		kindAntigravitySession:
 		return true
 	default:
 		return false
@@ -125,6 +128,7 @@ type supervisorRequest struct {
 	EndProofTimeout int64             `json:"end_proof_timeout_ns"`
 	Simulator       *simulatorRequest `json:"simulator"`
 	AskUsage        bool              `json:"ask_usage,omitempty"`
+	Model           string            `json:"model,omitempty"`
 }
 
 func (r supervisorRequest) check(runID string) error {
@@ -143,6 +147,9 @@ func (r supervisorRequest) check(runID string) error {
 	if s := r.Simulator; s != nil &&
 		(r.Kind != kindWriter && r.Kind != kindCheck || s.Prefix != simulatorPrefix(runID) || len(s.Env) == 0) {
 		return errors.New("cordon: the supervisor request's Simulator part is not this launch's")
+	}
+	if (r.Kind == kindAntigravitySession) != (r.Model != "") || r.Model != "" && !antigravitySessionModel(r.Model) {
+		return fmt.Errorf("cordon: a %s launch may not name the model %q", r.Kind, r.Model)
 	}
 	return nil
 }

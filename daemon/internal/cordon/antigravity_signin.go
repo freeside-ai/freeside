@@ -203,6 +203,8 @@ func antigravityConsoleRules(home string) string {
 		"(deny authorization-right-obtain)\n"
 }
 
+const antigravityNoTelemetry = "--disable-telemetry"
+
 func (c antigravityConsole) arguments(args ...string) []string {
 	return append(c.argv[:len(c.argv):len(c.argv)], args...)
 }
@@ -210,7 +212,7 @@ func (c antigravityConsole) arguments(args ...string) []string {
 func (c antigravityConsole) signIn(ctx context.Context, terminal Terminal) error {
 	ctx, cancel := context.WithTimeout(ctx, antigravitySignInTimeout)
 	defer cancel()
-	argv := c.arguments("acp", "--login", "--gemini-dir", c.dir)
+	argv := c.arguments("acp", "--login", "--gemini-dir", c.dir, antigravityNoTelemetry)
 	cmd := osexec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: sandbox-exec with fixed rules and the pinned CLI
 	cmd.Dir, cmd.Env, cmd.WaitDelay = c.scratch, c.env, time.Second
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal.Stdin, terminal.Stdout, terminal.Stderr
@@ -254,7 +256,7 @@ func (c antigravityConsole) tier(ctx context.Context) (string, error) {
 		tier, err := converseTier(stdinW, stdoutR)
 		answered <- answer{tier, err}
 	}()
-	_, err := c.run(ctx, antigravityTierBudget+15*time.Second, stdinR, stdoutW, "acp", "--gemini-dir", c.dir)
+	_, err := c.run(ctx, antigravityTierBudget+15*time.Second, stdinR, stdoutW, "acp", "--gemini-dir", c.dir, antigravityNoTelemetry)
 	_ = stdoutW.Close()
 	_ = stdinR.CloseWithError(errAntigravityTierUnread)
 	got := <-answered

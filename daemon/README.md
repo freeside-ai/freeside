@@ -10896,6 +10896,43 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   other processes of the same account can read it. Whether a command could
   read the CLI's memory is unproved; the rules deny the usual way in. Decision
   record: `devlog/2026-12-17-1045-antigravity-on-cordon.md`.
+- **An Antigravity ACP session** (#3956). `Backend.AntigravitySession`
+  starts `agy acp` on the cordon and drives it over the Agent Client
+  Protocol (`internal/acp`). Nothing routes to it yet: no task, review, or
+  writer reaches it until the writer policy (#3959), its proof, and the
+  owner's go-ahead. It runs the review's preflight (the approval, the
+  pinned CLI, its own rules, a cleaned checkout, the staged home, and the
+  start check) and passes `--disable-telemetry`, as sign-in and the tier
+  read now do too.
+
+  - **What it may do.** The settings file denies the network tools, `mcp`,
+    and reads of the sign-in, and grants nothing, so every edit and command
+    asks. The relay allows only a read of one regular file in the checkout,
+    named the same way by every path the call carries and by its title,
+    with no link on the way; it answers everything else with the offered
+    once-only reject, or cancels when there is none. A read the CLI runs
+    without asking is judged by the same rule, and one it fails ends the
+    turn as failed.
+  - **Turns.** The first turn is the request's prompt. While it runs, an
+    inbox message steers: the relay sends it as a new prompt and records
+    the earlier turn superseded. A turn that ends after a rejected call
+    records `refused`; Cancel sends `session/cancel` and records
+    `cancelled` only when the CLI confirms it. A clean exit proves nothing:
+    the result is the relay's turn records, written to `acp-result.json`
+    in the run's control directory. A turn the CLI never finished records
+    `lost`, and a run that leaves no record returns an error. A result
+    with a failure vouches for none of its turns.
+  - **The transcript.** The run's transcript holds one JSON line per
+    message, in order, as `{"dir":"in"|"out","msg":...}`, with a `policy`
+    field on each answer the relay gave. A line never passes 1 MiB, so the
+    live reader serves each whole, and the CLI's stderr stays in its own
+    file. The live reader and the export scan withhold a Google credential
+    in it as in any transcript.
+  - **Unmeasured.** Whether `agy acp` honors `--settings` wasn't measured
+    by the spike, so the relay doesn't depend on it; the live test below
+    is the first measure.
+
+  Decision record: `devlog/2026-12-17-1940-antigravity-acp-relay.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under
@@ -11399,6 +11436,24 @@ cd daemon && FREESIDE_CORDON_ANTIGRAVITY_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME=<cordon/agy-... it printed> \
   FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL=<gemini- id the account lists> \
   go test ./internal/exec/antigravity -run LiveCordonedAntigravityReview -v
+```
+
+`TestLiveCordonedAntigravityACPSession` runs one Antigravity ACP session
+(An Antigravity ACP Session) on the same scratch sign-in. Its prompt asks
+the model to read a fixture file and then write a new one. It passes when
+the session exits, the relay records one `refused` turn, the transcript
+holds the CLI's permission request and the relay's rejection, and no file
+of the sign-in's home changed. A model that never tries the write fails it.
+It spends one short turn of the plan, so it needs the owner's approval for
+that run, like the review's:
+
+```sh
+cd daemon && FREESIDE_CORDON_ANTIGRAVITY_ACP_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_ROOT=<that control root> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME=<cordon/agy-... it printed> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL=<gemini- id the account lists> \
+  go test ./internal/exec/antigravity -run LiveCordonedAntigravityACPSession -v
 ```
 
 #### Verify A Cordoned Candidate
