@@ -325,6 +325,21 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 			); err != nil {
 				return started, err
 			}
+		} else if !onLostHost {
+			nextEntry, handled, err := e.prefetchBoundIssue(ctx, binding.run, request)
+			if err != nil {
+				return started, err
+			}
+			if handled {
+				if nextEntry == nil {
+					continue
+				}
+				entry = *nextEntry
+				request, binding, err = e.loadSpecificationBinding(ctx, entry)
+				if err != nil {
+					return started, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
+				}
+			}
 		}
 		startedNow, hold, err := e.dispatchIntent(ctx, entry, binding, stage, request.InvocationID)
 		started += boolCount(startedNow)

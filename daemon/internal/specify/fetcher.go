@@ -598,6 +598,15 @@ func parseAllowlist(raw []string) (allowedOrigins, error) {
 	return allowed, nil
 }
 
+func AllowlistAdmits(allowlist []string, rawURL string) bool {
+	allowed, err := parseAllowlist(allowlist)
+	if err != nil {
+		return false
+	}
+	_, err = validateResearchURL(rawURL, allowed)
+	return err == nil
+}
+
 func validateResearchURL(raw string, allowed allowedOrigins) (*url.URL, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Hostname() == "" ||

@@ -361,6 +361,18 @@
 // id the build doesn't know is ignored. cc-plugin-sec-default reads only
 // managed settings, so a launch's --settings can't turn it off.
 //
+// The CLI sends the definition of every built-in tool it offers with each
+// turn, 24 of them at pin 2.1.346, and --tools names the ones a launch keeps.
+// The structured-output tool that --json-schema adds stays without being
+// named. A foreground shell command ends at BASH_DEFAULT_TIMEOUT_MS, two
+// minutes when unset, unless the call asks for longer, up to
+// BASH_MAX_TIMEOUT_MS, ten minutes when unset. A command that outlives its
+// limit moves to the background, where the agent polls it one turn at a time,
+// and every turn replays the whole context. While a foreground command runs,
+// the CLI writes a tool_progress heartbeat to its output every 30 seconds, so
+// a long check doesn't read as a stalled run. Rationale:
+// devlog/2026-12-17-2245-cut-turns-and-turn-context.md.
+//
 // # Go Runtime and Pipes
 //
 // Go doesn't die of SIGPIPE on a write to a pipe other than stdout or stderr

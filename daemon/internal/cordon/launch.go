@@ -161,6 +161,12 @@ func agentEnv(cfg Config, l layout) []string {
 		InputFilesVariable+"="+l.inputs)
 }
 
+func foregroundCheckEnv(cfg Config, l layout) []string {
+	return append(agentEnv(cfg, l),
+		"BASH_MAX_TIMEOUT_MS=3600000",
+		"BASH_DEFAULT_TIMEOUT_MS=600000")
+}
+
 const sandboxExec = "/usr/bin/sandbox-exec"
 
 const canaryProgram = "/bin/cat"
@@ -227,7 +233,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		return LaunchResult{}, fmt.Errorf("cordon: create the inbox: %w", err)
 	}
 	sim, simEnv := b.simulatorPart(req.RunID)
-	env := append(agentEnv(b.cfg, l), simEnv...)
+	env := append(foregroundCheckEnv(b.cfg, l), simEnv...)
 	if req.AskUsage {
 		env = append(env, usageOAuthScopes)
 	}

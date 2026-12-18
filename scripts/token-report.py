@@ -11,6 +11,7 @@ prompt or message text.
 
 Usage, from the repository root:
 
+  python3 -I scripts/token-report.py --paired PAIRS.json
   python3 -I scripts/token-report.py --db <root db> [--freesided BIN]
       [--since DATE] [--until DATE] [--inference-ledger FILE]
       [--allowance FILE]... [--repo OWNER/NAME] [--hand-run-pr N]...
@@ -180,14 +181,16 @@ def token_metrics(tokens):
     return totals
 
 
-def publication_times(record):
+def publication_times(record, *, earliest=False):
     """Run id to its publication_ready time, from anywhere in the timeline."""
     found = {}
 
     def walk(node):
         if isinstance(node, dict):
             if node.get("kind") == "publication_ready" and node.get("run_id"):
-                found.setdefault(node["run_id"], node.get("recorded_at"))
+                run, at = node["run_id"], node.get("recorded_at")
+                if run not in found or (earliest and parse_time(at) < parse_time(found[run])):
+                    found[run] = at
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -286,6 +289,219 @@ def add_judgment(tasks, ledger):
         role = admission.get("role") or call["site"]
         task["rows"][(role, "judgment", provider, model, "-", "output_tokens")] += tokens
     return out
+
+
+def unique_rows(rows, key):
+    result = {}
+    for row in rows or []:
+        value = row[key]
+        if not value or value in result:
+            raise ReportError(f"missing or duplicate {key}: {value!r}")
+        result[value] = row
+    return result
+
+
+def claude_stage(events, measured):
+    def counters(row, names):
+        values = [row.get(k) for k in names]
+        if any(type(v) is not int or v < 0 for v in values):
+            raise ReportError("incomplete Claude counters")
+        return collections.Counter(dict(zip(METRICS, values)))
+
+    def models(rows):
+        result = collections.Counter()
+        for row in rows.values():
+            result.update(counters(row, ("inputTokens", "outputTokens", "cacheCreationInputTokens",
+                                         "cacheReadInputTokens")))
+        return result
+
+    messages = {}
+    parent = collections.Counter()
+    intervals = collections.Counter()
+    cumulative = collections.Counter()
+    for event in events:
+        if event.get("type") == "assistant":
+            message = event["message"]
+            if not message.get("id"):
+                raise ReportError("Claude message without an id")
+            messages[message["id"]] = (bool(event.get("parent_tool_use_id")),
+                                       counters(message["usage"], METRICS))
+        elif event.get("type") == "result":
+            parent.update(counters(event["usage"], METRICS))
+            intervals.update(models(event["model_usage_since_last_result"]))
+            cumulative = models(event["modelUsage"])
+            if cumulative != intervals:
+                raise ReportError("Claude model totals disagree with interval counters")
+    if not messages or parent != measured or not parent.total() or not parent <= cumulative:
+        raise ReportError("Claude results disagree with invocation usage")
+    for nested, expected in [(False, parent), (True, cumulative - parent)]:
+        inputs = collections.Counter()
+        for child, usage in messages.values():
+            if child == nested:
+                inputs.update(usage)
+        for key in METRICS:
+            if key != "output_tokens" and inputs[key] != expected[key]:
+                raise ReportError("Claude message inputs disagree with model totals")
+    first = next(iter(messages.values()))[1]
+    return cumulative, len(messages), first.total() - first["output_tokens"]
+
+
+def reconcile_turns(observation, measured):
+    turns = observation["turns"]
+    if not turns:
+        raise ReportError("no provider turns")
+    summed = collections.Counter()
+    for turn in turns:
+        if set(turn) != set(METRICS) or any(type(n) is not int or n < 0 for n in turn.values()):
+            raise ReportError("invalid turn counters")
+        if observation["mode"] == "cumulative":
+            if any(turn[k] < summed[k] for k in METRICS) or summed == turn:
+                raise ReportError("repeated or decreasing cumulative counters")
+            summed = collections.Counter(turn)
+        elif observation["mode"] == "delta":
+            summed.update(turn)
+        else:
+            raise ReportError("unknown counter mode")
+    if summed != measured or not sum(summed.values()):
+        raise ReportError("transcript does not reconcile with invocation usage")
+    return len(turns), sum(turns[0].values()) - turns[0]["output_tokens"]
+
+
+def benchmark_task(sample):
+    record = sample["record"]
+    check_version(record, RECORD_VERSIONS, "benchmark task")
+    start = parse_time(record["task"]["created_at"])
+    cutoff = parse_time(sample["cutoff"])
+    if cutoff <= start or record.get("timeline_error"):
+        raise ReportError("invalid task window or unreadable timeline")
+    runs = unique_rows(record["runs"], "run_id")
+    events = publication_times(record, earliest=True)
+    ready = sorted((parse_time(at), rid) for rid, at in events.items()
+                   if start <= parse_time(at) <= cutoff)
+    end = cutoff
+    if ready:
+        end, ready_run = ready[0]
+        publication = runs[ready_run]["publication"] or {}
+        outcome = publication.get("outcome") or {}
+        if not (publication.get("ready_item_id") and publication.get("evidence_snapshot_present")
+                and outcome.get("evidence_eligible") and outcome.get("head_sha")
+                and outcome.get("pr_number")):
+            raise ReportError("unverified first publication")
+        reviews = unique_rows(sample["reviews"], "invocation_id")
+        verified = [v for v in runs[ready_run]["verifications"] if v["finished_at"]
+                    and start <= parse_time(v["finished_at"]) <= end]
+        if not verified or max(verified, key=lambda v: parse_time(v["finished_at"]))["result"] != "passed":
+            raise ReportError("ready task lacks passing verification")
+        reviewed = [r for r in reviews.values() if r["run_id"] == ready_run
+                    and start <= parse_time(r["completed_at"]) <= end]
+        if not reviewed:
+            raise ReportError("ready task lacks review evidence")
+        last = max(reviewed, key=lambda r: parse_time(r["completed_at"]))
+        if last["head_sha"] != outcome["head_sha"] or not last["completion_evidence"]:
+            raise ReportError("review does not cover the published head")
+
+    observations = collections.defaultdict(list)
+    for row in sample["observations"]:
+        observations[row["run_id"]].append(row)
+    if observations.keys() - runs.keys():
+        raise ReportError("transcript for unknown run")
+    stages = []
+    retried = False
+    for rid, run in runs.items():
+        if any(e["section"] in GAP_SECTIONS | {"review_admissions", "specification_retries"}
+               for e in run.get("errors") or []):
+            raise ReportError(f"unreadable evidence for {rid}")
+        writers = unique_rows(run["admissions"], "invocation_id")
+        reviews = unique_rows(run["review_admissions"], "invocation_id")
+        admissions = writers | reviews
+        usages = unique_rows(run["usage"], "invocation_id")
+        transcripts = unique_rows(observations[rid], "invocation_id")
+        statuses = unique_rows(run["invocations"], "invocation_id")
+        if (usages.keys() | transcripts.keys()) - admissions.keys():
+            raise ReportError(f"unadmitted usage for {rid}")
+        retries = {r["invocation_id"] for r in run.get("specification_retries") or []}
+        for inv, admission in admissions.items():
+            if not start <= parse_time(admission["admitted_at"]) <= end:
+                continue
+            usage = usages.get(inv)
+            if not usage or usage["coverage"] != "complete" or inv not in transcripts:
+                raise ReportError(f"incomplete usage for {rid}/{inv}")
+            tokens = [t for t in usage["tokens"] if t["unit"] == "tokens"]
+            metrics = unique_rows(tokens, "metric")
+            provider, model = agent_of(admission["agent"])
+            required = ({"input_tokens", "cached_input_tokens", "output_tokens"}
+                        if provider == "codex_cli" else set(METRICS))
+            if metrics.keys() != required or any(type(t["quantity"]) is not int or t["quantity"] < 0
+                                                for t in tokens):
+                raise ReportError(f"invalid metrics for {rid}/{inv}")
+            measured = token_metrics(tokens)
+            observation = transcripts[inv]
+            if observation["mode"] == "claude_stream":
+                if provider != "claude_code":
+                    raise ReportError("Claude stream for a different provider")
+                measured, turns, first = claude_stage(observation["events"], measured)
+            else:
+                turns, first = reconcile_turns(observation, measured)
+            stage = "review" if inv in reviews else stage_of(admission["stage_id"])[0]
+            status = statuses.get(inv, {}).get("status")
+            if not status or "unknown" in (model, provider) or not admission["agent"]["native_effort"]:
+                raise ReportError(f"incomplete admission or status for {rid}/{inv}")
+            retried |= inv in retries or status != "completed" or stage == "remediation"
+            stages.append(dict(run_id=rid, invocation_id=inv, stage=stage, status=status,
+                               provider=provider, model=model, effort=admission["agent"]["native_effort"],
+                               turns=turns, first_turn_input=first, total=sum(measured.values()),
+                               **{k: measured[k] for k in METRICS}))
+    counts = collections.Counter(row["stage"] for row in stages)
+    completed = [row for row in stages if row["status"] == "completed"]
+    if ready and not {"specification", "writer", "review"} <= {row["stage"] for row in completed}:
+        raise ReportError("ready task missing a required stage")
+    if ready and not any(row["run_id"] == ready_run and row["stage"] == "review"
+                         and row["invocation_id"] == last["invocation_id"] for row in completed):
+        raise ReportError("review evidence lacks a completed admission")
+    retried |= counts["writer"] > 1 or counts["review"] > 1
+
+    ledger = sample["ledger"]
+    calls = [c for c in ledger.get("calls", []) if start <= parse_time(c["called_at"]) <= end]
+    if any(c.get("root_lineage") not in runs for c in calls) or (ready and not calls):
+        raise ReportError("unattributed or absent judgment calls in isolated ledger")
+    unique_rows(calls, "id")
+    task = {"runs": list(runs), "rows": collections.Counter()}
+    coverage = add_judgment([task], {**ledger, "calls": calls})
+    if (coverage["missing"] or coverage["no_identity"]
+            or any(type(c["identity"]["observed"].get("output_tokens")) is not int
+                   or c["identity"]["observed"]["output_tokens"] < 0 for c in calls)):
+        raise ReportError("incomplete judgment usage")
+    judgment = sum(task["rows"].values())
+    return dict(task_id=record["task_id"], ready=bool(ready), first_pass=bool(ready) and not retried,
+                end=end.isoformat(), stages=stages, judgment_calls=len(calls),
+                judgment_output=judgment, total=sum(s["total"] for s in stages) + judgment)
+
+
+def paired_report(pairs):
+    results = []
+    seen = set()
+    for case, pair in unique_rows(pairs, "case").items():
+        if not pair["baseline"]["conditions"] or pair["baseline"]["conditions"] != pair["candidate"]["conditions"]:
+            raise ReportError(f"unmatched conditions for {case}")
+        sides = {side: benchmark_task(pair[side]) for side in ("baseline", "candidate")}
+        roles = {}
+        for task in sides.values():
+            if task["task_id"] in seen:
+                raise ReportError("reused submission")
+            seen.add(task["task_id"])
+            for stage in task["stages"]:
+                selection = stage["provider"], stage["model"], stage["effort"]
+                if roles.setdefault(stage["stage"], selection) != selection:
+                    raise ReportError(f"unmatched role selection for {case}")
+        results.append(dict(case=case, matched=all(s["ready"] for s in sides.values()), **sides))
+    matched = [p for p in results if p["matched"]]
+    reduction = None
+    if matched:
+        reduction = 1 - statistics.median(p["candidate"]["total"] for p in matched) / statistics.median(
+            p["baseline"]["total"] for p in matched)
+    return dict(tasks=results, matched=len(matched), reduction=reduction,
+                first_pass={side: sum(p[side]["first_pass"] for p in results)
+                            for side in ("baseline", "candidate")})
 
 
 def ready_prs(tasks):
@@ -851,7 +1067,9 @@ def day(text):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--db", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--db")
+    source.add_argument("--paired", type=Path)
     parser.add_argument("--freesided", default="freesided")
     parser.add_argument("--since", type=day)
     parser.add_argument("--until", type=day)
@@ -863,6 +1081,13 @@ def main(argv):
     parser.add_argument("--codex-transcripts", action="append", default=[])
     parser.add_argument("--cwd-contains", action="append", default=[])
     args = parser.parse_args(argv)
+    if args.paired:
+        try:
+            print(json.dumps(paired_report(json.loads(args.paired.read_text())), indent=2))
+        except (OSError, ValueError, KeyError, TypeError, ReportError) as err:
+            print(f"token-report: {err}", file=sys.stderr)
+            return 1
+        return 0
     until = args.until + dt.timedelta(days=1) if args.until else None
 
     def in_window(moment):
