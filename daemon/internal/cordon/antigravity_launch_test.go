@@ -19,10 +19,12 @@ import (
 
 const standInAgy = `case "$1 $2" in
 "acp --login")
+	[ "$5" = --disable-telemetry ] || exit 64
 	read code
 	mkdir -p "$4/antigravity-cli"
 	printf %s "$code" > "$4/antigravity-cli/antigravity-oauth-token";;
 "acp --gemini-dir")
+	[ "$4" = --disable-telemetry ] || exit 64
 	read line; echo '{"jsonrpc":"2.0","id":1,"result":{}}'
 	read line; echo '{"jsonrpc":"2.0","id":2,"result":{"_meta":{"antigravity":{"tier":{"name":"Google AI Pro"}}}}}';;
 "models ")
