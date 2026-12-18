@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,7 +42,7 @@ func RunSupervisor(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
-	s := superviseEnv{l: layoutFor(args[0], args[1]), runID: args[1], start: startExec, secret: secret, simulator: newSimulatorHost}
+	s := superviseEnv{l: layoutFor(args[0], args[1]), runID: args[1], start: startExec, secret: secret, simulator: newSimulatorHost, listen: listenLoopback}
 	host, err := newHostProcesses()
 	if err == nil {
 		s.host = host
@@ -79,6 +80,7 @@ type superviseEnv struct {
 	secret *os.File
 
 	simulator func(env []string) simulatorHost
+	listen    func() (net.Listener, error)
 }
 
 func (s superviseEnv) supervise(ctx context.Context, stderr io.Writer) int {
@@ -109,7 +111,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	case kindCheck:
 		oneStream = true
 	case kindProbe, kindAntigravityCall:
-	case kindCodexReview:
+	case kindCodexReview, kindCodexWriter:
 		promptOnStdin = true
 	case kindAntigravityReview:
 		promptAsArgument = true
@@ -194,6 +196,17 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 			}
 			defer func() { _, _ = feed.stop() }()
 			spec.stdin = feed.stdin()
+		}
+	}
+	if req.CodexRelay != nil {
+		relay, err := startCodexRelay(s.l, req.CodexRelay.Upstream, s.listen)
+		if err == nil {
+			defer relay.close()
+			spec.argv, err = relay.argv(spec.argv)
+			spec.env = relay.env(spec.env)
+		}
+		if err != nil {
+			return s.failWithoutProgram(ctx, target, lim, err)
 		}
 	}
 	activity := newActivity()
@@ -434,7 +447,7 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 		return LaunchResult{}, err
 	}
 	read := readEndRecord
-	if req.Kind != kindWriter && req.Kind != kindAntigravitySession && !req.Kind.isReview() {
+	if !req.Kind.writes() && req.Kind != kindAntigravitySession && !req.Kind.isReview() {
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)

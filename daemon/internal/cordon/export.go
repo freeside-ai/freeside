@@ -73,7 +73,7 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if err != nil {
 		return ExportResult{}, err
 	}
-	if kind != kindWriter {
+	if !kind.writes() {
 		return ExportResult{}, fmt.Errorf("%w: %s is a %s launch, not a writer's", ErrNotExportable, req.RunID, kind)
 	}
 	if _, err := os.Lstat(l.exportRecord); !errors.Is(err, os.ErrNotExist) {

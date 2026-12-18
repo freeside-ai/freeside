@@ -1,6 +1,7 @@
 package cordon
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -35,6 +36,9 @@ type Backend struct {
 	programs                 []string
 	antigravity              antigravityPin
 	consoleArgv              func(rules string) []string
+	codexModels              func(context.Context) ([]byte, error)
+	proveCodexClosure        func(ctx context.Context, catalog []byte, model string) error
+	codexSeal                codexSeal
 
 	detached   chan struct{}
 	detachOnce sync.Once
@@ -85,13 +89,15 @@ func newBackend(cfg Config, class domain.RunnerBackendClass, seeder Seeder,
 	if err != nil {
 		return nil, err
 	}
-	return &Backend{
+	b := &Backend{
 		cfg: cfg, class: class, rules: rules, seeder: seeder, held: held, launcher: launcher,
 		programs: programsFor(cfg, class), antigravity: antigravityCLISHA256, consoleArgv: sandboxedConsole,
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
 		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
 		facts: facts, detached: make(chan struct{}),
-	}, nil
+	}
+	b.codexModels, b.proveCodexClosure = b.codexBundledModels, b.proveCodexClosureCLI
+	return b, nil
 }
 
 func (b *Backend) Name() string { return string(b.class) }

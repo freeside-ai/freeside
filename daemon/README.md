@@ -10509,8 +10509,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   limit. A launch with a proven end writes `ctl/ended.json` (how it ended,
   its exit code, and the base commit) as its last step; a launch that was
   blocked or failed before that has none. `ctl/request.json`
-  (`freeside.cordon.supervise/v3`) names the launch's kind, `writer`,
-  `check`, or `probe`: only a writer gets the streamed input and the
+  (`freeside.cordon.supervise/v5`) names the launch's kind, `writer`,
+  `check`, or `probe`, and a Codex launch's relay upstream: only a writer gets the streamed input and the
   token's pipe, and `Export` refuses any run whose request isn't a
   writer's with `ErrNotExportable`, a conformance probe's included. No
   older version's reader is kept, so drain cordoned runs before an update
@@ -10814,14 +10814,71 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   (`-s danger-full-access`), as the Claude CLI's is: a Seatbelt profile can't be applied inside the cordon's,
   and the cordon's profile is what contains the run. `CODEX_HOME` is a
   directory of the run's own, holding the review's instructions and an
-  access-only `auth.json` with no refresh token. The daemon refreshes the
-  review identity's token under its lease, as a warded review does, and
-  refuses a token that won't last an hour; the file is removed when the
-  run ends or is ended lost. Two limits stand until later work: the run's
-  commands can read that file (#4394), and under the class's `host_open`
-  egress a run can reach any host, OpenAI's refresh, update, and
-  telemetry hosts among them (#3477); with no refresh token, it can't
-  mint a new one. The start proof runs the launch beside the Claude
+  inert `auth.json`: the snapshot's account id and expiry under unsigned
+  tokens that no provider accepts. The access-only snapshot itself never
+  reaches a path the run can read while the CLI runs (#407). The daemon
+  stages it in the run's given directory, where the launch's rule file
+  denies it to every process, the CLI included; the supervisor, outside
+  the sandbox, reads and removes it before it starts the CLI, and serves
+  a loopback relay at a random path that the CLI uses as its model
+  provider. The relay accepts only `POST` to `/responses` and
+  `/responses/compact`, adds the snapshot's bearer token and account
+  header, drops cookies both ways, and forwards to
+  `https://chatgpt.com/backend-api/codex`; it refuses everything else,
+  the CLI's token refresh among them. The daemon refreshes the review
+  identity's token under its lease, as a warded review does, and refuses
+  a token that won't last an hour; a staged snapshot a failed start or
+  an interrupted run left is removed at the end or by recovery. The
+  snapshot is bound to the admission: the identity is
+  an enabled OpenAI subscription with an account binding, the
+  enrollment generation is the admitted one and unmarked, the store is
+  the generation's, and the host store's account matches, checked again
+  after any rotation under the lease (`internal/credential`). No Ward
+  package or container runs any of it.
+
+  The rule file alone can't keep a file to the CLI: Codex 0.177.4
+  applies an `apply_patch` heredoc that a command tool call carries
+  inside the CLI's own process, whatever its model list says, so a
+  process-path rule would let a patch copy the snapshot. Hence the
+  relay. The cordon also closes the CLI's other file tools: it seals the
+  CLI's bundled model list (no `apply_patch` tool, no experimental
+  tools, text input only, no search tool) into the run's given
+  directory, appends `model_catalog_json` and `--disable` for apps,
+  image generation, agents, goals, hooks, plugins, browser and computer
+  use, and `view_image`, accepts only the configuration keys Freeside's
+  launches set, and refuses caller arguments that would reopen a tool
+  (`--enable`, a profile, an image, an attached short flag) or resume a
+  session. The rule file also keeps the run from replacing the pinned
+  binary, its directories, the snapshot, the sealed list, or
+  `CODEX_HOME`'s configuration names. Before the first launch of each
+  model on a pin, the daemon runs the pinned CLI under the launch's
+  rules through the relay to a local stand-in provider, with an inert
+  snapshot, and refuses the launch unless every request carried the
+  staged snapshot's token, offered only `exec_command`, `write_stdin`,
+  and `message_user`, the scripted command ran, and neither a request
+  body nor any file the run can read holds the token afterward. Before
+  every launch a probe with a stand-in program at the CLI's path checks
+  the rule file on this host: reads of the snapshot, through aliases of
+  its path too, and commands, links, and renames are refused. Either
+  failure stages nothing. The stand-in proves no capability; the
+  adapter's row still comes from the real start proof. The retained
+  copy needs no companion executable (Codex 0.177.4 runs `exec` turns
+  without `codex-code-mode-host` or `codex-exec-server` beside it).
+
+  Two limits stand. A process that learns the relay's address, which is
+  in the CLI's arguments, can send model requests through it while the
+  run lasts; the run's own commands can, and so can another process of
+  the run's user that reads those arguments. It spends the admitted
+  identity's quota but never sees the token. Under the class's
+  `host_open` egress the CLI can reach any host, OpenAI's refresh,
+  update, and telemetry hosts among them (#3477); it holds no token to
+  send them. Only the stand-in exercises the relay offline; the opt-in
+  live start proof is what shows the provider accepts relayed requests.
+  `Backend.CodexWrite` launches a writable fixture the same way in a
+  seeded worktree; only a proved, successful end exports it, and it
+  always starts fresh. No stage composes it yet (#408), and no writer
+  conformance row exists, so a review's row never covers it. The
+  start proof runs the launch beside the Claude
   launches, on the daemon's host only, with the reviewer line's
   subscription, a fixture whose `AGENTS.md` and checkout skill carry a
   decoy token, and a judge that reads the `--json` stream. It writes the Codex review
@@ -11413,6 +11470,21 @@ cd daemon && FREESIDE_CORDON_CODEX_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_CODEX_AUTH=<codex auth.json> \
   FREESIDE_CORDON_LIVE_CODEX_MODEL=<model the account serves> \
   go test ./internal/exec/codex -run LiveCordonedCodexReview -v
+```
+
+`TestCodexRulesKeepTheAccessSnapshotFromEveryProcess` and
+`TestCodexProbeFailsWhenARuleIsMissing` run the per-launch rule probe on
+real Seatbelt, offline, and skip inside the check script's sandbox. To
+check a Codex build's tool closure and the relay offline, with an inert
+snapshot and a local stand-in provider (no sign-in, no network, no quota), point
+`FREESIDE_CORDON_CODEX_PINNED_CLI` at the binary; set
+`FREESIDE_CORDON_CODEX_PINNED_MODEL` when its bundled list lacks
+`gpt-5.5`. Run it on every Codex pin change:
+
+```sh
+FREESIDE_CORDON_CODEX_PINNED_CLI="$(realpath /opt/homebrew/bin/codex)" \
+  DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- \
+  ./internal/cordon -run 'TestCodexRules|TestCodexProbe|TestThePinnedCodexCLI' -v
 ```
 
 `TestLiveCordonedAntigravityReviewConformance` runs the cordoned Antigravity

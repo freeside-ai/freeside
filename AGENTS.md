@@ -617,7 +617,10 @@ lists only the names resolved against it. All under `daemon/`:
   the operator release flags without a force flag and forwards only to
   the running daemon's release hook),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
-  setup token it hands the CLI on its own descriptor, the run-end proof
+  setup token it hands the CLI on its own descriptor, the Codex launch's
+  rule file that keeps the access snapshot from every process, the relay
+  that adds its token to the CLI's model requests, the tool closure and
+  stand-in probes that gate it, the run-end proof
   that kills every process in the launch's sandbox, the export that reads
   the worktree once that proof has passed, the conformance suite whose
   recorded pass declares the class, the supervisor and restart

@@ -103,7 +103,7 @@ type layout struct {
 	messages, inputClosed, acpResult                    string
 	dir, export, given, instructions, inputs, checkout  string
 	simulator, baseline, simulatorEnd, held, deviceHold string
-	codexHome, codexAuth, codexSchema                   string
+	codexHome, codexAuth, codexSchema, codexCatalog     string
 	agyHome, agyGemini, agySettings, agySnapshot        string
 }
 
@@ -130,8 +130,8 @@ func layoutFor(runsRoot, runID string) layout {
 		simulatorEnd: filepath.Join(simulator, "ended.json"),
 		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
 		codexHome: filepath.Join(runRoot, "codex-home"), codexAuth: filepath.Join(dir, "given", "auth.json"),
-		codexSchema: filepath.Join(dir, "given", "review-schema.json"),
-		agyHome:     filepath.Join(runRoot, "antigravity-home"), agyGemini: filepath.Join(runRoot, "antigravity-home", ".gemini"),
+		codexSchema: filepath.Join(dir, "given", "review-schema.json"), codexCatalog: filepath.Join(dir, "given", "codex-models.json"),
+		agyHome: filepath.Join(runRoot, "antigravity-home"), agyGemini: filepath.Join(runRoot, "antigravity-home", ".gemini"),
 		agySettings: filepath.Join(dir, "given", "agy-settings.json"), agySnapshot: filepath.Join(dir, "given", "antigravity"),
 	}
 }
