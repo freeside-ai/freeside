@@ -554,6 +554,11 @@ func (p claudeProvider) HandoffSpec(
 
 var _ stage.CordonLaunchProvider = claudeProvider{}
 
+const (
+	cordonWriterTools        = "Bash,Edit,Read,Write,WebFetch,WebSearch,Task"
+	cordonSpecificationTools = "Bash,Read,Task"
+)
+
 func (claudeProvider) CordonLaunch(
 	_ context.Context, in stage.ProviderHandoffInput,
 ) (stage.CordonLaunch, stage.CordonExportRequest, error) {
@@ -583,7 +588,9 @@ func (claudeProvider) CordonLaunch(
 		"--safe-mode", "--session-id", sessionIDFor(id),
 	}
 	specification := spec.StageID == domain.SpecificationStageID(spec.RunID)
+	tools := cordonWriterTools
 	if specification {
+		tools = cordonSpecificationTools
 		args = append(args, "--json-schema", specify.OutputJSONSchema)
 	}
 	if spec.RouteModelID != "" {
@@ -592,6 +599,7 @@ func (claudeProvider) CordonLaunch(
 	if spec.NativeEffort != "" {
 		args = append(args, "--effort", spec.NativeEffort)
 	}
+	args = append(args, "--tools", tools)
 	transcript, reserved := writerEvidenceSources(id, true)
 	sources := make([]export.EvidenceSource, len(reserved))
 	for i, r := range reserved {

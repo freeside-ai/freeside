@@ -33,38 +33,40 @@ func TestCordonLaunchArgs(t *testing.T) {
 		"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
 		"--safe-mode", "--session-id", session,
 	}
+	writerCLI := append(slices.Clone(cli), "--tools", "Bash,Edit,Read,Write,WebFetch,WebSearch,Task")
 	for _, tc := range []struct {
 		name   string
 		edit   func(*stage.ProviderHandoffInput)
 		want   []string
 		inputs []runnerio.InputFile
 	}{
-		{name: "plain", edit: func(*stage.ProviderHandoffInput) {}, want: cli},
+		{name: "plain", edit: func(*stage.ProviderHandoffInput) {}, want: writerCLI},
 		{name: "input files", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.StageInputs = &domain.StageInputSnapshot{Attachments: []domain.StageInputAttachment{
 				{Digest: testDigest([]byte("a")), Name: "task/shot.png", MediaType: domain.TaskAttachmentMediaPNG, SizeBytes: 1},
 				{Digest: testDigest([]byte("b")), Name: "discussion/4/1.bin", MediaType: domain.TaskAttachmentMediaOctetStream, SizeBytes: 1},
 			}}
-		}, want: cli, inputs: []runnerio.InputFile{
+		}, want: writerCLI, inputs: []runnerio.InputFile{
 			{Name: "task/shot.png", Digest: testDigest([]byte("a")), SizeBytes: 1},
 			{Name: "discussion/4/1.bin", Digest: testDigest([]byte("b")), SizeBytes: 1},
 		}},
 		{name: "instructions", edit: func(in *stage.ProviderHandoffInput) {
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
-		}, want: cli},
+		}, want: writerCLI},
 		{name: "specification with model and effort", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunID = "run-provider-spec"
 			in.Spec.StageID = domain.SpecificationStageID(in.Spec.RunID)
 			in.Spec.RouteModelID, in.Spec.NativeEffort = "claude-opus-5-5", "xhigh"
 		}, want: append(slices.Clone(cli),
-			"--json-schema", specify.OutputJSONSchema, "--model", "claude-opus-5-5", "--effort", "xhigh")},
+			"--json-schema", specify.OutputJSONSchema, "--model", "claude-opus-5-5", "--effort", "xhigh",
+			"--tools", "Bash,Read,Task")},
 		{name: "simulator", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
-		}, want: cli},
+		}, want: writerCLI},
 		{name: "simulator with instructions", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
-		}, want: cli},
+		}, want: writerCLI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
