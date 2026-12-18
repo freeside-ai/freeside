@@ -11,7 +11,7 @@ struct UsagePage: View {
             .padding(SettingsPaneInsets.grammar(client))
             .frame(maxWidth: .infinity, alignment: .topLeading)
             #if os(iOS)
-                .navigationTitle("Usage")
+                .readerPageTitle("Usage")
             #endif
     }
 }
@@ -27,15 +27,23 @@ struct AccountUsageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsPaneInsets.sectionSpacing(client)) {
-            SettingsPaneHead(
-                title: "Usage",
-                line:
-                    "Each window shows its last measurement. A reset alone doesn’t confirm more allowance."
-            )
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                Text("Usage")
+                    .font(FreesideFont.readerTitle)
+                    .foregroundStyle(Color.ink)
+                    .accessibilityAddTraits(.isHeader)
+                dimLine("Each window shows its last measurement. A reset alone doesn’t confirm more allowance.")
+            }
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 let now = pinnedNow ?? context.date
-                VStack(alignment: .leading, spacing: 16) {
-                    notices
+                VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+                    if let failure = model.generalFailure {
+                        Notice(tone: .wax, keyword: "Failed", sentence: failure)
+                            .accessibilityElement(children: .combine)
+                    }
+                    if let pending = model.pending, !model.pools.contains(where: { $0.pool.id == pending.pool }) {
+                        pendingNotice(pending)
+                    }
                     if let reason = model.unavailableReason {
                         dimLine(reason)
                     }
@@ -48,53 +56,47 @@ struct AccountUsageView: View {
                 }
             }
         }
+        .readerTreatment()
     }
 
-    @ViewBuilder private var notices: some View {
-        if let failure = model.generalFailure {
-            Notice(tone: .wax, keyword: "Failed", sentence: failure)
-                .accessibilityElement(children: .combine)
+    @ViewBuilder private func pendingNotice(_ pending: PendingUsageCommand) -> some View {
+        if pending.receipt == nil {
+            let notice: (keyword: String, sentence: String) =
+                if model.failure != nil {
+                    (
+                        "Still Saved",
+                        "This device still has \(Self.describe(pending)) pending. Retry sends the same command."
+                    )
+                } else if model.sending {
+                    ("Sending", "Sending \(Self.describe(pending)) to the daemon…")
+                } else {
+                    (
+                        "Unconfirmed",
+                        "The daemon hasn't answered \(Self.describe(pending)). Retry sends the same command to recover its result."
+                    )
+                }
+            Notice(
+                tone: .accent, keyword: notice.keyword, sentence: notice.sentence,
+                action: .init(
+                    label: "Retry", accessibilityLabel: "Retry sending \(Self.describe(pending))",
+                    isEnabled: !model.sending
+                ) { Task { await model.retry() } })
+        } else {
+            Notice(
+                tone: .neutral, keyword: "Accepted",
+                sentence: "The daemon accepted \(Self.describe(pending)). Waiting for sync to show it."
+            )
+            .accessibilityElement(children: .combine)
         }
-        if let pending = model.pending {
-            if pending.receipt == nil {
-                let notice: (keyword: String, sentence: String) =
-                    if model.failure != nil {
-                        (
-                            "Still saved",
-                            "This device still has \(Self.describe(pending)) pending. Retry sends the same command."
-                        )
-                    } else if model.sending {
-                        ("Sending", "Sending \(Self.describe(pending)) to the daemon…")
-                    } else {
-                        (
-                            "Unconfirmed",
-                            "The daemon hasn't answered \(Self.describe(pending)). Retry sends the same command to recover its result."
-                        )
-                    }
-                Notice(
-                    tone: .accent, keyword: notice.keyword, sentence: notice.sentence,
-                    action: .init(
-                        label: "Retry", accessibilityLabel: "Retry sending \(Self.describe(pending))",
-                        isEnabled: !model.sending
-                    ) { Task { await model.retry() } })
-            } else {
-                Notice(
-                    tone: .neutral, keyword: "Accepted",
-                    sentence: "The daemon accepted \(Self.describe(pending)). Waiting for sync to show it."
-                )
-                .accessibilityElement(children: .combine)
-            }
-        } else if let settled = model.settled {
-            switch settled.record {
-            case .reassign_collector(let record):
-                Notice(
-                    tone: .neutral, keyword: "Recorded",
-                    sentence: "\(record.collector) collects for \(record.pool) now."
-                )
-                .accessibilityElement(children: .combine)
-            default:
-                EmptyView()
-            }
+    }
+
+    @ViewBuilder private func settledNotice(for pool: String) -> some View {
+        if model.pending == nil, case .reassign_collector(let record)? = model.settled?.record, record.pool == pool {
+            Notice(
+                tone: .neutral, keyword: "Recorded",
+                sentence: "\(record.collector) collects for \(record.pool) now."
+            )
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -112,95 +114,100 @@ struct AccountUsageView: View {
         return groups
     }
 
+    static func sharedMeasurement(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> Date? {
+        let instants = Set(pool.windows.map(\.observed_at))
+        guard instants.count == 1, let instant = instants.first,
+            pool.windows.allSatisfy({ !UsageDisplay.isStale($0, now: now) }),
+            UsageDisplay.windows(pool).allSatisfy({ window in
+                !UsageDisplay.isExhausted(window: window, marks: pool.recorded_exhausted_marks, now: now)
+                    || pool.windows.first { $0.window == window }?.status == .exhausted
+            })
+        else { return nil }
+        return instant
+    }
+
     private func providerGroup(
         _ provider: String, pools: [Components.Schemas.UsagePoolUsage], now: Date
     ) -> some View {
-        VStack(alignment: .leading, spacing: FreesideLadder.current.moduleGap) {
-            KeywordLabel(text: provider)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(pools, id: \.id) { pool in
-                    poolCard(pool, now: now)
-                }
+        VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            ReaderHeading(title: provider)
+            ForEach(pools, id: \.id) { pool in
+                poolBlock(pool, now: now)
             }
         }
     }
 
-    private func poolCard(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
+    private func poolBlock(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
         let windows = UsageDisplay.windows(pool)
         let slotWaiters = UsageDisplay.slotWaitersLine(count: model.slotWaiters(on: pool.id))
-        return VStack(alignment: .leading, spacing: 0) {
-            band(pool, now: now)
-            VStack(alignment: .leading, spacing: 14) {
-                if let feedback = model.feedback(for: pool) {
-                    dimLine(feedback)
-                }
-                if let guidance = UsageDisplay.guidance(pool) {
-                    dimLine(guidance)
-                }
-                ForEach(windows, id: \.self) { window in
-                    let capacity = UsageDisplay.capacity(window: window, in: pool, now: now)
-                    let reading = pool.windows.first { $0.window == window }
-                    let stale = reading.map { UsageDisplay.isStale($0, now: now) } ?? false
-                    let exhausted = UsageDisplay.isExhausted(
-                        window: window, marks: pool.recorded_exhausted_marks, now: now)
-                    CapacityBlock(
-                        capacity: capacity,
-                        observation: reading.map {
-                            let label = UsageDisplay.measurementLabel($0, stale: stale, exhausted: exhausted)
-                            return ("\(label) \(time($0.observed_at, now: now))", $0.observed_at)
-                        },
-                        historical: stale && !exhausted,
-                        resetLine: capacity.resetsAt.map {
-                            $0 <= now
-                                ? "Reset time passed · \(time($0, now: now))"
-                                : UsageDisplay.resetLine(to: $0, now: now, locale: locale, timeZone: timeZone)
-                        })
-                }
-                if let slotWaiters {
-                    slotWaitersRow(slotWaiters, pool: pool.id)
-                }
-                foot(pool, now: now)
+        let shared = Self.sharedMeasurement(pool, now: now)
+        return VStack(alignment: .leading, spacing: 14) {
+            head(pool, measured: shared, now: now)
+            if let pending = model.pending, pending.pool == pool.id {
+                pendingNotice(pending)
             }
-            .padding(.top, 14)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
+            settledNotice(for: pool.id)
+            if let feedback = model.feedback(for: pool) {
+                dimLine(feedback)
+            }
+            if let guidance = UsageDisplay.guidance(pool) {
+                dimLine(guidance)
+            }
+            ForEach(Array(windows.enumerated()), id: \.element) { index, window in
+                if index > 0 { ReaderRule() }
+                windowBlock(window, in: pool, showsMeasurement: shared == nil, now: now)
+            }
+            if let slotWaiters {
+                slotWaitersRow(slotWaiters, pool: pool.id)
+            }
+            foot(pool, now: now)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
     }
 
-    private func band(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
+    private func head(_ pool: Components.Schemas.UsagePoolUsage, measured: Date?, now: Date) -> some View {
         let line = UsageDisplay.attemptLine(pool, now: now, locale: locale, timeZone: timeZone)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 poolIdentity(pool)
-                Spacer(minLength: 0)
-                attemptText(line)
+                Spacer(minLength: 8)
+                headFacts(line, measured: measured, now: now, alignment: .trailing)
+                    .fixedSize()
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
                 poolIdentity(pool)
-                attemptText(line)
+                headFacts(line, measured: measured, now: now, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 9)
-        .padding(.horizontal, 18)
-        .padding(.bottom, 10)
-        .background(Color.ground3)
-        .overlay(alignment: .bottom) { Color.rule.frame(height: 1) }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func headFacts(
+        _ line: UsageDisplay.AttemptLine, measured: Date?, now: Date, alignment: HorizontalAlignment
+    ) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            if let measured {
+                Text("Measured \(time(measured, now: now))")
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+                    .exactInstant(measured)
+            }
+            attemptText(line)
+        }
     }
 
     private func poolIdentity(_ pool: Components.Schemas.UsagePoolUsage) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(pool.id)
-                .font(FreesideFont.statement)
+                .font(FreesideFont.readerQuestion)
                 .foregroundStyle(Color.ink)
             if let plan = pool.plan {
                 Text(plan)
-                    .font(FreesideFont.trailingSummary)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
         }
@@ -208,8 +215,8 @@ struct AccountUsageView: View {
 
     @ViewBuilder private func attemptText(_ line: UsageDisplay.AttemptLine) -> some View {
         let text = Text(line.text)
-            .font(FreesideFont.attachmentFact)
-            .foregroundStyle(line.isWax ? Color.waxText : Color.inkFaint)
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(line.isWax ? Color.waxText : Color.inkDim)
         if let instant = line.instant {
             text.exactInstant(instant)
         } else {
@@ -217,13 +224,36 @@ struct AccountUsageView: View {
         }
     }
 
+    private func windowBlock(
+        _ window: String, in pool: Components.Schemas.UsagePoolUsage, showsMeasurement: Bool, now: Date
+    ) -> some View {
+        let capacity = UsageDisplay.capacity(window: window, in: pool, now: now)
+        let reading = pool.windows.first { $0.window == window }
+        let stale = reading.map { UsageDisplay.isStale($0, now: now) } ?? false
+        let exhausted = UsageDisplay.isExhausted(window: window, marks: pool.recorded_exhausted_marks, now: now)
+        return UsageWindowBlock(
+            capacity: capacity,
+            observation: showsMeasurement
+                ? reading.map {
+                    let label = UsageDisplay.measurementLabel($0, stale: stale, exhausted: exhausted)
+                    return ("\(label) \(time($0.observed_at, now: now))", $0.observed_at)
+                } : nil,
+            historical: stale && !exhausted,
+            resetLine: capacity.resetsAt.map {
+                $0 <= now
+                    ? "Reset time passed · \(time($0, now: now))"
+                    : UsageDisplay.resetLine(to: $0, now: now, locale: locale, timeZone: timeZone)
+            })
+    }
+
     private func slotWaitersRow(_ line: String, pool: String) -> some View {
         let link = Button {
             openSlotWaiters(pool)
         } label: {
-            FreesideLink(title: line, face: FreesideFont.noticeAction)
+            ReaderLink(title: Text(line))
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .readerTapTarget()
         }
         .buttonStyle(.plain)
         .freesideFocusRing(cornerRadius: 4)
@@ -241,13 +271,12 @@ struct AccountUsageView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 12)
-        .overlay(alignment: .top) { Color.rule.frame(height: 1) }
     }
 
     @ViewBuilder private func foot(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: FreesideLadder.current.moduleGap) {
-            if !pool.enrollments.isEmpty {
+        if !pool.enrollments.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ReaderRule()
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 12) {
                         collectorsToggle(pool)
@@ -258,11 +287,14 @@ struct AccountUsageView: View {
                         refreshButton(pool)
                     }
                 }
-            }
-            if openCollectors.contains(pool.id) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(pool.enrollments, id: \.enrollment_id) { enrollment in
-                        enrollmentRow(enrollment, pool: pool, now: now)
+                if openCollectors.contains(pool.id) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(pool.enrollments.enumerated()), id: \.element.enrollment_id) {
+                            index, enrollment in
+                            if index > 0 { ReaderRule() }
+                            enrollmentRow(enrollment, pool: pool, now: now)
+                                .padding(.vertical, 10)
+                        }
                     }
                 }
             }
@@ -285,6 +317,7 @@ struct AccountUsageView: View {
                 .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
                 .disabled(!model.canSend)
                 .accessibilityLabel("Refresh usage for \(pool.id)")
+                .takesTapsAheadOfSelectableText()
         }
     }
 
@@ -327,8 +360,9 @@ struct AccountUsageView: View {
                 Button("Make Collector") {
                     Task { await model.reassign(pool: pool.id, to: enrollment.enrollment_id) }
                 }
-                .buttonStyle(FreesideActionButtonStyle(tone: .tertiary))
+                .buttonStyle(FreesideActionButtonStyle(tone: .tertiary, expands: false))
                 .disabled(!model.canSend)
+                .takesTapsAheadOfSelectableText()
                 .accessibilityLabel("Make \(enrollment.enrollment_id) the collector for \(pool.id)")
             }
         }
@@ -347,7 +381,7 @@ struct AccountUsageView: View {
 
     private func dimLine(_ text: String) -> some View {
         Text(text)
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -369,6 +403,78 @@ struct AccountUsageView: View {
         case .unsupported: "Unsupported"
         case .failed: "Check failed"
         case .unknown: "Unknown"
+        }
+    }
+}
+
+private struct UsageWindowBlock: View {
+    let capacity: UsageDisplay.WindowCapacity
+    let observation: (text: String, instant: Date)?
+    let historical: Bool
+    let resetLine: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    name
+                    Spacer(minLength: 0)
+                    value
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    name
+                    value
+                }
+            }
+            if let left = capacity.left {
+                CapacityMeter(left: left, level: capacity.level)
+                    .opacity(historical ? 0.4 : 1)
+            }
+            if let resetLine {
+                line(resetLine, instant: capacity.resetsAt)
+            }
+            if let observation {
+                line(observation.text, instant: observation.instant)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel("\(capacity.name) allowance remaining")
+        .accessibilityValue(
+            ([capacity.value] + [resetLine, observation?.text].compactMap(\.self)).joined(separator: ". "))
+    }
+
+    private var name: some View {
+        Text(capacity.name)
+            .font(capacity.nameIsWindowID ? FreesideFont.monoValue : FreesideFont.readerBody)
+            .foregroundStyle(Color.ink)
+    }
+
+    private var value: some View {
+        Text(capacity.value)
+            .font(FreesideFont.readerHeading)
+            .foregroundStyle(historical ? Color.inkDim : valueColor)
+            .monospacedDigit()
+    }
+
+    @ViewBuilder private func line(_ text: String, instant: Date?) -> some View {
+        let drawn = Text(text)
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(Color.inkDim)
+            .fixedSize(horizontal: false, vertical: true)
+        if let instant {
+            drawn.exactInstant(instant)
+        } else {
+            drawn
+        }
+    }
+
+    private var valueColor: Color {
+        switch capacity.level {
+        case .low, .usedUp: .waxText
+        case .noReading: .inkDim
+        case .fine: .ink
         }
     }
 }

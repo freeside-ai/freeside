@@ -113,6 +113,24 @@ import Testing
         #expect(navigation.phoneRoute.isEmpty)
     }
 
+    @Test func scopedTasksPushOverWorkStatusAndBackReturnsToIt() {
+        let navigation = launch()
+        navigation.showScopedTasks()
+        #expect(navigation.phoneRoute.isEmpty)
+
+        navigation.route(to: .workStatus)
+        navigation.showScopedTasks()
+        #expect(navigation.phoneRoute == [.destination(.workStatus), .scopedTasks])
+
+        navigation.setPhoneRoute([.destination(.workStatus)])
+        #expect(!navigation.scopedTasksPushed)
+        #expect(navigation.path == [.workStatus])
+
+        navigation.showScopedTasks()
+        navigation.route(to: .task(TaskFixtures.retryTaskID))
+        #expect(navigation.phoneRoute == [.destination(.task(TaskFixtures.retryTaskID))])
+    }
+
     @Test func aLinkedItemLeavesUsage() {
         let navigation = launch()
         navigation.openUsage()

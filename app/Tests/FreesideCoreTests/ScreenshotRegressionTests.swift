@@ -1087,11 +1087,15 @@
             let tasks = WorkStatusFixtures.tasks()
             let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             store.replaceAll(with: WorkStatusFixtures.openItems())
+            let list = UnifiedList(open: store.openSnapshots, closed: [], tasks: tasks, projectFilter: nil)
+            let scope = WorkStatusView.ProjectScope(
+                projects: list.knownProjects, offersNoProject: list.offersNoProject, onSelect: { _ in })
             func view(projectID: String?, selected: WorkStatus.Position?) -> AnyView {
                 AnyView(
                     WorkStatusView(
                         status: WorkStatus(open: store.openSnapshots, tasks: tasks, projectFilter: projectID),
-                        projectID: projectID, selected: selected, onSelect: { _ in }
+                        projectID: projectID, selected: selected, onSelect: { _ in }, scope: scope,
+                        onShowAllTasks: {}
                     ).screenshotContent())
             }
             var surfaces: [Surface] = []
@@ -1106,10 +1110,36 @@
                         view: view(projectID: nil, selected: nil)),
                 ]
             }
-            surfaces.append(
+            surfaces += [
                 Surface(
                     name: "work-status-project-filter", width: 640,
-                    view: view(projectID: WorkStatusFixtures.otherProject, selected: nil)))
+                    view: view(projectID: WorkStatusFixtures.otherProject, selected: nil)),
+                Surface(name: "work-status-phone-320", width: 320, view: view(projectID: nil, selected: nil)),
+            ]
+            let implementation = UnifiedList(
+                open: store.openSnapshots, closed: [], tasks: tasks, projectFilter: nil,
+                narrowing: .position(.stage("implementation")))
+            surfaces.append(
+                Surface(
+                    name: "work-status-scoped-tasks-phone", width: 390, colorScheme: .dark,
+                    view: AnyView(
+                        ScopedTasksView(
+                            title: WorkStatus.Position.stage("implementation").label,
+                            rows: ScopedTasksView.rows(implementation, runs: []), onOpenTask: { _ in }, onClear: {}
+                        ).content.background(Color.ground))))
+            surfaces.append(
+                Surface(
+                    name: "work-status-scoped-tasks-phone-320", width: 320,
+                    view: AnyView(
+                        ScopedTasksView(
+                            title: "All Tasks",
+                            rows: ScopedTasksView.rows(implementation, runs: []) + [
+                                .init(
+                                    id: "task-published",
+                                    name: .init(text: "Summarize review rounds on the card", source: .agent),
+                                    status: "Published · See Review Status")
+                            ], onOpenTask: { _ in }, onClear: {}
+                        ).content.background(Color.ground))))
             surfaces += try workHoursSurfaces(tasks: tasks, store: store)
             store.selectNarrowing(.position(.held(.usage_pool_exhausted)))
             try surfaces.append(
@@ -1197,10 +1227,49 @@
                         try chart(WorkStatusFixtures.workHoursWeek(holdHistorySince: holdHistorySince)),
                         selected: "2026-08-07")),
                 Surface(
+                    name: "work-status-over-time-phone-320", width: 320, view: view(loaded, selected: "2026-08-09")),
+                Surface(
+                    name: "work-status-over-time-proportions", width: 640,
+                    view: view(try chart(Self.proportionsWeek()), selected: "2026-08-09")),
+                Surface(
+                    name: "work-status-over-time-proportions-phone", width: 390,
+                    view: view(try chart(Self.proportionsWeek()), selected: "2026-08-09")),
+                Surface(
                     name: "work-status-over-time-incomplete", width: 640,
                     view: view(try chart(WorkStatusFixtures.workHoursWeek(skippedRunCount: 2)))),
             ]
             return surfaces
+        }
+
+        private static func proportionsWeek() -> Components.Schemas.WorkHours {
+            var hours = WorkStatusFixtures.workHoursWeek()
+            let figures: [(working: Int64, waiting: Int64, held: Int64, other: Int64)] = [
+                (45_000, 0, 60, 0), (3_600, 60, 60, 60), (3_780, 0, 0, 0), (15, 15, 15, 15), (900, 0, 0, 0),
+                (0, 0, 0, 0), (903, 2, 2, 44_153),
+            ]
+            for (index, figure) in figures.enumerated() {
+                let elapsed = figure.working + figure.waiting + figure.held + figure.other
+                hours.days[index].elapsed_seconds = elapsed
+                hours.days[index].agent_working_seconds = figure.working
+                hours.days[index].waiting_on_you_seconds = figure.waiting
+                hours.days[index].held_seconds = figure.held
+                hours.days[index].held_by_reason =
+                    figure.held > 0 ? [.init(reason: .usage_pool_exhausted, seconds: figure.held)] : []
+                hours.days[index].other_seconds = figure.other
+                hours.days[index].tasks =
+                    elapsed > 0 ? [.init(task_id: "task-implement", elapsed_seconds: elapsed)] : []
+            }
+            func sum(_ figure: (Components.Schemas.WorkHoursDay) -> Int64) -> Int64 {
+                hours.days.map(figure).reduce(0, +)
+            }
+            hours.totals.elapsed_seconds = sum(\.elapsed_seconds)
+            hours.totals.agent_working_seconds = sum(\.agent_working_seconds)
+            hours.totals.waiting_on_you_seconds = sum(\.waiting_on_you_seconds)
+            hours.totals.held_seconds = sum(\.held_seconds)
+            hours.totals.held_by_reason = [.init(reason: .usage_pool_exhausted, seconds: sum(\.held_seconds))]
+            hours.totals.other_seconds = sum(\.other_seconds)
+            hours.totals.task_count = 1
+            return hours
         }
 
         private func makeSurfaces(at dynamicTypeSize: DynamicTypeSize) async throws -> [Surface] {
@@ -1869,6 +1938,15 @@
                     surfaces.append(
                         Surface(
                             name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
+                            view: AnyView(
+                                UsagePage(model: stateModel, client: .iPhone)
+                                    .background(Color.ground)
+                                    .environment(\.pinnedNow, state.now))))
+                }
+                if state == .usage || state == .unconfirmed {
+                    surfaces.append(
+                        Surface(
+                            name: state.surface + "-phone-320", width: 320,
                             view: AnyView(
                                 UsagePage(model: stateModel, client: .iPhone)
                                     .background(Color.ground)

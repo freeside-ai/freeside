@@ -553,6 +553,8 @@ public struct FreesideRootView: View {
                             switch route {
                             case .destination(let destination):
                                 phoneDetail(destination, coordinator: coordinator)
+                            case .scopedTasks:
+                                scopedTasks(coordinator)
                             case .usage:
                                 let model = AccountUsageModel(coordinator: coordinator)
                                 ScrollView {
@@ -653,8 +655,19 @@ public struct FreesideRootView: View {
                 }
             case .workStatus:
                 workStatus(coordinator)
-                    .navigationTitle("Work Status")
+                    .readerPageTitle("Work Status")
             }
+        }
+
+        private func scopedTasks(_ coordinator: SyncCoordinator) -> some View {
+            ScopedTasksView(
+                title: coordinator.store.narrowing?.label ?? "All Tasks",
+                rows: ScopedTasksView.rows(coordinator.unifiedList, runs: coordinator.runs),
+                onOpenTask: { navigation.route(to: .task($0)) },
+                onClear: {
+                    coordinator.store.selectNarrowing(nil)
+                    navigation.closeScopedTasks()
+                })
         }
 
         private var unavailableDetail: some View {
@@ -791,12 +804,34 @@ public struct FreesideRootView: View {
     }
 
     private func workStatus(_ coordinator: SyncCoordinator, topMargin: CGFloat? = nil) -> some View {
-        WorkStatusView(
+        let list = coordinator.unifiedList
+        return WorkStatusView(
             status: coordinator.workStatus, projectID: coordinator.store.projectID,
             selected: coordinator.store.positionFilter,
-            onSelect: { chooseNarrowing(.position($0), coordinator: coordinator) },
+            onSelect: { choosePosition($0, coordinator: coordinator) },
             hours: workHoursModels.model(for: coordinator),
-            onOpenTask: { navigation.route(to: .task($0)) }, topMargin: topMargin)
+            onOpenTask: { navigation.route(to: .task($0)) },
+            scope: .init(
+                projects: list.knownProjects, offersNoProject: list.offersNoProject,
+                onSelect: { projectID in
+                    guard coordinator.store.projectID != projectID else { return }
+                    navigation.recordOperatorNavigation()
+                    coordinator.store.selectProjectFilter(projectID)
+                }),
+            onShowAllTasks: {
+                navigation.recordOperatorNavigation()
+                coordinator.store.selectNarrowing(nil)
+            },
+            topMargin: topMargin)
+    }
+
+    private func choosePosition(_ position: WorkStatus.Position, coordinator: SyncCoordinator) {
+        #if os(iOS)
+            coordinator.store.selectNarrowing(.position(position))
+            navigation.showScopedTasks()
+        #else
+            chooseNarrowing(.position(position), coordinator: coordinator)
+        #endif
     }
 
     private func chooseNarrowing(_ narrowing: UnifiedList.Narrowing, coordinator: SyncCoordinator) {

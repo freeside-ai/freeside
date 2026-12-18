@@ -11,11 +11,15 @@ struct WorkHoursView: View {
     let onOpenTask: (String) -> Void
     @State private var selectedDate: CalendarDate?
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     @ScaledMetric(relativeTo: .callout) private var swatch: CGFloat = 9
+    @ScaledMetric(relativeTo: .body) private var dayColumn: CGFloat = screenshotMetricBase(120, relativeTo: .body)
+    @ScaledMetric(relativeTo: .body) private var durationColumn: CGFloat = screenshotMetricBase(
+        56, relativeTo: .body)
 
-    private static let barHeight: CGFloat = 12
+    private static let barHeight: CGFloat = 10
 
     init(
         display: WorkHoursModel.Display, period: WorkHoursPeriod, canGoLater: Bool,
@@ -39,12 +43,16 @@ struct WorkHoursView: View {
             switch display {
             case .loading:
                 Text("Loading hours…")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             case .failed(let message):
-                Notice(
-                    tone: .wax, keyword: "Failed", sentence: message,
-                    action: .init(label: "Retry", accessibilityLabel: "Retry loading the hours", handler: onRetry))
+                ReaderEmptyState(title: "Couldn't Load Work Hours", description: message) {
+                    Button("Retry", action: onRetry)
+                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
+                        .accessibilityLabel("Retry loading these seven days")
+                }
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
             case .loaded(let chart):
                 loaded(chart)
             }
@@ -55,7 +63,7 @@ struct WorkHoursView: View {
 
     private var periodControls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 rangeText
                 Spacer(minLength: 8)
                 stepButtons
@@ -69,16 +77,17 @@ struct WorkHoursView: View {
 
     private var rangeText: some View {
         Text("\(dayName(period.first, weekday: false)) to \(dayName(period.last, weekday: false))")
-            .font(FreesideFont.rowTitle)
+            .font(FreesideFont.readerRowTitle)
             .foregroundStyle(Color.ink)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var stepButtons: some View {
-        HStack(spacing: 8) {
-            Button("Earlier", action: onEarlier)
+        HStack(spacing: 4) {
+            Button("\u{2039} Earlier", action: onEarlier)
                 .buttonStyle(FreesideActionButtonStyle(tone: .tertiary, expands: false))
                 .accessibilityLabel("Earlier seven days")
-            Button("Later", action: onLater)
+            Button("Later \u{203A}", action: onLater)
                 .buttonStyle(FreesideActionButtonStyle(tone: .tertiary, expands: false))
                 .disabled(!canGoLater)
                 .accessibilityLabel("Later seven days")
@@ -91,23 +100,25 @@ struct WorkHoursView: View {
             totals(chart)
         }
         if chart.skippedRunCount > 0 {
-            Notice(tone: .accent, keyword: "Incomplete", sentence: Self.incompleteSentence(chart.skippedRunCount))
-                .accessibilityElement(children: .combine)
+            Notice(
+                tone: .accent, keyword: "Incomplete Totals", sentence: Self.incompleteSentence(chart.skippedRunCount)
+            )
+            .accessibilityElement(children: .combine)
         }
         if chart.startsBeforeHoldHistory {
             Notice(
-                tone: .neutral, keyword: "Holds",
+                tone: .neutral, keyword: "Partial Hold History",
                 sentence:
-                    "Freeside began recording holds on \(FreesideFormat.shortTime(chart.holdHistorySince, now: now, locale: locale, timeZone: timeZone)). Held time before then counts as other."
+                    "Freeside began recording holds on \(FreesideFormat.shortTime(chart.holdHistorySince, now: now, locale: locale, timeZone: timeZone)). Held time before then counts as Other."
             )
             .accessibilityElement(children: .combine)
         }
         if chart.isEmpty {
-            Text("No run had time on these days.")
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
+            ReaderEmptyState(title: "No Time Recorded", description: "No run had time on these days.")
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(chart.days) { dayRow($0, scale: chart.scale) }
             }
             WrappingHStack(horizontalSpacing: 14, verticalSpacing: 4) {
@@ -115,24 +126,40 @@ struct WorkHoursView: View {
             }
             .accessibilityHidden(true)
             if let day = chart.days.first(where: { $0.date == selectedDate }) {
+                ReaderRule()
                 detail(day)
             }
         }
     }
 
     private func totals(_ chart: WorkHoursChart) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            KeywordLabel(text: "Elapsed")
-            Text(RunTimeStripView.duration(chart.elapsed, locale: locale))
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(Color.ink)
-            Text(Self.taskCount(chart.taskCount))
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                elapsedText(chart)
+                Spacer(minLength: 8)
+                totalsContext(chart)
+            }
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                elapsedText(chart)
+                totalsContext(chart)
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.summary(chart, locale: locale))
+        .accessibilityLabel(Self.summary(chart, locale: locale) + " \(Self.zoneName(timeZone, locale: locale)).")
         .accessibilityAddTraits(.isHeader)
+    }
+
+    private func elapsedText(_ chart: WorkHoursChart) -> some View {
+        Text("\(RunTimeStripView.duration(chart.elapsed, locale: locale)) elapsed")
+            .font(FreesideFont.readerQuestion)
+            .foregroundStyle(Color.ink)
+    }
+
+    private func totalsContext(_ chart: WorkHoursChart) -> some View {
+        Text("\(Self.taskCount(chart.taskCount)) · \(Self.zoneName(timeZone, locale: locale))")
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(Color.inkDim)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func dayRow(_ day: WorkHoursChart.Day, scale: TimeInterval) -> some View {
@@ -141,55 +168,103 @@ struct WorkHoursView: View {
         return Button {
             selectedDate = day.date
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(dayName(day.date))
-                        .font(FreesideFont.rowTitle)
-                        .foregroundStyle(Color.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Text(RunTimeStripView.duration(day.elapsed, locale: locale))
-                        .font(FreesideFont.trailingSummary)
-                        .foregroundStyle(Color.ink)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    dayText(day, marks: marks)
+                        .frame(width: dayColumn, alignment: .leading)
+                    bar(day, scale: scale)
+                        .frame(minWidth: 150)
+                    duration(day)
+                        .frame(minWidth: durationColumn, alignment: .trailing)
                 }
-                bar(day, scale: scale)
-                if !marks.isEmpty {
-                    Text(marks.joined(separator: " · "))
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        dayText(day, marks: marks)
+                        Spacer(minLength: 8)
+                        duration(day)
+                    }
+                    bar(day, scale: scale)
                 }
             }
-            .modifier(SidebarRowSurface(isSelected: isSelected))
+            .modifier(ReaderRowSurface(isSelected: isSelected))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .freesideFocusRing(cornerRadius: 4)
+        .freesideFocusRing(cornerRadius: 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.dayLabel(day, marks: marks, now: now, locale: locale, timeZone: timeZone))
         .accessibilityHint("Shows this day's tasks")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
+    private func dayText(_ day: WorkHoursChart.Day, marks: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(dayName(day.date))
+                .font(FreesideFont.readerRowTitle)
+                .foregroundStyle(Color.ink)
+            if !marks.isEmpty {
+                Text(marks.joined(separator: " · "))
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func duration(_ day: WorkHoursChart.Day) -> some View {
+        Text(RunTimeStripView.duration(day.elapsed, locale: locale))
+            .font(FreesideFont.readerRowTitle)
+            .foregroundStyle(Color.ink)
+            .monospacedDigit()
+            .fixedSize()
+    }
+
     private func bar(_ day: WorkHoursChart.Day, scale: TimeInterval) -> some View {
         GeometryReader { proxy in
+            let drawn = day.classes.filter { $0.seconds > 0 }
+            let layout = Self.segmentLayout(
+                drawn.map(\.seconds), scale: scale, width: proxy.size.width, minimum: Self.segmentMinimum,
+                gap: Self.segmentGap)
             HStack(spacing: 0) {
-                let drawn = day.classes.filter { $0.seconds > 0 }
                 ForEach(Array(drawn.enumerated()), id: \.element.kind) { index, entry in
-                    let width = scale > 0 ? proxy.size.width * CGFloat(entry.seconds / scale) : 0
                     Rectangle()
                         .fill(RunTimeStripView.color(entry.kind))
-                        .padding(.leading, index > 0 && width > 3 ? 1 : 0)
-                        .frame(width: width)
+                        .frame(width: layout.widths[index])
+                        .padding(.leading, index > 0 ? layout.gap : 0)
                 }
                 Spacer(minLength: 0)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-            .background(Color.rule)
+            .background(Color.ground3)
             .mask { RoundedRectangle(cornerRadius: 3) }
         }
         .frame(height: Self.barHeight)
         .accessibilityHidden(true)
+    }
+
+    static let segmentMinimum: CGFloat = 3
+    private static let segmentGap: CGFloat = 1
+
+    static func segmentLayout(
+        _ seconds: [TimeInterval], scale: TimeInterval, width: CGFloat, minimum: CGFloat, gap: CGFloat
+    ) -> (widths: [CGFloat], gap: CGFloat) {
+        let total = seconds.reduce(0, +)
+        let count = seconds.filter { $0 > 0 }.count
+        guard scale > 0, width > 0, total > 0 else { return (seconds.map { _ in 0 }, 0) }
+        let occupied = min(width, width * CGFloat(total / scale))
+        let fitsGaps = CGFloat(count) * minimum + CGFloat(count - 1) * gap <= occupied
+        let drawnGap = fitsGaps ? gap : 0
+        let content = occupied - CGFloat(count - 1) * drawnGap
+        let floor = min(minimum, content / CGFloat(count))
+        let proportional = seconds.map { content * CGFloat($0 / total) }
+        let deficit = proportional.filter { $0 > 0 && $0 < floor }.map { floor - $0 }.reduce(0, +)
+        let surplus = proportional.filter { $0 > floor }.map { $0 - floor }.reduce(0, +)
+        let widths = proportional.map { share -> CGFloat in
+            guard share > 0 else { return 0 }
+            guard share > floor else { return floor }
+            return surplus > 0 ? share - deficit * (share - floor) / surplus : share
+        }
+        return (widths, drawnGap)
     }
 
     private func legendEntry(_ entry: WorkHoursChart.ClassTime) -> some View {
@@ -198,10 +273,10 @@ struct WorkHoursView: View {
                 .fill(RunTimeStripView.color(entry.kind))
                 .frame(width: swatch, height: swatch)
             Text(RunTimeStripView.label(entry.kind))
-                .font(FreesideFont.cardBody)
+                .font(FreesideFont.readerContext)
                 .foregroundStyle(Color.inkDim)
             Text(RunTimeStripView.duration(entry.seconds, locale: locale))
-                .font(FreesideFont.trailingSummary)
+                .font(FreesideFont.readerHeading)
                 .foregroundStyle(Color.ink)
         }
     }
@@ -209,13 +284,24 @@ struct WorkHoursView: View {
     private func detail(_ day: WorkHoursChart.Day) -> some View {
         let marks = Self.marks(day, locale: locale, timeZone: timeZone)
         return VStack(alignment: .leading, spacing: 10) {
-            Text(dayName(day.date))
-                .font(FreesideFont.rowTitle)
-                .foregroundStyle(Color.ink)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(dayName(day.date))
+                    .font(FreesideFont.readerQuestion)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(RunTimeStripView.duration(day.elapsed, locale: locale))
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "\(dayName(day.date)), elapsed \(RunTimeStripView.duration(day.elapsed, locale: locale, width: .wide))"
+            )
+            .accessibilityAddTraits(.isHeader)
             if !marks.isEmpty {
                 Text(marks.joined(separator: " · "))
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -234,13 +320,17 @@ struct WorkHoursView: View {
             }
             if day.tasks.isEmpty {
                 Text("No task had time this day.")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    KeywordLabel(text: "Tasks")
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(day.tasks) { taskRow($0) }
+                VStack(alignment: .leading, spacing: 0) {
+                    ReaderHeading(title: "Tasks")
+                        .padding(.top, ReaderScale.lineGap)
+                        .padding(.bottom, 2)
+                    ForEach(Array(day.tasks.enumerated()), id: \.element.id) { index, task in
+                        if index > 0 { ReaderRule() }
+                        taskRow(task)
+                    }
                 }
             }
         }
@@ -254,12 +344,12 @@ struct WorkHoursView: View {
                     .frame(width: swatch, height: swatch)
             }
             Text(label)
-                .font(FreesideFont.cardBody)
+                .font(FreesideFont.readerContext)
                 .foregroundStyle(Color.inkDim)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Text(RunTimeStripView.duration(seconds, locale: locale))
-                .font(FreesideFont.trailingSummary)
+                .font(FreesideFont.readerHeading)
                 .foregroundStyle(Color.ink)
         }
         .accessibilityElement(children: .ignore)
@@ -274,8 +364,8 @@ struct WorkHoursView: View {
             Button {
                 onOpenTask(task.id)
             } label: {
-                taskLine(Text(name).font(FreesideFont.rowTitle), duration: duration)
-                    .modifier(SidebarRowSurface(isSelected: false))
+                taskLine(Text(name).font(FreesideFont.readerRowTitle), duration: duration, opens: true)
+                    .padding(.vertical, 10)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -285,23 +375,38 @@ struct WorkHoursView: View {
             .accessibilityHint("Opens the task")
             .accessibilityAddTraits(.isButton)
         } else {
-            taskLine(Text(task.id).font(FreesideFont.monoValue), duration: duration)
-                .padding(.horizontal, SidebarRowSurface.padding.width)
-                .padding(.vertical, SidebarRowSurface.padding.height)
+            taskLine(Text(task.id).font(FreesideFont.monoValue), duration: duration, opens: false)
+                .padding(.vertical, 10)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Task \(task.id), \(spoken)")
         }
     }
 
-    private func taskLine(_ title: Text, duration: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            title
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+    @ViewBuilder
+    private func taskLine(_ title: Text, duration: String, opens: Bool) -> some View {
+        let name = title.foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+        let trail = HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(duration)
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(Color.ink)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+            if opens {
+                Text("\u{203A}")
+                    .font(FreesideFont.readerHeading)
+                    .foregroundStyle(Color.inkDim)
+            }
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                name
+                trail
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                name
+                Spacer(minLength: 8)
+                trail
+            }
         }
     }
 
@@ -352,6 +457,14 @@ struct WorkHoursView: View {
         return
             "Elapsed \(RunTimeStripView.duration(chart.elapsed, locale: locale, width: .wide)) across \(taskCount(chart.taskCount)): "
             + classes.joined(separator: ", ") + "."
+    }
+
+    static func zoneName(_ timeZone: TimeZone, locale: Locale) -> String {
+        let parts = timeZone.identifier.split(separator: "/")
+        guard parts.count > 1, let city = parts.last else {
+            return timeZone.localizedName(for: .shortStandard, locale: locale) ?? timeZone.identifier
+        }
+        return "\(city.replacingOccurrences(of: "_", with: " ")) time"
     }
 
     static func taskCount(_ count: Int) -> String {

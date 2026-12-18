@@ -40,4 +40,47 @@ import Testing
             WorkHoursView.dayName(date, weekday: false, now: now, locale: locale, timeZone: .gmt) == "Dec 31, 2026")
     }
 
+    private func layout(
+        _ seconds: [TimeInterval], scale: TimeInterval, width: CGFloat
+    ) -> (
+        widths: [CGFloat], gap: CGFloat
+    ) {
+        WorkHoursView.segmentLayout(seconds, scale: scale, width: width, minimum: 3, gap: 1)
+    }
+
+    private func occupied(_ layout: (widths: [CGFloat], gap: CGFloat)) -> CGFloat {
+        let drawn = layout.widths.filter { $0 > 0 }
+        return drawn.reduce(0, +) + CGFloat(max(0, drawn.count - 1)) * layout.gap
+    }
+
+    @Test func aShortHoldStaysVisibleAndTheDayStillFitsItsTrack() {
+        let widths = layout([36_000, 30, 0, 3_600], scale: 39_630, width: 100).widths
+        #expect(widths[1] >= 3)
+        #expect(widths[2] == 0)
+        #expect(widths.reduce(0, +) <= 100.000_1)
+        #expect(widths[0] > widths[3])
+    }
+
+    @Test func equalTimeOccupiesEqualWidthHoweverItSplits() {
+        let split = layout([3_600, 60, 60, 60], scale: 28_800, width: 150)
+        let whole = layout([3_780], scale: 28_800, width: 150)
+        #expect(abs(occupied(split) - 19.6875) < 0.000_1)
+        #expect(abs(occupied(whole) - 19.6875) < 0.000_1)
+        #expect(split.widths.allSatisfy { $0 >= 3 })
+    }
+
+    @Test func aShortSplitDayNeverOutgrowsALongerDay() {
+        let minute = layout([15, 15, 15, 15], scale: 28_800, width: 150)
+        let quarterHour = layout([900], scale: 28_800, width: 150)
+        #expect(abs(occupied(minute) - 0.3125) < 0.000_1)
+        #expect(abs(occupied(quarterHour) - 4.6875) < 0.000_1)
+        #expect(minute.gap == 0)
+        #expect(minute.widths.allSatisfy { $0 > 0 })
+    }
+
+    @Test func aFullDayKeepsEveryShortSegmentAtTheMinimum() {
+        let full = layout([577, 1, 1, 28_221], scale: 28_800, width: 150)
+        #expect(full.widths.allSatisfy { $0 >= 3 })
+        #expect(abs(occupied(full) - 150) < 0.000_1)
+    }
 }

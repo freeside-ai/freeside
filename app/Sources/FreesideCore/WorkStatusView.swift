@@ -7,12 +7,20 @@ struct WorkStatusView: View {
         case overTime
     }
 
+    struct ProjectScope {
+        let projects: [String]
+        let offersNoProject: Bool
+        let onSelect: (String?) -> Void
+    }
+
     let status: WorkStatus
     let projectID: String?
     let selected: WorkStatus.Position?
     let onSelect: (WorkStatus.Position) -> Void
     let hours: WorkHoursModel?
     let onOpenTask: (String) -> Void
+    var scope: ProjectScope?
+    var onShowAllTasks: (() -> Void)?
     var topMargin: CGFloat?
     @State private var tab = Tab.now
     @Environment(\.timeZone) private var timeZone
@@ -20,7 +28,8 @@ struct WorkStatusView: View {
     init(
         status: WorkStatus, projectID: String?, selected: WorkStatus.Position?,
         onSelect: @escaping (WorkStatus.Position) -> Void, hours: WorkHoursModel? = nil,
-        onOpenTask: @escaping (String) -> Void = { _ in }, topMargin: CGFloat? = nil
+        onOpenTask: @escaping (String) -> Void = { _ in }, scope: ProjectScope? = nil,
+        onShowAllTasks: (() -> Void)? = nil, topMargin: CGFloat? = nil
     ) {
         self.status = status
         self.projectID = projectID
@@ -28,6 +37,8 @@ struct WorkStatusView: View {
         self.onSelect = onSelect
         self.hours = hours
         self.onOpenTask = onOpenTask
+        self.scope = scope
+        self.onShowAllTasks = onShowAllTasks
         self.topMargin = topMargin
     }
 
@@ -42,36 +53,85 @@ struct WorkStatusView: View {
 
     private func content(overTime screenshot: WorkHoursView?) -> some View {
         let shown = screenshot == nil ? tab : .overTime
-        return VStack(alignment: .leading, spacing: 12) {
-            SettingsPaneHead(
-                keyword: "Work Status",
-                title: "Where your work is sitting",
-                line: "\(UnifiedListView.filterState(projectID: projectID)). "
-                    + (shown == .now
-                        ? "Choose a count to show its tasks in the list." : "Choose a day to see its tasks."))
-            VStack(alignment: .leading, spacing: 16) {
-                FreesideSegmentedControl(
-                    accessibilityLabel: "Work status",
-                    segments: [.init(value: Tab.now, label: "Now"), .init(value: .overTime, label: "Over Time")],
-                    selection: screenshot == nil ? $tab : .constant(.overTime))
-                switch shown {
-                case .now: counts
-                case .overTime:
-                    if let screenshot { screenshot } else { liveHours }
-                }
+        return VStack(alignment: .leading, spacing: 16) {
+            head
+            FreesideSegmentedControl(
+                accessibilityLabel: "Work status",
+                segments: [.init(value: Tab.now, label: "Now"), .init(value: .overTime, label: "Over Time")],
+                selection: screenshot == nil ? $tab : .constant(.overTime))
+            switch shown {
+            case .now: counts
+            case .overTime:
+                if let screenshot { screenshot } else { liveHours }
             }
         }
         .padding(16)
-        .frame(maxWidth: DecisionCardComposition.Scale.columnCap)
+        .frame(maxWidth: ReaderScale.columnCap)
         .padding(.horizontal, Self.sideMargin)
         .padding(.top, topMargin ?? 0)
         .frame(maxWidth: .infinity, alignment: DecisionCardComposition.Scale.columnAlignment)
+        .readerTreatment()
+    }
+
+    private var head: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                title
+                Spacer(minLength: 12)
+                scopeControl
+            }
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                title
+                scopeControl
+            }
+        }
+    }
+
+    private var title: some View {
+        Text("Work Status")
+            .font(FreesideFont.readerTitle)
+            .foregroundStyle(Color.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var scopeControl: some View {
+        let state = UnifiedListView.filterState(projectID: projectID)
+        if let scope {
+            Menu {
+                Picker(
+                    "Project",
+                    selection: Binding(get: { projectID }, set: { scope.onSelect($0) })
+                ) {
+                    Text("All Projects").tag(String?.none)
+                    ForEach(scope.projects, id: \.self) { Text($0).tag(Optional($0)) }
+                    if scope.offersNoProject {
+                        Text("No Project").tag(Optional(UnifiedList.noProject))
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                ReaderMenuLabel(title: state)
+                    .font(FreesideFont.readerHeading)
+                    .foregroundStyle(Color.inkDim)
+                    .readerTapTarget()
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel("Project")
+            .accessibilityValue(state)
+        } else {
+            Text(state)
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(Color.inkDim)
+                .accessibilityLabel("Project, \(state)")
+        }
     }
 
     @ViewBuilder private var counts: some View {
         if status.groups.isEmpty {
-            EmptyStateBlock(
-                glyph: .tasks, title: "No work to count",
+            ReaderEmptyState(
+                title: "No Work to Count",
                 description: projectID == nil
                     ? "No task is active or waiting on you." : "No task in this project is active or waiting on you."
             )
@@ -79,23 +139,71 @@ struct WorkStatusView: View {
             .frame(maxWidth: .infinity)
         } else {
             let largest = status.largestCount
-            VStack(alignment: .leading, spacing: 16) {
-                let unheld = Self.unheld(status.groups)
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(unheld) { group in
-                        row(group, largest: largest)
-                            .padding(.bottom, group.position == .waitingOnYou && unheld.count > 1 ? 12 : 0)
-                    }
+            VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                if let selected, let group = status.groups.first(where: { $0.position == selected }) {
+                    selectionLine(group)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Self.unheld(status.groups)) { row($0, largest: largest) }
                 }
                 let held = Self.held(status.groups)
                 if !held.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ListSectionHead(title: "Held", count: held.reduce(0) { $0 + $1.count })
+                    ReaderRule()
+                        .padding(.vertical, ReaderScale.lineGap)
+                    VStack(alignment: .leading, spacing: 2) {
+                        heldHead(count: held.reduce(0) { $0 + $1.count })
                         ForEach(held) { row($0, largest: largest) }
                     }
                 }
             }
         }
+    }
+
+    private func selectionLine(_ group: WorkStatus.Group) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                selectionText(group)
+                Spacer(minLength: 0)
+                showAllButton
+            }
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                selectionText(group)
+                showAllButton
+            }
+        }
+    }
+
+    private func selectionText(_ group: WorkStatus.Group) -> some View {
+        Text(Self.selectionSentence(group))
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(Color.inkDim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var showAllButton: some View {
+        if let onShowAllTasks {
+            Button("Show All Tasks", action: onShowAllTasks)
+                .buttonStyle(FreesideActionButtonStyle(tone: .tertiary, expands: false))
+        }
+    }
+
+    static func selectionSentence(_ group: WorkStatus.Group) -> String {
+        "The task list shows \(group.label): \(WorkHoursView.taskCount(group.count))."
+    }
+
+    private func heldHead(count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            ReaderHeading(title: "Held")
+            Spacer(minLength: 8)
+            Text(WorkHoursView.taskCount(count))
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+        }
+        .padding(.horizontal, ReaderRowSurface.padding.width)
+        .padding(.bottom, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityLabel("Held, \(WorkHoursView.taskCount(count))")
     }
 
     @ViewBuilder private var liveHours: some View {
@@ -153,38 +261,38 @@ private struct WorkStatusRow: View {
             Group {
                 if SidebarRowSurface.stacksHeader(at: dynamicTypeSize) {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            label
-                            Spacer(minLength: 8)
+                        label
+                        HStack(spacing: 8) {
+                            bar
                             count
                         }
-                        bar.padding(.leading, -shift)
                     }
                 } else {
-                    NameTrackCountLayout(shift: shift) {
+                    NameTrackCountLayout {
                         label
                         bar
-                        Text(verbatim: "000")
-                            .font(FreesideFont.monoValue)
-                            .hidden()
-                            .overlay(alignment: .trailing) { count.fixedSize() }
+                        count
                     }
                 }
             }
-            .modifier(SidebarRowSurface(isSelected: isSelected))
+            .modifier(ReaderRowSurface(isSelected: isSelected))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .freesideFocusRing(cornerRadius: 4)
+        .freesideFocusRing(cornerRadius: 8)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(group.label), \(group.count)")
-        .accessibilityHint("Shows these tasks in the list")
+        .accessibilityLabel("\(group.label), \(WorkHoursView.taskCount(group.count))")
+        .accessibilityHint(Self.hint)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private var shift: CGFloat {
-        isSelected ? SidebarRowSurface.selectedInsetGiven : 0
-    }
+    private static let hint: String = {
+        #if os(iOS)
+            "Opens these tasks"
+        #else
+            "Shows these tasks in the list"
+        #endif
+    }()
 
     private var bar: some View {
         MeterTrack(fraction: WorkStatus.barFraction(group.count, largest: largest), fill: Self.barColor(group.position))
@@ -193,15 +301,27 @@ private struct WorkStatusRow: View {
 
     private var label: some View {
         Text(group.label)
-            .font(FreesideFont.rowTitle)
+            .font(FreesideFont.readerRowTitle)
             .foregroundStyle(Color.ink)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var count: some View {
-        Text("\(group.count)")
-            .font(FreesideFont.monoValue)
-            .foregroundStyle(Color.ink)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(verbatim: "000")
+                .hidden()
+                .overlay(alignment: .trailing) {
+                    Text("\(group.count)")
+                        .foregroundStyle(Color.ink)
+                        .fixedSize()
+                }
+                .font(FreesideFont.readerRowTitle)
+                .monospacedDigit()
+            Text("\u{203A}")
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(Color.inkDim)
+        }
+        .fixedSize()
     }
 
     private static func barColor(_ position: WorkStatus.Position) -> Color {
@@ -214,14 +334,12 @@ private struct WorkStatusRow: View {
 }
 
 private struct NameTrackCountLayout: Layout {
-    let shift: CGFloat
-
     private static let nameShare: CGFloat = 0.5
     private static let nameCap: CGFloat = 190
     private static let spacing: CGFloat = 12
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? (Self.nameCap / Self.nameShare - shift)
+        let width = proposal.width ?? (Self.nameCap / Self.nameShare)
         return CGSize(width: width, height: columns(width: width, subviews: subviews).height)
     }
 
@@ -241,7 +359,7 @@ private struct NameTrackCountLayout: Layout {
     }
 
     private func columns(width: CGFloat, subviews: Subviews) -> (name: CGFloat, track: CGFloat, height: CGFloat) {
-        let name = max(0, min(Self.nameCap, (width + shift) * Self.nameShare) - shift)
+        let name = min(Self.nameCap, width * Self.nameShare)
         let count = subviews[2].sizeThatFits(.unspecified)
         let track = max(0, width - name - count.width - 2 * Self.spacing)
         let height = max(

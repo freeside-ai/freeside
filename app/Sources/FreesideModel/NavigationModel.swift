@@ -36,6 +36,7 @@ public final class NavigationModel {
                 pageUnderWorkStatus = nil
                 abandonedPages += 1
             }
+            if path.last != .workStatus { scopedTasksPushed = false }
         }
     }
     private var pageUnderWorkStatus: Page?
@@ -90,6 +91,7 @@ public final class NavigationModel {
 
     public enum PhoneRoute: Hashable {
         case destination(Destination)
+        case scopedTasks
         case usage
         case settings(SettingsRoute)
     }
@@ -97,6 +99,7 @@ public final class NavigationModel {
     public private(set) var settingsPane: SettingsPage = .general
     public private(set) var settingsRoute: [SettingsRoute] = []
     public private(set) var settingsWindowRequested = false
+    public private(set) var scopedTasksPushed = false
     public private(set) var usagePushed = false
     public private(set) var usageWindowRequested = false
     public private(set) var launchComposer: LaunchComposerRequest?
@@ -173,15 +176,34 @@ public final class NavigationModel {
     }
 
     public var phoneRoute: [PhoneRoute] {
-        path.map(PhoneRoute.destination) + (usagePushed ? [.usage] : []) + settingsRoute.map(PhoneRoute.settings)
+        path.map(PhoneRoute.destination) + (scopedTasksPushed ? [.scopedTasks] : []) + (usagePushed ? [.usage] : [])
+            + settingsRoute.map(PhoneRoute.settings)
     }
 
     public func setPhoneRoute(_ route: [PhoneRoute]) {
         let destinations = route.prefix { if case .destination = $0 { true } else { false } }
         setPath(destinations.compactMap { if case .destination(let d) = $0 { d } else { nil } })
-        let pages = route.dropFirst(destinations.count)
+        var pages = route.dropFirst(destinations.count)
+        let scoped = pages.first == .scopedTasks
+        if scoped { pages = pages.dropFirst() }
+        setScopedTasksPushed(scoped && showsWorkStatus)
         setUsagePushed(pages.first == .usage)
         setSettingsRoute(pages.compactMap { if case .settings(let step) = $0 { step } else { nil } })
+    }
+
+    public func showScopedTasks() {
+        guard showsWorkStatus else { return }
+        setScopedTasksPushed(true)
+    }
+
+    public func closeScopedTasks() {
+        setScopedTasksPushed(false)
+    }
+
+    private func setScopedTasksPushed(_ pushed: Bool) {
+        guard scopedTasksPushed != pushed else { return }
+        operatorNavigationRevision += 1
+        scopedTasksPushed = pushed
     }
 
     public func openUsage() {
@@ -289,6 +311,7 @@ public final class NavigationModel {
                 path: path, linkedItemID: linkedItemID, listHasHeldLinkedItemTask: listHasHeldLinkedItemTask)
         }
         path = Self.route(to: destination)
+        scopedTasksPushed = false
         usagePushed = false
         settingsRoute = []
     }
