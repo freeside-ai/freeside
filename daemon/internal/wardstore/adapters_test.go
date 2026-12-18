@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -636,7 +637,7 @@ func TestFirstCodexEnrollmentRetryAfterFailureStaysInitial(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := adapters.Enrollment.Fail(
-		ctx, identity.ID, "failed-holder", lease.Fence, ward.CodexAuthEnrollmentVerificationFailed, at.Add(time.Second),
+		ctx, identity.ID, "failed-holder", lease.Fence, credential.CodexAuthEnrollmentVerificationFailed, at.Add(time.Second),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1383,7 +1384,7 @@ func TestCodexEnrollmentFailAfterItsLeaseEndedRecordsLeaseLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := adapters.Enrollment.Fail(
-		ctx, identity.ID, "holder", lease.Fence, ward.CodexAuthEnrollmentVerificationFailed, at.Add(2*time.Minute),
+		ctx, identity.ID, "holder", lease.Fence, credential.CodexAuthEnrollmentVerificationFailed, at.Add(2*time.Minute),
 	); err != nil {
 		t.Fatalf("Fail after the lease ended = %v", err)
 	}

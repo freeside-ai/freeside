@@ -2,19 +2,23 @@ package cordon
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
@@ -22,7 +26,7 @@ func codexAccessSnapshot(t *testing.T) (runnerio.CodexAccessSnapshot, []byte) {
 	t.Helper()
 	payload := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, time.Now().Add(4*time.Hour).Unix()))
 	body := fmt.Appendf(nil,
-		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":""}}`,
+		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":"","account_id":"acct-fixture"}}`,
 		payload)
 	snapshot, err := runnerio.NewCodexAccessSnapshot(body)
 	if err != nil {
@@ -55,26 +59,44 @@ func codexReviewRequest(t *testing.T, id string) CodexReviewRequest {
 	return CodexReviewRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main",
 		HeadSHA: "0123456789abcdef0123456789abcdef01234567", Prompt: []byte("review the candidate"),
-		Instructions: []byte("# Review instructions\n"), Args: []string{"exec", "--json"},
+		Instructions: []byte("# Review instructions\n"), Args: codexFixtureArgs(),
 		Credential: snapshot, Checkout: &fakeSeeder{},
 	}
 }
 
-func TestCodexReviewStagesItsCredentialForTheRunAloneAndRemovesItAtTheEnd(t *testing.T) {
+func codexFixtureArgs() []string {
+	return []string{
+		"exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "danger-full-access",
+		"-m", "gpt-fixture", "--ignore-user-config", "--ignore-rules",
+	}
+}
+
+func TestCodexReviewKeepsTheSnapshotOutOfTheRunAndRelaysItsToken(t *testing.T) {
 	t.Parallel()
 	cfg := codexConfig(t)
 	const id = "run-codex-review"
 	l := layoutFor(cfg.RunsRoot, id)
 	synctest.Test(t, func(t *testing.T) {
 		req := codexReviewRequest(t, id)
-		credential := req.Credential.Reveal()
-		var staged, stdin []byte
-		var mode os.FileMode
+		var tokens struct {
+			Tokens struct {
+				AccessToken string `json:"access_token"`
+			} `json:"tokens"`
+		}
+		if err := json.Unmarshal(req.Credential.Reveal(), &tokens); err != nil {
+			t.Fatal(err)
+		}
+		var staged, stdin, catalog, rules []byte
+		snapshotDuringRun := true
 		launcher := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
-			staged, _ = os.ReadFile(filepath.Join(l.codexHome, "auth.json"))
-			if info, err := os.Stat(l.codexAuth); err == nil {
-				mode = info.Mode().Perm()
+			if slices.Contains(spec.argv, probeVerb[len(probeVerb)-1]) {
+				passingProbe(spec, p)
+				return
 			}
+			staged, _ = os.ReadFile(filepath.Join(l.codexHome, "auth.json"))
+			catalog, _ = os.ReadFile(l.codexCatalog)
+			rules, _ = os.ReadFile(l.rules)
+			snapshotDuringRun = exists(t, l.codexAuth)
 			stdin, _ = io.ReadAll(spec.stdin)
 			_, _ = io.WriteString(spec.stdout, "{\"type\":\"turn.completed\"}\n")
 			p.exit(0)
@@ -87,8 +109,11 @@ func TestCodexReviewStagesItsCredentialForTheRunAloneAndRemovesItAtTheEnd(t *tes
 		if got.EndedBy != EndedByExited || got.ExitCode != 0 {
 			t.Fatalf("CodexReview = %+v", got)
 		}
-		if !bytes.Equal(staged, credential) || mode != 0o400 {
-			t.Fatalf("the run read %d bytes of mode %s through CODEX_HOME, want the access-only snapshot at 0400", len(staged), mode)
+		if snapshotDuringRun {
+			t.Fatal("the staged snapshot was still on disk while the CLI ran")
+		}
+		if len(staged) == 0 || bytes.Contains(staged, []byte(tokens.Tokens.AccessToken)) || !bytes.Contains(staged, []byte(`"account_id":"acct-fixture"`)) {
+			t.Fatalf("the CLI's sign-in is %s, want an inert one for the snapshot's account", staged)
 		}
 		if string(stdin) != "review the candidate" {
 			t.Fatalf("stdin = %q, want the prompt", stdin)
@@ -102,6 +127,23 @@ func TestCodexReviewStagesItsCredentialForTheRunAloneAndRemovesItAtTheEnd(t *tes
 		}
 		if agent.argv[len(agent.argv)-1] != "-" || !slices.Contains(agent.argv, cfg.CodexCLI) {
 			t.Fatalf("argv = %q, want the pinned Codex CLI reading its prompt from stdin", agent.argv)
+		}
+		closure := slices.Index(agent.argv, "--disable")
+		if closure < 0 || !slices.Contains(agent.argv[closure:], "view_image") ||
+			!slices.Contains(agent.argv, "model_catalog_json="+strconv.Quote(l.codexCatalog)) {
+			t.Fatalf("argv = %q, want the cordon's tool closure", agent.argv)
+		}
+		if !bytes.Contains(catalog, []byte(`"apply_patch_tool_type":null`)) || bytes.Contains(catalog, []byte("grep_files")) {
+			t.Fatalf("the run's model list is %s, want the sealed one", catalog)
+		}
+		if !bytes.Contains(rules, []byte("(deny file-read* file-read-data file-read-xattr (literal "+sbString(l.codexAuth)+"))")) ||
+			bytes.Contains(rules, []byte("process-path "+sbString(cfg.CodexCLI))) {
+			t.Fatal("the run's rule file does not keep the snapshot from every process")
+		}
+		relay := slices.IndexFunc(agent.argv, func(a string) bool { return strings.HasPrefix(a, "model_providers."+codexRelayName+"=") })
+		if relay < 0 || !strings.Contains(agent.argv[relay], `base_url="http://127.0.0.1:`) ||
+			!slices.ContainsFunc(agent.env, func(e string) bool { return strings.HasPrefix(e, codexRefreshVariable+"=http://127.0.0.1:") }) {
+			t.Fatalf("argv = %q, env = %q; want the CLI pointed at the run's relay", agent.argv, agent.env)
 		}
 		if !slices.Contains(agent.env, CodexHomeVariable+"="+l.codexHome) {
 			t.Fatalf("env = %q, want CODEX_HOME at the run's own home", agent.env)
@@ -160,7 +202,7 @@ func TestASupervisorRefusesATokenPipeForACodexReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := writeRecord(l.request, supervisorRequest{
-		Version: requestVersion, RunID: id, Kind: kindCodexReview,
+		Version: requestVersion, RunID: id, Kind: kindCodexReview, CodexRelay: &codexRelayRequest{Upstream: codexUpstream},
 		Canary: supervisedProcess{Argv: []string{canaryProgram}}, Program: supervisedProcess{Argv: []string{cfg.CodexCLI}},
 		StallLimit: 1, EndGrace: 1, EndProofTimeout: 1,
 	}); err != nil {
@@ -175,5 +217,149 @@ func TestASupervisorRefusesATokenPipeForACodexReview(t *testing.T) {
 	if status := s.supervise(t.Context(), &said); status != supervisorFailed ||
 		!strings.Contains(said.String(), "takes no token") {
 		t.Fatalf("supervise = %d, %q; want a refused pipe", status, said.String())
+	}
+}
+
+func TestCodexReviewRefusesArgumentsThatReopenTheCLI(t *testing.T) {
+	t.Parallel()
+	cfg := codexConfig(t)
+	for name, args := range map[string][]string{
+		"a resumed session":   {"exec", "resume", "--last"},
+		"an enabled feature":  append(codexFixtureArgs(), "--enable", "view_image"),
+		"its own model list":  append(codexFixtureArgs(), "-c", "model_catalog_json=/tmp/x.json"),
+		"a feature override":  append(codexFixtureArgs(), "--config=features.apply_patch_freeform=true"),
+		"another provider":    append(codexFixtureArgs(), "-c", `model_provider="elsewhere"`),
+		"a spaced provider":   append(codexFixtureArgs(), "-c", `model_provider ="elsewhere"`),
+		"an attached profile": append(codexFixtureArgs(), "-popen"),
+		"a profile":           append(codexFixtureArgs(), "--profile", "open"),
+		"user configuration":  slices.DeleteFunc(codexFixtureArgs(), func(a string) bool { return a == "--ignore-user-config" }),
+		"a persisted session": slices.DeleteFunc(codexFixtureArgs(), func(a string) bool { return a == "--ephemeral" }),
+		"two models":          append(codexFixtureArgs(), "--model", "other"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			id := "run-" + strings.ReplaceAll(name, " ", "-")
+			b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+			b.codexModels = func(context.Context) ([]byte, error) {
+				t.Error("the cordon sealed a model list for refused arguments")
+				return nil, errors.New("unreachable")
+			}
+			req := codexReviewRequest(t, id)
+			req.Args = args
+			if _, err := b.CodexReview(t.Context(), req); err == nil {
+				t.Fatal("CodexReview accepted the arguments")
+			}
+			if exists(t, layoutFor(cfg.RunsRoot, id).dir) {
+				t.Fatal("a refused Codex review left a run directory")
+			}
+		})
+	}
+}
+
+func TestCodexReviewWithAnUnprovenToolClosureStagesNothing(t *testing.T) {
+	t.Parallel()
+	cfg := codexConfig(t)
+	const id = "run-codex-open"
+	launcher := &fakeLauncher{host: newFakeHost(), script: func(processSpec, *fakeProcess) {
+		t.Error("a process started after the closure probe failed")
+	}}
+	b := fakeBackend(t, cfg, launcher)
+	calls := 0
+	b.proveCodexClosure = func(context.Context, []byte, string) error {
+		calls++
+		return errors.New("model request 0 offered the tool \"apply_patch\"")
+	}
+	for range 2 {
+		if _, err := b.CodexReview(t.Context(), codexReviewRequest(t, id)); !errors.Is(err, ErrCodexClosure) {
+			t.Fatalf("CodexReview = %v, want ErrCodexClosure", err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("the closure was probed %d times, want once per launch until it passes", calls)
+	}
+	if exists(t, layoutFor(cfg.RunsRoot, id).dir) {
+		t.Fatal("a refused Codex review left a run directory")
+	}
+}
+
+func TestTheSealedModelListClosesEveryModelsFileTools(t *testing.T) {
+	t.Parallel()
+	sealed, err := sealCodexCatalog([]byte(fixtureCodexModels))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"models":[{"apply_patch_tool_type":null,"context_window":272000,"experimental_supported_tools":[],` +
+		`"input_modalities":["text"],"slug":"gpt-fixture","supports_search_tool":false}]}`
+	if string(sealed) != want {
+		t.Fatalf("sealed = %s, want %s", sealed, want)
+	}
+	for _, raw := range []string{"", `{"models":[]}`, `{"models":[{"slug":""}]}`, `{"models":[{}]} {}`} {
+		if _, err := sealCodexCatalog([]byte(raw)); !errors.Is(err, ErrCodexClosure) {
+			t.Errorf("sealCodexCatalog(%q) = %v, want ErrCodexClosure", raw, err)
+		}
+	}
+}
+
+func codexWriteRequest(t *testing.T, id string) CodexWriteRequest {
+	t.Helper()
+	snapshot, _ := codexAccessSnapshot(t)
+	return CodexWriteRequest{
+		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main",
+		BaseSHA: "0123456789abcdef0123456789abcdef01234567", Prompt: []byte("make the change"),
+		Instructions: []byte("# Writer instructions\n"), Args: codexFixtureArgs(), Credential: snapshot,
+	}
+}
+
+func TestACodexWriterExportsItsWorktreeOnlyAfterASuccessfulEnd(t *testing.T) {
+	t.Parallel()
+	cfg := codexConfig(t)
+	for _, code := range []int{0, 1} {
+		id := fmt.Sprintf("run-codex-writer-%d", code)
+		l := layoutFor(cfg.RunsRoot, id)
+		synctest.Test(t, func(t *testing.T) {
+			var dir string
+			var stdin []byte
+			launcher := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+				if slices.Contains(spec.argv, probeVerb[len(probeVerb)-1]) {
+					passingProbe(spec, p)
+					return
+				}
+				dir = spec.dir
+				stdin, _ = io.ReadAll(spec.stdin)
+				writeIn(t, spec.dir, "src/change.txt", "the change\n")
+				_, _ = io.WriteString(spec.stdout, "{\"type\":\"turn.completed\"}\n")
+				p.exit(code)
+			}}
+			b := fakeBackend(t, cfg, launcher)
+			got, err := b.CodexWrite(t.Context(), codexWriteRequest(t, id))
+			if err != nil || got.ExitCode != code {
+				t.Fatalf("CodexWrite = %+v, %v", got, err)
+			}
+			if dir != l.worktree || string(stdin) != "make the change" {
+				t.Fatalf("the writer ran in %s reading %q, want the seeded worktree and the prompt on stdin", dir, stdin)
+			}
+			if exists(t, l.codexAuth) {
+				t.Fatal("the staged credential outlived the writer")
+			}
+			res, err := b.Export(t.Context(), exportRequest(id))
+			if code != 0 {
+				if !errors.Is(err, ErrNotExportable) {
+					t.Fatalf("Export of a failed writer = %v, want ErrNotExportable", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			if !slices.ContainsFunc(res.Manifest.Entries, func(e export.Entry) bool { return e.Path == "src/change.txt" }) {
+				t.Fatalf("manifest = %+v, want the writer's change", res.Manifest.Entries)
+			}
+		})
+	}
+	req := codexWriteRequest(t, "run-codex-resume")
+	req.Args = []string{"exec", "resume", "--last", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-m", "gpt-fixture"}
+	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+	if _, err := b.CodexWrite(t.Context(), req); err == nil || exists(t, layoutFor(cfg.RunsRoot, req.RunID).dir) {
+		t.Fatalf("CodexWrite resumed a session: %v", err)
 	}
 }

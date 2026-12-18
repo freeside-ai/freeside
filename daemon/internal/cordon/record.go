@@ -73,7 +73,7 @@ func readRecordedEnd(l layout, runID string) (endRecord, error) {
 	return rec, nil
 }
 
-const requestVersion = "freeside.cordon.supervise/v4"
+const requestVersion = "freeside.cordon.supervise/v5"
 
 type launchKind string
 
@@ -83,6 +83,7 @@ const (
 	kindProbe       launchKind = "probe"
 	kindReview      launchKind = "review"
 	kindCodexReview launchKind = "codex_review"
+	kindCodexWriter launchKind = "codex_writer"
 
 	kindAntigravityReview  launchKind = "antigravity_review"
 	kindAntigravityCall    launchKind = "antigravity_call"
@@ -90,9 +91,11 @@ const (
 )
 
 var allLaunchKinds = []launchKind{
-	kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall,
+	kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindCodexWriter, kindAntigravityReview, kindAntigravityCall,
 	kindAntigravitySession,
 }
+
+func (k launchKind) writes() bool { return k == kindWriter || k == kindCodexWriter }
 
 func (k launchKind) isReview() bool {
 	return k == kindReview || k == kindCodexReview || k == kindAntigravityReview
@@ -100,7 +103,7 @@ func (k launchKind) isReview() bool {
 
 func (k launchKind) valid() bool {
 	switch k {
-	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall,
+	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindCodexWriter, kindAntigravityReview, kindAntigravityCall,
 		kindAntigravitySession:
 		return true
 	default:
@@ -115,20 +118,21 @@ type supervisedProcess struct {
 }
 
 type supervisorRequest struct {
-	Version         string            `json:"version"`
-	RunID           string            `json:"run_id"`
-	Kind            launchKind        `json:"kind"`
-	Repository      string            `json:"repository"`
-	BaseRef         string            `json:"base_ref"`
-	BaseSHA         string            `json:"base_sha"`
-	Canary          supervisedProcess `json:"canary"`
-	Program         supervisedProcess `json:"program"`
-	StallLimit      int64             `json:"stall_limit_ns"`
-	EndGrace        int64             `json:"end_grace_ns"`
-	EndProofTimeout int64             `json:"end_proof_timeout_ns"`
-	Simulator       *simulatorRequest `json:"simulator"`
-	AskUsage        bool              `json:"ask_usage,omitempty"`
-	Model           string            `json:"model,omitempty"`
+	Version         string             `json:"version"`
+	RunID           string             `json:"run_id"`
+	Kind            launchKind         `json:"kind"`
+	Repository      string             `json:"repository"`
+	BaseRef         string             `json:"base_ref"`
+	BaseSHA         string             `json:"base_sha"`
+	Canary          supervisedProcess  `json:"canary"`
+	Program         supervisedProcess  `json:"program"`
+	StallLimit      int64              `json:"stall_limit_ns"`
+	EndGrace        int64              `json:"end_grace_ns"`
+	EndProofTimeout int64              `json:"end_proof_timeout_ns"`
+	Simulator       *simulatorRequest  `json:"simulator"`
+	AskUsage        bool               `json:"ask_usage,omitempty"`
+	Model           string             `json:"model,omitempty"`
+	CodexRelay      *codexRelayRequest `json:"codex_relay,omitempty"`
 }
 
 func (r supervisorRequest) check(runID string) error {
@@ -150,6 +154,10 @@ func (r supervisorRequest) check(runID string) error {
 	}
 	if (r.Kind == kindAntigravitySession) != (r.Model != "") || r.Model != "" && !antigravitySessionModel(r.Model) {
 		return fmt.Errorf("cordon: a %s launch may not name the model %q", r.Kind, r.Model)
+	}
+	if codex := r.Kind == kindCodexReview || r.Kind == kindCodexWriter; codex != (r.CodexRelay != nil) ||
+		codex && !validCodexUpstream(r.CodexRelay.Upstream) {
+		return errors.New("cordon: the supervisor request's Codex relay is not this launch's")
 	}
 	return nil
 }

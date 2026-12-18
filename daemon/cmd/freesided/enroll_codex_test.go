@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type commandCodexAuthRefresher struct {
@@ -24,10 +24,10 @@ type commandCodexAuthRefresher struct {
 
 func (f *commandCodexAuthRefresher) RefreshCodexAuth(
 	_ context.Context, refreshToken string,
-) (ward.CodexAuthRefreshTokens, error) {
+) (credential.CodexAuthRefreshTokens, error) {
 	f.calls++
 	f.input = refreshToken
-	return ward.CodexAuthRefreshTokens{
+	return credential.CodexAuthRefreshTokens{
 		IDToken: "rotated-id", AccessToken: commandCodexJWT(time.Now().UTC().Add(4 * time.Hour)),
 		RefreshToken: "rotated-refresh",
 	}, nil
@@ -145,7 +145,7 @@ func TestEnrollCodexCommandEnrollsWithApprovedRecipe(t *testing.T) {
 	if refresher.calls != 1 || refresher.input != "operator-refresh" {
 		t.Fatalf("refresh calls = %d, input = %q", refresher.calls, refresher.input)
 	}
-	var result ward.CodexAuthEnrollmentResult
+	var result credential.CodexAuthEnrollmentResult
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("decode result %q: %v", stdout, err)
 	}

@@ -1,4 +1,4 @@
-package ward
+package credential
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type fakeCodexAuthEnrollmentJournal struct {
@@ -27,7 +28,7 @@ type fakeCodexAuthEnrollmentJournal struct {
 	initial       bool
 	item          domain.AttentionItem
 	projectMutate func(*domain.AttentionItem)
-	bootstrap     *EnrollmentBootstrap
+	bootstrap     *runnerio.EnrollmentBootstrap
 	generation    *domain.EnrollmentGeneration
 }
 
@@ -36,7 +37,7 @@ func (j *fakeCodexAuthEnrollmentJournal) Begin(
 	identity domain.AuthIdentity,
 	_ domain.ProjectID,
 	holder domain.InvocationID,
-	bootstrap *EnrollmentBootstrap,
+	bootstrap *runnerio.EnrollmentBootstrap,
 	now, expiresAt time.Time,
 ) (domain.AuthStoreMutationLease, error) {
 	j.beginCalls++
@@ -146,7 +147,7 @@ func TestEnrollCodexAuthSpendsInputAndProjectsVerifiedRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth, _, err := inspectCodexHostAuth(CodexAuthSubscription, written)
+	auth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, written)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +160,7 @@ func TestEnrollCodexAuthSpendsInputAndProjectsVerifiedRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inputAuth, _, err := inspectCodexHostAuth(CodexAuthSubscription, input)
+	inputAuth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, input)
 	if err != nil || inputAuth.Tokens == nil || inputAuth.Tokens.RefreshToken == nil ||
 		*inputAuth.Tokens.RefreshToken != "operator-refresh" {
 		t.Fatalf("operator input was mutated: %v", err)
@@ -450,8 +451,8 @@ func TestEnrollCodexAuthReplacesUnboundTerminalRefreshIntent(t *testing.T) {
 	if err := os.WriteFile(storePath, predecessor, 0o600); err != nil { //nolint:gosec // test path is under a hardened t.TempDir root
 		t.Fatal(err)
 	}
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		cfg.AuthStoreRoot, storePath, maxCodexAuthSnapshotBytes,
+	_, body, metadata, err := ReadPrivateFile(
+		cfg.AuthStoreRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -484,8 +485,8 @@ func TestEnrollCodexAuthKeepsUnboundIntentAfterLeaseLoss(t *testing.T) {
 	if err := os.WriteFile(storePath, predecessor, 0o600); err != nil { //nolint:gosec // test path is under a hardened t.TempDir root
 		t.Fatal(err)
 	}
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		cfg.AuthStoreRoot, storePath, maxCodexAuthSnapshotBytes,
+	_, body, metadata, err := ReadPrivateFile(
+		cfg.AuthStoreRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -577,8 +578,8 @@ func TestCodexAuthRecoveryDoesNotDeleteSuccessorIntentAfterDiscard(t *testing.T)
 	if err := os.WriteFile(storePath, external, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		cfg.AuthStoreRoot, storePath, maxCodexAuthSnapshotBytes,
+	_, body, metadata, err := ReadPrivateFile(
+		cfg.AuthStoreRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -784,8 +785,8 @@ func seedCodexAuthEnrollmentCrash(
 	); err != nil {
 		t.Fatal(err)
 	}
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		root, path, maxCodexAuthSnapshotBytes,
+	_, body, metadata, err := ReadPrivateFile(
+		root, path, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)

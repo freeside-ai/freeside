@@ -1,4 +1,4 @@
-package ward
+package credential
 
 import (
 	"bytes"
@@ -15,11 +15,12 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func recoverCodexAuthRefreshTransaction(
 	root, path string, id domain.AuthIdentityID, currentBody []byte,
-	currentMetadata codexReviewInputMetadata, refreshThreshold time.Duration,
+	currentMetadata PrivateFileMetadata, refreshThreshold time.Duration,
 ) (bool, error) {
 	return recoverCodexAuthRefreshTransactionWithIntent(
 		root, path, id, currentBody, currentMetadata, refreshThreshold,
@@ -82,7 +83,7 @@ func TestCodexAuthHTTPRefresherMatchesPinnedCodexRequest(t *testing.T) {
 	t.Parallel()
 	const oldRefresh = "old-family-token"
 	client := &http.Client{Transport: codexAuthRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPost || req.URL.String() != codexAuthRefreshEndpoint {
+		if req.Method != http.MethodPost || req.URL.String() != runnerio.CodexAuthRefreshEndpoint {
 			t.Fatalf("request = %s %s", req.Method, req.URL)
 		}
 		if got := req.Header.Get("Content-Type"); got != "application/json" {
@@ -97,7 +98,7 @@ func TestCodexAuthHTTPRefresherMatchesPinnedCodexRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := map[string]string{
-			"client_id": codexAuthRefreshClientID, "grant_type": "refresh_token",
+			"client_id": runnerio.CodexAuthRefreshClientID, "grant_type": "refresh_token",
 			"refresh_token": oldRefresh,
 		}
 		if len(got) != len(want) {
@@ -116,7 +117,7 @@ func TestCodexAuthHTTPRefresherMatchesPinnedCodexRequest(t *testing.T) {
 			Header: make(http.Header),
 		}, nil
 	})}
-	refresher := &codexAuthHTTPRefresher{client: client, endpoint: codexAuthRefreshEndpoint}
+	refresher := &codexAuthHTTPRefresher{client: client, endpoint: runnerio.CodexAuthRefreshEndpoint}
 
 	got, err := refresher.RefreshCodexAuth(context.Background(), oldRefresh)
 	if err != nil {
@@ -158,7 +159,7 @@ func TestCodexAuthHTTPRefresherRedactsRevokedResponse(t *testing.T) {
 			Header: make(http.Header),
 		}, nil
 	})}
-	refresher := &codexAuthHTTPRefresher{client: client, endpoint: codexAuthRefreshEndpoint}
+	refresher := &codexAuthHTTPRefresher{client: client, endpoint: runnerio.CodexAuthRefreshEndpoint}
 
 	_, err := refresher.RefreshCodexAuth(context.Background(), secret)
 	var refreshErr *CodexAuthRefreshError
@@ -176,7 +177,7 @@ func TestCodexAuthHTTPRefresherRedactsRevokedResponse(t *testing.T) {
 
 func TestPrepareCodexReviewAuthRotatesUnderLease(t *testing.T) {
 	t.Parallel()
-	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	rt, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch)
 	leaser := &fakeLeaser{rt: rt, volume: launch.AuthSnapshot}
 	refresher := &fakeCodexAuthRefresher{tokens: CodexAuthRefreshTokens{
@@ -193,7 +194,7 @@ func TestPrepareCodexReviewAuthRotatesUnderLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("prepareCodexReviewAuth = %v", err)
 	}
 	if refresher.calls != 1 || refresher.input != "old-refresh" {
@@ -229,7 +230,7 @@ func TestPrepareCodexReviewAuthRotatesUnderLease(t *testing.T) {
 		t.Fatal("host auth store did not atomically advance to the rotated family")
 	}
 	assertNoCodex0167TokenMembers(t, body)
-	snapshot, _, err := codexReviewAgentAuthSnapshot(launch.AuthMode, body)
+	snapshot, _, err := CodexAgentAuthSnapshot(launch.AuthMode, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestPrepareCodexReviewAuthRotatesUnderLease(t *testing.T) {
 
 func TestPrepareCodexReviewAuthKeepsCodex0167TokenMembers(t *testing.T) {
 	t.Parallel()
-	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	rt, cfg, launch := testCodexAuth(t)
 	host := marshalCodexHostAuthDocument(t, codex0167HostAuthDocument(
 		t, "old-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch,
 	))
@@ -259,7 +260,7 @@ func TestPrepareCodexReviewAuthKeepsCodex0167TokenMembers(t *testing.T) {
 	cfg.AuthState = &fakeCodexAuthState{}
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("prepareCodexReviewAuth = %v", err)
 	}
 	body, err := os.ReadFile(launch.AuthSnapshot)
@@ -274,7 +275,7 @@ func TestPrepareCodexReviewAuthKeepsCodex0167TokenMembers(t *testing.T) {
 
 func TestPrepareCodexReviewAuthKeepsStoredIDTokenWhenProviderOmitsIt(t *testing.T) {
 	t.Parallel()
-	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	rt, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch)
 	refresher := &fakeCodexAuthRefresher{tokens: CodexAuthRefreshTokens{
 		AccessToken:  codexReviewJWT(t, codexReviewEpoch.Add(4*time.Hour)),
@@ -285,7 +286,7 @@ func TestPrepareCodexReviewAuthKeepsStoredIDTokenWhenProviderOmitsIt(t *testing.
 	cfg.AuthState = &fakeCodexAuthState{}
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("prepareCodexReviewAuth = %v", err)
 	}
 	if refresher.calls != 1 {
@@ -312,7 +313,7 @@ func TestPrepareCodexReviewAuthKeepsStoredIDTokenWhenProviderOmitsIt(t *testing.
 
 func TestPrepareCodexReviewAuthHealthyTokenStillSerializesWithRefresh(t *testing.T) {
 	t.Parallel()
-	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	rt, cfg, launch := testCodexAuth(t)
 	leaser := &fakeLeaser{rt: rt, volume: launch.AuthSnapshot}
 	refresher := &fakeCodexAuthRefresher{}
 	cfg.AuthStoreLeaser = leaser
@@ -321,10 +322,10 @@ func TestPrepareCodexReviewAuthHealthyTokenStillSerializesWithRefresh(t *testing
 	cfg.AuthState = state
 	cfg.AccessTokenRefreshThreshold = 90 * time.Minute
 
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("first healthy prepare = %v", err)
 	}
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("second healthy prepare = %v", err)
 	}
 	if refresher.calls != 0 || !leaser.released {
@@ -343,14 +344,14 @@ func TestPrepareCodexReviewAuthHealthyTokenStillSerializesWithRefresh(t *testing
 
 func TestAcquireCodexReviewAuthExcludesConcurrentSameIdentity(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	leaser := &fakeLeaser{volume: launch.AuthSnapshot}
 	cfg.AuthStoreLeaser = leaser
 	cfg.AuthRefresher = &fakeCodexAuthRefresher{}
 	state := &fakeCodexAuthState{}
 	cfg.AuthState = state
 
-	guard, err := lifecycle.acquireCodexReviewAuth(context.Background(), cfg, launch)
+	guard, err := AcquireCodexAuth(context.Background(), cfg, launch)
 	if err != nil {
 		t.Fatalf("first launch admission = %v", err)
 	}
@@ -365,85 +366,21 @@ func TestAcquireCodexReviewAuthExcludesConcurrentSameIdentity(t *testing.T) {
 			AcquiredAt: now, ExpiresAt: expiresAt,
 		}, nil
 	}
-	if _, err := lifecycle.acquireCodexReviewAuth(context.Background(), cfg, launch); err == nil {
+	if _, err := AcquireCodexAuth(context.Background(), cfg, launch); err == nil {
 		t.Fatal("second same-identity launch entered while the first held admission")
 	}
 	state.needs = true
-	if err := verifyCodexAuthLaunchAdmission(context.Background(), cfg, launch, guard); !errors.Is(err, ErrCodexAuthNeedsReenrollment) {
+	if err := guard.VerifyAdmission(context.Background(), launch); !errors.Is(err, ErrCodexAuthNeedsReenrollment) {
 		t.Fatalf("final marker admission = %v, want re-enrollment refusal", err)
 	}
-	if err := lifecycle.releaseCodexReviewAuthLease(context.Background(), guard); err != nil {
+	if err := guard.Release(context.Background()); err != nil {
 		t.Fatalf("release first launch admission = %v", err)
-	}
-}
-
-func TestCodexReviewHoldsAuthLeaseThroughContainerStart(t *testing.T) {
-	t.Parallel()
-	lifecycle, rt, cfg, launchSpec, _ := testCodexReviewLifecycle(t)
-	leaser, ok := cfg.AuthStoreLeaser.(*fakeLeaser)
-	if !ok {
-		t.Fatal("test lifecycle has an unexpected auth leaser")
-	}
-	startedUnderLease := false
-	rt.onStart = func(id string) error {
-		if id == codexReviewContainerName(launchSpec.RunID) {
-			if leaser.released {
-				t.Fatal("Codex review container started after the auth lease was released")
-			}
-			startedUnderLease = true
-		}
-		return nil
-	}
-	launch, err := lifecycle.CodexReview(context.Background(), cfg, launchSpec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = launch.Close() })
-	if !startedUnderLease || !leaser.released {
-		t.Fatalf("started under lease = %t, released after start = %t", startedUnderLease, leaser.released)
-	}
-}
-
-func TestCodexReviewReleaseFailureAfterStartReapsBeforeHandoff(t *testing.T) {
-	t.Parallel()
-	lifecycle, rt, cfg, launchSpec, journal := testCodexReviewLifecycle(t)
-	leaser, ok := cfg.AuthStoreLeaser.(*fakeLeaser)
-	if !ok {
-		t.Fatal("test lifecycle has an unexpected auth leaser")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	releases := 0
-	leaser.onRelease = func(
-		domain.AuthIdentityID, domain.InvocationID, int64, time.Time,
-	) error {
-		releases++
-		if releases == 1 {
-			cancel()
-			return errors.New("fixture: auth lease release unavailable")
-		}
-		leaser.released = true
-		return nil
-	}
-
-	launch, err := lifecycle.CodexReview(ctx, cfg, launchSpec)
-	if err == nil || launch != nil {
-		t.Fatalf("CodexReview = (%#v, %v), want reaped release failure", launch, err)
-	}
-	if _, exists := rt.ctrs[codexReviewContainerName(launchSpec.RunID)]; exists {
-		t.Fatal("release failure stranded the started Codex review container")
-	}
-	if journal.intent == nil || journal.intent.State != CodexReviewIntentClosed {
-		t.Fatalf("intent after release failure = %#v, want closed", journal.intent)
-	}
-	if releases != 2 || !leaser.released {
-		t.Fatalf("auth lease releases = %d, eventually released = %t", releases, leaser.released)
 	}
 }
 
 func TestCodexAuthStartReservationRejectsExpiryDuringLeaseRead(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	now := codexReviewEpoch
 	cfg.Now = func() time.Time { return now }
 	leaser := &fakeLeaser{volume: launch.AuthSnapshot}
@@ -451,7 +388,7 @@ func TestCodexAuthStartReservationRejectsExpiryDuringLeaseRead(t *testing.T) {
 	cfg.AuthRefresher = &fakeCodexAuthRefresher{}
 	cfg.AuthState = &fakeCodexAuthState{}
 
-	guard, err := lifecycle.acquireCodexReviewAuth(context.Background(), cfg, launch)
+	guard, err := AcquireCodexAuth(context.Background(), cfg, launch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,17 +403,17 @@ func TestCodexAuthStartReservationRejectsExpiryDuringLeaseRead(t *testing.T) {
 		now = current.ExpiresAt
 		return current, nil
 	}
-	if _, _, err := guard.reserveStart(context.Background()); err == nil {
+	if _, _, err := guard.ReserveStart(context.Background()); err == nil {
 		t.Fatal("start reservation accepted a lease that expired during its store read")
 	}
-	if err := lifecycle.releaseCodexReviewAuthLease(context.Background(), guard); err != nil {
+	if err := guard.Release(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCodexAuthStartReservationBindsDeadlineBeforeFinalClockRead(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	now := codexReviewEpoch
 	clockReads := 0
 	delayFinalRead := false
@@ -491,14 +428,14 @@ func TestCodexAuthStartReservationBindsDeadlineBeforeFinalClockRead(t *testing.T
 	cfg.AuthStoreLeaser = leaser
 	cfg.AuthRefresher = &fakeCodexAuthRefresher{}
 	cfg.AuthState = &fakeCodexAuthState{}
-	guard, err := lifecycle.acquireCodexReviewAuth(context.Background(), cfg, launch)
+	guard, err := AcquireCodexAuth(context.Background(), cfg, launch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clockReads = 0
 	delayFinalRead = true
 	before := time.Now()
-	startCtx, cancel, err := guard.reserveStart(context.Background())
+	startCtx, cancel, err := guard.ReserveStart(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,14 +444,14 @@ func TestCodexAuthStartReservationBindsDeadlineBeforeFinalClockRead(t *testing.T
 	if !ok || deadline.After(before.Add(codexAuthStartTimeout+10*time.Millisecond)) {
 		t.Fatalf("start deadline = %v, want it bound before the delayed clock read", deadline)
 	}
-	if err := lifecycle.releaseCodexReviewAuthLease(context.Background(), guard); err != nil {
+	if err := guard.Release(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestPrepareCodexReviewAuthKeepsPrecallIntentFailureRetryable(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	refresher := &fakeCodexAuthRefresher{tokens: CodexAuthRefreshTokens{
 		AccessToken:  codexReviewJWT(t, codexReviewEpoch.Add(4*time.Hour)),
@@ -533,7 +470,7 @@ func TestPrepareCodexReviewAuthKeepsPrecallIntentFailureRetryable(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+	err := PrepareCodexAuth(context.Background(), cfg, launch)
 	if err == nil || errors.Is(err, ErrCodexAuthNeedsReenrollment) ||
 		state.marks != 0 || refresher.calls != 0 {
 		t.Fatalf(
@@ -544,7 +481,7 @@ func TestPrepareCodexReviewAuthKeepsPrecallIntentFailureRetryable(t *testing.T) 
 	if err := os.RemoveAll(planted); err != nil {
 		t.Fatal(err)
 	}
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("retry after intent persistence recovery = %v", err)
 	}
 	if state.marks != 0 || refresher.calls != 1 {
@@ -554,13 +491,13 @@ func TestPrepareCodexReviewAuthKeepsPrecallIntentFailureRetryable(t *testing.T) 
 
 func TestPrepareCodexReviewAuthRecoversPendingRotationWithoutProvider(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch)
 	pendingBody := codexHostAuthBody(
 		t, "rotated-refresh", codexReviewEpoch.Add(4*time.Hour), codexReviewEpoch.Add(time.Minute),
 	)
-	_, currentBody, currentMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, currentBody, currentMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -589,7 +526,7 @@ func TestPrepareCodexReviewAuthRecoversPendingRotationWithoutProvider(t *testing
 	cfg.AuthState = &fakeCodexAuthState{}
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-	if err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch); err != nil {
+	if err := PrepareCodexAuth(context.Background(), cfg, launch); err != nil {
 		t.Fatalf("prepareCodexReviewAuth = %v", err)
 	}
 	if refresher.calls != 0 {
@@ -640,12 +577,12 @@ func TestRecoverCodexAuthRefreshTransactionRevalidatesPendingRotation(t *testing
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+			_, cfg, launch := testCodexAuth(t)
 			setCodexHostAuth(
 				t, cfg, launch, "old-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch,
 			)
-			_, predecessorBody, predecessorMetadata, err := readCodexReviewInputWithMetadata(
-				cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+			_, predecessorBody, predecessorMetadata, err := ReadPrivateFile(
+				cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -702,10 +639,10 @@ func TestRecoverCodexAuthRefreshTransactionRevalidatesPendingRotation(t *testing
 
 func TestRecoverCodexAuthRefreshTransactionPreservesChangedPredecessor(t *testing.T) {
 	t.Parallel()
-	_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "predecessor-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch)
-	_, predecessorBody, predecessorMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, predecessorBody, predecessorMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -731,8 +668,8 @@ func TestRecoverCodexAuthRefreshTransactionPreservesChangedPredecessor(t *testin
 		t.Fatal(err)
 	}
 
-	_, externalBody, externalMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, externalBody, externalMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -762,10 +699,10 @@ func TestRecoverCodexAuthRefreshTransactionPreservesChangedPredecessor(t *testin
 
 func TestRecoverCodexAuthRefreshTransactionRefusesAmbiguousCall(t *testing.T) {
 	t.Parallel()
-	_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "predecessor-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch)
-	_, predecessorBody, predecessorMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, predecessorBody, predecessorMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -787,10 +724,10 @@ func TestRecoverCodexAuthRefreshTransactionRefusesAmbiguousCall(t *testing.T) {
 
 func TestRecoverCodexAuthRefreshTransactionDiscardsPartialPendingAfterReenrollment(t *testing.T) {
 	t.Parallel()
-	_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "predecessor-refresh", codexReviewEpoch.Add(90*time.Minute), codexReviewEpoch)
-	_, predecessorBody, predecessorMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, predecessorBody, predecessorMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -811,8 +748,8 @@ func TestRecoverCodexAuthRefreshTransactionDiscardsPartialPendingAfterReenrollme
 	if err := os.WriteFile(launch.AuthSnapshot, external, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, externalBody, externalMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, externalBody, externalMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -830,9 +767,9 @@ func TestRecoverCodexAuthRefreshTransactionDiscardsPartialPendingAfterReenrollme
 
 func TestRecoverCodexAuthRefreshTransactionIgnoresPartialIntentStage(t *testing.T) {
 	t.Parallel()
-	_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, cfg, launch := testCodexAuth(t)
+	_, body, metadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -859,9 +796,9 @@ func TestRecoverCodexAuthRefreshTransactionIgnoresPartialIntentStage(t *testing.
 
 func TestWriteCodexAuthRefreshIntentDoesNotReplaceExistingIntent(t *testing.T) {
 	t.Parallel()
-	_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	_, cfg, launch := testCodexAuth(t)
+	_, body, metadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -894,7 +831,7 @@ func TestWriteCodexAuthRefreshIntentDoesNotReplaceExistingIntent(t *testing.T) {
 
 func TestPrepareCodexReviewAuthRevocationMarksAndRefusesFast(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "spent-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	refresher := &fakeCodexAuthRefresher{err: &CodexAuthRefreshError{
 		StatusCode: http.StatusBadRequest, Code: "refresh_token_reused", Revoked: true,
@@ -906,7 +843,7 @@ func TestPrepareCodexReviewAuthRevocationMarksAndRefusesFast(t *testing.T) {
 	cfg.AuthState = state
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+	err := PrepareCodexAuth(context.Background(), cfg, launch)
 	if !errors.Is(err, ErrCodexAuthNeedsReenrollment) {
 		t.Fatalf("first prepare = %v, want re-enrollment refusal", err)
 	}
@@ -917,7 +854,7 @@ func TestPrepareCodexReviewAuthRevocationMarksAndRefusesFast(t *testing.T) {
 		t.Fatalf("provider calls = %d, want 1", refresher.calls)
 	}
 
-	err = lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+	err = PrepareCodexAuth(context.Background(), cfg, launch)
 	if !errors.Is(err, ErrCodexAuthNeedsReenrollment) {
 		t.Fatalf("second prepare = %v, want fast re-enrollment refusal", err)
 	}
@@ -931,7 +868,7 @@ func TestPrepareCodexReviewAuthRevocationMarksAndRefusesFast(t *testing.T) {
 
 func TestPrepareCodexReviewAuthPersistsReenrollmentAfterCancellation(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "spent-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	cfg.AuthStoreLeaser = &fakeLeaser{volume: launch.AuthSnapshot}
 	cfg.AuthRefresher = &fakeCodexAuthRefresher{err: &CodexAuthRefreshError{
@@ -942,7 +879,7 @@ func TestPrepareCodexReviewAuthPersistsReenrollmentAfterCancellation(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := lifecycle.prepareCodexReviewAuth(ctx, cfg, launch)
+	err := PrepareCodexAuth(ctx, cfg, launch)
 	if !errors.Is(err, ErrCodexAuthNeedsReenrollment) || state.marks != 1 || state.markCtxErr != nil {
 		t.Fatalf("prepare = %v, marks %d, marker context %v", err, state.marks, state.markCtxErr)
 	}
@@ -951,47 +888,9 @@ func TestPrepareCodexReviewAuthPersistsReenrollmentAfterCancellation(t *testing.
 	}
 }
 
-func TestCodexReviewReenrollmentMarkerRefusesBeforeInputReads(t *testing.T) {
-	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
-	cfg.AuthState = &fakeCodexAuthState{needs: true}
-	if err := os.Remove(launch.AuthSnapshot); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := lifecycle.codexReview(context.Background(), cfg, launch)
-	if !errors.Is(err, ErrCodexAuthNeedsReenrollment) {
-		t.Fatalf("codexReview = %v, want identity-scoped fast refusal", err)
-	}
-}
-
-func TestCodexReviewOutcomeFencePrecedesAuthRefresh(t *testing.T) {
-	t.Parallel()
-	lifecycle, _, cfg, launch, journal := testCodexReviewLifecycle(t)
-	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
-	refresher := &fakeCodexAuthRefresher{tokens: CodexAuthRefreshTokens{
-		AccessToken:  codexReviewJWT(t, codexReviewEpoch.Add(4*time.Hour)),
-		RefreshToken: "new-refresh",
-	}}
-	leaser := &fakeLeaser{volume: launch.AuthSnapshot}
-	cfg.AuthStoreLeaser = leaser
-	cfg.AuthRefresher = refresher
-	journal.outcomes = map[string]CodexReviewSourceOutcome{launch.RunID: {
-		InvocationID: domain.InvocationID(launch.RunID),
-		FailureClass: domain.ReviewFailureTransient, Failure: "already terminal",
-	}}
-
-	if _, err := lifecycle.codexReview(context.Background(), cfg, launch); err == nil {
-		t.Fatal("terminal outcome allowed a second launch")
-	}
-	if refresher.calls != 0 || len(leaser.holders) != 0 {
-		t.Fatalf("outcome fence followed auth mutation: provider %d, lease holders %v", refresher.calls, leaser.holders)
-	}
-}
-
 func TestPrepareCodexReviewAuthLeaseRefusalDoesNotCallProvider(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	refresher := &fakeCodexAuthRefresher{}
 	leaser := &fakeLeaser{volume: launch.AuthSnapshot, onAcquire: func(
@@ -1004,8 +903,8 @@ func TestPrepareCodexReviewAuthLeaseRefusalDoesNotCallProvider(t *testing.T) {
 	cfg.AuthState = &fakeCodexAuthState{}
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
-	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
+	err := PrepareCodexAuth(context.Background(), cfg, launch)
+	wantCheckFailure(t, err, runnerio.CheckAuthStoreMutationLease)
 	if refresher.calls != 0 {
 		t.Fatalf("provider calls = %d, want none without the lease", refresher.calls)
 	}
@@ -1013,7 +912,7 @@ func TestPrepareCodexReviewAuthLeaseRefusalDoesNotCallProvider(t *testing.T) {
 
 func TestPrepareCodexReviewAuthRejectsNonOpenAIIdentity(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	refresher := &fakeCodexAuthRefresher{}
 	leaser := &fakeLeaser{identity: domain.AuthIdentity{
@@ -1025,8 +924,8 @@ func TestPrepareCodexReviewAuthRejectsNonOpenAIIdentity(t *testing.T) {
 	cfg.AuthState = &fakeCodexAuthState{}
 	cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
-	if !errors.Is(err, ErrInvalidCodexReviewSpec) {
+	err := PrepareCodexAuth(context.Background(), cfg, launch)
+	if !errors.Is(err, runnerio.ErrInvalidCodexReviewSpec) {
 		t.Fatalf("prepare = %v, want provider-binding refusal", err)
 	}
 	if refresher.calls != 0 {
@@ -1036,40 +935,19 @@ func TestPrepareCodexReviewAuthRejectsNonOpenAIIdentity(t *testing.T) {
 
 func TestPrepareCodexReviewAuthRejectsIdentityBoundToAnotherStore(t *testing.T) {
 	t.Parallel()
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	refresher := &fakeCodexAuthRefresher{}
 	cfg.AuthStoreLeaser = &fakeLeaser{volume: filepath.Join(cfg.InputRoot, "another-auth.json")}
 	cfg.AuthRefresher = refresher
 	cfg.AuthState = &fakeCodexAuthState{}
 
-	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
-	if !errors.Is(err, ErrInvalidCodexReviewSpec) {
+	err := PrepareCodexAuth(context.Background(), cfg, launch)
+	if !errors.Is(err, runnerio.ErrInvalidCodexReviewSpec) {
 		t.Fatalf("prepare = %v, want identity/store binding refusal", err)
 	}
 	if refresher.calls != 0 {
 		t.Fatalf("provider calls = %d, want none for a mismatched store binding", refresher.calls)
-	}
-}
-
-func TestCodexReviewSubscriptionRequiresHostRefreshDependencies(t *testing.T) {
-	t.Parallel()
-	_, _, cfg, launch, _ := testCodexReviewLifecycle(t)
-	for _, tc := range []struct {
-		name   string
-		remove func(*CodexReviewConfig)
-	}{
-		{"leaser", func(cfg *CodexReviewConfig) { cfg.AuthStoreLeaser = nil }},
-		{"refresher", func(cfg *CodexReviewConfig) { cfg.AuthRefresher = nil }},
-		{"state", func(cfg *CodexReviewConfig) { cfg.AuthState = nil }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			broken := cfg
-			tc.remove(&broken)
-			if err := validateCodexReviewLaunchStructure(codexReviewProvider{}, broken, launch); !errors.Is(err, ErrInvalidCodexReviewSpec) {
-				t.Fatalf("validation = %v, want configuration refusal", err)
-			}
-		})
 	}
 }
 
@@ -1144,7 +1022,7 @@ func TestPrepareCodexReviewAuthRejectsInvalidReturnedTokensBeforeMutation(t *tes
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+			_, cfg, launch := testCodexAuth(t)
 			oldRefresh := tc.oldRefresh
 			if oldRefresh == "" {
 				oldRefresh = "old-refresh"
@@ -1161,7 +1039,7 @@ func TestPrepareCodexReviewAuthRejectsInvalidReturnedTokensBeforeMutation(t *tes
 			cfg.AuthState = state
 			cfg.AccessTokenRefreshThreshold = 2 * time.Hour
 
-			err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+			err := PrepareCodexAuth(context.Background(), cfg, launch)
 			if !errors.Is(err, ErrCodexAuthNeedsReenrollment) || state.marks != 1 {
 				t.Fatalf("prepare = %v, marks %d; want re-enrollment", err, state.marks)
 			}
@@ -1182,7 +1060,7 @@ func TestPrepareCodexReviewAuthRejectsInvalidReturnedTokensBeforeMutation(t *tes
 			)); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("pending rotation = %v, want none for rejected tokens", statErr)
 			}
-			secondErr := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+			secondErr := PrepareCodexAuth(context.Background(), cfg, launch)
 			if !errors.Is(secondErr, ErrCodexAuthNeedsReenrollment) || refresher.calls != 1 {
 				t.Fatalf(
 					"second prepare = %v, provider calls %d; want fast refusal",
@@ -1272,7 +1150,7 @@ func assertNoCodex0167TokenMembers(t *testing.T, body []byte) {
 }
 
 func setCodexHostAuth(
-	t *testing.T, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
+	t *testing.T, cfg CodexAuthConfig, launch CodexAuthLaunch,
 	refresh string, expires, lastRefresh time.Time,
 ) {
 	t.Helper()
@@ -1280,8 +1158,8 @@ func setCodexHostAuth(
 	if err := os.WriteFile(launch.AuthSnapshot, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := readCodexReviewInput(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	if _, _, err := readPrivateFileBody(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	); err != nil {
 		t.Fatalf("test host auth hardening: %v", err)
 	}
@@ -1303,12 +1181,12 @@ func assertCallOrder(t *testing.T, calls []string, ordered ...string) {
 func TestPrepareCodexReviewAuthErrorCarriesNoReturnedToken(t *testing.T) {
 	t.Parallel()
 	const access, refresh = "returned-access-not-a-jwt-0123456789", "returned-refresh-0123456789"
-	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	_, cfg, launch := testCodexAuth(t)
 	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
 	cfg.AuthStoreLeaser = &fakeLeaser{volume: launch.AuthSnapshot}
 	cfg.AuthRefresher = &fakeCodexAuthRefresher{tokens: CodexAuthRefreshTokens{AccessToken: access, RefreshToken: refresh}}
 	cfg.AuthState = &fakeCodexAuthState{}
-	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+	err := PrepareCodexAuth(context.Background(), cfg, launch)
 	if err == nil {
 		t.Fatal("prepare accepted a malformed returned access token")
 	}
@@ -1329,37 +1207,11 @@ func TestCodexAuthHTTPRefresherDropsAnUnknownVendorCode(t *testing.T) {
 			Header:     make(http.Header),
 		}, nil
 	})}
-	refresher := &codexAuthHTTPRefresher{client: client, endpoint: codexAuthRefreshEndpoint}
+	refresher := &codexAuthHTTPRefresher{client: client, endpoint: runnerio.CodexAuthRefreshEndpoint}
 	_, err := refresher.RefreshCodexAuth(context.Background(), "refresh")
 	var refreshErr *CodexAuthRefreshError
 	if !errors.As(err, &refreshErr) || refreshErr.Revoked || refreshErr.Code != "" ||
 		refreshErr.StatusCode != http.StatusBadRequest {
 		t.Fatalf("refresh error = %+v, want status only, no code, not revoked", refreshErr)
-	}
-}
-
-func TestCodexAPIKeyReviewLeaseIsANonNilNoOp(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	strategy := codexCredentialStrategy{lc: &CodexReviewLifecycle{}}
-	lease, err := strategy.acquireLease(ctx, CodexReviewConfig{}, CodexReviewLaunchSpec{AuthMode: CodexAuthAPIKey})
-	if err != nil || lease == nil {
-		t.Fatalf("acquireLease = %v, %v; want a non-nil lease", lease, err)
-	}
-	if err := lease.verifyStillAdmissible(ctx); err != nil {
-		t.Fatalf("verifyStillAdmissible = %v, want nil for a no-refresh lease", err)
-	}
-	startCtx, cancel, err := lease.reserveStartAdmission(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	if startCtx.Err() == nil || ctx.Err() != nil {
-		t.Fatal("start context is not a cancelable child of the launch context")
-	}
-	for range 2 {
-		if err := lease.release(ctx); err != nil {
-			t.Fatalf("release = %v, want a repeatable no-op", err)
-		}
 	}
 }

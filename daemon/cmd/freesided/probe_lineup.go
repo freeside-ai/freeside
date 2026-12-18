@@ -19,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -196,15 +197,15 @@ type reviewCredentialVerdict struct {
 }
 
 func checkReviewCredential(settings *loadedDeputySettings, now time.Time, stdout io.Writer) error {
-	floor := ward.CodexAuthProductionLifetimeFloor
+	floor := credential.CodexAuthProductionLifetimeFloor
 	verdict := reviewCredentialVerdict{
 		Harness: settings.reviewHarness(), AuthMode: settings.Review.AuthMode, LifetimeFloor: floor.String(),
 	}
 	if verdict.Harness == domain.HarnessClientCodexCLI {
-		_, expiresAt, err := ward.InspectCodexAuthReadiness(
+		_, expiresAt, err := credential.InspectCodexAuthReadiness(
 			settings.Review.InputRoot, settings.Review.AuthSnapshot, settings.Review.AuthMode,
 			domain.AuthIdentityID(settings.AgentTree.ReviewAuthIdentity), now,
-			floor, ward.CodexAuthProductionRefreshThreshold, false,
+			floor, credential.CodexAuthProductionRefreshThreshold, false,
 		)
 		switch {
 		case err == nil:

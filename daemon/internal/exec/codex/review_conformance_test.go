@@ -39,6 +39,10 @@ func TestCordonReviewArgsKeepTheWardedReviewFlagsWithTheSandboxOff(t *testing.T)
 			t.Errorf("CordonReviewArgs(%q) passed", tc)
 		}
 	}
+	write, err := CordonWriteArgs("gpt-6.1-terra", "high")
+	if err != nil || slices.Contains(write, "resume") || !slices.Contains(write, "--ephemeral") {
+		t.Fatalf("CordonWriteArgs = %q, %v; want a fresh, ephemeral writer the cordon accepts", write, err)
+	}
 }
 
 func TestJudgeCordonReviewConformanceGrantsOnlyWhatTheStreamShows(t *testing.T) {

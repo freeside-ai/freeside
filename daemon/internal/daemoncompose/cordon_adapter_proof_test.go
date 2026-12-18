@@ -15,13 +15,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
-	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
@@ -309,8 +308,6 @@ func TestCordonedAdapterProofRecoveryRefusesASeedOutsideItsSeedRoot(t *testing.T
 	}
 }
 
-type containerlessRuntime struct{ ward.Runtime }
-
 func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 	t.Parallel()
 	const identity domain.AuthIdentityID = "codex-primary"
@@ -325,24 +322,49 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 	authStore := filepath.Join(inputRoot, "auth.json")
 	expires := time.Now().UTC().Add(12 * time.Hour).Truncate(time.Second)
 	claims := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, expires.Unix()))
-	if err := os.WriteFile(authStore, fmt.Appendf(nil,
-		`{"OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":"fixture-refresh"},"last_refresh":%q}`,
-		claims, time.Now().UTC().Format(time.RFC3339Nano)), 0o600); err != nil {
+	body := fmt.Appendf(nil,
+		`{"OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":"fixture-refresh","account_id":"acct-fixture"},"last_refresh":%q}`,
+		claims, time.Now().UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(authStore, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	manifest := domain.Digest(contentaddr.Sum(body))
 	st := storetest.Open(t, filepath.Join(root, "freeside.db"), store.Options{})
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		return tx.RecordAuthIdentity(t.Context(), domain.AuthIdentity{
-			ID: identity, Provider: domain.AuthProviderOpenAI, Enabled: true, AuthStoreMutationLease: true,
-			Interim: domain.InterimClientFacts{
-				AuthStoreVolume: authStore, RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
-			},
-		}, time.Now().UTC())
-	}); err != nil {
-		t.Fatal(err)
-	}
 	adapters, err := wardstore.New(st)
 	if err != nil {
+		t.Fatal(err)
+	}
+	const account = "acct-fixture"
+	enrollmentID := domain.ClientEnrollmentID(string(identity) + "/codex_cli")
+	now := time.Now().UTC()
+	holder := domain.InvocationID("enroll-" + string(identity))
+	lease, err := adapters.Claude.Begin(t.Context(), domain.AuthIdentity{
+		ID: identity, Provider: domain.AuthProviderOpenAI, AccountBinding: account, Enabled: true,
+		AuthStoreMutationLease: true, CostOwner: "operator",
+		Interim: domain.InterimClientFacts{
+			AuthStoreVolume: authStore, RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+		},
+	}, runnerio.EnrollmentBootstrap{
+		Enrollment: domain.ClientEnrollment{
+			ID: enrollmentID, AuthIdentityID: identity, HarnessClient: domain.HarnessClientCodexCLI,
+			Route: "openai-subscription", AuthMethod: domain.AuthMethodOAuth,
+			CredentialMode: domain.CredentialSubscriptionContained, RefreshStrategy: domain.RefreshOnDemand,
+			SupportsReadOnlyAuthSnapshot: true, AccountBinding: account,
+		},
+		Binding: domain.LeaseGenerationBinding{
+			EnrollmentID: enrollmentID, AuthStoreVolume: authStore, StoreManifestDigest: &manifest,
+		},
+	}, holder, now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapters.Claude.AppendGeneration(t.Context(), domain.EnrollmentGeneration{
+		EnrollmentID: enrollmentID, AuthStoreVolume: authStore, StoreManifestDigest: &manifest,
+		LeaseFence: lease.Fence, AccountBinding: account, TokenExpiry: &expires, RecordedAt: now,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapters.Leaser.Release(t.Context(), identity, holder, lease.Fence, now); err != nil {
 		t.Fatal(err)
 	}
 	cfg := ClaudeDriverConfig{
@@ -351,19 +373,10 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 		ReviewAuthIdentityID: identity, ReviewAuthSnapshot: authStore,
 	}
 	egress := RoutedReviewEndpoints(cfg.ReviewProvider, cfg.ReviewAuthMode)
-	lifecycle, err := ward.NewCodexReviewLifecycle(containerlessRuntime{}, ward.Config{
-		ExporterImage:   "ghcr.io/x/exporter@sha256:" + strings.Repeat("b", 64),
-		ExporterCommand: []string{"export"}, ProviderEndpoints: egress,
-		ExportRoot: filepath.Join(root, "exports"), ScratchParent: filepath.Join(root, "scratch"),
-		Scanner: exportscan.Scanner{},
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	access := reviewerCodexAccess(cfg, lifecycle, routedReviewerConfig(cfg, egress, adapters, nil))
+	access := reviewerCodexAccess(cfg, st, routedReviewerConfig(cfg, egress, adapters, nil))
 	ctx, cancel := context.WithTimeout(t.Context(), adapterProofBudget)
 	defer cancel()
-	snapshot, err := access(ctx, cordonAdapterProofRunID)
+	snapshot, err := access(ctx, cordonAdapterProofRunID, nil)
 	if err != nil {
 		t.Fatalf("the daemon's wiring gave the proof no access snapshot: %v", err)
 	}

@@ -1939,10 +1939,10 @@ func (productionPreflightEnvironment) InspectImage(
 func (productionPreflightEnvironment) InspectCodexCredential(
 	_ context.Context, cfg preflightConfig, now time.Time, refreshOnDemand bool,
 ) codexCredentialInspection {
-	resolvedPath, expiresAt, err := ward.InspectCodexAuthReadiness(
+	resolvedPath, expiresAt, err := credential.InspectCodexAuthReadiness(
 		cfg.ReviewInputRoot, cfg.ReviewAuthSnapshot, cfg.ReviewAuthMode,
 		cfg.Agents.ReviewAuthIdentityID, now,
-		ward.CodexAuthProductionLifetimeFloor, ward.CodexAuthProductionRefreshThreshold, refreshOnDemand,
+		credential.CodexAuthProductionLifetimeFloor, credential.CodexAuthProductionRefreshThreshold, refreshOnDemand,
 	)
 	return codexCredentialInspection{
 		ResolvedPath: resolvedPath, ExpiresAt: expiresAt, Error: err,

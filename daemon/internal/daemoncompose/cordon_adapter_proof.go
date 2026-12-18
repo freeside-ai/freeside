@@ -20,6 +20,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/antigravity"
@@ -27,7 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -1026,7 +1026,7 @@ func (p *CordonAdapterProof) prepareCodexReview(ctx context.Context, agent engin
 	snapshot, err := p.CodexAccess(ctx, agent.Identity.ID)
 	if err != nil {
 		err = fmt.Errorf("identity %s's access-only snapshot: %w", agent.Identity.ID, err)
-		if !errors.Is(err, ward.ErrCodexAuthNeedsReenrollment) && ward.ClassifyCodexLaunchFailure(err) == domain.ReviewFailureTransient {
+		if !errors.Is(err, credential.ErrCodexAuthNeedsReenrollment) && credential.ClassifyCodexLaunchFailure(err) == domain.ReviewFailureTransient {
 			return cordonReviewProofRun{}, &cordonProofRetryError{err}
 		}
 		return cordonReviewProofRun{}, err

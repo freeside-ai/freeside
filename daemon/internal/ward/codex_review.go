@@ -4,14 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
@@ -1229,12 +1226,7 @@ func cloneOptionalDigest(in *domain.Digest) *domain.Digest {
 	return &digest
 }
 
-type codexReviewInputMetadata struct {
-	Mode     os.FileMode
-	UID, GID uint32
-	Device   string
-	Ino      uint64
-}
+type codexReviewInputMetadata = credential.PrivateFileMetadata
 
 func readCodexReviewInput(root, file string, limit int64) (string, []byte, error) {
 	path, body, _, err := readCodexReviewInputWithMetadata(root, file, limit)
@@ -1244,63 +1236,7 @@ func readCodexReviewInput(root, file string, limit int64) (string, []byte, error
 func readCodexReviewInputWithMetadata(
 	root, file string, limit int64,
 ) (string, []byte, codexReviewInputMetadata, error) {
-	rootInfo, err := os.Lstat(root) //nolint:gosec,nolintlint // G703: Lstat reads only metadata, and a root that is not a private directory owned by this user is refused below. nolintlint is exempt because gosec 2.29 reports G703 here on only some runs.
-	var rootStat *syscall.Stat_t
-	rootStatOK := false
-	if rootInfo != nil {
-		rootStat, rootStatOK = rootInfo.Sys().(*syscall.Stat_t)
-	}
-	rootOwned := rootStatOK && codexReviewUIDMatches(rootStat, os.Geteuid())
-	if err != nil || !rootInfo.IsDir() || rootInfo.Mode().Perm()&0o077 != 0 || !rootOwned {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input root is not a private directory")
-	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input root cannot be resolved")
-	}
-	info, err := os.Lstat(file) //nolint:gosec,nolintlint // G703: Lstat reads only metadata; the file is opened only after it resolves inside the private root. nolintlint is exempt because gosec 2.29 reports G703 here on only some runs.
-	if err != nil || !info.Mode().IsRegular() {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input is not a regular file")
-	}
-	resolvedFile, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input cannot be resolved")
-	}
-	rel, err := filepath.Rel(resolvedRoot, resolvedFile)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input resolves outside the trusted root")
-	}
-	if !cliSafe(resolvedFile) {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input path is not CLI-safe")
-	}
-	//nolint:gosec,nolintlint // G703: resolvedFile is symlink-resolved, inside the private root, and CLI-safe; O_NOFOLLOW and the post-open identity checks refuse a swap. nolintlint is exempt because gosec 2.29 reports G703 here on only some runs.
-	f, err := os.OpenFile(resolvedFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input cannot be opened")
-	}
-	defer f.Close() //nolint:errcheck // read-only file
-	openedInfo, err := f.Stat()
-	if err != nil || !os.SameFile(info, openedInfo) {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input changed while it was admitted")
-	}
-	stat, ok := openedInfo.Sys().(*syscall.Stat_t)
-	if !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o077 != 0 ||
-		openedInfo.Mode().Perm()&0o400 == 0 || !ok || stat.Nlink != 1 ||
-		!codexReviewUIDMatches(stat, os.Geteuid()) {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input is not a private, singly linked regular file")
-	}
-	body, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input cannot be read")
-	}
-	if int64(len(body)) > limit {
-		return "", nil, codexReviewInputMetadata{}, errors.New("input exceeds its byte limit")
-	}
-	metadata := codexReviewInputMetadata{
-		Mode: openedInfo.Mode().Perm(), UID: stat.Uid, GID: stat.Gid,
-		Device: fmt.Sprint(stat.Dev), Ino: uint64(stat.Ino),
-	}
-	return resolvedFile, body, metadata, nil
+	return credential.ReadPrivateFile(root, file, limit)
 }
 
 func codexReviewUIDMatches(stat *syscall.Stat_t, euid int) bool {
@@ -1315,57 +1251,14 @@ func InspectCodexAuthReadiness(
 	lifetimeFloor, refreshThreshold time.Duration,
 	refreshOnDemand bool,
 ) (string, *time.Time, error) {
-	resolvedPath, hostBody, err := readCodexReviewInput(inputRoot, snapshotPath, maxCodexAuthSnapshotBytes)
-	if err != nil {
-		return "", nil, err
-	}
-	if mode == CodexAuthSubscription && identityID == "" {
-		return resolvedPath, nil, errors.New("codex auth identity is empty")
-	}
-	hostAuth, hostExpiresAt, err := inspectCodexHostAuth(mode, hostBody)
-	if err != nil {
-		return "", nil, err
-	}
-	agentBody, _, err := codexReviewAgentAuthSnapshot(mode, hostBody)
-	if err != nil {
-		return "", nil, err
-	}
-	expiresAt, err := inspectCodexAuthSnapshot(mode, agentBody)
-	if err != nil {
-		return "", nil, err
-	}
-	if mode == CodexAuthSubscription &&
-		(expiresAt == nil || expiresAt.Sub(now.UTC()) < lifetimeFloor) {
-		return resolvedPath, expiresAt, errors.New("codex access token does not meet the configured lifetime floor")
-	}
-	if mode == CodexAuthSubscription && refreshOnDemand &&
-		(hostExpiresAt == nil || hostExpiresAt.Sub(now.UTC()) < refreshThreshold) {
-		if hostAuth.Tokens == nil || hostAuth.Tokens.RefreshToken == nil ||
-			*hostAuth.Tokens.RefreshToken == "" {
-			return resolvedPath, expiresAt, errors.New("codex host auth store carries no refresh token below the refresh threshold")
-		}
-	}
-	return resolvedPath, expiresAt, nil
+	return credential.InspectCodexAuthReadiness(
+		inputRoot, snapshotPath, mode, identityID, now, lifetimeFloor, refreshThreshold, refreshOnDemand)
 }
 
 func codexReviewAgentAuthSnapshot(
 	mode CodexAuthMode, body []byte,
 ) ([]byte, *time.Time, error) {
-	auth, expires, err := inspectCodexHostAuth(mode, body)
-	if err != nil {
-		return nil, nil, err
-	}
-	if mode != CodexAuthSubscription || auth.Tokens == nil ||
-		auth.Tokens.RefreshToken == nil || *auth.Tokens.RefreshToken == "" {
-		return bytes.Clone(body), expires, nil
-	}
-	empty := ""
-	auth.Tokens.RefreshToken = &empty
-	snapshot, err := json.Marshal(auth)
-	if err != nil {
-		return nil, nil, errors.New("auth.json snapshot cannot be encoded")
-	}
-	return snapshot, expires, nil
+	return credential.CodexAgentAuthSnapshot(mode, body)
 }
 
 func codexReviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string) []string {

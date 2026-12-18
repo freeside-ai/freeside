@@ -20,6 +20,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -28,7 +29,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type proofCordonRun struct {
@@ -816,7 +816,7 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 	t.Parallel()
 	reviewCapabilities := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
 		domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)
-	needsReenrollment := errors.Join(fmt.Errorf("%w: %w", runnerio.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
+	needsReenrollment := errors.Join(fmt.Errorf("%w: %w", runnerio.ErrInvalidCodexReviewSpec, credential.ErrCodexAuthNeedsReenrollment),
 		fmt.Errorf("%w: the proof's run has no row to mark", reviewjournal.ErrCodexReviewOperational))
 	for name, tc := range map[string]struct {
 		set                        func(*proofReviewer)

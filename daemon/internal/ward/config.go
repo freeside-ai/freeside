@@ -11,21 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-type AuthStoreLeaser interface {
-	GetIdentity(ctx context.Context, id domain.AuthIdentityID) (domain.AuthIdentity, error)
-	AuthStoreVolume(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID) (string, error)
-	Acquire(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
-		now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
-	Get(ctx context.Context, id domain.AuthIdentityID) (domain.AuthStoreMutationLease, error)
-	Renew(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
-		fence int64, now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
-	Release(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
-		fence int64, releasedAt time.Time) error
-}
+type AuthStoreLeaser = credential.AuthStoreLeaser
 
 type AuthStoreReadHolder interface {
 	AcquireRead(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
@@ -35,12 +26,7 @@ type AuthStoreReadHolder interface {
 		acquiredAt, releasedAt time.Time) error
 }
 
-type AuthStoreLeaseMutationGuard interface {
-	WithHeldLeaseMutation(
-		ctx context.Context, lease domain.AuthStoreMutationLease,
-		now func() time.Time, mutation func() error,
-	) error
-}
+type AuthStoreLeaseMutationGuard = credential.AuthStoreLeaseMutationGuard
 
 type OutputScanner interface {
 	Scan(ctx context.Context, dir string) error

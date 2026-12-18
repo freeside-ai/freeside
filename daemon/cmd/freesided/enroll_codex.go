@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -30,7 +31,7 @@ func runEnrollCodexCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {
 	return runEnrollCodexCommandWithRefresher(
-		ctx, args, stdout, stderr, ward.NewCodexAuthHTTPRefresher(),
+		ctx, args, stdout, stderr, credential.NewCodexAuthHTTPRefresher(),
 	)
 }
 
@@ -93,7 +94,7 @@ func runEnrollCodexCommandWithRefresher(
 	if err != nil {
 		return err
 	}
-	result, err := ward.EnrollCodexAuth(ctx, ward.CodexAuthEnrollmentConfig{
+	result, err := credential.EnrollCodexAuth(ctx, credential.CodexAuthEnrollmentConfig{
 		InputRoot: *inputRoot, InputFile: *inputFile,
 		AuthStoreRoot: *authStoreRoot, AuthStorePath: *authStorePath,
 		AuthIdentityID: domain.AuthIdentityID(*authIdentityID),

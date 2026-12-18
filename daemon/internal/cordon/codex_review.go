@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -45,23 +46,63 @@ func (b *Backend) CodexReviewPaths(runID string) CodexReviewPaths {
 
 func (b *Backend) HasCodexCLI() bool { return b.cfg.CodexCLI != "" }
 
-func (b *Backend) CodexReview(ctx context.Context, req CodexReviewRequest) (_ LaunchResult, retErr error) {
+func (b *Backend) CodexReview(ctx context.Context, req CodexReviewRequest) (LaunchResult, error) {
 	if err := req.validate(); err != nil {
 		return LaunchResult{}, err
 	}
+	return b.launchCodex(ctx, codexLaunch{
+		class: req.Class, runID: req.RunID, kind: kindCodexReview,
+		repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.HeadSHA,
+		prompt: req.Prompt, instructions: req.Instructions, args: req.Args, credential: req.Credential,
+		requireProof: req.RequireProof, inputs: req.Inputs, inputBlobs: req.InputBlobs,
+		stage: func(ctx context.Context, l layout) (string, error) {
+			if err := req.Checkout.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.HeadSHA, l.checkout); err != nil {
+				return "", fmt.Errorf("cordon: copy the review's checkout: %w", err)
+			}
+			return l.checkout, writeExclusive(l.codexSchema, []byte(reviewjournal.ReviewFindingsJSONSchema))
+		},
+	})
+}
+
+type codexLaunch struct {
+	class                        domain.RunnerBackendClass
+	runID                        string
+	kind                         launchKind
+	repository, baseRef, baseSHA string
+	prompt, instructions         []byte
+	args                         []string
+	credential                   runnerio.CodexAccessSnapshot
+	requireProof                 bool
+	inputs                       []runnerio.InputFile
+	inputBlobs                   runnerio.InputBlobSource
+	stage                        func(context.Context, layout) (dir string, err error)
+}
+
+func (b *Backend) launchCodex(ctx context.Context, c codexLaunch) (_ LaunchResult, retErr error) {
 	if !b.HasCodexCLI() {
 		return LaunchResult{}, ErrNoCodexCLI
 	}
-	if err := b.classRefusal(req.Class); err != nil {
+	if err := b.classRefusal(c.class); err != nil {
 		return LaunchResult{}, err
 	}
 	if err := b.approvalRefusal(b.class); err != nil {
 		return LaunchResult{}, err
 	}
-	if err := b.askBeforeJob(ctx, req.RequireProof); err != nil {
+	model, err := codexLaunchModel(c.args)
+	if err != nil {
 		return LaunchResult{}, err
 	}
-	l, err := b.claimLaunch(req.RunID)
+	if err := b.askBeforeJob(ctx, c.requireProof); err != nil {
+		return LaunchResult{}, err
+	}
+	catalog, err := b.sealedCodexCatalog(ctx, model)
+	if err != nil {
+		return LaunchResult{}, err
+	}
+	if err := b.proveCodexRules(ctx); err != nil {
+		return LaunchResult{}, err
+	}
+	l, err := b.claimLaunchUnder(c.runID, func(l layout) []byte { return codexRules(b.rules, b.cfg.CodexCLI, l) })
 	if err != nil {
 		return LaunchResult{}, err
 	}
@@ -71,33 +112,37 @@ func (b *Backend) CodexReview(ctx context.Context, req CodexReviewRequest) (_ La
 			retErr = errors.Join(retErr, dropStagedCredential(l))
 		}
 	}()
-	if err := stageInputs(ctx, l.inputs, req.Inputs, req.InputBlobs); err != nil {
+	if err := stageInputs(ctx, l.inputs, c.inputs, c.inputBlobs); err != nil {
 		return LaunchResult{}, err
 	}
-	if err := req.Checkout.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.HeadSHA, l.checkout); err != nil {
-		return LaunchResult{}, fmt.Errorf("cordon: copy the review's checkout: %w", err)
-	}
-	if err := stageCodexHome(l, req.Instructions); err != nil {
+	dir, err := c.stage(ctx, l)
+	if err != nil {
 		return LaunchResult{}, err
 	}
-	if err := writeExclusive(l.prompt, req.Prompt); err != nil {
+	if err := stageCodexHome(l, c.instructions); err != nil {
+		return LaunchResult{}, err
+	}
+	if err := writeExclusive(l.codexCatalog, catalog); err != nil {
+		return LaunchResult{}, err
+	}
+	if err := writeExclusive(l.prompt, c.prompt); err != nil {
 		return LaunchResult{}, err
 	}
 	if err := b.startRefusal(ctx); err != nil {
 		return LaunchResult{}, err
 	}
-	credential := req.Credential.Reveal()
+	credential := c.credential.Reveal()
 	err = writeCredential(l.codexAuth, credential)
 	clear(credential)
 	if err != nil {
 		return LaunchResult{}, err
 	}
 	res, err := b.supervise(ctx, l, supervisorRequest{
-		RunID: req.RunID, Kind: kindCodexReview,
-		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.HeadSHA,
+		RunID: c.runID, Kind: c.kind, CodexRelay: &codexRelayRequest{Upstream: codexUpstream},
+		Repository: c.repository, BaseRef: c.baseRef, BaseSHA: c.baseSHA,
 		Program: supervisedProcess{
-			Argv: b.programArgv(l, b.cfg.CodexCLI, append(req.Args[:len(req.Args):len(req.Args)], "-")...),
-			Dir:  l.checkout,
+			Argv: b.programArgv(l, b.cfg.CodexCLI, slices.Concat(c.args, codexClosureArgs(l.codexCatalog), []string{"-"})...),
+			Dir:  dir,
 			Env:  codexEnv(b.cfg, l),
 		},
 	}, nil)
@@ -109,17 +154,11 @@ func stageCodexHome(l layout, instructions []byte) error {
 	if _, err := stageInstructions(l, instructions); err != nil {
 		return err
 	}
-	if err := writeExclusive(l.codexSchema, []byte(reviewjournal.ReviewFindingsJSONSchema)); err != nil {
-		return err
-	}
 	if err := os.Mkdir(l.codexHome, 0o700); err != nil {
 		return fmt.Errorf("cordon: create %s: %w", l.codexHome, err)
 	}
-	links := []struct{ name, target string }{{"auth.json", l.codexAuth}, {"AGENTS.md", l.instructions}}
-	for _, link := range links {
-		if err := os.Symlink(link.target, filepath.Join(l.codexHome, link.name)); err != nil {
-			return fmt.Errorf("cordon: link %s: %w", link.name, err)
-		}
+	if err := os.Symlink(l.instructions, filepath.Join(l.codexHome, "AGENTS.md")); err != nil {
+		return fmt.Errorf("cordon: link AGENTS.md: %w", err)
 	}
 	return nil
 }

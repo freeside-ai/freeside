@@ -1,4 +1,4 @@
-package ward
+package credential
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const (
@@ -54,7 +55,7 @@ type CodexAuthEnrollmentJournal interface {
 		identity domain.AuthIdentity,
 		projectID domain.ProjectID,
 		holder domain.InvocationID,
-		bootstrap *EnrollmentBootstrap,
+		bootstrap *runnerio.EnrollmentBootstrap,
 		now, expiresAt time.Time,
 	) (domain.AuthStoreMutationLease, error)
 	Fail(
@@ -183,9 +184,9 @@ func EnrollCodexAuth(
 	inputPath := storePath
 	var inputBody []byte
 	if retryLiveStore {
-		_, inputBody, err = readCodexReviewInput(storeRoot, storePath, maxCodexAuthSnapshotBytes)
+		_, inputBody, err = readPrivateFileBody(storeRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes)
 	} else {
-		inputPath, inputBody, err = readCodexReviewInput(inputRoot, cfg.InputFile, maxCodexAuthSnapshotBytes)
+		inputPath, inputBody, err = readPrivateFileBody(inputRoot, cfg.InputFile, runnerio.MaxCodexAuthSnapshotBytes)
 	}
 	if err != nil {
 		return CodexAuthEnrollmentResult{}, fmt.Errorf("read enrollment auth.json: %w", err)
@@ -193,12 +194,12 @@ func EnrollCodexAuth(
 	if !retryLiveStore && inputPath == storePath {
 		return CodexAuthEnrollmentResult{}, errors.New("enrollment input and live auth store must be different files")
 	}
-	inputAuth, _, err := inspectCodexHostAuth(CodexAuthSubscription, inputBody)
+	inputAuth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, inputBody)
 	if err != nil || inputAuth.Tokens == nil || inputAuth.Tokens.RefreshToken == nil ||
 		*inputAuth.Tokens.RefreshToken == "" {
 		return CodexAuthEnrollmentResult{}, errors.New("enrollment auth.json is not a refreshable Codex subscription login")
 	}
-	var bootstrap *EnrollmentBootstrap
+	var bootstrap *runnerio.EnrollmentBootstrap
 	if cfg.Enrollment != nil {
 		if inputAuth.Tokens.AccountID == nil || *inputAuth.Tokens.AccountID == "" {
 			return CodexAuthEnrollmentResult{}, errors.New(
@@ -206,7 +207,7 @@ func EnrollCodexAuth(
 		}
 		identity.AccountBinding = *inputAuth.Tokens.AccountID
 		identity.CostOwner = cfg.Enrollment.CostOwner
-		bootstrap = &EnrollmentBootstrap{
+		bootstrap = &runnerio.EnrollmentBootstrap{
 			Enrollment: domain.ClientEnrollment{
 				ID: cfg.Enrollment.EnrollmentID, AuthIdentityID: cfg.AuthIdentityID,
 				HarnessClient: domain.HarnessClientCodexCLI, Route: cfg.Enrollment.Route,
@@ -221,11 +222,11 @@ func EnrollCodexAuth(
 			},
 		}
 	}
-	owner, err := newOwnershipLabel()
+	owner, err := newRandomToken()
 	if err != nil {
 		return CodexAuthEnrollmentResult{}, errors.New("mint Codex auth enrollment holder")
 	}
-	holder := domain.InvocationID("codex-auth-enrollment-" + owner.Value)
+	holder := domain.InvocationID("codex-auth-enrollment-" + owner)
 	now := cfg.Now()
 	lease, err := cfg.Journal.Begin(
 		ctx, identity, cfg.ProjectID, holder, bootstrap, now, now.Add(cfg.LeaseDuration),
@@ -239,7 +240,7 @@ func EnrollCodexAuth(
 		releaseErr := cfg.AuthStoreLeaser.Release(
 			releaseCtx, cfg.AuthIdentityID, holder, lease.Fence, cfg.Now(),
 		)
-		if releaseErr != nil && !errors.Is(releaseErr, ErrLeaseWindowEnded) {
+		if releaseErr != nil && !errors.Is(releaseErr, runnerio.ErrLeaseWindowEnded) {
 			retErr = errors.Join(retErr, fmt.Errorf("release Codex auth enrollment lease: %w", releaseErr))
 		}
 	}()
@@ -255,7 +256,7 @@ func EnrollCodexAuth(
 		)
 		return CodexAuthEnrollmentResult{}, errors.Join(cause, persistErr)
 	}
-	refreshCfg := CodexReviewConfig{
+	refreshCfg := CodexAuthConfig{
 		InputRoot:                   storeRoot,
 		AccessTokenLifetimeFloor:    cfg.AccessTokenLifetimeFloor,
 		AccessTokenRefreshThreshold: cfg.AccessTokenRefreshThreshold,
@@ -275,8 +276,8 @@ func EnrollCodexAuth(
 	var rotatedBody []byte
 	var expiresAt time.Time
 	if _, statErr := os.Lstat(storePath); statErr == nil {
-		resolvedPath, body, metadata, err := readCodexReviewInputWithMetadata(
-			storeRoot, storePath, maxCodexAuthSnapshotBytes,
+		resolvedPath, body, metadata, err := ReadPrivateFile(
+			storeRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 		)
 		if err != nil || resolvedPath != storePath {
 			return fail(CodexAuthEnrollmentVerificationFailed,
@@ -302,12 +303,12 @@ func EnrollCodexAuth(
 			); err != nil {
 				return fail(CodexAuthEnrollmentVerificationFailed, err)
 			}
-			_, rotatedBody, _, err = readCodexReviewInputWithMetadata(
-				storeRoot, storePath, maxCodexAuthSnapshotBytes,
+			_, rotatedBody, _, err = ReadPrivateFile(
+				storeRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 			)
 			var recoveredExpiry *time.Time
 			if err == nil {
-				_, recoveredExpiry, err = inspectCodexHostAuth(CodexAuthSubscription, rotatedBody)
+				_, recoveredExpiry, err = runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, rotatedBody)
 			}
 			if err != nil || recoveredExpiry == nil {
 				return fail(CodexAuthEnrollmentVerificationFailed,
@@ -321,13 +322,13 @@ func EnrollCodexAuth(
 	}
 	if rotatedBody == nil {
 		var body []byte
-		var metadata codexReviewInputMetadata
+		var metadata PrivateFileMetadata
 		if err := mutate(func() error {
 			if err := atomicfile.WriteFile(storePath, inputBody, 0o600); err != nil {
 				return errors.New("replace Codex auth store")
 			}
-			resolvedPath, replacedBody, replacedMetadata, err := readCodexReviewInputWithMetadata(
-				storeRoot, storePath, maxCodexAuthSnapshotBytes,
+			resolvedPath, replacedBody, replacedMetadata, err := ReadPrivateFile(
+				storeRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 			)
 			if err != nil || resolvedPath != storePath || !bytes.Equal(replacedBody, inputBody) {
 				return errors.New("replaced Codex auth store failed hardening verification")
@@ -337,7 +338,7 @@ func EnrollCodexAuth(
 		}); err != nil {
 			return fail(CodexAuthEnrollmentReplacementFailed, err)
 		}
-		auth, _, err := inspectCodexHostAuth(CodexAuthSubscription, body)
+		auth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, body)
 		if err != nil {
 			return fail(CodexAuthEnrollmentVerificationFailed, err)
 		}
@@ -349,11 +350,11 @@ func EnrollCodexAuth(
 			return fail(CodexAuthEnrollmentVerificationFailed, err)
 		}
 	}
-	agentSnapshot, _, err := codexReviewAgentAuthSnapshot(CodexAuthSubscription, rotatedBody)
+	agentSnapshot, _, err := CodexAgentAuthSnapshot(runnerio.CodexAuthSubscription, rotatedBody)
 	if err != nil {
 		return fail(CodexAuthEnrollmentVerificationFailed, err)
 	}
-	snapshotExpiry, err := inspectCodexAuthSnapshot(CodexAuthSubscription, agentSnapshot)
+	snapshotExpiry, err := runnerio.InspectCodexAuthSnapshot(runnerio.CodexAuthSubscription, agentSnapshot)
 	verifiedAt := cfg.Now()
 	if err != nil || snapshotExpiry == nil || !snapshotExpiry.Equal(expiresAt) ||
 		expiresAt.Sub(verifiedAt) < cfg.AccessTokenLifetimeFloor {
@@ -429,11 +430,11 @@ func recoverVerifiedCodexAuthEnrollment(
 	storeRoot, storePath string,
 	binding domain.CodexReenrollmentRecoveryBinding,
 ) (CodexAuthEnrollmentResult, bool, error) {
-	owner, err := newOwnershipLabel()
+	owner, err := newRandomToken()
 	if err != nil {
 		return CodexAuthEnrollmentResult{}, false, errors.New("mint Codex auth recovery holder")
 	}
-	holder := domain.InvocationID("codex-auth-recovery-" + owner.Value)
+	holder := domain.InvocationID("codex-auth-recovery-" + owner)
 	now := cfg.Now()
 	lease, err := cfg.AuthStoreLeaser.Acquire(
 		ctx, cfg.AuthIdentityID, holder, now, now.Add(cfg.LeaseDuration),
@@ -448,12 +449,12 @@ func recoverVerifiedCodexAuthEnrollment(
 		err := cfg.AuthStoreLeaser.Release(
 			releaseCtx, cfg.AuthIdentityID, holder, lease.Fence, cfg.Now(),
 		)
-		if errors.Is(err, ErrLeaseWindowEnded) {
+		if errors.Is(err, runnerio.ErrLeaseWindowEnded) {
 			return nil
 		}
 		return err
 	}
-	refreshCfg := CodexReviewConfig{
+	refreshCfg := CodexAuthConfig{
 		InputRoot: storeRoot, AccessTokenLifetimeFloor: cfg.AccessTokenLifetimeFloor,
 		AccessTokenRefreshThreshold: cfg.AccessTokenRefreshThreshold,
 		AuthStoreLeaser:             cfg.AuthStoreLeaser, AuthRefresher: cfg.AuthRefresher, Now: cfg.Now,
@@ -467,8 +468,8 @@ func recoverVerifiedCodexAuthEnrollment(
 	if err != nil {
 		return CodexAuthEnrollmentResult{}, false, errors.Join(err, release())
 	}
-	resolvedPath, body, metadata, err := readCodexReviewInputWithMetadata(
-		storeRoot, storePath, maxCodexAuthSnapshotBytes,
+	resolvedPath, body, metadata, err := ReadPrivateFile(
+		storeRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil || resolvedPath != storePath ||
 		domain.Digest(contentaddr.Sum(body)) != binding.AuthStoreDigest {
@@ -480,17 +481,17 @@ func recoverVerifiedCodexAuthEnrollment(
 	); err != nil {
 		return CodexAuthEnrollmentResult{}, false, errors.Join(err, release())
 	}
-	_, body, _, err = readCodexReviewInputWithMetadata(
-		storeRoot, storePath, maxCodexAuthSnapshotBytes,
+	_, body, _, err = ReadPrivateFile(
+		storeRoot, storePath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil || domain.Digest(contentaddr.Sum(body)) != binding.AuthStoreDigest {
 		return CodexAuthEnrollmentResult{}, false, release()
 	}
-	agentSnapshot, _, err := codexReviewAgentAuthSnapshot(CodexAuthSubscription, body)
+	agentSnapshot, _, err := CodexAgentAuthSnapshot(runnerio.CodexAuthSubscription, body)
 	if err != nil {
 		return CodexAuthEnrollmentResult{}, false, release()
 	}
-	expiresAt, err := inspectCodexAuthSnapshot(CodexAuthSubscription, agentSnapshot)
+	expiresAt, err := runnerio.InspectCodexAuthSnapshot(runnerio.CodexAuthSubscription, agentSnapshot)
 	if err != nil || expiresAt == nil || !expiresAt.Equal(binding.AccessTokenExpiresAt) {
 		return CodexAuthEnrollmentResult{}, false, release()
 	}
@@ -584,7 +585,7 @@ func resolvePrivateCodexAuthRoot(root string) (string, error) {
 		return "", errors.New("root is not a private directory")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !codexReviewUIDMatches(stat, os.Geteuid()) {
+	if !ok || !ownedByEUID(stat, os.Geteuid()) {
 		return "", errors.New("root is not owned by the effective user")
 	}
 	resolved, err := filepath.EvalSymlinks(root)
@@ -595,7 +596,7 @@ func resolvePrivateCodexAuthRoot(root string) (string, error) {
 }
 
 func resolveCodexAuthStoreTarget(root, target string) (string, error) {
-	if !filepath.IsAbs(target) || filepath.Clean(target) != target || !cliSafe(target) {
+	if !filepath.IsAbs(target) || filepath.Clean(target) != target || !runnerio.CLISafe(target) {
 		return "", errors.New("auth-store path is not a clean absolute CLI-safe path")
 	}
 	parent, err := resolvePrivateCodexAuthRoot(filepath.Dir(target))

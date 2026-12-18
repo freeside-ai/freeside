@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
@@ -4184,7 +4185,7 @@ func TestCodexReviewLaunchAdmissionRefusesBeforeTheIntentIsRead(t *testing.T) {
 	lifecycle, rt, cfg, launch, journal := testCodexReviewLifecycle(t)
 	cfg.AuthState = &fakeCodexAuthState{needs: true}
 	journal.failGetIntent = errors.New("intent read reached")
-	if _, err := lifecycle.codexReview(context.Background(), cfg, launch); !errors.Is(err, ErrCodexAuthNeedsReenrollment) {
+	if _, err := lifecycle.codexReview(context.Background(), cfg, launch); !errors.Is(err, credential.ErrCodexAuthNeedsReenrollment) {
 		t.Fatalf("codexReview = %v, want the admission refusal before any intent read", err)
 	}
 	if journal.intent != nil || len(rt.calls) != 0 {

@@ -73,8 +73,6 @@ func (b *reachBench) programEnv() []string {
 	return append(launchEnv(b.cfg, b.l), "HOME="+b.l.config)
 }
 
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
 func (c programCase) line(b *reachBench, job string) string {
 	if c.apple {
 		return "/usr/bin/osascript -l JavaScript " + shellQuote(b.appleScript) + " " + shellQuote(job)

@@ -171,7 +171,7 @@ func TestSupervisorRequestCheckRefusesAnotherLaunchsRequest(t *testing.T) {
 		t.Fatalf("check refused a valid session request: %v", err)
 	}
 	for name, change := range map[string]func(r *supervisorRequest){
-		"an older version":                    func(r *supervisorRequest) { r.Version = "freeside.cordon.supervise/v3" },
+		"an older version":                    func(r *supervisorRequest) { r.Version = "freeside.cordon.supervise/v4" },
 		"another run":                         func(r *supervisorRequest) { r.RunID = "another-run" },
 		"an invalid kind":                     func(r *supervisorRequest) { r.Kind = "daemon" },
 		"no canary":                           func(r *supervisorRequest) { r.Canary.Argv = nil },

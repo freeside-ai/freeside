@@ -423,9 +423,9 @@
 //     into an enrollment's model report
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
 //     enrollment
-//   - codex_auth_enrollment.go, codex_auth_refresh.go, codex_auth_renewal.go
-//     Codex login enrollment, the host-only refresh transaction and
-//     re-enrollment marker, and operator renewal under the same lifetime gates
+//   - codex_auth.go the review lifecycle's lease and refresh settings for
+//     internal/credential, which owns Codex login enrollment, the host-only
+//     refresh transaction and re-enrollment marker, and operator renewal
 //   - credential_manifest.go, credential_integrity.go, credential_read.go
 //     networkless, read-only observers over credential stores: the volume
 //     manifest proof, the integrity observation, and the setup-token read
@@ -453,9 +453,6 @@
 //   - codex_review_source.go the review source: its configuration, the
 //     instruction files it stages, and when it stores, returns, or rejects
 //     an outcome
-//   - cordoned_codex_auth.go reading a refreshed access-only Codex store for
-//     a cordoned Codex review under the same lease and lifetime gates as the
-//     warded review's
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace
 //   - verification_room.go ProjectImageRoom, networkless recipe runs in the

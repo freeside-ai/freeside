@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type failingAppendStore struct {
-	ward.AuthAdoptionStore
+	credential.AuthAdoptionStore
 	failures int
 }
 
@@ -49,13 +49,13 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 		return clock
 	}
 	adoption := &failingAppendStore{AuthAdoptionStore: adapters.Adoption, failures: 1}
-	adopt := func() (ward.AuthAdoptionResult, error) {
+	adopt := func() (credential.AuthAdoptionResult, error) {
 		current, err := adapters.Leaser.GetIdentity(ctx, identity.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ward.AdoptClaudeAuth(ctx, ward.ClaudeAuthAdoptionConfig{
-			AuthAdoptionConfig: ward.AuthAdoptionConfig{
+		return credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
+			AuthAdoptionConfig: credential.AuthAdoptionConfig{
 				Identity: current, EnrollmentID: "claude-main/claude_code",
 				Route: "anthropic-subscription", CostOwner: "operator",
 				Store: adoption, AuthStoreLeaser: adapters.Leaser,

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -223,6 +224,7 @@ func (l *fakeLauncher) startSupervisor(b *Backend) func(supervisorSpec) (supervi
 				l: layoutFor(runsRoot, runID), runID: runID, start: l.start, secret: spec.secret,
 				self:      hostProcess{pid: fakeSupervisorPID, start: fakeSupervisorPID, settled: true},
 				simulator: func([]string) simulatorHost { return l.simulator },
+				listen:    func() (net.Listener, error) { return newIdleListener(), nil },
 			}
 			var err error
 			status := supervisorUnproven
@@ -247,7 +249,12 @@ func useFakes(b *Backend, l *fakeLauncher) {
 	b.start = l.start
 	b.newSimulator = func([]string) simulatorHost { return l.simulator }
 	b.startSupervisor = l.startSupervisor(b)
+	b.codexModels = func(context.Context) ([]byte, error) { return []byte(fixtureCodexModels), nil }
+	b.proveCodexClosure = func(context.Context, []byte, string) error { return nil }
 }
+
+const fixtureCodexModels = `{"models":[{"slug":"gpt-fixture","apply_patch_tool_type":"freeform",` +
+	`"experimental_supported_tools":["grep_files"],"input_modalities":["text","image"],"supports_search_tool":true,"context_window":272000}]}`
 
 type fakeSeeder struct{ calls int }
 
@@ -1010,3 +1017,22 @@ func TestActivityKeepsAcceptingOutputAfterAWriteError(t *testing.T) {
 		}
 	})
 }
+
+type idleListener struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newIdleListener() *idleListener { return &idleListener{closed: make(chan struct{})} }
+
+func (l *idleListener) Accept() (net.Conn, error) {
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *idleListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *idleListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }

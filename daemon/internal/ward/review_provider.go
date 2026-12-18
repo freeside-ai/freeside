@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
@@ -104,7 +105,7 @@ var _ credentialStrategy = codexCredentialStrategy{}
 func (s codexCredentialStrategy) checkLaunchAdmission(
 	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
 ) error {
-	return checkCodexAuthReenrollment(ctx, cfg, launch)
+	return credential.CheckCodexAuthReenrollment(ctx, cfg.AuthState, codexAuthLaunch(launch))
 }
 
 func (s codexCredentialStrategy) acquireLease(
@@ -114,30 +115,28 @@ func (s codexCredentialStrategy) acquireLease(
 	if err != nil {
 		return nil, err
 	}
-	return codexAuthLease{lc: s.lc, cfg: cfg, launch: launch, guard: guard}, nil
+	return codexAuthLease{launch: codexAuthLaunch(launch), guard: guard}, nil
 }
 
 type codexAuthLease struct {
-	lc     *CodexReviewLifecycle
-	cfg    CodexReviewConfig
-	launch CodexReviewLaunchSpec
-	guard  *codexAuthLeaseGuard
+	launch credential.CodexAuthLaunch
+	guard  *credential.CodexAuthLease
 }
 
 var _ reviewAuthLease = codexAuthLease{}
 
 func (l codexAuthLease) verifyStillAdmissible(ctx context.Context) error {
-	return verifyCodexAuthLaunchAdmission(ctx, l.cfg, l.launch, l.guard)
+	return l.guard.VerifyAdmission(ctx, l.launch)
 }
 
 func (l codexAuthLease) reserveStartAdmission(
 	ctx context.Context,
 ) (context.Context, context.CancelFunc, error) {
-	return reserveCodexAuthStartAdmission(ctx, l.cfg, l.launch, l.guard)
+	return l.guard.ReserveStartAdmission(ctx, l.launch)
 }
 
 func (l codexAuthLease) release(ctx context.Context) error {
-	return l.lc.releaseCodexReviewAuthLease(ctx, l.guard)
+	return l.guard.Release(ctx)
 }
 
 type RoutedReviewProvider struct {

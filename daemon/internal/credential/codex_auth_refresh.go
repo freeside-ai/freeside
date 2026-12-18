@@ -1,4 +1,4 @@
-package ward
+package credential
 
 import (
 	"bytes"
@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -75,7 +76,7 @@ func NewCodexAuthHTTPRefresher() CodexAuthRefresher {
 				return http.ErrUseLastResponse
 			},
 		},
-		endpoint: codexAuthRefreshEndpoint,
+		endpoint: runnerio.CodexAuthRefreshEndpoint,
 	}
 }
 
@@ -89,7 +90,7 @@ func (r *codexAuthHTTPRefresher) RefreshCodexAuth(
 		ClientID  string `json:"client_id"`
 		GrantType string `json:"grant_type"`
 		Token     string `json:"refresh_token"`
-	}{ClientID: codexAuthRefreshClientID, GrantType: "refresh_token", Token: refreshToken})
+	}{ClientID: runnerio.CodexAuthRefreshClientID, GrantType: "refresh_token", Token: refreshToken})
 	if err != nil {
 		return CodexAuthRefreshTokens{}, errors.New("encode Codex auth refresh request")
 	}
@@ -174,21 +175,25 @@ func classifyCodexAuthRefreshFailure(body []byte) (string, bool) {
 	return code, revoked
 }
 
-func codexAuthRefreshThreshold(cfg CodexReviewConfig) time.Duration {
-	if cfg.AccessTokenRefreshThreshold != 0 {
-		return cfg.AccessTokenRefreshThreshold
-	}
-	return 2 * cfg.AccessTokenLifetimeFloor
+func codexAuthRefreshThreshold(cfg CodexAuthConfig) time.Duration {
+	return CodexAuthRefreshThreshold(cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold)
 }
 
-type codexAuthLeaseGuard struct {
-	cfg           CodexReviewConfig
+func CodexAuthRefreshThreshold(lifetimeFloor, refreshThreshold time.Duration) time.Duration {
+	if refreshThreshold != 0 {
+		return refreshThreshold
+	}
+	return 2 * lifetimeFloor
+}
+
+type CodexAuthLease struct {
+	cfg           CodexAuthConfig
 	lease         domain.AuthStoreMutationLease
 	holder        domain.InvocationID
 	leaseDuration time.Duration
 }
 
-func (g *codexAuthLeaseGuard) reserveStart(
+func (g *CodexAuthLease) ReserveStart(
 	ctx context.Context,
 ) (context.Context, context.CancelFunc, error) {
 	if g == nil {
@@ -204,8 +209,8 @@ func (g *codexAuthLeaseGuard) reserveStart(
 		ctx, g.lease.AuthIdentityID, g.holder, g.lease.Fence, now, expiresAt,
 	)
 	if err != nil {
-		return nil, nil, codexReviewOperationalCheckf(
-			CheckAuthStoreMutationLease,
+		return nil, nil, codexOperationalCheckf(
+			runnerio.CheckAuthStoreMutationLease,
 			"renew Codex auth launch lease for identity %q: %v",
 			g.lease.AuthIdentityID, err,
 		)
@@ -220,8 +225,8 @@ func (g *codexAuthLeaseGuard) reserveStart(
 	wallNow := time.Now()
 	remaining := g.lease.ExpiresAt.Sub(g.cfg.Now()) - codexAuthStartLeaseMargin
 	if remaining <= 0 {
-		return nil, nil, failf(
-			CheckAuthStoreMutationLease,
+		return nil, nil, runnerio.Failf(
+			runnerio.CheckAuthStoreMutationLease,
 			"Codex auth launch lease for identity %q has no start window",
 			g.lease.AuthIdentityID,
 		)
@@ -231,7 +236,7 @@ func (g *codexAuthLeaseGuard) reserveStart(
 	return startCtx, cancel, nil
 }
 
-func (g *codexAuthLeaseGuard) verify(ctx context.Context) error {
+func (g *CodexAuthLease) Verify(ctx context.Context) error {
 	if g == nil {
 		return nil
 	}
@@ -240,32 +245,33 @@ func (g *codexAuthLeaseGuard) verify(ctx context.Context) error {
 	)
 }
 
-func (b *CodexReviewLifecycle) prepareCodexReviewAuth(
-	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
+func PrepareCodexAuth(
+	ctx context.Context, cfg CodexAuthConfig, launch CodexAuthLaunch,
 ) error {
-	guard, err := b.acquireCodexReviewAuth(ctx, cfg, launch)
+	guard, err := AcquireCodexAuth(ctx, cfg, launch)
 	if err != nil {
 		return err
 	}
-	return b.releaseCodexReviewAuthLease(ctx, guard)
+	return guard.Release(ctx)
 }
 
-func (b *CodexReviewLifecycle) acquireCodexReviewAuth(
-	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
-) (_ *codexAuthLeaseGuard, retErr error) {
-	if launch.AuthMode != CodexAuthSubscription {
+func AcquireCodexAuth(
+	ctx context.Context, cfg CodexAuthConfig, launch CodexAuthLaunch,
+) (_ *CodexAuthLease, retErr error) {
+	if launch.AuthMode != runnerio.CodexAuthSubscription {
 		return nil, nil
 	}
-	if err := checkCodexAuthReenrollment(ctx, cfg, launch); err != nil {
+	if err := CheckCodexAuthReenrollment(ctx, cfg.AuthState, launch); err != nil {
 		return nil, err
 	}
-	if cfg.AuthStoreLeaser == nil || cfg.AuthRefresher == nil || cfg.AuthState == nil {
-		return nil, fmt.Errorf("%w: subscription host refresh dependencies are required", ErrInvalidCodexReviewSpec)
+	if cfg.AuthStoreLeaser == nil || cfg.AuthRefresher == nil || cfg.AuthState == nil ||
+		cfg.Now == nil || cfg.ReleaseTimeout <= 0 {
+		return nil, fmt.Errorf("%w: subscription host refresh dependencies are required", runnerio.ErrInvalidCodexReviewSpec)
 	}
 	identity, err := cfg.AuthStoreLeaser.GetIdentity(ctx, launch.AuthIdentityID)
 	if err != nil {
-		return nil, codexReviewOperationalCheckf(
-			CheckAuthStoreMutationLease, "load Codex auth identity %q: %v", launch.AuthIdentityID, err,
+		return nil, codexOperationalCheckf(
+			runnerio.CheckAuthStoreMutationLease, "load Codex auth identity %q: %v", launch.AuthIdentityID, err,
 		)
 	}
 	if err := identity.Validate(); err != nil || identity.ID != launch.AuthIdentityID ||
@@ -273,49 +279,49 @@ func (b *CodexReviewLifecycle) acquireCodexReviewAuth(
 		!identity.AuthStoreMutationLease || !identity.Interim.SupportsReadOnlyAuthSnapshot {
 		return nil, fmt.Errorf(
 			"%w: Codex auth identity %q cannot support lease-held snapshot refresh",
-			ErrInvalidCodexReviewSpec, launch.AuthIdentityID,
+			runnerio.ErrInvalidCodexReviewSpec, launch.AuthIdentityID,
 		)
 	}
-	owner, err := newOwnershipLabel()
+	owner, err := newRandomToken()
 	if err != nil {
-		return nil, codexReviewOperationalCheckf(
-			CheckAuthStoreMutationLease, "mint Codex auth refresh lease holder: %v", err,
+		return nil, codexOperationalCheckf(
+			runnerio.CheckAuthStoreMutationLease, "mint Codex auth refresh lease holder: %v", err,
 		)
 	}
 	now := cfg.Now()
-	holder := domain.InvocationID("codex-auth-refresh-" + owner.Value)
-	leaseDuration := max(codexAuthRefreshLeaseDuration, b.cfg.HandoffTimeout)
+	holder := domain.InvocationID("codex-auth-refresh-" + owner)
+	leaseDuration := max(codexAuthRefreshLeaseDuration, cfg.LeaseDuration)
 	lease, err := cfg.AuthStoreLeaser.Acquire(
 		ctx, launch.AuthIdentityID, holder, now, now.Add(leaseDuration),
 	)
 	if err != nil {
-		return nil, codexReviewOperationalCheckf(
-			CheckAuthStoreMutationLease, "acquire Codex auth refresh lease for identity %q: %v",
+		return nil, codexOperationalCheckf(
+			runnerio.CheckAuthStoreMutationLease, "acquire Codex auth refresh lease for identity %q: %v",
 			launch.AuthIdentityID, err,
 		)
 	}
-	guard := &codexAuthLeaseGuard{
+	guard := &CodexAuthLease{
 		cfg: cfg, lease: lease, holder: holder, leaseDuration: leaseDuration,
 	}
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, b.releaseCodexReviewAuthLease(ctx, guard))
+			retErr = errors.Join(retErr, guard.Release(ctx))
 		}
 	}()
 	if err := verifyCodexAuthRefreshLease(ctx, cfg, lease, launch.AuthIdentityID, holder); err != nil {
 		return nil, err
 	}
 
-	resolvedPath, body, predecessorMetadata, err := readCodexReviewInputWithMetadata(
-		cfg.InputRoot, launch.AuthSnapshot, maxCodexAuthSnapshotBytes,
+	resolvedPath, body, predecessorMetadata, err := ReadPrivateFile(
+		cfg.InputRoot, launch.AuthSnapshot, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("%w: auth snapshot: %w", ErrInvalidCodexReviewSpec, err)
+		return nil, fmt.Errorf("%w: auth snapshot: %w", runnerio.ErrInvalidCodexReviewSpec, err)
 	}
 	if identity.Interim.AuthStoreVolume != resolvedPath {
 		return nil, fmt.Errorf(
 			"%w: Codex auth identity %q is not bound to the configured host store",
-			ErrInvalidCodexReviewSpec, launch.AuthIdentityID,
+			runnerio.ErrInvalidCodexReviewSpec, launch.AuthIdentityID,
 		)
 	}
 	mutate, err := codexAuthLeaseMutationGuard(ctx, cfg, lease)
@@ -326,17 +332,17 @@ func (b *CodexReviewLifecycle) acquireCodexReviewAuth(
 		cfg.InputRoot, resolvedPath, launch.AuthIdentityID, body, predecessorMetadata,
 		codexAuthRefreshThreshold(cfg), false, mutate,
 	); err != nil {
-		return nil, b.markCodexAuthReenrollment(ctx, cfg, launch, err)
+		return nil, markCodexAuthReenrollment(ctx, cfg, launch, err)
 	}
-	_, body, predecessorMetadata, err = readCodexReviewInputWithMetadata(
-		cfg.InputRoot, resolvedPath, maxCodexAuthSnapshotBytes,
+	_, body, predecessorMetadata, err = ReadPrivateFile(
+		cfg.InputRoot, resolvedPath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
-		return nil, b.markCodexAuthReenrollment(ctx, cfg, launch, err)
+		return nil, markCodexAuthReenrollment(ctx, cfg, launch, err)
 	}
-	auth, expires, err := inspectCodexHostAuth(launch.AuthMode, body)
+	auth, expires, err := runnerio.InspectCodexHostAuth(launch.AuthMode, body)
 	if err != nil {
-		return nil, b.markCodexAuthReenrollment(ctx, cfg, launch, err)
+		return nil, markCodexAuthReenrollment(ctx, cfg, launch, err)
 	}
 	now = cfg.Now()
 	if expires != nil && expires.Sub(now) >= codexAuthRefreshThreshold(cfg) {
@@ -349,7 +355,7 @@ func (b *CodexReviewLifecycle) acquireCodexReviewAuth(
 		return guard, nil
 	}
 	if auth.Tokens == nil || auth.Tokens.RefreshToken == nil || *auth.Tokens.RefreshToken == "" {
-		return nil, b.markCodexAuthReenrollment(
+		return nil, markCodexAuthReenrollment(
 			ctx, cfg, launch, errors.New("host auth store carries no refresh token"),
 		)
 	}
@@ -361,7 +367,7 @@ func (b *CodexReviewLifecycle) acquireCodexReviewAuth(
 		if errors.As(err, &operational) {
 			return nil, operational.err
 		}
-		return nil, b.markCodexAuthReenrollment(ctx, cfg, launch, err)
+		return nil, markCodexAuthReenrollment(ctx, cfg, launch, err)
 	}
 	return guard, nil
 }
@@ -373,12 +379,12 @@ func (e *codexAuthRefreshOperationalError) Unwrap() error { return e.err }
 
 func rotateCodexAuthStoreUnderLease(
 	ctx context.Context,
-	cfg CodexReviewConfig,
+	cfg CodexAuthConfig,
 	id domain.AuthIdentityID,
 	resolvedPath string,
 	body []byte,
-	predecessorMetadata codexReviewInputMetadata,
-	auth codexAuthFile,
+	predecessorMetadata PrivateFileMetadata,
+	auth runnerio.CodexAuthFile,
 	lease domain.AuthStoreMutationLease,
 	holder domain.InvocationID,
 	retainIntent bool,
@@ -401,8 +407,8 @@ func rotateCodexAuthStoreUnderLease(
 		if errors.Is(err, errCodexAuthRefreshIntentExists) {
 			return nil, time.Time{}, err
 		}
-		return nil, time.Time{}, &codexAuthRefreshOperationalError{err: codexReviewOperationalCheckf(
-			CheckCredentialSeparation, "persist Codex auth refresh intent: %v", err,
+		return nil, time.Time{}, &codexAuthRefreshOperationalError{err: codexOperationalCheckf(
+			runnerio.CheckCredentialSeparation, "persist Codex auth refresh intent: %v", err,
 		)}
 	}
 	if err := verifyCodexAuthRefreshLease(ctx, cfg, lease, id, holder); err != nil {
@@ -444,7 +450,7 @@ func rotateCodexAuthStoreUnderLease(
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	_, expiresAt, err := inspectCodexHostAuth(CodexAuthSubscription, rotatedBody)
+	_, expiresAt, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, rotatedBody)
 	if err != nil || expiresAt == nil {
 		return nil, time.Time{}, errors.New("provider returned an invalid Codex auth rotation")
 	}
@@ -482,15 +488,15 @@ func rotateCodexAuthStoreUnderLease(
 			cfg.InputRoot, resolvedPath, id, observedIntent,
 		)
 	}); err != nil {
-		return nil, time.Time{}, &codexAuthRefreshOperationalError{err: codexReviewOperationalCheckf(
-			CheckCredentialSeparation, "commit Codex auth rotation for recovery: %v", err,
+		return nil, time.Time{}, &codexAuthRefreshOperationalError{err: codexOperationalCheckf(
+			runnerio.CheckCredentialSeparation, "commit Codex auth rotation for recovery: %v", err,
 		)}
 	}
 	return rotatedBody, expiresAt.UTC(), nil
 }
 
 func validateCodexAuthRotation(
-	predecessor, rotated *codexAuthTokens, validatedAt time.Time, refreshThreshold time.Duration,
+	predecessor, rotated *runnerio.CodexAuthTokens, validatedAt time.Time, refreshThreshold time.Duration,
 ) error {
 	if predecessor == nil || predecessor.RefreshToken == nil ||
 		*predecessor.RefreshToken == "" || rotated == nil || rotated.RefreshToken == nil {
@@ -499,54 +505,52 @@ func validateCodexAuthRotation(
 	previousRefreshToken := *predecessor.RefreshToken
 	rotatedRefreshToken := *rotated.RefreshToken
 	if rotatedRefreshToken == "" || rotatedRefreshToken == previousRefreshToken ||
-		codexAuthTokensExpose(predecessor, rotatedRefreshToken) {
+		runnerio.CodexAuthTokensExpose(predecessor, rotatedRefreshToken) {
 		return errors.New("provider returned an unsafe Codex refresh credential")
 	}
-	rotatedExpires, err := jwtExpiry(rotated.AccessToken)
+	rotatedExpires, err := runnerio.JWTExpiry(rotated.AccessToken)
 	if err != nil || validatedAt.IsZero() ||
 		rotatedExpires.Sub(validatedAt) < refreshThreshold {
 		return errors.New("provider returned an unusable Codex access credential")
 	}
-	if codexAuthTokensExpose(rotated, previousRefreshToken) ||
-		codexAuthTokensExpose(rotated, rotatedRefreshToken) {
+	if runnerio.CodexAuthTokensExpose(rotated, previousRefreshToken) ||
+		runnerio.CodexAuthTokensExpose(rotated, rotatedRefreshToken) {
 		return errors.New("provider aliased a refresh credential into a visible token")
 	}
 	return nil
 }
 
-func (b *CodexReviewLifecycle) releaseCodexReviewAuthLease(
-	ctx context.Context, guard *codexAuthLeaseGuard,
-) error {
+func (guard *CodexAuthLease) Release(ctx context.Context) error {
 	if guard == nil {
 		return nil
 	}
-	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.cfg.TeardownTimeout)
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), guard.cfg.ReleaseTimeout)
 	defer cancel()
 	err := guard.cfg.AuthStoreLeaser.Release(
 		releaseCtx, guard.lease.AuthIdentityID, guard.lease.Holder,
 		guard.lease.Fence, guard.cfg.Now(),
 	)
-	if err == nil || errors.Is(err, ErrLeaseWindowEnded) {
+	if err == nil || errors.Is(err, runnerio.ErrLeaseWindowEnded) {
 		return nil
 	}
-	return codexReviewOperationalCheckf(
-		CheckAuthStoreMutationLease, "release Codex auth refresh lease for identity %q: %v",
+	return codexOperationalCheckf(
+		runnerio.CheckAuthStoreMutationLease, "release Codex auth refresh lease for identity %q: %v",
 		guard.lease.AuthIdentityID, err,
 	)
 }
 
-func checkCodexAuthReenrollment(
-	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
+func CheckCodexAuthReenrollment(
+	ctx context.Context, state CodexAuthState, launch CodexAuthLaunch,
 ) error {
-	if launch.AuthMode != CodexAuthSubscription || cfg.AuthState == nil {
+	if launch.AuthMode != runnerio.CodexAuthSubscription || state == nil {
 		return nil
 	}
-	needsReenrollment, err := cfg.AuthState.NeedsCodexAuthReenrollment(
+	needsReenrollment, err := state.NeedsCodexAuthReenrollment(
 		ctx, launch.AuthIdentityID,
 	)
 	if err != nil {
-		return codexReviewOperationalCheckf(
-			CheckCredentialSeparation, "read Codex auth state for identity %q: %v",
+		return codexOperationalCheckf(
+			runnerio.CheckCredentialSeparation, "read Codex auth state for identity %q: %v",
 			launch.AuthIdentityID, err,
 		)
 	}
@@ -556,40 +560,32 @@ func checkCodexAuthReenrollment(
 	return nil
 }
 
-func verifyCodexAuthLaunchAdmission(
-	ctx context.Context,
-	cfg CodexReviewConfig,
-	launch CodexReviewLaunchSpec,
-	guard *codexAuthLeaseGuard,
-) error {
+func (guard *CodexAuthLease) VerifyAdmission(ctx context.Context, launch CodexAuthLaunch) error {
 	if guard == nil {
 		return nil
 	}
-	if err := checkCodexAuthReenrollment(ctx, cfg, launch); err != nil {
+	if err := CheckCodexAuthReenrollment(ctx, guard.cfg.AuthState, launch); err != nil {
 		return err
 	}
-	return guard.verify(ctx)
+	return guard.Verify(ctx)
 }
 
-func reserveCodexAuthStartAdmission(
-	ctx context.Context,
-	cfg CodexReviewConfig,
-	launch CodexReviewLaunchSpec,
-	guard *codexAuthLeaseGuard,
+func (guard *CodexAuthLease) ReserveStartAdmission(
+	ctx context.Context, launch CodexAuthLaunch,
 ) (context.Context, context.CancelFunc, error) {
 	if guard == nil {
 		startCtx, cancel := context.WithCancel(ctx)
 		return startCtx, cancel, nil
 	}
-	if err := checkCodexAuthReenrollment(ctx, cfg, launch); err != nil {
+	if err := CheckCodexAuthReenrollment(ctx, guard.cfg.AuthState, launch); err != nil {
 		return nil, nil, err
 	}
-	return guard.reserveStart(ctx)
+	return guard.ReserveStart(ctx)
 }
 
 func verifyCodexAuthRefreshLease(
 	ctx context.Context,
-	cfg CodexReviewConfig,
+	cfg CodexAuthConfig,
 	lease domain.AuthStoreMutationLease,
 	id domain.AuthIdentityID,
 	holder domain.InvocationID,
@@ -599,19 +595,19 @@ func verifyCodexAuthRefreshLease(
 
 func verifyCodexAuthRefreshLeaseWindow(
 	ctx context.Context,
-	cfg CodexReviewConfig,
+	cfg CodexAuthConfig,
 	lease domain.AuthStoreMutationLease,
 	id domain.AuthIdentityID,
 	holder domain.InvocationID,
 	minimumRemaining time.Duration,
 ) error {
 	if err := lease.Validate(); err != nil || lease.AuthIdentityID != id || lease.Holder != holder {
-		return failf(CheckAuthStoreMutationLease, "Codex auth refresh lease for identity %q is invalid", id)
+		return runnerio.Failf(runnerio.CheckAuthStoreMutationLease, "Codex auth refresh lease for identity %q is invalid", id)
 	}
 	current, err := cfg.AuthStoreLeaser.Get(ctx, id)
 	if err != nil {
-		return codexReviewOperationalCheckf(
-			CheckAuthStoreMutationLease, "re-read Codex auth refresh lease for identity %q: %v", id, err,
+		return codexOperationalCheckf(
+			runnerio.CheckAuthStoreMutationLease, "re-read Codex auth refresh lease for identity %q: %v", id, err,
 		)
 	}
 	now := cfg.Now()
@@ -619,7 +615,7 @@ func verifyCodexAuthRefreshLeaseWindow(
 		current.Holder != lease.Holder || current.Fence != lease.Fence ||
 		!current.AcquiredAt.Equal(lease.AcquiredAt) || !current.ExpiresAt.Equal(lease.ExpiresAt) ||
 		!current.HeldAt(now) || current.ExpiresAt.Sub(now) < minimumRemaining {
-		return failf(CheckAuthStoreMutationLease, "Codex auth refresh lease for identity %q changed", id)
+		return runnerio.Failf(runnerio.CheckAuthStoreMutationLease, "Codex auth refresh lease for identity %q changed", id)
 	}
 	return nil
 }
@@ -627,12 +623,12 @@ func verifyCodexAuthRefreshLeaseWindow(
 type codexAuthLeaseMutation func(func() error) error
 
 func codexAuthLeaseMutationGuard(
-	ctx context.Context, cfg CodexReviewConfig, lease domain.AuthStoreMutationLease,
+	ctx context.Context, cfg CodexAuthConfig, lease domain.AuthStoreMutationLease,
 ) (codexAuthLeaseMutation, error) {
 	guard, ok := cfg.AuthStoreLeaser.(AuthStoreLeaseMutationGuard)
 	if !ok {
-		return nil, failf(
-			CheckAuthStoreMutationLease,
+		return nil, runnerio.Failf(
+			runnerio.CheckAuthStoreMutationLease,
 			"Codex auth refresh lease does not support atomic filesystem mutation",
 		)
 	}
@@ -641,15 +637,15 @@ func codexAuthLeaseMutationGuard(
 	}, nil
 }
 
-func (b *CodexReviewLifecycle) markCodexAuthReenrollment(
+func markCodexAuthReenrollment(
 	ctx context.Context,
-	cfg CodexReviewConfig,
-	launch CodexReviewLaunchSpec,
+	cfg CodexAuthConfig,
+	launch CodexAuthLaunch,
 	cause error,
 ) error {
 	if cfg.AuthState != nil {
 		persistCtx, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx), b.cfg.TeardownTimeout,
+			context.WithoutCancel(ctx), cfg.ReleaseTimeout,
 		)
 		defer cancel()
 		if err := cfg.AuthState.MarkCodexAuthNeedsReenrollment(
@@ -657,8 +653,8 @@ func (b *CodexReviewLifecycle) markCodexAuthReenrollment(
 		); err != nil {
 			return errors.Join(
 				codexAuthReenrollmentRefusal(launch.AuthIdentityID),
-				codexReviewOperationalCheckf(
-					CheckCredentialSeparation,
+				codexOperationalCheckf(
+					runnerio.CheckCredentialSeparation,
 					"record re-enrollment attention for Codex auth identity %q: %v",
 					launch.AuthIdentityID, err,
 				),
@@ -671,16 +667,16 @@ func (b *CodexReviewLifecycle) markCodexAuthReenrollment(
 func codexAuthReenrollmentRefusal(id domain.AuthIdentityID) error {
 	return fmt.Errorf(
 		"%w: %w: identity %q requires operator re-enrollment",
-		ErrInvalidCodexReviewSpec, ErrCodexAuthNeedsReenrollment, id,
+		runnerio.ErrInvalidCodexReviewSpec, ErrCodexAuthNeedsReenrollment, id,
 	)
 }
 
 func codexAuthLifetimeRefusal(
-	cfg CodexReviewConfig, id domain.AuthIdentityID, expires, now time.Time,
+	cfg CodexAuthConfig, id domain.AuthIdentityID, expires, now time.Time,
 ) error {
 	return fmt.Errorf(
 		"%w: identity %q access token has %s remaining, floor %s",
-		ErrInvalidCodexReviewSpec, id, expires.Sub(now), cfg.AccessTokenLifetimeFloor,
+		runnerio.ErrInvalidCodexReviewSpec, id, expires.Sub(now), cfg.AccessTokenLifetimeFloor,
 	)
 }
 
@@ -704,7 +700,7 @@ type codexAuthRefreshPredecessor struct {
 }
 
 func newCodexAuthRefreshPredecessor(
-	body []byte, metadata codexReviewInputMetadata,
+	body []byte, metadata PrivateFileMetadata,
 ) codexAuthRefreshPredecessor {
 	return codexAuthRefreshPredecessor{
 		Digest: contentaddr.Sum(body), Mode: uint32(metadata.Mode.Perm()),
@@ -713,14 +709,14 @@ func newCodexAuthRefreshPredecessor(
 }
 
 func (p codexAuthRefreshPredecessor) matches(
-	body []byte, metadata codexReviewInputMetadata,
+	body []byte, metadata PrivateFileMetadata,
 ) bool {
 	return contentaddr.Valid(p.Digest) && p.Digest == contentaddr.Sum(body) &&
 		p.Mode == uint32(metadata.Mode.Perm()) && p.UID == metadata.UID && p.GID == metadata.GID &&
 		p.Device == metadata.Device && p.Inode == metadata.Ino
 }
 
-func (p codexAuthRefreshPredecessor) sameModeOwner(metadata codexReviewInputMetadata) bool {
+func (p codexAuthRefreshPredecessor) sameModeOwner(metadata PrivateFileMetadata) bool {
 	return p.Mode == uint32(metadata.Mode.Perm()) && p.UID == metadata.UID && p.GID == metadata.GID &&
 		p.Device == metadata.Device
 }
@@ -751,8 +747,8 @@ func bindCodexAuthRefreshIntent(
 	pendingBody []byte, validatedAt time.Time,
 ) error {
 	intentPath := codexAuthRefreshIntentPath(path, id)
-	_, originalBody, metadata, err := readCodexReviewInputWithMetadata(
-		root, intentPath, maxCodexAuthSnapshotBytes,
+	_, originalBody, metadata, err := ReadPrivateFile(
+		root, intentPath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		return errors.New("read Codex auth refresh intent before response binding")
@@ -760,7 +756,7 @@ func bindCodexAuthRefreshIntent(
 	var intent codexAuthRefreshIntent
 	if err := strictjson.Decode(
 		originalBody, &intent, strictjson.TolerateInvalidUTF8,
-		strictjson.Limit(maxCodexAuthSnapshotBytes),
+		strictjson.Limit(runnerio.MaxCodexAuthSnapshotBytes),
 	); err != nil || intent.validate(id) != nil || intent.Predecessor != predecessor ||
 		intent.PendingDigest != "" || !intent.ValidatedAt.IsZero() ||
 		!predecessor.sameModeOwner(metadata) {
@@ -775,17 +771,17 @@ func bindCodexAuthRefreshIntent(
 	if err != nil {
 		return errors.New("encode bound Codex auth refresh intent")
 	}
-	owner, err := newOwnershipLabel()
+	owner, err := newRandomToken()
 	if err != nil {
 		return errors.New("mint bound Codex auth refresh intent stage")
 	}
-	stage := intentPath + ".stage-" + owner.Value
+	stage := intentPath + ".stage-" + owner
 	if err := writeCodexAuthRefreshFile(stage, boundBody, metadata); err != nil {
 		_ = os.Remove(stage)
 		return errors.New("stage bound Codex auth refresh intent")
 	}
-	_, currentBody, currentMetadata, err := readCodexReviewInputWithMetadata(
-		root, intentPath, maxCodexAuthSnapshotBytes,
+	_, currentBody, currentMetadata, err := ReadPrivateFile(
+		root, intentPath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil || !bytes.Equal(currentBody, originalBody) ||
 		!predecessor.sameModeOwner(currentMetadata) {
@@ -820,15 +816,15 @@ func writeCodexAuthRefreshIntent(
 	if err := removeCodexAuthRefreshIntentStages(intentPath); err != nil {
 		return err
 	}
-	metadata := codexReviewInputMetadata{
+	metadata := PrivateFileMetadata{
 		Mode: os.FileMode(predecessor.Mode), UID: predecessor.UID, GID: predecessor.GID,
 		Device: predecessor.Device, Ino: predecessor.Inode,
 	}
-	owner, err := newOwnershipLabel()
+	owner, err := newRandomToken()
 	if err != nil {
 		return errors.New("mint Codex auth refresh intent stage")
 	}
-	stage := intentPath + ".stage-" + owner.Value
+	stage := intentPath + ".stage-" + owner
 	if err := writeCodexAuthRefreshFile(stage, body, metadata); err != nil {
 		if cleanupErr := os.Remove(stage); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
 			return errors.New("clean up failed Codex auth refresh intent stage")
@@ -888,21 +884,21 @@ func removeCodexAuthRefreshIntentStages(intentPath string) error {
 type codexAuthRefreshIntentObservation struct {
 	Intent   codexAuthRefreshIntent
 	Body     []byte
-	Metadata codexReviewInputMetadata
+	Metadata PrivateFileMetadata
 }
 
 func readCodexAuthRefreshIntent(
 	root, path string, id domain.AuthIdentityID,
 ) (codexAuthRefreshIntentObservation, error) {
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		root, codexAuthRefreshIntentPath(path, id), maxCodexAuthSnapshotBytes,
+	_, body, metadata, err := ReadPrivateFile(
+		root, codexAuthRefreshIntentPath(path, id), runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		return codexAuthRefreshIntentObservation{}, errors.New("codex auth refresh intent failed hardening verification")
 	}
 	var intent codexAuthRefreshIntent
 	if err := strictjson.Decode(
-		body, &intent, strictjson.TolerateInvalidUTF8, strictjson.Limit(maxCodexAuthSnapshotBytes),
+		body, &intent, strictjson.TolerateInvalidUTF8, strictjson.Limit(runnerio.MaxCodexAuthSnapshotBytes),
 	); err != nil {
 		return codexAuthRefreshIntentObservation{}, errors.New("codex auth refresh intent is malformed")
 	}
@@ -918,7 +914,7 @@ func readCodexAuthRefreshIntent(
 }
 
 func (o codexAuthRefreshIntentObservation) matches(
-	body []byte, metadata codexReviewInputMetadata,
+	body []byte, metadata PrivateFileMetadata,
 ) bool {
 	return bytes.Equal(o.Body, body) && o.Metadata.Mode == metadata.Mode &&
 		o.Metadata.UID == metadata.UID && o.Metadata.GID == metadata.GID &&
@@ -930,8 +926,8 @@ func removeObservedCodexAuthRefreshIntent(
 	observed codexAuthRefreshIntentObservation,
 ) error {
 	intentPath := codexAuthRefreshIntentPath(path, id)
-	_, body, metadata, err := readCodexReviewInputWithMetadata(
-		root, intentPath, maxCodexAuthSnapshotBytes,
+	_, body, metadata, err := ReadPrivateFile(
+		root, intentPath, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil || !observed.matches(body, metadata) {
 		return errors.New("codex auth refresh intent changed before removal")
@@ -945,8 +941,8 @@ func removeObservedCodexAuthRefreshIntent(
 func stageCodexAuthStore(
 	root, path string, id domain.AuthIdentityID, predecessor codexAuthRefreshPredecessor, body []byte,
 ) (string, error) {
-	_, currentBody, metadata, err := readCodexReviewInputWithMetadata(
-		root, path, maxCodexAuthSnapshotBytes,
+	_, currentBody, metadata, err := ReadPrivateFile(
+		root, path, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		return "", err
@@ -967,8 +963,8 @@ func stageCodexAuthStore(
 func commitCodexAuthStore(
 	root, path, pending string, predecessor codexAuthRefreshPredecessor, body []byte,
 ) error {
-	_, currentBody, metadata, err := readCodexReviewInputWithMetadata(
-		root, path, maxCodexAuthSnapshotBytes,
+	_, currentBody, metadata, err := ReadPrivateFile(
+		root, path, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		return err
@@ -976,8 +972,8 @@ func commitCodexAuthStore(
 	if !predecessor.matches(currentBody, metadata) {
 		return errors.New("codex auth store changed before rotation commit")
 	}
-	_, pendingBody, pendingMetadata, err := readCodexReviewInputWithMetadata(
-		root, pending, maxCodexAuthSnapshotBytes,
+	_, pendingBody, pendingMetadata, err := ReadPrivateFile(
+		root, pending, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil || !bytes.Equal(pendingBody, body) || !predecessor.sameModeOwner(pendingMetadata) {
 		return errors.New("pending Codex auth rotation changed before commit")
@@ -988,7 +984,7 @@ func commitCodexAuthStore(
 	if err := syncDirectory(filepath.Dir(path)); err != nil {
 		return err
 	}
-	_, committed, err := readCodexReviewInput(root, path, maxCodexAuthSnapshotBytes)
+	_, committed, err := readPrivateFileBody(root, path, runnerio.MaxCodexAuthSnapshotBytes)
 	if err != nil || !bytes.Equal(committed, body) {
 		return errors.New("replaced Codex auth store failed hardening verification")
 	}
@@ -996,9 +992,9 @@ func commitCodexAuthStore(
 }
 
 func writeCodexAuthRefreshFile(
-	path string, body []byte, metadata codexReviewInputMetadata,
+	path string, body []byte, metadata PrivateFileMetadata,
 ) (retErr error) {
-	if len(body) == 0 || len(body) > maxCodexAuthSnapshotBytes || metadata.Mode.Perm() == 0 {
+	if len(body) == 0 || len(body) > runnerio.MaxCodexAuthSnapshotBytes || metadata.Mode.Perm() == 0 {
 		return errors.New("pending Codex auth rotation is invalid")
 	}
 	f, err := os.OpenFile( //nolint:gosec // caller derives the sibling path from a hardened input under InputRoot
@@ -1029,7 +1025,7 @@ func writeCodexAuthRefreshFile(
 
 func recoverCodexAuthRefreshTransactionUnderLease(
 	root, path string, id domain.AuthIdentityID, currentBody []byte,
-	currentMetadata codexReviewInputMetadata, refreshThreshold time.Duration,
+	currentMetadata PrivateFileMetadata, refreshThreshold time.Duration,
 	retainIntent bool, mutate codexAuthLeaseMutation,
 ) (bool, error) {
 	return recoverCodexAuthRefreshTransactionWithIntent(
@@ -1040,7 +1036,7 @@ func recoverCodexAuthRefreshTransactionUnderLease(
 
 func discardCodexAuthRefreshIntentForReenrollmentUnderLease(
 	root, path string, id domain.AuthIdentityID, currentBody []byte,
-	currentMetadata codexReviewInputMetadata, mutate codexAuthLeaseMutation,
+	currentMetadata PrivateFileMetadata, mutate codexAuthLeaseMutation,
 ) error {
 	observed, err := readCodexAuthRefreshIntent(root, path, id)
 	if err != nil {
@@ -1068,7 +1064,7 @@ func discardCodexAuthRefreshIntentForReenrollmentUnderLease(
 
 func recoverCodexAuthRefreshTransactionWithIntent(
 	root, path string, id domain.AuthIdentityID, currentBody []byte,
-	currentMetadata codexReviewInputMetadata, refreshThreshold time.Duration,
+	currentMetadata PrivateFileMetadata, refreshThreshold time.Duration,
 	retainIntent bool, mutate codexAuthLeaseMutation,
 ) (bool, error) {
 	intentPath := codexAuthRefreshIntentPath(path, id)
@@ -1100,7 +1096,7 @@ func recoverCodexAuthRefreshTransactionWithIntent(
 			contentaddr.Sum(currentBody) == intent.PendingDigest &&
 			intent.Predecessor.sameModeOwner(currentMetadata)
 		if currentIsCommittedTarget {
-			currentAuth, _, err := inspectCodexHostAuth(CodexAuthSubscription, currentBody)
+			currentAuth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, currentBody)
 			var validatedAt time.Time
 			if err != nil || len(currentAuth.LastRefresh) == 0 ||
 				bytes.Equal(currentAuth.LastRefresh, []byte("null")) ||
@@ -1139,8 +1135,8 @@ func recoverCodexAuthRefreshTransactionWithIntent(
 	if intent.PendingDigest == "" || intent.ValidatedAt.IsZero() {
 		return false, errors.New("pending Codex auth rotation has no durable response binding")
 	}
-	_, pendingBody, pendingMetadata, err := readCodexReviewInputWithMetadata(
-		root, pending, maxCodexAuthSnapshotBytes,
+	_, pendingBody, pendingMetadata, err := ReadPrivateFile(
+		root, pending, runnerio.MaxCodexAuthSnapshotBytes,
 	)
 	if err != nil {
 		return false, errors.New("pending Codex auth rotation failed hardening verification")
@@ -1148,11 +1144,11 @@ func recoverCodexAuthRefreshTransactionWithIntent(
 	if contentaddr.Sum(pendingBody) != intent.PendingDigest {
 		return false, errors.New("pending Codex auth rotation diverges from its response binding")
 	}
-	predecessorAuth, _, err := inspectCodexHostAuth(CodexAuthSubscription, currentBody)
+	predecessorAuth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, currentBody)
 	if err != nil {
 		return false, errors.New("codex auth rotation predecessor is invalid")
 	}
-	pendingAuth, _, err := inspectCodexHostAuth(CodexAuthSubscription, pendingBody)
+	pendingAuth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, pendingBody)
 	if err != nil {
 		return false, errors.New("pending Codex auth rotation is incomplete")
 	}

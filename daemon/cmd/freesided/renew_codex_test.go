@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestRenewCodexRecoveryWithExecutionDisabled(t *testing.T) {
@@ -44,7 +44,7 @@ func TestRenewCodexRecoveryWithExecutionDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var enrolled ward.CodexAuthEnrollmentResult
+	var enrolled credential.CodexAuthEnrollmentResult
 	if err := json.Unmarshal([]byte(output), &enrolled); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestRenewCodexCommandReadyWithoutHoldForLegacyDisabledIdentity(t *testing.T
 	if err := runRenewCodexCommandWithRefresher(t.Context(), args, &stdout, &stderr, refresher); err != nil {
 		t.Fatal(err)
 	}
-	var result ward.CodexAuthRenewalResult
+	var result credential.CodexAuthRenewalResult
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
