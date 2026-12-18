@@ -40,12 +40,13 @@
 // devlog/2026-12-16-1027-cordoned-writer-usage-read.md.
 //
 // A launch's kind, which its supervisor request records, is a writer (the
-// agent CLI), a check (check.go: one recipe command in a fresh
-// worktree with no token, stdin on /dev/null, and stdout and stderr combined
-// in the transcript), a review (review.go), a probe (the conformance
-// suite's), or an Antigravity review or call (below). All share the rule file
-// and run-end proof; only writers and reviews of the agent CLI get streamed
-// input and the token pipe, and only writers export.
+// agent CLI), a check (check.go: one recipe command in a fresh worktree with
+// no token, stdin on /dev/null, and stdout and stderr combined in the
+// transcript), a review (review.go), a probe (the conformance suite's), or an
+// Antigravity review, call, or session (below). All share the rule file and
+// run-end proof; only writers and reviews of the agent CLI get the token
+// pipe, only those and an Antigravity session get streamed input, and only
+// writers export.
 // Rationale: devlog/2026-11-26-0355-cordoned-check-launch.md.
 //
 // A review runs the agent CLI over a copy of the candidate the daemon places
@@ -226,6 +227,16 @@
 //   - The launch removes repository configuration from its checkout
 //     (antigravity_tree.go).
 //
+// AntigravitySession (antigravity_acp.go) takes the review's steps too, then
+// runs `agy acp` with --disable-telemetry and a settings file that grants
+// nothing, and relays it through internal/acp: the supervisor's acpFeed is the
+// process's stdin and stdout, the relay's records are the transcript, and
+// stderr stays apart. The inbox steers a running turn, Cancel sends
+// session/cancel before the process is ended, and the relay's turn records are
+// written to acp-result.json for the launch to return; a clean exit alone
+// proves no turn. Nothing routes to it, and it never exports.
+// Rationale: devlog/2026-12-17-1940-antigravity-acp-relay.md.
+//
 // SignInAntigravity (antigravity_signin.go) runs the sign-in at the host's own
 // terminal, creates a fresh home, and checks it with a confined model list.
 // The executable is pinned by digest in the source (antigravity_pin.go), so a
@@ -237,7 +248,8 @@
 // memory; only `agy acp` takes --gemini-dir, and the other commands find
 // .gemini through HOME; signed out, it exits 1 and prints "Please sign in"; it
 // takes a review's prompt only as an argument; and it has no switch for
-// telemetry outside `agy acp`. No permission action names its web search or
+// telemetry outside `agy acp`, so the sign-in, its check, and the session pass
+// --disable-telemetry there. No permission action names its web search or
 // subagents, which run on Google's side.
 // Rationale: devlog/2026-12-17-1045-antigravity-on-cordon.md.
 //

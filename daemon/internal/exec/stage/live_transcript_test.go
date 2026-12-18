@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/acp"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -229,6 +230,34 @@ func TestLiveTranscriptWithholdsGoogleTokens(t *testing.T) {
 				t.Fatalf("read = %+v, want withheld with no records", got)
 			}
 		})
+	}
+}
+
+func TestLiveTranscriptCarriesTheACPRelaysRecords(t *testing.T) {
+	t.Parallel()
+	if acp.MaxRecordBytes > liveTranscriptRecordBytes {
+		t.Fatalf("the relay's records may reach %d bytes, past the live cap of %d", acp.MaxRecordBytes, liveTranscriptRecordBytes)
+	}
+	h := newLiveHarness(t)
+	clean := `{"dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}` + "\n" +
+		`{"dir":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"outcome":{"optionId":"deny","outcome":"selected"}}},` +
+		`"policy":"rejected: the call is not a recognized read"}` + "\n" +
+		`{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"update":{"text":"` +
+		strings.Repeat("&", acp.MaxFrameBytes) + `"}}}}` + "\n"
+	h.write(clean)
+	if served, last := h.follow(t); served != clean || last.State != LiveTranscriptLive {
+		t.Fatalf("served %d of %d clean bytes in state %s", len(served), len(clean), last.State)
+	}
+	token := "ya29." + strings.Repeat("R", 40)
+	leak := `{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"update":{"text":"` + token + `"}}}}` + "\n"
+	at := strings.Index(leak, token) + 10
+	h.write(leak[:at])
+	if got := h.read(t, int64(len(clean))); got.State != LiveTranscriptLive || len(got.Records) != 0 {
+		t.Fatalf("before the token's second half = %+v", got)
+	}
+	h.write(leak[at:])
+	if got := h.read(t, int64(len(clean))); got.State != LiveTranscriptWithheld || got.Records != nil {
+		t.Fatalf("after the token's second half = %+v, want withheld", got)
 	}
 }
 

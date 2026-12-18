@@ -102,7 +102,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	if err := req.check(s.runID); err != nil {
 		return supervisorFailed, err
 	}
-	var takesInput, oneStream, promptOnStdin, promptAsArgument bool
+	var takesInput, oneStream, promptOnStdin, promptAsArgument, relayed bool
 	switch req.Kind {
 	case kindWriter, kindReview:
 		takesInput = true
@@ -113,6 +113,8 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		promptOnStdin = true
 	case kindAntigravityReview:
 		promptAsArgument = true
+	case kindAntigravitySession:
+		relayed = true
 	}
 	switch {
 	case takesInput && s.secret == nil:
@@ -169,7 +171,8 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	}
 	spec := processSpec{argv: req.Program.Argv, dir: req.Program.Dir, env: req.Program.Env, secret: s.secret}
 	var input *inputFeed
-	if takesInput || promptOnStdin || promptAsArgument {
+	var feed *acpFeed
+	if takesInput || promptOnStdin || promptAsArgument || relayed {
 		prompt, err := os.ReadFile(s.l.prompt)
 		if err == nil && !utf8.Valid(prompt) {
 			err = errors.New("it is not UTF-8")
@@ -185,12 +188,21 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 			spec.stdin = bytes.NewReader(prompt)
 		case promptAsArgument:
 			spec.argv = append(slices.Clone(spec.argv), antigravityPromptFlag, string(prompt))
+		case relayed:
+			if feed, err = newACPFeed(s.l, s.runID, prompt, req.Model, req.Program.Dir, transcript, lim.endGrace); err != nil {
+				return s.failWithoutProgram(ctx, target, lim, err)
+			}
+			defer func() { _, _ = feed.stop() }()
+			spec.stdin = feed.stdin()
 		}
 	}
 	activity := newActivity()
 	spec.stdout, spec.stderr, spec.mergeStderr = activity.to(transcript), activity.to(stderr), oneStream
 	if input != nil {
 		spec.stdout = input.stdout(spec.stdout)
+	}
+	if feed != nil {
+		spec.stdout = activity.marking(feed.stdout())
 	}
 	agent, err := s.start(spec)
 	if s.secret != nil {
@@ -203,7 +215,17 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	if input != nil {
 		input.start()
 	}
-	endedBy, exitCode, waitErr := watch(ctx, lim, agent, activity)
+	watchCtx := ctx
+	if feed != nil {
+		var stopWatch context.CancelFunc
+		watchCtx, stopWatch = context.WithCancel(context.WithoutCancel(ctx))
+		defer stopWatch()
+		feed.start(ctx, stopWatch)
+	}
+	endedBy, exitCode, waitErr := watch(watchCtx, lim, agent, activity)
+	if feed != nil {
+		feed.agentEnded()
+	}
 	dropErr := dropStagedCredential(s.l)
 	if input != nil {
 		if err := input.stop(); err != nil {
@@ -214,6 +236,15 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		return blockedStatus(endedBy), &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: errors.Join(err, dropErr)}
 	}
 	agent.closeIO(lim.endGrace)
+	if feed != nil {
+		result, err := feed.stop()
+		if err != nil {
+			_, _ = fmt.Fprintf(said, "cordon supervise %s: the agent's input: %v\n", s.runID, err)
+		}
+		if err := writeACPResult(s.l, result); err != nil {
+			return supervisorFailed, err
+		}
+	}
 	if dropErr != nil {
 		return supervisorFailed, dropErr
 	}
@@ -403,7 +434,7 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 		return LaunchResult{}, err
 	}
 	read := readEndRecord
-	if req.Kind != kindWriter && !req.Kind.isReview() {
+	if req.Kind != kindWriter && req.Kind != kindAntigravitySession && !req.Kind.isReview() {
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)
