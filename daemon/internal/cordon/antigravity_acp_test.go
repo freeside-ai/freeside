@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -432,8 +433,74 @@ func TestAntigravitySessionEndsACLIThatStopsReadingItsInput(t *testing.T) {
 		if err != nil || got.Launch.EndedBy != EndedByStalled {
 			t.Fatalf("AntigravitySession = %+v, %v; want the stalled CLI ended", got, err)
 		}
-		if len(got.Turns) != 1 || got.Turns[0].Outcome != acp.OutcomeLost {
-			t.Fatalf("turns = %+v, want the one the CLI left unfinished", got.Turns)
+		if len(got.Turns) != 1 || got.Turns[0].Outcome != acp.OutcomeLost || got.Failure != "" {
+			t.Fatalf("turns = %+v, failure %q; want the one the CLI left unfinished and no failure", got.Turns, got.Failure)
 		}
 	})
+}
+
+type heldAnswers struct {
+	once    sync.Once
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (h *heldAnswers) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(`"policy":`)) {
+		h.once.Do(func() { close(h.reached) })
+		<-h.release
+	}
+	return len(p), nil
+}
+
+func TestAntigravityFeedReportsTheTurnLostWhicheverPipeClosesFirst(t *testing.T) {
+	t.Parallel()
+	for name, outputFirst := range map[string]bool{"the input first": false, "the output first": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			const id = "run-agy-feed"
+			l := layoutFor(cfg.RunsRoot, id)
+			for _, dir := range []string{l.messages, l.checkout} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Test(t, func(t *testing.T) {
+				held := &heldAnswers{reached: make(chan struct{}), release: make(chan struct{})}
+				f, err := newACPFeed(l, id, []byte("Fix the bug in stats.py."), "gemini-4-neon-high", l.checkout, held, time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() {
+					a := acpStandIn{t: t, in: bufio.NewReader(f.stdin()), out: f.stdout()}
+					if a.open(l.checkout) {
+						a.expect("session/prompt")
+						a.send(editPermission)
+					}
+				}()
+				f.start(t.Context(), func() {})
+				<-held.reached
+				f.agentEnded()
+				stopped := make(chan acpResultRecord, 1)
+				if outputFirst {
+					go func() {
+						rec, _ := f.stop()
+						stopped <- rec
+					}()
+				}
+				synctest.Wait()
+				close(held.release)
+				if !outputFirst {
+					synctest.Wait()
+					rec, _ := f.stop()
+					stopped <- rec
+				}
+				rec := <-stopped
+				if len(rec.Relay.Turns) != 1 || rec.Relay.Turns[0].Outcome != acp.OutcomeLost || rec.Relay.Failure != "" {
+					t.Fatalf("result = %+v, want the one turn lost and no relay failure", rec.Relay)
+				}
+			})
+		})
+	}
 }
