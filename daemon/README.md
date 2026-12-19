@@ -11537,7 +11537,8 @@ cd daemon && FREESIDE_CORDON_CODEX_LIVE_TEST=1 \
 `TestCodexRulesKeepTheAccessSnapshotFromEveryProcess` and
 `TestCodexProbeFailsWhenARuleIsMissing` run the per-launch rule probe on
 real Seatbelt, offline, and skip inside the check script's sandbox. To
-check a Codex build's tool closure and the relay offline, with an inert
+check a Codex build's tool closure, relay, cordoned writer instruction
+precedence, export hygiene, and resume/fork refusal offline, with an inert
 snapshot and a local stand-in provider (no sign-in, no network, no quota), point
 `FREESIDE_CORDON_CODEX_PINNED_CLI` at the binary; set
 `FREESIDE_CORDON_CODEX_PINNED_MODEL` when its bundled list lacks
@@ -11548,6 +11549,30 @@ FREESIDE_CORDON_CODEX_PINNED_CLI="$(realpath /opt/homebrew/bin/codex)" \
   DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- \
   ./internal/cordon -run 'TestCodexRules|TestCodexProbe|TestThePinnedCodexCLI' -v
 ```
+
+`TestLiveCordonedCodexWriterConformance` runs the cordoned Codex writer's
+start proof (`codex_implementation_v1`) against a real subscription
+snapshot, proving a fixture edit, instruction delivery, structured summary
+evidence, and workspace decoy severance. Like `TestLiveCordonedCodexReviewConformance`,
+it is opt-in and spends one short turn of the account's plan, so run it
+only with the owner's approval and on every Codex pin change:
+
+```sh
+cd daemon && FREESIDE_CORDON_CODEX_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_CODEX_CLI=<pinned codex binary> \
+  FREESIDE_CORDON_LIVE_CODEX_AUTH=<codex auth.json> \
+  FREESIDE_CORDON_LIVE_CODEX_MODEL=<model the account serves> \
+  go test ./internal/exec/codex -run LiveCordonedCodexWriter -v
+```
+
+The offline pin evidence on `codex-cli 0.177.4`
+(SHA-256 `6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53`)
+covers fresh `--ephemeral` writer launches only; exact same-invocation
+resume failed the §5.8 proof on that pin and is refused until #4925.
+Stand-in proofs and fixtures do not enable production Codex implementation;
+operator enablement still requires the preparation unit (#4908), the
+attended real task (#4909), and the operator mark.
 
 `TestLiveCordonedAntigravityReviewConformance` runs the cordoned Antigravity
 review's start proof (A Cordoned Antigravity Review) with the pinned `agy`
