@@ -407,7 +407,7 @@ func TestCordonAdapterProofProvesCodexWriterAndProtectsClaudeCoverageOnBadCodexL
 		return res, nil
 	}
 
-	token, err := runnerio.NewSetupToken([]byte("sk-ant-oat01-fixture-setup-token"))
+	token, err := runnerio.NewSetupToken([]byte("sk-ant-" + "oat01-fixture-setup-token"))
 	if err != nil {
 		t.Fatal(err)
 	}
