@@ -20,6 +20,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -151,6 +152,55 @@ func proofNotCurrent(t *testing.T, st *store.Store, host domain.ExecutionHostID)
 	return slices.ContainsFunc(h.Conditions, func(o domain.HostObservedCondition) bool {
 		return o.Condition == domain.ExecutionHostProofNotCurrent
 	})
+}
+
+func TestCrashLoopDefersLocalAndNamedHostProofs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, _, suites := twoHostProofs(t)
+	now := time.Now().UTC()
+	for i := range 3 {
+		start := engine.DaemonStart{
+			Store: st, Build: proofsDigest, StartedAt: now.Add(time.Duration(i-2) * time.Minute),
+			Now: func() time.Time { return now },
+		}
+		if err := start.Record(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, held := range []bool{true, false} {
+		proofs := newCordonProofs(st, nil)
+		for host, suite := range suites {
+			digest := func() domain.Digest { return suite.digest }
+			before := suite.fulls.Load()
+			var err error
+			if host == domain.DaemonHostID {
+				err = proofs.Add(ctx, host, suite.class, suite, digest)
+			} else {
+				err = proofs.Join(ctx, host, suite.class, suite, digest, "launcher")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if held {
+				if err := proofs.PreJob(ctx, host, suite.class); !errors.Is(err, store.ErrCrashLoopHoldInForce) {
+					t.Fatalf("pre-job probe on %s = %v", host, err)
+				}
+				if suite.fulls.Load() != before || suite.probes.Load() != 0 {
+					t.Fatalf("launched a proof on %s during the hold", host)
+				}
+			} else if suite.fulls.Load() != before+1 {
+				t.Fatalf("missing proof on %s after resume", host)
+			}
+		}
+		if held {
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				return concludeHealthItems(ctx, tx, "system-health-daemon-crash-loop-", now.Add(time.Second), "test resume")
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }
 
 func TestCordonProofsProveEachHost(t *testing.T) {

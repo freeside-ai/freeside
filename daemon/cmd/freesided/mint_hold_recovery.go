@@ -11,9 +11,8 @@ import (
 
 const mintHoldClockRecheck = time.Minute
 
-var errStartRecovery = errors.New("retrying the start once what stopped execution has cleared")
-
 type servingAttempt struct {
+	ctx              context.Context
 	daemon           *daemon
 	serve            func() error
 	retry            func()
@@ -34,16 +33,17 @@ func startServingAttempt(process context.Context, stopProcess func(), cfg config
 	}
 	cancelAttempt := cancel
 	return servingAttempt{
+		ctx:    ctx,
 		daemon: h,
 		serve: func() error {
 			return daemonshell.Serve(ctx, func() {
 				stop()
-				if !errors.Is(context.Cause(ctx), errStartRecovery) {
+				if !errors.Is(context.Cause(ctx), daemonshell.ErrStartRecovery) {
 					stopProcess()
 				}
 			}, h.Shell)
 		},
-		retry:            func() { cancelAttempt(errStartRecovery) },
+		retry:            func() { cancelAttempt(daemonshell.ErrStartRecovery) },
 		retryAt:          h.mintHoldRetryAt,
 		containerCLIBack: containerCLIProbe(h, cfg.Logger),
 	}, nil
@@ -62,6 +62,12 @@ func serveRecovering(
 			ended bool
 		)
 		switch {
+		case attempt.daemon != nil && attempt.daemon.CrashLoopResume != nil:
+			select {
+			case err := <-served:
+				return err
+			case <-attempt.daemon.CrashLoopResume:
+			}
 		case attempt.containerCLIBack != nil:
 			err, ended = awaitContainerCLI(process, attempt.containerCLIBack, &backoff, served)
 		case attempt.retryAt.After(waited):

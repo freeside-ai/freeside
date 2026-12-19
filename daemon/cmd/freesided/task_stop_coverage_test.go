@@ -159,7 +159,8 @@ func TestRunDeputyPreparesStoreBeforeStarting(t *testing.T) {
 			if call, ok := node.(*ast.CallExpr); ok {
 				if ident, ok := call.Fun.(*ast.Ident); ok {
 					switch ident.Name {
-					case "acquireAppAuthority", "checkDeputyProdAppAuthority", "prepareDeputyStore", "runWithDriverlessRetry":
+					case "acquireAppAuthority", "checkDeputyProdAppAuthority", "prepareDeputyStore",
+						"runWithDriverlessRetry", "startServingAttempt":
 						calls = append(calls, ident.Name)
 					}
 				}
@@ -167,7 +168,10 @@ func TestRunDeputyPreparesStoreBeforeStarting(t *testing.T) {
 			return true
 		})
 	}
-	want := []string{"acquireAppAuthority", "checkDeputyProdAppAuthority", "prepareDeputyStore", "runWithDriverlessRetry"}
+	want := []string{
+		"acquireAppAuthority", "checkDeputyProdAppAuthority", "prepareDeputyStore",
+		"startServingAttempt", "startServingAttempt",
+	}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("runDeputy calls %v, want %v in that order", calls, want)
 	}

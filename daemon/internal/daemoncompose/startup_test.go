@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -76,6 +77,41 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func TestCrashLoopPreservesJudgmentFailuresUntilRolesCanBeChecked(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	st := storetest.Open(t, filepath.Join(dir, "store.db"), store.Options{})
+	health := NewJudgmentRoleHealth(st, time.Now, nil)
+	health.RoleUnbound(ctx, domain.RoleDriftAuditor, "unavailable credential")
+	sites := judgmentTestSites()
+	advisories, err := openAdvisoryStore(dir, sites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recovery := range []bool{true, false} {
+		cfg := ClaudeStartupConfig{recoveryOnly: recovery}
+		client, err := inference.New(inference.Config{
+			StatePath: filepath.Join(dir, "ledger.json"), Health: health, Sites: sites,
+			Advisory: advisories, Roles: cfg.judgmentRoles(JudgmentRoles{}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckJudgmentRolesAtStartup(ctx, client, health, nil); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if recovery {
+			want = 1
+		}
+		causes, err := health.openCauses(ctx, judgmentRoleItemKind)
+		if err != nil || len(causes) != want {
+			t.Fatalf("recovery %t: open judgment failures = %v, %v", recovery, causes, err)
+		}
+	}
 }
 
 func TestHeldClaudeRecovery(t *testing.T) {
