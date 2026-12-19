@@ -117,6 +117,7 @@ type daemonWorkRunner struct {
 	running       *engine.RunningWork
 	memory        *engine.DaemonMemory
 	containerPath string
+	containersOff bool
 }
 
 func (d daemonWorkRunner) run(
@@ -134,6 +135,9 @@ func (d daemonWorkRunner) run(
 func (d daemonWorkRunner) reserved(
 	ctx context.Context, work engine.DaemonWork, wait bool, fn func(context.Context) error,
 ) (err error) {
+	if d.containersOff {
+		return fn(ctx)
+	}
 	if err := sweepLeftReservations(ctx, d.memory, d.containerPath, work.Kind); err != nil {
 		return err
 	}

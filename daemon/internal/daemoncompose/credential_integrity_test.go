@@ -4,14 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -126,5 +132,35 @@ func TestCodexIntegrityObservationFailsWithNoReviewRoot(t *testing.T) {
 	_, err = ProductionCredentialIntegrityObservers(ClaudeDriverConfig{}, nil).codexStore(path)
 	if err == nil || errors.Is(err, ward.ErrCredentialStoreAbsent) {
 		t.Fatalf("observation with no review root = %v, want a failure that is not absence", err)
+	}
+}
+
+func TestADamagedHostTokenIsFoundWithContainersOff(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	at := time.Now().UTC().Add(-time.Hour)
+	seedUsageEnrollment(t, st, "auth-claude", "enroll-claude", "pool-claude", domain.HarnessClientClaudeCode, at)
+	hostTokens, err := openClaudeTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hostTokens.Write("store-enroll-claude", []byte(authAddTestToken), nil); err != nil {
+		t.Fatal(err)
+	}
+	probe := NewCredentialIntegrityProbe(st,
+		productionCredentialIntegrityObservers(ClaudeDriverConfig{containersOff: true}, nil, "", hostTokens),
+		time.Now, slog.New(slog.DiscardHandler))
+	outcomes, err := probe(t.Context())
+	if err != nil || len(outcomes) != 1 || outcomes[0].NotChecked != "" || !outcomes[0].CorruptionChecked || outcomes[0].CorruptionUnconfirmed {
+		t.Fatalf("integrity pass = %+v, %v; want the damaged token confirmed", outcomes, err)
+	}
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		marks, err := tx.GenerationIntegrityMarks(t.Context(), "enroll-claude", 1)
+		if err == nil && len(marks) != 1 {
+			err = fmt.Errorf("integrity marks = %+v, want one", marks)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

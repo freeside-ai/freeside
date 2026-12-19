@@ -42,6 +42,9 @@ func productionCredentialIntegrityObservers(
 	authorize := ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)
 	return credentialIntegrityObservers{
 		SetupToken: func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error) {
+			if cfg.containersOff {
+				return ward.SetupTokenIntegrity{}, errNoVolumeToObserve
+			}
 			return ward.ObserveSetupTokenIntegrityIn(ctx, runtime, cfg.ExporterImage, volume, authorize, scratchParent)
 		},
 		codexStore: func(path string) (credential.CodexStoreIntegrity, error) {

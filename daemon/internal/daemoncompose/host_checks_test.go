@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestCheckHostNamesTheFirstFailure(t *testing.T) {
@@ -41,6 +42,18 @@ func TestCheckHostNamesTheFirstFailure(t *testing.T) {
 	}
 
 	failed := errors.New("failed")
+	native, absentReviewer := base, passing()
+	native.ReviewAuthMode, native.ReviewInputRoot = runnerio.CodexAuthSubscription, root
+	native.Cordon.CodexCLI, native.Cordon.CodexCLISHA256 = filepath.Join(root, "codex"), strings.Repeat("c", 64)
+	absentReviewer.imageInStore = func(_ context.Context, _, ref string) error {
+		if ref == native.ReviewImage {
+			return failed
+		}
+		return nil
+	}
+	if err := checkHost(t.Context(), native, absentReviewer); err != nil {
+		t.Fatalf("a cordoned Codex reviewer with no reviewer image = %v, want nil", err)
+	}
 	for _, tc := range []struct {
 		want   string
 		change func(*ClaudeDriverConfig, *hostProbes)

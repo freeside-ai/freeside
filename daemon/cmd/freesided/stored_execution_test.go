@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
@@ -22,6 +23,7 @@ import (
 
 type storedProdFixture struct {
 	root, dbPath, appState, leaseRoot string
+	logger                            *slog.Logger
 }
 
 func newStoredProdFixture(t *testing.T) storedProdFixture {
@@ -71,7 +73,7 @@ func (f storedProdFixture) startWith(t *testing.T, seams daemoncompose.StartSeam
 		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
 		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
-		seams:           seams, recoversStartFailures: true,
+		seams:           seams, recoversStartFailures: true, Logger: f.logger,
 	})
 	if err != nil {
 		t.Fatalf("the installed daemon did not start: %v", err)
@@ -98,7 +100,7 @@ func executionCard(t *testing.T, h *daemon, want string) string {
 			continue
 		}
 		if d.Code != want {
-			t.Errorf("open execution card %s, want %s", d.Code, want)
+			t.Errorf("open execution card %s, want %s: %s", d.Code, want, snapshot.Item.Reason)
 			continue
 		}
 		reason = snapshot.Item.Reason

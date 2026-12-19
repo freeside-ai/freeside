@@ -756,7 +756,7 @@ func observeClaudeAdapter(
 		return nil, err
 	}
 	intent := adapterConformanceIntent{Version: 1, InvocationID: id, Agent: agent, Spec: spec}
-	path := filepath.Join(cfg.StateDir, "adapter-conformance", string(id)+".json")
+	path := filepath.Join(cfg.StateDir, adapterConformanceDir, string(id)+".json")
 	body, err := json.Marshal(intent)
 	if err != nil {
 		return nil, err
@@ -817,8 +817,10 @@ func retireAdapterConformance(ctx context.Context, backend adapterRecoveryGate, 
 	return os.Remove(path)
 }
 
+const adapterConformanceDir = "adapter-conformance"
+
 func recoverAdapterConformance(ctx context.Context, st *store.Store, backend adapterRecoveryGate, cfg ClaudeDriverConfig, leaser *AdapterConformanceLeaser) error {
-	root := filepath.Join(cfg.StateDir, "adapter-conformance")
+	root := filepath.Join(cfg.StateDir, adapterConformanceDir)
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

@@ -453,6 +453,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		if err := SweepImageScratch(cfg.Claude.SeedRoot, logger); err != nil {
 			logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
 		}
+		decideContainersOff(parent, st, cfg.Claude, nowOrWallClock(cfg.Now)(), logger)
 		if err := checkHost(parent, *cfg.Claude, productionHostProbes()); err != nil {
 			return nil, composeErr(err)
 		}

@@ -296,7 +296,10 @@ func ComposeClaudeWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	work := daemonWorkRunner{store: st, running: running, memory: memory, containerPath: cfg.Claude.ContainerBin}
+	work := daemonWorkRunner{
+		store: st, running: running, memory: memory,
+		containerPath: cfg.Claude.ContainerBin, containersOff: cfg.Claude.containersOff,
+	}
 	claudeWiring, err = composeClaudeDriver(
 		ctx, st, blobs, *cfg.Claude, wardScratch, work, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
 	if err != nil {
@@ -409,7 +412,7 @@ func ComposeClaudeWorkflow(
 		}
 	}
 	verificationOwnership, err := ward.NewVerificationOwnership(
-		filepath.Join(cfg.StateDir, "task-verification"), ward.NewCLIRuntime(claudeWiring.ContainerBin))
+		filepath.Join(cfg.StateDir, taskVerificationDir), ward.NewCLIRuntime(claudeWiring.ContainerBin))
 	if err != nil {
 		return nil, err
 	}
