@@ -584,7 +584,8 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
 pull request, fails when an entry matches nothing. An entry is a
 backticked path in a bullet; a bare file name resolves against the
 directory named before it in the same bullet, and that directory then
-lists only the names resolved against it. All under `daemon/`:
+lists only the names resolved against it. Entries are relative to
+`daemon/`, so one outside it starts with `../`:
 
 - **Runner containment, egress, and credential volumes:**
   `internal/ward/`, `internal/wardstore/`, `internal/buildproxy/`,
@@ -1240,6 +1241,25 @@ lists only the names resolved against it. All under `daemon/`:
   gate that refuses once the new build lifted the drain, and the file swap
   that replaces the live database) and `cmd/freesided/undo_update.go`
   (takes the daemon lock and maps the gate's refusals to exit codes).
+- **Signed Mac releases and updates:** the release tools use signing and
+  notarization credentials, and the update path decides which downloaded
+  code runs and replaces the app and database.
+  `../app/scripts/mac-release-build.sh` (signs the app, its daemon, and the
+  host launcher), `../scripts/mac-release.py` (notarizes and staples them
+  and signs the feed and archives),
+  `../app/Apps/macOS/SparkleReleaseFeed.swift` (reads the signed feed and
+  refuses every Sparkle install step),
+  `../app/Sources/FreesideCore/ReleaseUpdate.swift` (decides which feed
+  entry may be offered), `../app/Sources/FreesideCore/ReleaseArchive.swift`
+  (verifies and unpacks the untrusted download),
+  `../app/Sources/FreesideCore/ReleaseOperation.swift` (stages it and
+  starts the update helper),
+  `../app/Sources/FreesideCore/ReleaseDaemonLaunch.swift` (the daemon
+  command a sealed release runs and the exclusive rename),
+  `../app/scripts/freeside-update.sh` (verifies the staged app before any of
+  it runs), and `../app/scripts/mac-update-transaction.sh` (the drain,
+  checkpoint, swap, and undo that the helper and the source installer
+  share).
 - **Migrations that rewrite data:** `internal/store/migrate.go`,
   `migrations/squashed_history.txt` (the applied history a database
   created before the baseline may carry), and any `migrations/*.sql` file

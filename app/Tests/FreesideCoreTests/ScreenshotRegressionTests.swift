@@ -5274,6 +5274,23 @@
                                     actions: panelActions))))
                 }
             }
+            for (name, release) in try ReleaseUpdateScreenshots.states() {
+                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
+                    surfaces.append(
+                        Surface(
+                            name: "menu-panel-release-\(name)" + suffix,
+                            width: 320,
+                            colorScheme: scheme,
+                            view: AnyView(
+                                DaemonMenuPanel(
+                                    state: .running(panelHealth, restartObserved: false),
+                                    actionError: nil,
+                                    needsYou: .init(rows: 6),
+                                    release: ReleaseUpdateSummary(
+                                        release, locale: Locale(identifier: "en_US"), timeZone: .gmt),
+                                    actions: panelActions))))
+                }
+            }
             let startChecksPresentation = try #require(
                 UnattendedStoppedPresentation.make(
                     operation: findingStopped, freshness: .fresh, lastUpdatedAt: screenshotNow,

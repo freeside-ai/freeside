@@ -17,6 +17,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 INSTALLER=${FREESIDE_INSTALLER_UNDER_TEST:-$SCRIPT_DIR/../app/scripts/install-mac-app.sh}
+TRANSACTION=$(dirname "$INSTALLER")/mac-update-transaction.sh
 MAC_INFO_PLIST=$SCRIPT_DIR/../app/Apps/macOS/Info.plist
 XCODE_PROJECT=$SCRIPT_DIR/../app/Freeside.xcodeproj/project.pbxproj
 REAL_SWIFT=$(command -v swift || true)
@@ -490,6 +491,11 @@ phase=before-build
 [[ -e "${STUB_CASE_DIR:?}/xcodebuild-called" ]] && phase=after-build
 printf '%s %s\n' "$phase" "$*" >>"$STUB_CASE_DIR/defaults-calls"
 printf 'defaults %s\n' "$1" >>"$STUB_CASE_DIR/install-steps"
+if [[ "$1" == read && "${3:-}" == FreesideDaemonListen ]]; then
+    [[ -n "${STUB_RELEASE_LISTEN:-}" ]] || exit 1
+    printf '%s\n' "$STUB_RELEASE_LISTEN"
+    exit 0
+fi
 if [[ "$1" == read ]]; then
     [[ -n "${STUB_MARKER_SET:-}" ]] || exit 1
     printf '1\n'
@@ -880,6 +886,7 @@ begin_case() {
     unset STUB_KILL_AFTER_RENAME
     unset STUB_INTERLOPER_AFTER_QUARANTINE
     unset STUB_BUILD_SUCCEEDS
+    unset STUB_RELEASE_LISTEN
     unset STUB_INTERLOPER_AFTER_BUILD
     unset STUB_REPLACE_BEFORE_ASIDE
     unset STUB_INTERLOPER_AFTER_ASIDE
@@ -1925,6 +1932,29 @@ for listen in 100.101.102.103:7331 "" 127.0.0.1:7331; do
     reset_case_records
 done
 
+# A release install's sealed LaunchAgent names no address: the app's preference
+# does. A source install over it keeps a valid one and warns about any other.
+for listen in 100.101.102.103:7331 0.0.0.0:7331 none; do
+    begin_case "a source install over a release install reads its listen preference: $listen" \
+        "listen-release-${listen//[^0-9a-z]/-}"
+    destination=$CASE_DIR/Applications/Freeside.app
+    agent=$destination/Contents/Library/LaunchAgents/ai.freeside.daemon.plist
+    export STUB_BUILD_SUCCEEDS=true
+    install_first_generation
+    cp "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/release/ai.freeside.daemon.plist" "$agent"
+    [[ "$listen" == none ]] || export STUB_RELEASE_LISTEN=$listen
+    run_built_installer
+    assert_rc 0
+    expected=127.0.0.1:7331
+    warning="the installed daemon's listen address is not one this installer sets"
+    case "$listen" in
+    100.*) expected=$listen ;;
+    0.*) assert_contains "$warning" ;;
+    esac
+    [[ "$listen" == 0.* ]] || assert_omits "$warning"
+    assert_file_contains "$agent" "<string>$expected</string>"
+done
+
 # Each condition alone makes the daemon changed, and so does an install
 # that predates the digest key. A changed daemon ships the fresh copy and
 # deletes the marker so the new app re-registers it.
@@ -2304,7 +2334,7 @@ begin_case "the no-daemon match is freesided drain's refusal text" drain-refusal
 # shellcheck disable=SC2016 # both patterns are literal source text
 if grep -Fq '"drain: no daemon is running on %s; there is nothing to drain"' \
     "$SCRIPT_DIR/../daemon/cmd/freesided/drain.go" &&
-    grep -Fq 'grep -Fq "no daemon is running" "$drain_error"' "$INSTALLER"; then
+    grep -Fq 'grep -Fq "no daemon is running" "$drain_error"' "$TRANSACTION"; then
     pass=$((pass + 1))
 else
     report_failure "freesided drain's no-daemon refusal no longer matches the installer"
@@ -2357,7 +2387,7 @@ assert_inode "$destination" "$old_inode" "a daemon still checking had its app re
 
 begin_case "the unanswered-daemon match is freesided's refusal text" drain-starting-text
 if grep -Fq 'has published no control address yet' "$SCRIPT_DIR/../daemon/cmd/freesided/store_access.go" &&
-    grep -Fq 'has published no control address yet' "$INSTALLER"; then
+    grep -Fq 'has published no control address yet' "$TRANSACTION"; then
     pass=$((pass + 1))
 else
     report_failure "freesided's unanswered-daemon refusal no longer matches the installer"
@@ -2365,7 +2395,7 @@ fi
 
 begin_case "the checking-daemon match is freesided's refusal text" drain-checking-text
 if grep -Fq 'is still running its start-up checks' "$SCRIPT_DIR/../daemon/internal/daemoncompose/start_checks.go" &&
-    grep -Fq 'is still running its start-up checks' "$INSTALLER"; then
+    grep -Fq 'is still running its start-up checks' "$TRANSACTION"; then
     pass=$((pass + 1))
 else
     report_failure "freesided's start-check refusal no longer matches the installer"
@@ -2704,8 +2734,8 @@ drain_statuses "$READY" unanswered
 daemon_pids_seen 4101
 run_built_installer
 assert_rc 1
-assert_contains "is running but hasn't answered yet. Wait until it answers, then re-run the
-  installer to lift the drain."
+assert_contains "is running but hasn't answered yet. Wait until it answers, then re-run the installer
+  to lift the drain."
 assert_omits "from the Freeside menu"
 assert_app_is old
 assert_exists "$checkpoint_dir/swapped"
@@ -2732,8 +2762,8 @@ export STUB_UNDO_RC=3
 run_built_installer
 assert_rc 1
 assert_contains "the previous update is installed, and its freesided is still running its
-  start checks. Leave it running. This run installed nothing; re-run the
-  installer once they finish."
+  start checks. Leave it running. This run installed nothing; re-run the installer
+  once they finish."
 assert_file_omits "$CASE_DIR/install-steps" "go build"
 assert_file_omits "$CASE_DIR/install-steps" "app daemon"
 assert_absent "$CASE_DIR/undo-calls"
@@ -2770,7 +2800,7 @@ assert_update_undone "$stopped_earlier"
 begin_case "the lifted-drain match is freesided's log text" drain-lift-text
 if grep -Fq 'logger.Info("lifted the update drain a previous build requested"' \
     "$SCRIPT_DIR/../daemon/internal/daemoncompose/update_drain.go" &&
-    grep -Fq 'msg="lifted the update drain a previous build requested"' "$INSTALLER"; then
+    grep -Fq 'msg="lifted the update drain a previous build requested"' "$TRANSACTION"; then
     pass=$((pass + 1))
 else
     report_failure "freesided's lifted-drain log text no longer matches the installer"
@@ -2832,6 +2862,25 @@ run_built_installer
 assert_rc 1
 assert_steps pgrep 'old app daemon start' 'drain cancel'
 assert_contains "undid the update: a previous install stopped before the new freesided reopened"
+assert_absent "$checkpoint_dir"
+
+# Rebuilt sources can match the installed app's digest, so the previous app is
+# known by its inode once it's back in place.
+begin_update_case "a re-run knows a restored app whose daemon has the new one's sources" \
+    undo-resume-same-sources
+printf 'FreesideDaemonDigest=%s\n' "$(sha256_of "$CASE_DIR/freesided")" >>"$destination/Contents/Info.plist"
+export STUB_APP_START_RC=4
+drain_statuses "$READY"
+run_built_installer
+assert_rc 1
+assert_app_is old
+assert_absent "$destination.install-superseded"
+assert_exists "$checkpoint_dir/swapped"
+unset STUB_APP_START_RC
+reset_case_records
+run_built_installer
+assert_contains "undid the update: a previous install stopped before the new freesided reopened"
+assert_app_is old
 assert_absent "$checkpoint_dir"
 
 # A set-aside database means an undo started, so a daemon answering with no
@@ -2968,8 +3017,8 @@ execution_statuses "$CHECKING"
 drain_statuses "$LIFTED"
 run_built_installer
 assert_rc 1
-assert_contains "This run installed nothing; re-run the
-  installer once they finish."
+assert_contains "This run installed nothing; re-run the installer
+  once they finish."
 assert_file_omits "$CASE_DIR/install-steps" "go build"
 assert_absent "$CASE_DIR/undo-calls"
 assert_app_is new
@@ -3344,13 +3393,16 @@ mutation_cases_skipped_here() {
 
 begin_case "rollback mutation makes its target case fail" can-go-red-rollback
 if ! mutation_cases_skipped_here; then
-    mutant=$CASE_DIR/install-mac-app-no-rollback.sh
+    mkdir "$CASE_DIR/mutant"
+    mutant=$CASE_DIR/mutant/install-mac-app.sh
+    mutant_transaction=$CASE_DIR/mutant/mac-update-transaction.sh
+    cp "$INSTALLER" "$mutant"
     sed "s/^        mv \"\\\$superseded\" \"\\\$destination\" &&$/        true \&\&/" \
-        "$INSTALLER" >"$mutant"
-    if cmp -s "$INSTALLER" "$mutant" ||
-        ! grep -Fxq "        true &&" "$mutant" ||
-        ! bash -n "$mutant"; then
-        report_failure "rollback mutation anchor did not match the installer"
+        "$TRANSACTION" >"$mutant_transaction"
+    if cmp -s "$TRANSACTION" "$mutant_transaction" ||
+        ! grep -Fxq "        true &&" "$mutant_transaction" ||
+        ! bash -n "$mutant_transaction"; then
+        report_failure "rollback mutation anchor did not match the update transaction"
     else
         pass=$((pass + 1))
     fi
@@ -3366,7 +3418,9 @@ elif [[ "$has_real_swift" != true ]]; then
     skip=$((skip + 1))
     echo "SKIP [$CASE]: no real Swift toolchain; the Linux scripts / lint and test job runs this case"
 else
-    mutant=$CASE_DIR/install-mac-app-no-url-validation.sh
+    mkdir "$CASE_DIR/mutant"
+    mutant=$CASE_DIR/mutant/install-mac-app.sh
+    cp "$TRANSACTION" "$CASE_DIR/mutant/"
     sed "s/^if \\[\\[ \"\\\$server_url_given\" == true \\]\\] && ! swift -e /if false \&\& ! swift -e /" \
         "$INSTALLER" >"$mutant"
     if cmp -s "$INSTALLER" "$mutant" || ! bash -n "$mutant"; then

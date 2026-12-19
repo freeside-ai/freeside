@@ -13,8 +13,8 @@
 # its trailing colon, such as `Import and handoff`, or `bullet <n>` for a
 # bullet with none; a bold lead that wraps onto a second line is not seen,
 # so that bullet also falls back to `bullet <n>`. <path> is relative to
-# daemon/, which the section says every entry sits under. <kind> comes from
-# the backticked text:
+# daemon/, so an entry outside it starts with `../`. <kind> comes from the
+# backticked text:
 #
 #   dir              ends in /: lists the directory and everything under it
 #   context          a dir that a later bare name in the same bullet
