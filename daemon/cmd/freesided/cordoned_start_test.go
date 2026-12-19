@@ -181,12 +181,19 @@ func (f cordonedInstallation) reviewConfiguration() daemoncompose.ClaudeDriverCo
 
 func (f cordonedInstallation) approve(t *testing.T, cfg daemoncompose.ClaudeDriverConfig) {
 	t.Helper()
+	f.approveRepository(t, cfg, "acme/widgets", 42)
+}
+
+func (f cordonedInstallation) approveRepository(
+	t *testing.T, cfg daemoncompose.ClaudeDriverConfig, repo string, repositoryID int64,
+) {
+	t.Helper()
 	digest, err := daemoncompose.ClaudeReviewConfigurationDigest(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
-		Repo: "acme/widgets", RepositoryID: 42,
+		Repo: repo, RepositoryID: repositoryID,
 		PRExecution:                domain.PRExecutionAuditedSameRepo,
 		CandidateAutomationChanges: domain.AutomationChangesBlocked,
 		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,

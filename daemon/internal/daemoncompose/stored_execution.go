@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -259,4 +260,50 @@ func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverC
 	}
 	cfg.Judgments.ExpectedDigest = digest
 	return cfg, nil
+}
+
+type StoredReviewUnapprovedError struct {
+	Err error
+}
+
+func (e *StoredReviewUnapprovedError) Error() string {
+	return "the stored reviewer configuration is not approved: " + e.Err.Error()
+}
+
+func (e *StoredReviewUnapprovedError) Unwrap() error { return e.Err }
+
+func CheckStoredReviewApproval(ctx context.Context, st *store.Store, launch RunLaunch, now time.Time) error {
+	if launch.OperatingMode != domain.ModeUnattended {
+		return fmt.Errorf("the reviewer approval check needs the unattended launch, not %q", launch.OperatingMode)
+	}
+	var switches storedSwitches
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		switches, err = readSwitchesIn(ctx, tx, slog.New(slog.DiscardHandler))
+		return err
+	}); err != nil {
+		return fmt.Errorf("read the execution settings: %w", err)
+	}
+	decision, err := decideStoredExecution(ctx, st, switches, StoredExecution{Launch: launch})
+	if err != nil {
+		return err
+	}
+	if len(decision.projects) == 0 {
+		return fmt.Errorf("the stored settings compose no driver (%s), so no reviewer resolves", decision.state)
+	}
+	cfg := storedRunConfig(decision.projects, launch)
+	agents, err := LoadAgentSelection(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if cfg, err = ResolveReviewSelection(ctx, st, agents.Tree, cfg, now.UTC()); err != nil {
+		return err
+	}
+	if _, err := requireApprovedReviewConfiguration(ctx, st, cfg); err != nil {
+		if errors.Is(err, domain.ErrReviewConfigurationUnapproved) || errors.Is(err, domain.ErrRepositoryIdentityMismatch) {
+			return &StoredReviewUnapprovedError{Err: err}
+		}
+		return err
+	}
+	return nil
 }

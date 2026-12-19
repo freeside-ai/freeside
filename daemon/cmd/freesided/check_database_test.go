@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,8 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -381,5 +384,114 @@ func TestRemoveCheckDatabaseDirReportsACopyItCannotRemove(t *testing.T) {
 	err := removeCheckDatabaseDir(dir)
 	if err == nil || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("removeCheckDatabaseDir = %v, want the unremovable copy reported by path", err)
+	}
+}
+
+func (f cordonedInstallation) checkDatabase(t *testing.T, extra ...string) (string, string, error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	args := append([]string{"-environment", "ephemeral", "-db", f.prod.dbPath, "-state-dir", f.prod.appState}, extra...)
+	err := runCheckDatabaseCommand(t.Context(), args, &stdout, &stderr, checkDatabaseSeams{})
+	if _, statErr := os.Lstat(filepath.Join(f.prod.appState, checkDatabaseDirName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("copy directory after the check: %v, want it removed", statErr)
+	}
+	return stdout.String(), stderr.String(), err
+}
+
+func TestCheckDatabaseRequiresTheCandidateReviewerApproval(t *testing.T) {
+	t.Parallel()
+	const requireApproval = "-require-review-approval"
+	imageOnly := func(t *testing.T, f cordonedInstallation) {
+		warded := f.reviewConfiguration()
+		warded.Cordon.CodexCLI, warded.Cordon.CodexCLISHA256 = "", ""
+		f.approve(t, warded)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, cordonedInstallation)
+		want   error
+	}{
+		{name: "the cordoned launch is approved"},
+		{name: "only the image reviewer is approved", change: imageOnly, want: errReviewApprovalMissing},
+		{
+			name: "another CLI build is approved", want: errReviewApprovalMissing,
+			change: func(t *testing.T, f cordonedInstallation) {
+				other := f.reviewConfiguration()
+				other.Cordon.CodexCLISHA256 = strings.Repeat("3", 64)
+				f.approve(t, other)
+			},
+		},
+		{
+			name: "a disabled project's profile approves the image reviewer", want: errReviewApprovalMissing,
+			change: func(t *testing.T, f cordonedInstallation) {
+				now := time.Now().UTC()
+				f.write(t, func(tx *store.WriteTx) error {
+					for section, value := range map[domain.ProjectSettingsSection]string{
+						domain.ProjectSectionRepository: `{"repo":"acme/gadgets","repository_id":43,"base_ref":"main"}`,
+						domain.ProjectSectionEnabled:    `{"enabled":false}`,
+					} {
+						if _, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+							ProjectID: "project-gadgets", Section: section, Value: json.RawMessage(value), SetBy: "cli:test",
+						}, now); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				warded := f.reviewConfiguration()
+				warded.Cordon.CodexCLI, warded.Cordon.CodexCLISHA256 = "", ""
+				f.approveRepository(t, warded, "acme/gadgets", 43)
+			},
+		},
+		{
+			name: "the agent tree does not read", want: errReviewApprovalUnchecked,
+			change: func(t *testing.T, f cordonedInstallation) {
+				f.settings(t, map[domain.InstanceSettingsSection]string{
+					domain.InstanceSectionAgentTree: fmt.Sprintf(`{"checkout":%q,"commit":%q}`,
+						filepath.Join(f.prod.root, "no-agent-tree"), strings.Repeat("d", 40)),
+				}, nil)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newCordonedInstallation(t)
+			f.moveProject(t)
+			f.approve(t, f.reviewConfiguration())
+			if tc.change != nil {
+				tc.change(t, f)
+			}
+			live, err := os.ReadFile(f.prod.dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out, _, err := f.checkDatabase(t); err != nil || strings.Contains(out, "reviewer") {
+				t.Fatalf("the ordinary check = %q, %v; want a pass that checks no reviewer", out, err)
+			}
+			out, stderr, err := f.checkDatabase(t, requireApproval)
+			if tc.want == nil {
+				if err != nil || !strings.Contains(out, "reviewer configuration approved") {
+					t.Fatalf("the reviewer check = %q, %v; want it to pass", out, err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) || out != "" {
+				t.Fatalf("the reviewer check = %q, %v; want %v", out, err, tc.want)
+			}
+			for _, text := range []string{err.Error(), stderr} {
+				for _, stored := range []string{"acme/", "sha256", f.prod.root, "codex-review", "no-agent-tree"} {
+					if strings.Contains(text, stored) {
+						t.Fatalf("the refusal quotes %q: %q", stored, text)
+					}
+				}
+			}
+			after, err := os.ReadFile(f.prod.dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(live, after) {
+				t.Fatal("the reviewer check changed the live database")
+			}
+		})
 	}
 }

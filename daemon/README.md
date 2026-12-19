@@ -3243,6 +3243,54 @@ The check covers whether this build can read this data, not whether it then
 behaves correctly, and it does not cover daemons started with a driver, the
 fake lane, or a scenario.
 
+With `-require-review-approval`, the check also resolves the reviewer this
+build would compose for the installed daemon from the migrated copy, as start
+does: the stored settings and their served projects, the pinned local agent
+tree, the copied enrollment records, and the installed daemon's unattended
+launch defaults. It then requires every active trust profile, including one
+whose project is disabled, to approve that review configuration digest, and
+requires a served repository's profile to name its repository ID. It starts no
+driver, probes no credential, and calls no model or network service. A
+mismatch exits nonzero with fixed guidance to approve the new configuration
+(Prepare A Reviewer Change Before An Update); any other failure, such as an
+agent tree that doesn't read or settings that compose no driver, says only
+that the check could not complete. Neither prints a stored value or the
+underlying error. An update, from the source installer or a release update,
+passes the flag only when a changed `prod` daemon replaces one that executes
+(app/README.md, Installing the Operator Client). A pass covers only the moment of the copy: start still runs its own
+check, so an approval, setting, or agent-tree change after the check can
+still leave the new build serving without executing.
+
+### Prepare A Reviewer Change Before An Update
+
+An update that changes the reviewer configuration digest, such as one that
+moves the Codex reviewer from its image to the cordon (Upgrade to the
+cordoned Codex reviewer) or pins another Codex CLI, needs the owner's approval
+of the new digest before the new build can execute. An update refuses to
+replace an executing `prod` daemon this way before it drains anything
+(#4946). To prepare it while the old install keeps executing:
+
+1. Set the settings the new build reads, such as the cordon's Codex CLI pin,
+   with `freesided settings set`.
+2. Run the new build's `freesided preflight` with the deployment's flags
+   (for the cordoned Codex reviewer, `-cordon-codex-cli` and
+   `-cordon-codex-cli-sha256` with the intended pin), and read the
+   manifest's `review_configuration_digest`.
+3. Review that digest for every repository with an active trust profile,
+   since each profile pins one digest and every profile must match, then
+   approve it with `freesided onboard -review-config-digest`.
+4. Run the update again.
+
+A trust profile pins one review configuration digest. Approving the new one
+withdraws approval from the old one: the running daemon then holds work it
+admits under its old configuration as unapproved policy, and a restart of the
+old build composes no driver. Approve just before the update, between
+reviews, and install right after it.
+
+To update without the approval, accepting a new build that serves without
+executing until the owner approves its digest, stop the daemon from the
+Freeside menu first; with no daemon running, the update requires none.
+
 ### Undo A Failed Update
 
 `freesided undo-update` puts back the database an installer checkpointed
@@ -6294,7 +6342,9 @@ the owner approves the new digest. Run `freesided preflight` with the
 deployment's flags and `-cordon-codex-cli` and `-cordon-codex-cli-sha256`, take
 `review_configuration_digest`, and approve it with `freesided onboard
 -review-config-digest`. **Every later Codex pin needs the same approval**, since
-the digest names the build. A project still in ward mode can't use this reviewer
+the digest names the build. An update refuses to replace an executing daemon
+this way until the approval matches (Prepare A Reviewer Change Before An
+Update). A project still in ward mode can't use this reviewer
 until it moves.
 
 **Upgrade past the Claude reviewer's stream output.** The build that

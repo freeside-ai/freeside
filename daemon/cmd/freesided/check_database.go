@@ -56,6 +56,8 @@ func runCheckDatabaseCommand(
 	rawEnvironment := flags.String("environment", "", "tier the LaunchAgent daemon runs as: prod, dev, or ephemeral (required)")
 	dbPath := flags.String("db", "", "the tier's live SQLite database (required)")
 	stateDir := flags.String("state-dir", "", "the tier's state directory; the copy is made under it (required)")
+	requireReviewApproval := flags.Bool("require-review-approval", false,
+		"also require that every active trust profile approves the reviewer configuration this build would compose")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -160,11 +162,50 @@ func runCheckDatabaseCommand(
 		}
 		return fmt.Errorf("startup step %q failed on the copy", step)
 	}
+	if *requireReviewApproval {
+		if err := checkReviewApproval(ctx, st, *stateDir); err != nil {
+			return err
+		}
+	}
 
 	_, err = fmt.Fprintf(stdout,
-		"database check passed: schema %d to %d, %d kinds of stored row decoded, %d tables not walked\n",
-		before, after, report.Walked, report.NotWalked)
+		"database check passed: schema %d to %d, %d kinds of stored row decoded, %d tables not walked%s\n",
+		before, after, report.Walked, report.NotWalked, reviewApprovalNote(*requireReviewApproval))
 	return err
+}
+
+var (
+	errReviewApprovalMissing = errors.New("this build's reviewer configuration is not approved by " +
+		"every active trust profile, so after the update the daemon would serve without executing. " +
+		"The live database is unchanged. Before updating, run this build's freesided preflight with the " +
+		"deployment's flags, review its review_configuration_digest for every repository, approve it with " +
+		"freesided onboard -review-config-digest, and run the update again (daemon/README.md, " +
+		"Prepare A Reviewer Change Before An Update)")
+	errReviewApprovalUnchecked = errors.New("the reviewer approval check could not complete on the copy, " +
+		"so whether this build would execute after the update is unknown. The live database is unchanged; " +
+		"run this build's freesided preflight with the deployment's flags to find the cause")
+)
+
+func checkReviewApproval(ctx context.Context, st *store.Store, stateDir string) error {
+	err := daemoncompose.CheckStoredReviewApproval(ctx, st, prodRunLaunch(stateDir, "", "", ""), time.Now())
+	var unapproved *daemoncompose.StoredReviewUnapprovedError
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &unapproved):
+		return errReviewApprovalMissing
+	default:
+		return errReviewApprovalUnchecked
+	}
+}
+
+func reviewApprovalNote(checked bool) string {
+	if !checked {
+		return ""
+	}
+	return ", reviewer configuration approved"
 }
 
 func checkDatabaseEnvironment(env environment, dbPath, stateDir string) error {
