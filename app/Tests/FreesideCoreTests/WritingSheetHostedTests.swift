@@ -193,6 +193,41 @@
             #expect(outcomes.value == ["cancelled", "declared"])
         }
 
+        @Test func anAttachmentOpenedFromTheComposerFollowsTheComposer() async throws {
+            let digest = "sha256:" + String(repeating: "c", count: 64)
+            let server = MockServer(attachments: [digest: try Self.png()])
+            let loader = AttachmentLoader(client: APIClientFactory.mock(server: server))
+            await loader.load(digest)
+            let hosted = try await HostedSheet(size: CGSize(width: 1_120, height: 640)) {
+                MessageComposerSheet(
+                    ask: "Reply", consequence: "The item stays open while the agent replies.", submitLabel: "Send",
+                    thread: .init(
+                        snapshot: AttentionFixtures.longConversation(), attachments: loader, loadsAttachments: false)
+                ) { _, _ in true }
+            }
+            defer { hosted.close() }
+            try await hosted.sheet.pressButton("Open Attachment 1 attachment image")
+            await settle { hosted.sheet.attachedSheet?.frame.width == 680 }
+            let document = try #require(hosted.sheet.attachedSheet)
+            #expect(hosted.sheet.frame.width == 720)
+            #expect(document.frame.width == 680)
+
+            hosted.window.setContentSize(NSSize(width: 600, height: 640))
+            await settle { document.frame.width == 520 }
+            #expect(hosted.sheet.frame.width == 560)
+            #expect(document.frame.width == 520)
+        }
+
+        private static func png() throws -> Data {
+            let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { bounds in
+                NSColor.gray.setFill()
+                bounds.fill()
+                return true
+            }
+            let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+
         private func newTask(
             _ size: CGSize,
             draftStore: NewTaskDraftStore = NewTaskDraftStore(deploymentID: "deployment", deviceID: "device"),

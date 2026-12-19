@@ -436,6 +436,7 @@ struct MessageComposerSheet: View {
         }
         .modifier(AttachmentPickers(sheet: self))
         .onDisappear { presentation.isOpen = false }
+        .measuresSheetPresenter()
         .readerSheet(width: rendersInteractiveControls ? ReaderSheetScale.writingWidth : nil)
     }
 
