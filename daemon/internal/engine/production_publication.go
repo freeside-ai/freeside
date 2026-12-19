@@ -490,20 +490,28 @@ type pendingPublicationTask struct {
 	decodeErr error
 }
 
+func (w *productionPublicationWorkflow) recoverReviewsLocked(ctx context.Context) error {
+	if !w.reviewRecoveryPending {
+		return nil
+	}
+	if err := w.reviewRecovery(ctx); err != nil {
+		return fmt.Errorf("recover reviews at startup: %w", err)
+	}
+	w.reviewRecoveryPending = false
+	return nil
+}
+
 func (w *productionPublicationWorkflow) startPass(
 	ctx context.Context,
 ) (started []<-chan struct{}, result productionPublicationResult, joined error) {
 	w.passMu.Lock()
 	defer w.passMu.Unlock()
 	since := w.launchWaits.startPass(w.clock()())
-	if w.reviewRecoveryPending {
-		if err := w.reviewRecovery(ctx); err != nil {
-			return nil, result, fmt.Errorf("recover reviews at startup: %w", err)
-		}
-		w.reviewRecoveryPending = false
+	if err := w.recoverReviewsLocked(ctx); err != nil {
+		return nil, result, err
 	}
 	if w.holdOnly {
-		return nil, result, w.recordAttendedPublicationHolds(ctx)
+		return nil, result, w.recordPendingPublicationHolds(ctx, domain.HoldAttendedModeActive)
 	}
 	feedbackTransitions, err := w.reconcileOperatorFeedback(ctx)
 	result.feedbackTransitions = feedbackTransitions

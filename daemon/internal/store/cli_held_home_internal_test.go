@@ -19,6 +19,8 @@ const signInStudio = domain.ExecutionHostID("studio")
 func rewindCordonAdoptions(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DROP TABLE daemon_starts`,
+		`DELETE FROM schema_migrations WHERE name = '0178_daemon_starts.sql'`,
 		`DROP TABLE cordon_adoptions`,
 		`DELETE FROM schema_migrations WHERE name = '0177_cordon_adoptions.sql'`)
 }

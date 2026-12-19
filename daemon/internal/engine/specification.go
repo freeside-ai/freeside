@@ -2618,6 +2618,13 @@ func (e *Engine) prefetchBoundIssue(
 }
 
 func (e *Engine) acceptResearchRequests(ctx context.Context, run domain.Run, request specificationRequest, requests []specify.FetchRequest, settings specify.Policy) (bool, error) {
+	held, err := e.store.CrashLoopHoldInForce(ctx)
+	if err != nil {
+		return false, err
+	}
+	if held {
+		return false, e.observeRunHold(ctx, run.ID, request.InvocationID, domain.HoldBlockingSystemHealth, holdDetail{})
+	}
 	var scope specify.ManagedRepository
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error

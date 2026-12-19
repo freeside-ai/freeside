@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -79,6 +80,68 @@ func TestClosePropagatesATeardownFailure(t *testing.T) {
 	d := newTeardownDaemon(t, closerFunc(func(context.Context) error { return sentinel }))
 	if err := d.Close(); !errors.Is(err, sentinel) {
 		t.Fatalf("Close err = %v, want the closer's own error", err)
+	}
+}
+
+func TestServeMarksOnlyCompletedShutdownClean(t *testing.T) {
+	t.Parallel()
+	fault := errors.New("serve fault")
+	for _, tc := range []struct {
+		name  string
+		exit  error
+		clean bool
+	}{
+		{"signal", nil, true},
+		{"requested restart", ErrRestartRequested, true},
+		{"http failure", fault, false},
+		{"recompose", ErrStartRecovery, false},
+		{"plain close", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "store.db")
+			st := storetest.Open(t, path, store.Options{})
+			at := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+			build := domain.Digest("sha256:" + strings.Repeat("a", 64))
+			if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+				_, _, err := tx.RecordDaemonStart(t.Context(), at, build)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s := New(Parts{
+				Store: st, StartedAt: at, Now: func() time.Time { return at.Add(time.Minute) },
+				Server: &http.Server{ReadHeaderTimeout: time.Second}, Cancel: func() {},
+			})
+			if tc.exit == nil && !tc.clean {
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				want := tc.exit
+				if tc.exit == nil || errors.Is(tc.exit, ErrStartRecovery) {
+					cancel(tc.exit)
+					want = nil
+				} else {
+					s.errs <- tc.exit
+				}
+				if err := Serve(ctx, func() { cancel(nil) }, s); !errors.Is(err, want) {
+					t.Fatalf("Serve = %v, want %v", err, want)
+				}
+			}
+			reopened := storetest.Open(t, path, store.Options{})
+			if err := reopened.Read(t.Context(), func(tx *store.ReadTx) error {
+				starts, err := tx.RecentDaemonStarts(t.Context())
+				if err == nil && (len(starts) != 1 || starts[0].StoppedCleanly != tc.clean) {
+					t.Fatalf("starts = %v, want clean %t", starts, tc.clean)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

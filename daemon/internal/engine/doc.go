@@ -81,6 +81,7 @@
 //     configuration changes, and handling of a refused replay on a started one
 //   - uncordoned_admission.go host admission for an uncordoned writer and the
 //     hold when no host can take it
+//   - crash_loop.go recording process starts and holding launches after crashes
 //   - daemon_rerun.go automatic re-run of a root implementation invocation
 //     ended by daemon restart, shutdown, or forced drain
 //   - update_drain.go, running_work.go

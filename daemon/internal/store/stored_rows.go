@@ -132,6 +132,9 @@ var storedRowKinds = []storedRowKind{
 	{"unattended operation transition", []string{"unattended_operation_transitions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard2(tx.LatestUnattendedOperationTransition(ctx))
 	})},
+	{"daemon start", []string{"daemon_starts"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(tx.RecentDaemonStarts(ctx))
+	})},
 	{"update drain transition", []string{"update_drain_transitions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.UpdateDrainInForce(ctx))
 	})},

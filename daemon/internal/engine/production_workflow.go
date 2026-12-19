@@ -1544,6 +1544,9 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 	if inserted && terminal.Status != exec.StatusCompleted && terminal.Status != exec.StatusBlocked &&
 		parked == nil && rerun == "" && e.inference != nil {
 		e.diagnoses.Go(run.ID, func() {
+			if held, err := e.store.CrashLoopHoldInForce(ctx); err != nil || held {
+				return
+			}
 			workCtx, finish, err := e.beginTaskWork(ctx, run)
 			if err != nil {
 				return

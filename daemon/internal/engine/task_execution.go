@@ -20,7 +20,16 @@ func (e *Engine) ResumeTaskInvocation(ctx context.Context, id domain.RunID, laun
 	}); err != nil {
 		return err
 	}
-	err := e.launchTaskInvocation(ctx, run, launch)
+	err := e.launchTaskInvocation(ctx, run, func(ctx context.Context) error {
+		held, err := e.store.CrashLoopHoldInForce(ctx)
+		if err != nil {
+			return errors.Join(stage.ErrRecoveryRetryable, err)
+		}
+		if held {
+			return errors.Join(stage.ErrRecoveryRetryable, store.ErrCrashLoopHoldInForce)
+		}
+		return launch(ctx)
+	})
 	if errors.Is(err, store.ErrTaskCancellationFenced) {
 		return stage.ErrTaskCancelled
 	}
