@@ -1883,7 +1883,7 @@
                 if state == "failed" {
                     model.failure = "The daemon refused this change. Check the limits and try again."
                 }
-                for width in [CGFloat(560), CGFloat(390)] {
+                for width in [CGFloat(560), 390, 320] {
                     for scheme in [ColorScheme.light, .dark] {
                         surfaces.append(
                             Surface(

@@ -1618,45 +1618,6 @@ private struct FreesideActionButtonBody: View {
     }
 }
 
-struct FreesideSheetHeader: View {
-    var eyebrow: String? = nil
-    var chip: StateChip? = nil
-    let ask: String
-    var consequence: String? = nil
-    var binding: String? = nil
-    var askLineLimit: Int? = 2
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let eyebrow {
-                if let chip {
-                    CardEyebrow(keyword: eyebrow) { chip }
-                } else {
-                    KeywordLabel(text: eyebrow)
-                }
-            }
-            Text(ask)
-                .font(FreesideFont.sheetAsk)
-                .foregroundStyle(Color.ink)
-                .lineLimit(askLineLimit)
-                .accessibilityAddTraits(.isHeader)
-            if let consequence {
-                Text(consequence)
-                    .font(FreesideFont.callout)
-                    .foregroundStyle(Color.inkDim)
-            }
-            if let binding {
-                Text(binding)
-                    .font(FreesideFont.monoValue)
-                    .foregroundStyle(Color.inkDim)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-    }
-}
-
 struct FreesideSheetActionRow: View {
     enum Placement {
         case filling
