@@ -212,6 +212,16 @@ calls are counted separately as output tokens.
   the base commit, input, models, effort, cache state, and review policy,
   and keep project and operator instructions byte-for-byte equal across a
   pair.
+- **Price the proof before the first paid run.** Count the pairs the
+  target needs, times one baseline and one candidate run, plus any task the
+  target caps on its own and a margin for a pair that a failed side drops.
+  Price a run from recorded tasks of that size, and set that budget aside.
+  Spend on noise repeats and tuning only what is left; when the budget
+  can't cover the proof, say so before spending. Once the first baseline
+  run is profiled, write the change while the other repeats run, and keep
+  its builds and checks off the benchmark host during a measured stage. On
+  #4818 the baseline repeats came first, and the held-out validation went
+  unfunded.
 - **Report everything.** Report every submission, including failed and
   refused ones, and each change's incremental gain. Three baseline runs of
   one #4818 tuning case spread from 2.43M to 2.93M tokens, so one candidate
