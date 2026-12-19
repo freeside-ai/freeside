@@ -611,7 +611,7 @@ struct TaskPageView: View {
                 name: TaskTimelinePresentation.headerName(timeline: timeline, snapshot: snapshot),
                 font: FreesideFont.readerTitle,
                 monoFont: FreesideFont.mono(.title2),
-                lineLimit: 3),
+                lineLimit: dynamicTypeSize.isAccessibilitySize ? nil : 3),
             status: status,
             issueLink: { if let issueLink { documentLink(issueLink) } },
             actions: { headerActions(timeline) },
