@@ -61,6 +61,7 @@
             public let start: () -> Void
             public let stop: () -> Void
             public let openApprovalSettings: () -> Void
+            public let updateRelease: (ReleaseUpdateAction) -> Void
             public let quit: () -> Void
 
             public init(
@@ -72,6 +73,7 @@
                 start: @escaping () -> Void,
                 stop: @escaping () -> Void,
                 openApprovalSettings: @escaping () -> Void,
+                updateRelease: @escaping (ReleaseUpdateAction) -> Void = { _ in },
                 quit: @escaping () -> Void
             ) {
                 self.openApp = openApp
@@ -82,6 +84,7 @@
                 self.start = start
                 self.stop = stop
                 self.openApprovalSettings = openApprovalSettings
+                self.updateRelease = updateRelease
                 self.quit = quit
             }
         }
@@ -96,6 +99,7 @@
             case control
             case cancelStop
             case confirmStop
+            case release(ReleaseUpdateAction)
             case quit
         }
 
@@ -104,6 +108,7 @@
         let needsYou: NeedsYouCount?
         let systemHealth: SystemHealthCount?
         let unattendedStopped: StoppedNotice?
+        let release: ReleaseUpdateSummary?
         let actions: Actions
         private var screenshotHoveredRow: Row?
         private var screenshotKeyboardRow: Row?
@@ -124,6 +129,7 @@
             needsYou: NeedsYouCount?,
             systemHealth: SystemHealthCount? = nil,
             unattendedStopped: StoppedNotice? = nil,
+            release: ReleaseUpdateSummary? = nil,
             actions: Actions
         ) {
             self.state = state
@@ -131,6 +137,7 @@
             self.needsYou = needsYou
             self.systemHealth = systemHealth
             self.unattendedStopped = unattendedStopped
+            self.release = release
             self.actions = actions
         }
 
@@ -155,6 +162,10 @@
         private var highlightedRow: Row? { keyboardRow ?? screenshotKeyboardRow }
 
         var confirmsStop: Bool { (confirmingStop || screenshotConfirmsStop) && control == .stop }
+
+        private var highlightedReleaseAction: ReleaseUpdateAction? {
+            if case .release(let action) = highlightedRow { action } else { nil }
+        }
 
         public var body: some View {
             VStack(alignment: .leading, spacing: 2) {
@@ -207,6 +218,11 @@
                     stopConfirmation
                 } else if let control {
                     controlButton(control)
+                }
+                if let release {
+                    divider
+                    ReleaseUpdateSection(
+                        summary: release, highlightedAction: highlightedReleaseAction, perform: actions.updateRelease)
                 }
                 divider
                 row(.quit, "Quit Freeside", trailing: shortcutGloss("⌘Q")) { actions.quit() }
@@ -520,6 +536,9 @@
             } else if control != nil {
                 order.append(.control)
             }
+            if let release {
+                order.append(contentsOf: release.controls.map { .release($0.action) })
+            }
             order.append(.quit)
             return order
         }
@@ -563,6 +582,9 @@
             case .confirmStop:
                 guard confirmsStop else { return .ignored }
                 confirmStop()
+            case .release(let action):
+                guard keyboardOrder.contains(keyboardRow) else { return .ignored }
+                actions.updateRelease(action)
             case .quit:
                 perform(actions.quit)
             }

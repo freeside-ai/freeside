@@ -5,11 +5,18 @@ import SwiftUI
 @main
 enum FreesideMacEntryPoint {
     static func main() {
-        guard CommandLine.arguments.dropFirst().first == "daemon" else {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == ["daemon", "exec"] {
+            exit(execReleaseDaemon())
+        }
+        if arguments.count == 3, arguments[0] == ExclusiveRename.command {
+            exit(ExclusiveRename.run(from: arguments[1], to: arguments[2]))
+        }
+        guard arguments.first == "daemon" else {
             FreesideMacApp.main()
             return
         }
-        guard let command = DaemonLifecycleCommand(arguments: Array(CommandLine.arguments.dropFirst())) else {
+        guard let command = DaemonLifecycleCommand(arguments: arguments) else {
             print(DaemonLifecycleCommand.usage.line)
             exit(DaemonLifecycleCommand.usage.exitCode)
         }
@@ -31,11 +38,33 @@ enum FreesideMacEntryPoint {
         }
         dispatchMain()
     }
+
+    private static func execReleaseDaemon() -> Int32 {
+        guard let environment = try? FreesideEnvironment.current(isDebugBuild: false),
+            let launch = ReleaseDaemonLaunch(
+                environment: environment,
+                resources: Bundle.main.resourceURL,
+                stateDirectory: environment.daemonStateDirectory(),
+                savedListen: UserDefaults.standard.string(forKey: ReleaseDaemonLaunch.listenKey))
+        else {
+            FileHandle.standardError.write(Data("freesided: this app has no release daemon\n".utf8))
+            return EX_CONFIG
+        }
+        do {
+            try launch.openLog()
+            throw launch.replaceProcess()
+        } catch {
+            FileHandle.standardError.write(
+                Data("freesided: the app could not start its daemon: \(error.localizedDescription)\n".utf8))
+            return EX_OSERR
+        }
+    }
 }
 
 struct FreesideMacApp: App {
     @State private var session: AppSession
     @State private var daemon: DaemonMenuModel?
+    @State private var release: ReleaseUpdateModel?
     @State private var navigation: NavigationModel
     @State private var flowPreferences: DecisionFlowPreferences
     private let launchInputs: LaunchInputs
@@ -63,6 +92,7 @@ struct FreesideMacApp: App {
         pairingCodeSource = BundledPairingCodeSource(environment: environment)
         _session = State(initialValue: session)
         _daemon = State(initialValue: Self.daemonModel(environment: environment))
+        _release = State(initialValue: Self.releaseModel(environment: environment))
         _navigation = State(initialValue: NavigationModel(launchInputs: launchInputs))
         _flowPreferences = State(initialValue: DecisionFlowPreferences())
     }
@@ -72,7 +102,7 @@ struct FreesideMacApp: App {
             Group {
                 #if DEBUG
                     if UserDefaults.standard.string(forKey: "FreesideDaemonMenuDemo") != nil {
-                        DaemonMenu(model: daemon, session: session, navigation: navigation)
+                        DaemonMenu(model: daemon, release: release, session: session, navigation: navigation)
                             .padding()
                     } else {
                         FreesideRootView(
@@ -112,7 +142,7 @@ struct FreesideMacApp: App {
         }
 
         MenuBarExtra {
-            DaemonMenu(model: daemon, session: session, navigation: navigation)
+            DaemonMenu(model: daemon, release: release, session: session, navigation: navigation)
         } label: {
             Image(
                 nsImage: FreesideMenuIcon.image(
@@ -181,6 +211,20 @@ struct FreesideMacApp: App {
             }
         #endif
         return try AppSession.fromEnvironment(environment: environment)
+    }
+
+    @MainActor
+    private static func releaseModel(environment: FreesideEnvironment) -> ReleaseUpdateModel? {
+        guard environment == .prod,
+            let installed = Bundle.main.infoDictionary.flatMap(InstalledRelease.init(infoDictionary:)),
+            let stateDirectory = environment.daemonStateDirectory(),
+            let resources = Bundle.main.resourceURL
+        else { return nil }
+        return ReleaseUpdateModel(
+            installed: installed,
+            feed: SparkleReleaseFeed(),
+            operation: ReleaseOperation(
+                stateDirectory: stateDirectory, helperSource: resources, destination: Bundle.main.bundleURL))
     }
 
     @MainActor
@@ -273,6 +317,7 @@ private struct FreesideUsage: View {
 
 private struct DaemonMenu: View {
     let model: DaemonMenuModel?
+    let release: ReleaseUpdateModel?
     let session: AppSession
     let navigation: NavigationModel
     @Environment(\.openWindow) private var openWindow
@@ -285,6 +330,7 @@ private struct DaemonMenu: View {
             needsYou: coordinator.flatMap(DaemonMenuPanel.NeedsYouCount.init(coordinator:)),
             systemHealth: coordinator.flatMap(DaemonMenuPanel.SystemHealthCount.init(coordinator:)),
             unattendedStopped: coordinator.flatMap { DaemonMenuPanel.StoppedNotice(coordinator: $0) },
+            release: release.map { ReleaseUpdateSummary($0.state) },
             actions: DaemonMenuPanel.Actions(
                 openApp: showApp,
                 showNeedsYou: showApp,
@@ -294,6 +340,7 @@ private struct DaemonMenu: View {
                 start: { Task { await model?.start() } },
                 stop: { Task { await model?.stop() } },
                 openApprovalSettings: { model?.openApprovalSettings() },
+                updateRelease: { release?.perform($0) },
                 quit: { NSApplication.shared.terminate(nil) }))
     }
 
