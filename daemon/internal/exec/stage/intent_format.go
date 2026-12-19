@@ -1,3 +1,3 @@
 package stage
 
-const IntentFormat = "sha256:e840c9055aa50a8361e5eb1758709e35cf2757e5adf1056e58cc4b92c5d963ec"
+const IntentFormat = "sha256:c54b932f7855076299492cfa68123c8648e84323aaaa497bf741031c9fe5f0db"

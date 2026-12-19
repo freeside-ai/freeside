@@ -415,6 +415,10 @@ var (
 		"agent name is not at most 246 bytes of lowercase ASCII alphanumeric with interior '-' or '_'")
 	ErrLaunchCapabilityUnproved = errors.New(
 		"launch requires capabilities beyond the adapter build's proved set")
+	ErrInvalidSessionContract = errors.New(
+		"adapter session contract names no usable format or an unknown bound fact")
+	ErrInvalidSessionContinuation = errors.New(
+		"session continuation evidence is inconsistent")
 	ErrInvalidLineupKey = errors.New(
 		"lineup policy key or selection value is malformed")
 	ErrUnknownStageRole = errors.New(

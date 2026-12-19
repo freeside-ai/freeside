@@ -1,0 +1,12 @@
+{
+  "encoding_version": 1,
+  "invocation_id": "inv-2",
+  "selection_digest": "sha256:d7ebd604790cbbf580033896ab9de9d186b0f2c21f4c8e930da48afd7544ec50",
+  "predecessor_invocation_id": "inv-1",
+  "predecessor_selection_digest": "sha256:5232fd55ab4ddf44df9bd9a602aa0e9b4c2abb22b489f2b0dc7ef84276783373",
+  "session_id": "0f6b2c1e-8a4d-4f7b-9c3e-5d2a1b0c9e8f",
+  "predecessor_digest": null,
+  "successor_digest": "sha256:93f5e3ba207d0cd1176cd76b3a1f80d2322a391dbe1ca5ab86b4105817f6b74c",
+  "outcome": "fresh_invocation_required",
+  "reason": "adapter_differs"
+}

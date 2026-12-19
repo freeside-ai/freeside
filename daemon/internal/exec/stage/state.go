@@ -52,6 +52,7 @@ type intent struct {
 	PendingUsage   []exec.UsageMeasurement     `json:"pending_usage,omitempty"`
 	HandoffCheck   *domain.HandoffCheckFailure `json:"handoff_check,omitempty"`
 	HandedOver     bool                        `json:"handed_over,omitempty"`
+	Continuation   *domain.SessionContinuation `json:"continuation,omitempty"`
 }
 
 type durableInputs struct {
@@ -163,6 +164,9 @@ func (i intent) validate() error {
 		if err := i.HandoffCheck.Validate(); err != nil {
 			return fmt.Errorf("driver intent %q: %w", i.InvocationID, err)
 		}
+	}
+	if err := i.validateContinuation(); err != nil {
+		return err
 	}
 	if i.Result != nil {
 		return i.Result.Validate()

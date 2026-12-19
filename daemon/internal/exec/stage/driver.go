@@ -122,6 +122,7 @@ type checkRefusal struct {
 }
 
 type relaunchRefusal struct {
+	phase    phase
 	err      error
 	reported bool
 }
@@ -918,7 +919,7 @@ func (d *Driver) dropMovedRefusalsLocked(id domain.InvocationID, ph phase) {
 	if d.checkRefusals[id].phase != ph {
 		delete(d.checkRefusals, id)
 	}
-	if ph != phaseRunning {
+	if d.relaunchRefusals[id].phase != ph {
 		delete(d.relaunchRefusals, id)
 	}
 }
@@ -949,7 +950,7 @@ func (d *Driver) startRecovery(ctx context.Context, in intent) (exec.Inspection,
 				"invocation", string(in.InvocationID), "error", err.Error())
 		case errors.Is(err, errRelaunchRefused):
 			d.mu.Lock()
-			d.relaunchRefusals[in.InvocationID] = relaunchRefusal{err: err}
+			d.relaunchRefusals[in.InvocationID] = relaunchRefusal{phase: in.Phase, err: err}
 			d.mu.Unlock()
 		default:
 			d.mu.Lock()

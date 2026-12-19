@@ -791,6 +791,11 @@ lists only the names resolved against it. All under `daemon/`:
   and launch a conformance row covers, which that step enforces),
   `internal/store/agent_conformance.go` (reads the newest row for a
   launch's class, so one class's proof never answers for another's),
+  `internal/domain/session_compatibility.go` (decides whether a successor
+  may resume a predecessor's saved session, from admitted facts and the
+  adapter's proof), `internal/exec/stage/session_compatibility.go` (asks the
+  adapter for those, refuses a resume across invocations or selections, and
+  keeps recovery from launching on a saved decision),
   `internal/daemoncompose/cordon_adapter_proof.go` (proves each cordoned
   launch, the writer's, the specifier's, and the reviewer's, with a setup
   token on a host's cordon, and ends, releases, and deletes what an
