@@ -900,6 +900,18 @@ until it aborts; the dump names the largest function. Cut the type with
 `AnyView` rather than raising the limit: `DecisionDetailView.card` wraps
 each of its three layouts in its own `AnyView` for this reason.
 
+`bash scripts/check.sh app build-mac`, and so app CI's `apps-mac` job
+and Freeside's macOS verification, builds `FreesideMac` in Release for
+`arm64` only, while `build-ios`, in app CI's `apps` job, stays on Debug,
+so the shared targets compile in both configurations. The two run as
+parallel jobs because a cold Release build takes several minutes on a
+hosted runner. A Debug-only CI let #4882's Release
+crash reach `main`, where only a later install found it. The `arm64` pin
+keeps the build to one architecture, since the crash doesn't depend on
+it. Two gaps remain: CI no longer compiles the `#if DEBUG` blocks in
+`Apps/macOS/FreesideMacApp.swift`, and an `x86_64`-only failure still
+waits for an install, which builds universal.
+
 On Linux, `Package.swift` declares only `FreesideAPI`, `FreesideModel`, and
 their tests. `bash scripts/check.sh app linux` from the repository root
 builds and tests those targets, as CI's `linux` job does inside the
@@ -922,13 +934,14 @@ the job. Its key is `swiftpm-mirror-v1-<hash of app/Package.resolved>`,
 with no OS or toolchain in it, because bare clones are the same on every
 platform. App CI's `generate` job, on the Ubuntu host, writes it on a push
 to `main` that touches app CI's paths. On hosted macOS, `convergence`,
-app CI's `apps`, and the scheduled Swift writer only restore it.
+app CI's `apps` and `apps-mac`, and the scheduled Swift writer only
+restore it.
 `generate` also only restores it on PRs, since a PR's save would be visible
 to that PR alone. Each job caches the workspace-relative `.swiftpm-mirror`
 and links it into the platform's SwiftPM cache directory, because
 `actions/cache` shares an entry only between jobs that pass the same
 `path` and compression (#2273). To retire it, remove the restore, link,
-and save steps from these four jobs and
+and save steps from these five jobs and
 the matching assertions from `scripts/test-daemon-test-shards.sh`, then
 delete each `swiftpm-mirror-` key that
 `gh cache list --repo freeside-ai/freeside` lists with
