@@ -631,9 +631,10 @@ class Coverage(unittest.TestCase):
         app_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', app, re.M | re.S))
         self.assertEqual({name for name, body in app_jobs.items()
                           if re.search(r'runs-on: (?:macos|xcode|fleet-mini|\$\{\{ inputs\.macos_runner)', body)},
-                         {'apps', 'swift-build-cache'})
-        self.assertIn("    if: github.event_name != 'push'\n", app_jobs['apps'])
-        self.assertNotIn('swift test', app_jobs['apps'])
+                         {'apps', 'apps-mac', 'swift-build-cache'})
+        for job in (app_jobs['apps'], app_jobs['apps-mac']):
+            self.assertIn("    if: github.event_name != 'push'\n", job)
+            self.assertNotIn('swift test', job)
         mini = app_jobs['swift-build-cache']
         self.assertIn("    if: github.event_name == 'push'\n", mini)
         scheduled = (root / '.github/workflows/swift-build-cache.yml').read_text()
@@ -678,11 +679,11 @@ class Coverage(unittest.TestCase):
         pr_runner = "${{ inputs.macos_runner || 'xcode-27' }}"
         pr_dev_dir = "${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}"
         self.assertEqual([re.search(r'^    runs-on: (.+)$', job, re.M).group(1)
-                          for job in (convergence, mini, hosted, app_jobs['apps'])],
-                         [pr_runner, 'fleet-mini', 'xcode-27', pr_runner])
+                          for job in (convergence, mini, hosted, app_jobs['apps'], app_jobs['apps-mac'])],
+                         [pr_runner, 'fleet-mini', 'xcode-27', pr_runner, pr_runner])
         self.assertEqual([re.search(r'^      DEVELOPER_DIR: (.+)$', job, re.M).group(1)
-                          for job in (convergence, mini, hosted, app_jobs['apps'])],
-                         [pr_dev_dir, '/Applications/Xcode.app', '/Applications/Xcode_27.2.app', pr_dev_dir])
+                          for job in (convergence, mini, hosted, app_jobs['apps'], app_jobs['apps-mac'])],
+                         [pr_dev_dir, '/Applications/Xcode.app', '/Applications/Xcode_27.2.app', pr_dev_dir, pr_dev_dir])
         for job in (convergence, mini, hosted):
             spotlight = re.search(r'^      - name: Turn Spotlight off\n(.*?)(?=^      (?:- |#))',
                                   job, re.M | re.S).group(1)
@@ -700,7 +701,8 @@ class Coverage(unittest.TestCase):
                                  "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)")
         for job, mirror_if in ((convergence, convergence_mirror_if),
                                (hosted, hosted_guard),
-                               (app_jobs['apps'], "runner.environment != 'self-hosted'")):
+                               (app_jobs['apps'], "runner.environment != 'self-hosted'"),
+                               (app_jobs['apps-mac'], "runner.environment != 'self-hosted'")):
             link = re.search(r'^      - name: Link the SwiftPM mirror into SwiftPM\'s cache\n(.*?)(?=^      (?:- |#))',
                              job, re.M | re.S).group(1)
             self.assertIn(f"        if: {mirror_if}\n", link)
@@ -936,7 +938,7 @@ class Coverage(unittest.TestCase):
                   "          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}\n"
                   "          restore-keys: swiftpm-mirror-v1-\n")
         generate = app_jobs['generate']
-        for job in (convergence, hosted, generate, app_jobs['apps']):
+        for job in (convergence, hosted, generate, app_jobs['apps'], app_jobs['apps-mac']):
             restore = re.search(r'^      - name: Restore the SwiftPM mirror\n(.*?)(?=^      - )', job, re.M | re.S).group(1)
             self.assertIn('        uses: actions/cache/restore@v4\n', restore)
             self.assertIn(mirror, restore)
@@ -951,9 +953,10 @@ class Coverage(unittest.TestCase):
         for title in ('Restore the SwiftPM mirror', "Link the SwiftPM mirror into SwiftPM's cache"):
             self.assertIn(mirror_guard, reader[title], title)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/.cache/org.swift.swiftpm/repositories\n', generate)
-        self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', app_jobs['apps'])
-        self.assertNotIn('actions/cache@v4', app_jobs['apps'])
-        self.assertNotIn('actions/cache/save', app_jobs['apps'])
+        for job in (app_jobs['apps'], app_jobs['apps-mac']):
+            self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', job)
+            self.assertNotIn('actions/cache@v4', job)
+            self.assertNotIn('actions/cache/save', job)
         # The save reads the restore step's primary key by id; a renamed id
         # leaves the key empty, and cache/save then only warns.
         self.assertIn('        id: swiftpm-mirror\n        uses: actions/cache/restore@v4\n', generate)

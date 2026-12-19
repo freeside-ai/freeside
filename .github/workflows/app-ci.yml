@@ -278,7 +278,7 @@ jobs:
   # PR-only: a push to main carries a tree its PR built under the
   # up-to-date rule, and this build warms no cache a PR restores.
   apps:
-    name: apps (macOS + iOS)
+    name: apps (iOS)
     runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     if: github.event_name != 'push'
     env:
@@ -309,8 +309,32 @@ jobs:
           mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
           rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
           ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
-      - name: Build macOS and iOS apps (scripts/check.sh)
-        run: bash scripts/check.sh app build-mac build-ios
+      - name: Build the iOS app (scripts/check.sh)
+        run: bash scripts/check.sh app build-ios
+
+  apps-mac:
+    name: apps (macOS Release)
+    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
+    if: github.event_name != 'push'
+    env:
+      DEVELOPER_DIR: ${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the SwiftPM mirror
+        if: runner.environment != 'self-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: .swiftpm-mirror
+          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-mirror-v1-
+      - name: Link the SwiftPM mirror into SwiftPM's cache
+        if: runner.environment != 'self-hosted'
+        run: |
+          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
+          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
+          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
+      - name: Build the macOS app in Release (scripts/check.sh)
+        run: bash scripts/check.sh app build-mac
 
   swift-build-cache:
     name: swift build cache (main)
