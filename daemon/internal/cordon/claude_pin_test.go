@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -58,6 +59,122 @@ func (f claudePinFixture) configure(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+func (f claudePinFixture) launcher(t *testing.T) Config {
+	t.Helper()
+	cfg, err := NewLauncherConfig(f.settings, Account{Home: f.home, UserTemp: f.home, UserCache: f.home}, f.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestLauncherRepairUsesOnlyTheConfiguredSource(t *testing.T) {
+	t.Parallel()
+	f := newClaudePinFixture(t)
+	cfg := f.launcher(t)
+	if err := cfg.RetainLauncherClaude(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg.AgentCLI); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(f.link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(f.version, f.link); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RetainLauncherClaude(); err == nil {
+		t.Fatal("a launcher recovered the pin from an unconfigured vendor link")
+	}
+	if err := os.Symlink(f.link, f.version); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RetainLauncherClaude(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(cfg.AgentCLI, filepath.Join(f.state, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RetainLauncherClaude(); err == nil {
+		t.Fatal("accepted a hard-linked executable")
+	}
+}
+
+func TestLauncherRefusesABundleExecutableAloneBehindAVersionLink(t *testing.T) {
+	t.Parallel()
+	f := newClaudePinFixture(t)
+	body := []byte("native executable requiring its signed companions")
+	execfixture.Write(t, f.version, body, 0o700)
+	digest, err := fileSHA256(f.version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.settings.AgentCLI, f.settings.AgentCLISHA256 = f.link, digest
+	cfg := f.launcher(t)
+	cfg.agentSigned = func(string) error { return ErrSignatureRefused }
+	if err := cfg.RetainLauncherClaude(); !errors.Is(err, ErrSignatureRefused) {
+		t.Fatalf("staged lone executable: %v", err)
+	}
+	if _, err := os.Lstat(cfg.AgentCLI); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("published a lone executable: %v", err)
+	}
+	execfixture.Write(t, cfg.AgentCLI, body, 0o500)
+	if err := cfg.VerifyLauncherClaude(); !errors.Is(err, ErrSignatureRefused) {
+		t.Fatalf("verified a lone executable: %v", err)
+	}
+}
+
+func TestLauncherRefusesUnsafeClaudePathsBeforeWriting(t *testing.T) {
+	t.Parallel()
+	f := newClaudePinFixture(t)
+	cfg := f.launcher(t)
+	info, err := os.Lstat(f.version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.Sys().(*syscall.Stat_t).Uid += 1
+	if err := checkPinFile(f.version, info, 0); err == nil {
+		t.Fatal("accepted a source owned by a different account")
+	}
+	outside := filepath.Join(f.state, "seeds")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tools := filepath.Join(f.state, retainedToolsDir)
+	if err := os.Symlink(outside, tools); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RetainLauncherClaude(); err == nil {
+		t.Fatal("followed a redirected tool root")
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("wrote through a redirected tool root: %v, %v", entries, err)
+	}
+	if err := os.Remove(tools); err != nil {
+		t.Fatal(err)
+	}
+	setFixtureMode := func(path string, mode os.FileMode) {
+		t.Helper()
+		parent, err := os.OpenRoot(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = parent.Close() }()
+		if err := parent.Chmod(filepath.Base(path), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setFixtureMode(f.version, 0o722)
+	if err := cfg.RetainLauncherClaude(); err == nil {
+		t.Fatal("used a writable source")
+	}
+	setFixtureMode(f.state, 0o755)
+	if err := PrepareLauncherRoot(f.state); err == nil {
+		t.Fatal("accepted a public control root")
+	}
 }
 
 func (f claudePinFixture) replaceVendorBuild(t *testing.T) {
@@ -374,6 +491,56 @@ func TestClaudeBundlePinKeepsItsSignedFilesTogether(t *testing.T) {
 		}
 		return nil
 	}
+	t.Run("launcher repairs serialize and preserve unrelated files", func(t *testing.T) {
+		remote := linked
+		remote.state = filepath.Join(f.state, "launcher")
+		if err := PrepareLauncherRoot(remote.state); err != nil {
+			t.Fatal(err)
+		}
+		pin := remote.launcher(t)
+		pin.agentSigned = cfg.agentSigned
+		if err := pin.RetainLauncherClaude(); err != nil {
+			t.Fatal(err)
+		}
+		app, _ := claudeBundle(pin.AgentCLI)
+		partial := filepath.Join(filepath.Dir(app), ".claude.app-interrupted")
+		if err := os.Rename(app, partial); err != nil {
+			t.Fatal(err)
+		}
+		if err := pin.VerifyLauncherClaude(); err == nil {
+			t.Fatal("accepted an unpublished stage")
+		}
+		if err := pin.RetainLauncherClaude(); err != nil {
+			t.Fatal(err)
+		}
+		plist := filepath.Join(app, "Contents", "Info.plist")
+		if err := os.Remove(plist); err != nil {
+			t.Fatal(err)
+		}
+		writeSource(map[string]string{"Info.plist": "another build"})
+		if err := pin.RetainLauncherClaude(); err == nil || !strings.Contains(err.Error(), "seal") {
+			t.Fatalf("bad source signature: %v", err)
+		}
+		if _, err := os.Lstat(plist); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("published a failed repair: %v", err)
+		}
+		writeSource(signed)
+		errs := make(chan error, 8)
+		for range cap(errs) {
+			go func() { errs <- pin.RetainLauncherClaude() }()
+		}
+		for range cap(errs) {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := pin.VerifyLauncherClaude(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(partial); err != nil {
+			t.Fatalf("repair disturbed a different stage: %v", err)
+		}
+	})
 	if want := filepath.Join(f.state, retainedToolsDir, f.settings.AgentCLISHA256, "claude.app", "Contents", "MacOS", claudeName); cfg.AgentCLI != want || cfg.Path[0] != filepath.Dir(want) {
 		t.Fatalf("retained %q with PATH %q, want the bundle's executable at %q", cfg.AgentCLI, cfg.Path, want)
 	}

@@ -19,6 +19,10 @@ func retainedToolPath(state, digest, name string) string {
 }
 
 func checkRetained(path, digest string) error {
+	return inspectRetained(path, digest, true)
+}
+
+func inspectRetained(path, digest string, repairMode bool) error {
 	if err := retainedDirsAreReal(path); err != nil {
 		return err
 	}
@@ -46,6 +50,9 @@ func checkRetained(path, digest string) error {
 	}
 	if info.Mode().Perm() == 0o500 {
 		return nil
+	}
+	if !repairMode {
+		return fmt.Errorf("%s must have mode 0500", path)
 	}
 	return f.Chmod(0o500)
 }

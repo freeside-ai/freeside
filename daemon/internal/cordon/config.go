@@ -25,6 +25,7 @@ type Config struct {
 	AgentCLI          string
 	agentSource       string
 	agentBundled      bool
+	launcherPin       bool
 	agentSigned       func(path string) error
 	AgentCLISHA256    string
 	CodexCLI          string
@@ -133,6 +134,9 @@ func (c Config) clone() Config {
 func (c Config) resolvedAgentCLI() error {
 	if strings.Contains(filepath.Dir(c.AgentCLI), ":") {
 		return fmt.Errorf("invalid PATH directory for %q", c.AgentCLI)
+	}
+	if c.launcherPin {
+		return c.checkLauncherPath()
 	}
 	return resolvedPath(c.AgentCLI)
 }
