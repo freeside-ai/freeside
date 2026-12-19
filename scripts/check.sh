@@ -1036,7 +1036,7 @@ app_ephemeral() {
     ${EPHEMERAL_FREESIDED:+--freesided "$EPHEMERAL_FREESIDED"} \
     ${EPHEMERAL_SKIP_BUILD:+--skip-build}
 }
-xcodebuild_scheme() { # <scheme> <destination> [build-setting...]
+xcodebuild_scheme() {
   local scheme=$1 destination=$2
   shift 2
   local options=(-project Freeside.xcodeproj -scheme "$scheme"
@@ -1058,7 +1058,10 @@ xcodebuild_scheme() { # <scheme> <destination> [build-setting...]
   fi
   in_dir "$ROOT/app" xcodebuild "${options[@]}" "${settings[@]}" "$@" build
 }
-app_build_mac() { xcodebuild_scheme FreesideMac 'platform=macOS'; }
+app_build_mac() {
+  xcodebuild_scheme FreesideMac 'platform=macOS' \
+    -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+}
 app_build_ios() {
   # The generic simulator destination compiles dependencies for both arm64
   # and x86_64 unless both settings are given; this gate verifies source
