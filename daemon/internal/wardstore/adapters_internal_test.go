@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -28,11 +29,11 @@ func TestDecodeCodexReviewRejectsUnknownAndTrailingFields(t *testing.T) {
 		[]byte(`{"run_id":"run-1","unknown":true}`),
 		[]byte(`{"run_id":"run-1"} {"run_id":"run-2"}`),
 	} {
-		_, err := decodeCodexReview[struct {
+		_, err := reviewstore.DecodeRecord[struct {
 			RunID string `json:"run_id"`
 		}](body)
 		if err == nil {
-			t.Fatalf("decodeCodexReview(%q) succeeded", body)
+			t.Fatalf("reviewstore.DecodeRecord(%q) succeeded", body)
 		}
 	}
 }
@@ -179,7 +180,7 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 	}
 	rewrittenIntent := intent
 	rewrittenIntent.OwnershipToken = strings.Repeat("f", 32)
-	rewrittenBody, err := marshalCodexReview(rewrittenIntent)
+	rewrittenBody, err := reviewstore.MarshalRecord(rewrittenIntent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +334,7 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := marshalCodexReview(reviewjournal.CodexReviewSourceOutcome{
+		body, err := reviewstore.MarshalRecord(reviewjournal.CodexReviewSourceOutcome{
 			InvocationID: domain.InvocationID(id), Result: &result, CollectionEvidence: collectionEvidence,
 			Collection: &reviewjournal.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
 		})
