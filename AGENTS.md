@@ -688,7 +688,9 @@ lists only the names resolved against it. All under `daemon/`:
   join compares against), `internal/engine/admission.go` (the
   runner capability floor), `internal/engine/specification_egress.go`
   (decides which egress a recorded specification or discussion admission
-  may start under, for its runner class), `internal/domain/capability.go`,
+  may start under, for its runner class), `internal/engine/ward_retirement.go`
+  (refuses a launch that resolves to a retired class, a stored admission
+  that never started among them), `internal/domain/capability.go`,
   `internal/domain/execution.go` (`RequiredCapabilities`, the per-class
   unattended minimum), `internal/domain/conformance.go`
   (`ProvableCapabilities`, the class ceiling the store refuses over-claims
@@ -820,10 +822,10 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/claudeinference/probe.go` (hand the setup token to the host
   Claude CLI on its own pipe, never its environment),
   `internal/exec/capability.go`, and the `CredentialMode`,
-  `EgressProfile`, `RunnerClass`, and `ExecutionHostID` fields in
-  `internal/exec/driver.go` (`RunnerClass` decides whether a start runs in
-  the ward or as a cordoned host process, and `ExecutionHostID` which host
-  it runs on). The alternate-agent
+  `EgressProfile`, `BackendClass`, and `ExecutionHostID` fields in
+  `internal/exec/driver.go` (`BackendClass` decides which runner class's
+  stage port handles a start, and `ExecutionHostID` which host it runs on).
+  The alternate-agent
   retry, which lets an operator choose another agent's credential after a
   failure, joins them: `internal/domain/alternate_agent_retry.go`
   (the rule an alternate must meet), `internal/engine/alternate_agent.go`
@@ -950,9 +952,11 @@ lists only the names resolved against it. All under `daemon/`:
   what restart recovery holds, quarantines, or adopts),
   `internal/exec/stage/driver.go` (decides when recovery may follow the
   current-authority re-check, and runs that re-check off the driver's
-  lock), `internal/exec/stage/cordon.go` (routes a start by its runner
-  class, holds a cordoned launch to its intent, and decides what a
-  cordoned run's end or recovery commits),
+  lock), `internal/exec/stage/runner_port.go` (routes a start by its
+  runner class, and reads an omitted class as the cordon's on a new start
+  and the ward's on a stored intent), `internal/exec/stage/cordon.go`
+  (holds a cordoned launch to its intent, and decides what a cordoned
+  run's end or recovery commits),
   `internal/exec/stage/lost_host.go` and `internal/engine/lost_host.go` (end
   an attempt on a host declared lost without asking the host, and keep it
   from being placed again), `internal/engine/closed_workflow_launch.go`

@@ -2402,7 +2402,7 @@ stays true for a run Codex reviews, because Codex reports tokens only.
 | `runs` | For each run: `conclusion` (outcome, hold reason, terminal invocation status), the current `hold`, each invocation's last observed status, the governing digests of each recorded admission, its `backend`, the runner class it was placed on (`cordoned_host_process` or `fresh_vm_read_only_volume_handoff`), and its `execution_mode`, the task's mode at that admission (`null` on an admission recorded before the mode was), the resolved policy digest, `billable_cost` (`null` when none was recorded), `usage`: each admitted invocation's `invocation_id`, `coverage` (`complete` when its route reported the whole invocation, `partial` when it ended early and its tokens are a lower bound from the transcript it left, `missing` when nothing was recorded), `tokens` (the reported token totals by `metric`, only those observed; a partial Claude invocation has no `output_tokens`, because its transcript doesn't hold them), and `wall_seconds` (its working time in the timeline's clocks, rounded down; `null` while it is working, when it never started, or when the timeline didn't read), `publication` (`null` until the run publishes), `verifications`: each verification step with its `invocation_id`, `started_at` (`null` for a verdict recorded without running the verifier), and `finished_at` and `result` (`passed` or `failed`; both `null` while it runs), `closure_cards`: the closure cards of the run's work unit, open or closed, in the card shape `freesided inspect proposals` prints, and `closure`: the source-issue-closure answer of the cycle `publication` shows, with its `origin`, `provenance` (`verified` or `recommended`, `null` when no proposal was made), and `fallback_cause` (`null` until that cycle's closure step answers), `specification_retries`: each operator retry of a failed specification invocation, with the `invocation_id` it added, the `retried_invocation_id`, and the `reason`, and `review_admissions`: each routed and shadow review admission, with its `invocation_id`, `role`, `lineage_group`, `admitted_at`, and `agent`, and `outcomes`: the outcome list the run timeline serves, the follow-up filings and issue comments the run posted or tried to post with where each stands, and the findings it declined or deferred; an entry the read could not reconstruct reports under `outcome_entries` and leaves `complete` false. |
 | `items` | Every attention item of the task or one of its runs, open or closed, and the writer-stall and stalled-recovery notices for the task's invocations: type, status, `created_at`, `decided_at`, the `conclusion` (how it closed: the cause, when, the daemon's reason, the successor item, and for a decision the command, action, device and its name, and the applied routes), the typed cause (`health_diagnostic`, `execution_failure` with its outcome and failure `cause`, the `handoff_check` that refused it (`check`, screened `evidence`, and `content_evidence`), the first gauntlet findings of an `export_rejection` (`kind` and screened `path`, with the `total`), and its `retry_outlook` (`would_repeat` or `may_succeed`; absent on an item raised before it existed), `interpretation_failure` with the `cause` of a failure found after the invocation exported, `publish_block`, `blocked_on`), the item's `conversation_id` (`null` when it has none), the `alternate_agents` a card offers to retry its failed role on (`enrollment`, `pool`, `harness`, `model`, `qualification`, and a pre-#2735 offer's `agent`; empty when it offers none), the commands applied (command id, action, device id), and the deliveries. |
 | `task_lines` | Every line version of the task, ordered by role then version: `id`, `role`, `version`, `predecessor_id`, `agent` (a v1 line's agent name), `selection` (a v2 line's `enrollment_id`, `model_id`, and `effort`), `source`, `set_by`, `set_at`, `provenance` (a router or alternate-agent-move line's routing reading), and `cleared`. |
-| `execution_mode` | The task's setting that puts it in ward mode, from `freesided task-execution-mode`: `mode`, `set_by`, and `set_at`; `null` when it has none and the task follows the project's mode. |
+| `execution_mode` | The task's setting that puts it in ward mode, whose launches are refused, from `freesided task-execution-mode`: `mode`, `set_by`, and `set_at`; `null` when it has none and the task follows the project's mode. |
 | `slot_verification` | The task's setting that the host executor's slots verify its cordoned candidates, from `freesided task-slot-verification`: `set_by` and `set_at`; `null` when it has none and its project's setting decides. |
 | `counts` | Items by type, with every type listed; health notices by code; refused item rows not placed in this task; runs held now; and failed stops. |
 
@@ -4345,8 +4345,10 @@ either all of `-enrollment`, `-model`, and `-effort`, or `-clear`.
 
 ### Put A Task In Ward Mode
 
-`freesided task-execution-mode` puts one task in ward mode, where its
-writers run warded, in a VM, or clears that setting. A task is in ward mode
+`freesided task-execution-mode` puts one task in ward mode, or clears that
+setting. The ward is retired, so every new launch of a task in ward mode is
+refused (The Retired Ward): the setting now stops a task's next launch
+rather than moves it to a VM. A task is in ward mode
 when its project's `execution_mode` is `ward`, its own setting says so, or
 one of its earlier admissions was in ward mode; a task can't move itself
 into cordoned mode when its project is in ward mode, so the only mode the
@@ -4361,9 +4363,8 @@ freesided task-execution-mode -db "$DB" -task "$TASK" -clear
 ```
 
 It refuses a task the store doesn't hold, any other mode, and a task
-whose project binds its recipe with no project image, since the warded
-writer runs in that image, and records nothing then. A binding set after
-the setting is refused at admission, naming the missing image. The task's record shows the setting as `execution_mode`.
+whose project binds its recipe with no project image, and records nothing
+then. The task's record shows the setting as `execution_mode`.
 Admission reads it with the project's setting at every admission of the
 task (Cordoned Launches, Admission), and a task's mode only tightens. Setting
 it applies from the task's next admission, with no hold, and every later
@@ -4409,10 +4410,12 @@ for the move, and none that undoes it.
   the move, or whose specifier ran in the ward, finishes under the mix:
   warded specification and review, and the old verification route. The
   move applies to tasks first admitted after it.
-- **Ward mode keeps work in wards.** A project whose `execution_mode` is
-  `ward` isn't evaluated, and a task put in ward mode (Put A Task In Ward
-  Mode) runs every role and check in the ward in a moved project too. A
-  daemon started from a file composition never moves its project.
+  A launch of that mix that would start in the ward is refused (The
+  Retired Ward).
+- **Ward mode never moves.** A project whose `execution_mode` is `ward`
+  isn't evaluated, and its tasks, like a task put in ward mode (Put A Task
+  In Ward Mode), launch nothing new in a moved project too. A daemon
+  started from a file composition never moves its project.
 
 `freesided inspect modes` reads, for each settings project, its resolved
 `mode` (or the `mode_error` that keeps it from resolving), `moved_at` once
@@ -4740,8 +4743,9 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   `recipe_binding` fails the loader, which names both.
 - **`execution_mode` picks the mode a project's tasks run in.** It is
   `cordoned` (the default when unset), where writers run as
-  `cordoned_host_process`, or `ward`, where they run warded as
-  `fresh_vm_read_only_volume_handoff`; any other value is refused.
+  `cordoned_host_process`, or `ward`, which resolves to the retired
+  `fresh_vm_read_only_volume_handoff` and so refuses every new launch (The
+  Retired Ward); any other value is refused.
   A task can also be put in ward mode (Put A Task In Ward Mode).
   Each admission resolves the task's mode from both and records it, and
   each writer admission takes its class from that mode (#3472, #4416). A
@@ -4930,7 +4934,9 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
 before the switches. The installed daemon composes a cordon only from the
 stored `cordon` section, and without one a writer in the default mode,
 `cordoned`, would wait under `backend_not_conformant`
-(Cordoned Launches). A directory that finished before the script did this
+(Cordoned Launches). The ward is retired, so a project left in that mode
+launches nothing (The Retired Ward): store the `cordon` section, then set
+`execution_mode` to `cordoned`, before its first task. A directory that finished before the script did this
 gets the mode on its next run, with no new approval, import, or restart;
 one that set it while the section was named `writer_class` isn't set again.
 A later `settings set` of yours stands. A project in ward mode opens no
@@ -7650,7 +7656,8 @@ snapshot records what the line selected.
 A task in a project moved to cordoned execution, whose mode resolves to
 `cordoned`, has its routed and shadow reviews admitted under the cordoned
 class on the daemon's host, and the admission records that class and host;
-every other task's reviews run in the ward. A cordoned review needs a
+every other task's reviews resolve to the ward and are refused (The Retired
+Ward). A cordoned review needs a
 passing conformance row for the reviewer's adapter and the `review` launch
 under the cordon, which the start-time proof writes for the Claude adapter
 and, when the host pins a Codex CLI, for the Codex review adapter (A
@@ -8072,7 +8079,7 @@ Stop-And-Start Procedure under Onboard A Second Project.
    an open pull request: let each finish, or stop it (Stop A Task) while
    `prod` still runs. The pause in step 2 waits only for running work.
    After the cutover a task first admitted in ward mode can't be admitted
-   again without a project image, and a candidate bound to the old image
+   again, because the ward is retired, and a candidate bound to the old image
    is blocked under `recipe_revoked`, because publication doesn't read
    `retained_recipes`.
 
@@ -8158,8 +8165,8 @@ Stop-And-Start Procedure under Onboard A Second Project.
    Codex, so add them if a `cordon` already set lacks them.
    Freeside moves to cordoned mode only while the daemon's own host has a
    current proof of the `cordoned_host_process` class; a named host's proof
-   doesn't count. Until the move, its specifier and reviewers still run in
-   the ward. With `cordon` set, the daemon's own host takes cordoned
+   doesn't count. Until the move, its specifier and reviewers resolve to the
+   ward, so each is refused (The Retired Ward). With `cordon` set, the daemon's own host takes cordoned
    launches too, under the account `prod` runs as.
 7. **Start and resume.** `FreesideMac daemon start --timeout 30` starts
    `prod` without execution while the pause holds; then
@@ -10196,6 +10203,39 @@ sqlite3 <output-path> "SELECT id, outcome, configuration_digest, capabilities, p
   ORDER BY id DESC LIMIT 1"
 ```
 
+### The Retired Ward
+
+The daemon starts no new work in a VM. A specification, implementation,
+remediation, primary review, or shadow review that resolves to
+`fresh_vm_read_only_volume_handoff` is refused with
+`domain.ErrWardRetired`, before it records an admission, reserves a place or
+memory, or starts a runner. That covers a project or task in ward mode, a
+task an earlier admission put there, the warded specifier and reviews of a
+project not yet moved to cordoned mode, and an admission stored before the
+refusal whose launch never began. The refused invocation waits under
+`admission_policy_refused`, a refused shadow review is abandoned with a
+notice, and other work goes on. It never runs under another class instead:
+to run the task, submit it again in a project moved to cordoned mode.
+
+Work that had already started isn't refused. The daemon still follows,
+cancels, recovers, collects, and drains it, and the records of every
+retired class still read. Only `engine.WithSimulatedWard`, which refuses a
+stage driver that starts real runners, admits the ward, for the scenario
+fakes. The verification rooms aren't launches of an agent and keep their
+own rules (Verify A Cordoned Candidate).
+
+Six seams keep room for another backend class, or a VM one, without a
+rewrite. Each has tests that fail when it closes:
+
+| Seam | Where | Tests |
+| --- | --- | --- |
+| Retired classes stay known | `fresh_vm_read_only_volume_handoff` and `credential_free_host_verification` in `domain.AllRunnerBackendClasses` | `TestProvableCapabilities`, `TestHostVerificationConformanceCeiling` |
+| `ward` stays a readable mode; admission decides what may launch | `domain.ExecutionModeWard`, `engine/ward_retirement.go` | `TestExecutionModeValidateAndWriterBackend`, `TestAWardAdmissionStoredBeforeRetirementNeverStarts`, `TestAWardReviewStoredBeforeRetirementNeverStarts`, `TestAWardAttemptStartedBeforeRetirementIsStillCollected` |
+| Stage work goes through a port per class | `runnerPorts` in `exec/stage/runner_port.go` | `TestEveryRunnerClassHasItsOwnPortOrNone`, `TestNewStartsReachOnlyTheGateOfTheirClassAndHost`, `TestAnIntentStoredWithNoClassNeverLaunches`, `TestAStartedWardIntentDrainsThroughTheWardAlone` |
+| Verification names no backend | `verify.Room`, `verify.PlacedRoom`, `verify.Placement.IsolationClass` | `TestVerifyStampsPlacementGolden`, `TestParseReportPlacement`, `TestReportsPlacedOnARetiredClassStillParse` |
+| Capabilities, proofs, credentials, and egress are declared per class | `domain.ProvableCapabilities`, `StartSpec.CredentialMode`, `StartSpec.EgressProfile` | `TestProvableCapabilities`, `TestAStartSpecCannotSwapItsAdmissionsClassOrImage`, `TestSpecificationReplayReChecksEgressAgainstItsRunnerClass` |
+| An image is optional | Nullable `image_ref` on `domain.ExecutionAdmission` and `exec.StartSpec`, `null` only for a host launch with a bound recipe | `TestRecipeBoundHostAdmissionNamesNoImage`, `TestRecordedAdmissionsKeepTheirIDs`, `TestStartSpecOfAnAdmissionWithNoImageRoundTrips` |
+
 ### Cordoned Launches
 
 `internal/cordon` runs one writer launch on the daemon's host: the agent
@@ -10230,11 +10270,10 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   | Cordon conformance and cordoned adapter proofs | By their own rules, below | By the same rules; a scheduled pass also proves again a cordoned launch whose newest row isn't a full pass |
   | The writer-role check at start | Reads the warded adapter row | Reads the cordoned rows |
 
-  With the ward off the ward backend declares no proof, so an attempt that
-  still needs the ward, such as one whose task was admitted before its
-  project's move, is held as unproved and nothing proves the ward for it.
-  The same goes for the specifier of a project enabled while the daemon
-  runs, until that project moves. `prod`'s first start after its last
+  Ward off or in use, an attempt that still needs the ward is refused (The
+  Retired Ward), such as one whose task was admitted before its project's
+  move, or the specifier of a project enabled while the daemon runs, until
+  that project moves. `prod`'s first start after its last
   project gives up its image still runs the ward checks, because a move is
   recorded only once that start's cordoned checks pass. Its next scheduled
   pass retires the ward's proofs, and later starts skip the ward checks.
@@ -10619,11 +10658,15 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   another. It removes only the directory each probe launch claimed, after
   its effect checks ran, and the stand-in run directory it created, when
   the pass ends.
-- **The stage driver launches through a port.** A start whose
-  `exec.StartSpec.RunnerClass` is `cordoned_host_process` runs through
-  `stage.CordonGate` instead of a ward handoff; an empty class is the
-  ward's, and any other value is refused before the intent is saved, as
-  are a cordoned start with no composed cordon and
+- **The stage driver launches through a port.** The driver keeps one port
+  per runner class (`internal/exec/stage/runner_port.go`) and picks it by
+  `exec.StartSpec.BackendClass`. The cordoned and uncordoned classes run
+  through `stage.CordonGate` on the host the start names, and a new start
+  that names no class is a `cordoned_host_process` one. A stored intent
+  that names no class is the ward's, as it was when it was written, and
+  never becomes a cordoned start. A class with no port, the ward's among
+  them where no simulated ward is composed, is refused before the intent is
+  saved, as are a start on a host with no composed cordon and
   an egress profile that doesn't fit the class (`host_open` for the
   cordon, a ward profile for the ward). The provider builds the CLI
   arguments, the export request, and the launch's input files
@@ -10639,7 +10682,7 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   is canceled through `RequestCancellation`. A committed intent's durable
   export record or outcome authenticates its history, so it stays readable
   once its run is released, or after the cordon is unconfigured. Detail:
-  the comment at the top of `internal/exec/stage/cordon.go`.
+  `internal/exec/stage/doc.go`.
 - **The composition adapts the backend.** `internal/daemoncompose/cordon_gate.go`
   reads the setup token for the enrollment generation the admission
   bound, sets `RequireProof` and runs the pre-job probe when the daemon or
@@ -10655,7 +10698,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   `execution_mode`. An implementer or remediator attempt takes its class
   from that mode. The specifier takes the cordon only in a moved project's
   cordoned mode, and only on the daemon's host (#4419, below); otherwise
-  it and clean verification stay on the ward. A cordoned admission records
+  it resolves to the ward and is refused (The Retired Ward). Clean
+  verification keeps its own room. A cordoned admission records
   `cordoned_host_process`, `host_open` whatever egress the run's policy
   asks for, and the image selection picked, which verification and rebuild
   compare against. Under `unattended` its floor is the cordon's four
@@ -10674,11 +10718,10 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   ward-mode task. An admission recorded before the mode was counts as ward
   mode when it is a writer's and was placed on the ward. A stale admission
   that is re-admitted is read before it is superseded, so re-admission
-  can't loosen a task either. A move to ward mode holds nothing: the next
-  writer is admitted on the ward, and the candidate is then verified as a
-  warded candidate (Verify A Cordoned Candidate). Ward mode for a project with no
-  project image is refused with `ErrWardModeWithoutProjectImage`, which
-  holds only that invocation under `admission_policy_refused`.
+  can't loosen a task either. Each new launch of a ward-mode task is
+  refused with `ErrWardRetired`, which holds only that invocation under
+  `admission_policy_refused`; a project with no project image adds
+  `ErrWardModeWithoutProjectImage`.
 - **A run keeps its first cordoned writer's class.** Every later cordoned
   writer admission of the run, a remediation round or an operator-feedback
   turn, must resolve the class the run's first cordoned writer admission
@@ -10700,7 +10743,7 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   attended one whose only host is so closed waits under
   `cordoned_launch_cap` until the proof passes, though attended needs no
   proof. So a daemon with no cordon holds every writer until its cordon
-  is configured or a project sets `execution_mode` to `ward`. A daemon
+  is configured. A daemon
   started by hand takes the cordon from `-cordon-agent-cli`, the installed
   daemon from its stored `cordon` section, and a deputy from its settings
   file's `cordon` key (Store Instance And Project Settings).
@@ -10811,7 +10854,7 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   moved to cordoned mode (#4423), a task in cordoned mode admits its
   specifier as `cordoned_host_process` with `host_open`, offered only on
   the daemon's own host; an unmoved project's specifier and a ward-mode
-  task's stay on the ward under `provider_only`. The store refuses a
+  task's resolve to the ward and are refused (The Retired Ward). The store refuses a
   specification launch offered on any other host and holds it, under
   `cordoned_launch_cap` or `backend_not_conformant`, while the daemon's
   host can't take it; it is never moved to a ward or to another host. It
@@ -11828,7 +11871,7 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   executor. A command that runs as a check and asks for git history can't:
   a first cycle records `History refused` as a failed verification, and a
   re-entry or handoff check stops on it. In a moved project the remedy it
-  names is to drop `history` from the command or put the task in ward mode.
+  names is to remove `history` from the command.
 - **The record.** Each command's room, class, and host are stored when the
   report is (`verification_commands`), and the run timeline shows them as
   `verifications`: one entry per verification, shown as its checks' class
