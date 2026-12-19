@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
@@ -37,19 +38,19 @@ func TestLiveCodexModelDiscovery(t *testing.T) {
 	if err := os.WriteFile(snapshot, auth, 0o600); err != nil { //nolint:gosec // test-owned private root
 		t.Fatal(err)
 	}
-	credential, err := ReviewSnapshotProbeCredential(
+	probe, err := ReviewSnapshotProbeCredential(
 		domain.HarnessClientCodexCLI, CodexAuthSubscription, root, snapshot, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("derive the probe credential: %v", err)
 	}
 	out, err := ProbeLineupImage(t.Context(), NewCLIRuntime(bin), LineupProbe{
 		Harness: domain.HarnessClientCodexCLI, Image: image, Initialize: true, Shape: LineupProbeWord,
-		Credential: credential,
+		Credential: probe,
 	}, nil)
 	if err != nil {
 		t.Fatalf("model/list probe could not run: %v", err)
 	}
-	secrets, err := codexProbeSecrets(credential)
+	secrets, err := credential.CodexCredentialSecrets(probe.mode, probe.body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestLiveCodexModelDiscovery(t *testing.T) {
 	}
 	t.Logf("exit %d, stdout %d bytes, provider reached %v, stderr tail: %s",
 		out.ExitStatus, len(out.Stdout), out.ProviderReached, stderr)
-	report, err := DecodeCodexModelReport(out, credential)
+	report, err := DecodeCodexModelReport(out, probe)
 	if err != nil {
 		t.Fatalf("decode the CLI's answer (exit %d): %v", out.ExitStatus, err)
 	}

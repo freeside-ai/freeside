@@ -21,6 +21,8 @@
 //     the token out of the error.
 //   - claude_model_discovery.go decodes the models the CLI lists and withholds a
 //     report that carries the token.
+//   - codex_model_discovery.go the Codex CLI's model/list session: the requests
+//     a probe sends, and the decoder that withholds a report carrying a secret.
 //   - credential_read.go reads an enrollment's current token under a read hold
 //     and returns it only when its digest matches the generation's record.
 //   - integrity_probe.go checks every enrolled store against its record.
