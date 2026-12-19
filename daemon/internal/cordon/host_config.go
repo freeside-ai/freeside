@@ -97,6 +97,21 @@ func NewDaemonConfig(
 	return newConfig(cfg, account, stateDir, daemonDirs, reservedPorts, true)
 }
 
+func NewLauncherConfig(cfg BackendConfig, account Account, controlRoot string) (Config, error) {
+	if cfg.CodexCLI != "" || cfg.CodexCLISHA256 != "" {
+		return Config{}, errors.New("-cordon-codex-cli pins the Codex CLI on the daemon's host only; a host launcher takes none")
+	}
+	if err := checkLauncherRoot(controlRoot); err != nil {
+		return Config{}, err
+	}
+	c, err := newConfig(cfg, account, controlRoot, nil, nil, true)
+	if err != nil {
+		return Config{}, err
+	}
+	c.launcherPin = true
+	return c, nil
+}
+
 func newConfig(
 	cfg BackendConfig, account Account, stateDir string, daemonDirs []DaemonDir, reservedPorts []int,
 	retainAgentCLI bool,

@@ -23,6 +23,9 @@ const pinRemedy = "if its vendor updated it, freesided settings refresh-cordon p
 func (b *Backend) pinRefusal() error {
 	c := b.cfg
 	if err := c.checkAgentPin(); err != nil {
+		if c.launcherPin {
+			return failure(CheckAgentCLIPin, "%v", err)
+		}
 		return failure(CheckAgentCLIPin, "%v; %s", err, pinRemedy)
 	}
 	if c.CodexCLI != "" {

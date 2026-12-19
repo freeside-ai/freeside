@@ -131,6 +131,7 @@ type conformanceConfiguration struct {
 	UserCache         string         `json:"user_cache"`
 	ReservedPorts     []int          `json:"reserved_ports"`
 	AgentCLI          string         `json:"agent_cli"`
+	LauncherSource    string         `json:"launcher_source,omitempty"`
 	AgentCLISHA256    string         `json:"agent_cli_sha256"`
 	AgentCLISettings  []string       `json:"agent_cli_settings"`
 	AgentCLIInput     []string       `json:"agent_cli_input"`
@@ -152,6 +153,10 @@ func (b *Backend) ConfigurationDigest() domain.Digest {
 	if b.class.Uncordoned() {
 		class = string(b.class)
 	}
+	var launcherSource string
+	if b.cfg.launcherPin {
+		launcherSource = b.cfg.agentSource
+	}
 	body, err := json.Marshal(conformanceConfiguration{
 		Version:           "freeside.cordon.conformance-configuration/v3",
 		Daemon:            b.daemonPath + "@" + b.daemonDigest,
@@ -165,6 +170,7 @@ func (b *Backend) ConfigurationDigest() domain.Digest {
 		UserCache:         b.cfg.UserCache,
 		ReservedPorts:     b.cfg.ReservedPorts,
 		AgentCLI:          b.cfg.AgentCLI,
+		LauncherSource:    launcherSource,
 		AgentCLISHA256:    b.cfg.AgentCLISHA256,
 		AgentCLISettings:  cliSettings,
 		AgentCLIInput:     cliInput,

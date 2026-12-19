@@ -34,6 +34,8 @@ func Main(args []string, launcherBuild string) int {
 			return cordon.RunSupervisor(args[1:])
 		case "serve":
 			return runCordonServe(args[1:], launcherBuild)
+		case "verify-claude-pin":
+			return runVerifyClaudePin(context.Background(), args[1:], launcherBuild, os.Stdout, os.Stderr, CheckInstall)
 		case "antigravity-sign-in":
 			return runAntigravitySignIn(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "holds":
@@ -45,27 +47,43 @@ func Main(args []string, launcherBuild string) int {
 	fmt.Fprintln(os.Stderr, "       freesided cordon disclaim <program> [args]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon supervise <runs-root> <run-id>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon serve -control-root DIR -socket PATH -launch-agent-plist PATH [cordon flags]")
+	fmt.Fprintln(os.Stderr, "       freesided cordon verify-claude-pin [the same arguments as serve]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon antigravity-sign-in -control-root DIR -agy-cli PATH [cordon flags]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon holds -socket PATH")
 	return 2
 }
 
-func runCordonServe(args []string, launcherBuild string) int {
-	flags := flag.NewFlagSet("freesided cordon serve", flag.ContinueOnError)
+type launcherOptions struct {
+	controlRoot, socket, plist string
+	backend                    cordon.BackendConfig
+}
+
+func parseLauncherOptions(command string, args []string, stderr io.Writer) (launcherOptions, error) {
+	flags := flag.NewFlagSet("freesided cordon "+command, flag.ContinueOnError)
+	flags.SetOutput(stderr)
 	controlRoot := flags.String("control-root", "",
 		"the launcher's own directory: its runs, staged seeds, and socket live under it, and a launch can't reach it")
 	socket := flags.String("socket", "", "the Unix socket to serve on, under -control-root or a -cordon-protected-root")
 	plist := flags.String("launch-agent-plist", "", "the LaunchAgent plist that starts this launcher, which must be root-owned")
 	backendConfig := cordon.BackendFlags(flags)
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return launcherOptions{}, err
 	}
 	if flags.NArg() != 0 || *controlRoot == "" || *socket == "" || *plist == "" {
-		fmt.Fprintln(os.Stderr, "freesided cordon serve: -control-root, -socket, and -launch-agent-plist are required")
+		err := fmt.Errorf("%s: -control-root, -socket, and -launch-agent-plist are required", flags.Name())
+		_, _ = fmt.Fprintln(stderr, err)
+		return launcherOptions{}, err
+	}
+	return launcherOptions{*controlRoot, *socket, *plist, backendConfig()}, nil
+}
+
+func runCordonServe(args []string, launcherBuild string) int {
+	opts, err := parseLauncherOptions("serve", args, os.Stderr)
+	if err != nil {
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := serveCordon(*controlRoot, *socket, *plist, backendConfig(), launcherBuild, logger); err != nil {
+	if err := opts.serve(launcherBuild, logger); err != nil {
 		logger.Error("cordon launcher", "error", err)
 		return 1
 	}
@@ -102,56 +120,86 @@ func runCordonHolds(ctx context.Context, args []string, launcherBuild string, st
 	return 1
 }
 
-func serveCordon(controlRoot, socket, plist string, backendConfig cordon.BackendConfig, launcherBuild string, logger *slog.Logger) error {
-	cfg, err := hostConfig(controlRoot, backendConfig)
+func (o launcherOptions) installedConfig(check func(Install) error) (cordon.Config, error) {
+	account, err := cordon.LookupAccount()
 	if err != nil {
-		return err
+		return cordon.Config{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
-		return fmt.Errorf("socket directory: %w", err)
+	cfg, err := cordon.NewLauncherConfig(o.backend, account, o.controlRoot)
+	if err != nil {
+		return cordon.Config{}, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("find the launcher's binary: %w", err)
+		return cordon.Config{}, fmt.Errorf("find the launcher's binary: %w", err)
 	}
-	if err := CheckInstall(Install{
-		Binary: exe, Plist: plist, Socket: socket, ProtectedRoots: cfg.ProtectedRoots,
+	if err := check(Install{
+		Binary: exe, Plist: o.plist, Socket: o.socket, ProtectedRoots: cfg.ProtectedRoots,
 	}); err != nil {
+		return cordon.Config{}, err
+	}
+	return cfg, nil
+}
+
+func launcherAccount() (Account, error) {
+	me, err := user.Current()
+	if err != nil {
+		return Account{}, err
+	}
+	uid, err := strconv.Atoi(me.Uid)
+	if err != nil {
+		return Account{}, fmt.Errorf("the run account's uid %q: %w", me.Uid, err)
+	}
+	return Account{Name: me.Username, UID: uid}, nil
+}
+
+func (o launcherOptions) serve(launcherBuild string, logger *slog.Logger) error {
+	if err := cordon.PrepareLauncherRoot(o.controlRoot); err != nil {
+		return fmt.Errorf("control root: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(o.socket), 0o700); err != nil {
+		return fmt.Errorf("socket directory: %w", err)
+	}
+	cfg, err := o.installedConfig(CheckInstall)
+	if err != nil {
+		return err
+	}
+	if err := cfg.RetainLauncherClaude(); err != nil {
+		logger.Error("Claude pin unavailable", "error", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
 		return err
 	}
 	binary, err := filepath.EvalSymlinks(exe)
 	if err != nil {
 		return err
 	}
-	resolvedPlist, err := filepath.EvalSymlinks(plist)
+	resolvedPlist, err := filepath.EvalSymlinks(o.plist)
 	if err != nil {
 		return err
 	}
-	resolvedSocket, err := filepath.EvalSymlinks(filepath.Dir(socket))
+	resolvedSocket, err := filepath.EvalSymlinks(filepath.Dir(o.socket))
 	if err != nil {
 		return err
 	}
-	resolvedSocket = filepath.Join(resolvedSocket, filepath.Base(socket))
+	resolvedSocket = filepath.Join(resolvedSocket, filepath.Base(o.socket))
 	classes, err := servedClasses(cfg, cordon.Launcher{Socket: resolvedSocket, Binary: binary, Plist: resolvedPlist})
 	if err != nil {
 		return err
 	}
-	me, err := user.Current()
+	account, err := launcherAccount()
 	if err != nil {
 		return err
 	}
-	uid, err := strconv.Atoi(me.Uid)
-	if err != nil {
-		return fmt.Errorf("the run account's uid %q: %w", me.Uid, err)
-	}
 	server, err := NewServer(ServerConfig{
-		LauncherBuild: launcherBuild, Classes: classes, Account: Account{Name: me.Username, UID: uid},
-		SeedRoot: filepath.Join(controlRoot, "seeds"), Logger: logger,
+		LauncherBuild: launcherBuild, Classes: classes, Account: account,
+		SeedRoot: filepath.Join(o.controlRoot, "seeds"), Logger: logger,
 	})
 	if err != nil {
 		return err
 	}
-	ln, err := listenCordonSocket(socket)
+	ln, err := listenCordonSocket(o.socket)
 	if err != nil {
 		return err
 	}
@@ -161,7 +209,7 @@ func serveCordon(controlRoot, socket, plist string, backendConfig cordon.Backend
 		<-signals
 		server.Close()
 	}()
-	logger.Info("cordon launcher serving", "socket", socket, "launcher_build", launcherBuild, "digest", classes[0].Backend.ConfigurationDigest())
+	logger.Info("cordon launcher serving", "socket", o.socket, "launcher_build", launcherBuild, "digest", classes[0].Backend.ConfigurationDigest())
 	return server.Serve(ln)
 }
 

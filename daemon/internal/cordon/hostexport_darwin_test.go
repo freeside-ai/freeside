@@ -3,10 +3,32 @@
 package cordon
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
+
+func WithFixtureSignature(cfg Config) Config {
+	cfg.agentSigned = func(path string) error {
+		app, bundled := claudeBundle(path)
+		if !bundled {
+			return nil
+		}
+		contents := os.DirFS(filepath.Join(app, "Contents"))
+		for _, name := range claudeBundleCompanions {
+			data, err := fs.ReadFile(contents, name)
+			if err != nil || string(data) != "signed" {
+				return errors.New("invalid fixture signature")
+			}
+		}
+		return nil
+	}
+	return cfg
+}
 
 func HostConfig(t *testing.T) Config {
 	t.Helper()

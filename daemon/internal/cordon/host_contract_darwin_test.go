@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
@@ -575,10 +576,122 @@ func TestAServedPassRecordsBoundToTheHello(t *testing.T) {
 	}
 }
 
+func TestServedClaudePinSurvivesVendorCleanupButProofEndsAtRestart(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"standalone", "bundle"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			base := cordon.SuiteConfig(t)
+			source := filepath.Join(base.Home, "vendor", "claude")
+			if layout == "bundle" {
+				contents := filepath.Join(base.Home, "vendor", "claude.app", "Contents")
+				source = filepath.Join(contents, "MacOS", "claude")
+				for _, name := range []string{"Info.plist", "_CodeSignature/CodeResources"} {
+					path := filepath.Join(contents, name)
+					if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte("signed"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			approved, err := os.ReadFile(base.AgentCLI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			execfixture.Write(t, source, approved, 0o700)
+			base.AgentCLI = source
+			start := func() (cordon.Config, *cordonhost.Client, *cordon.Backend) {
+				t.Helper()
+				cfg, err := launcherFromSettings(base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cfg.RetainLauncherClaude(); err != nil {
+					t.Fatal(err)
+				}
+				h := newServedHost(t, cfg, moduleSeeder{})
+				return cfg, h.client(t, &records{}), h.backend
+			}
+			const class = domain.BackendCordonedHostProcess
+			cfg, client, backend := start()
+			launch := func(client *cordonhost.Client, id string) error {
+				t.Helper()
+				req := cordon.HostRequest(id, "", "exit", "0", "approved", "bytes")
+				req.RequireProof = true
+				got, err := client.Launch(t.Context(), req)
+				if err == nil {
+					if got.ExitCode != 0 || got.EndedBy != cordon.EndedByExited {
+						t.Fatalf("launch %s: %+v", id, got)
+					}
+					requireTranscript(t, cordon.Transcript(cfg, id), "approved bytes\n")
+				}
+				return err
+			}
+			if err := client.Suite(class).Full(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := launch(client, "before"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(source); err != nil {
+				t.Fatal(err)
+			}
+			if err := launch(client, "gone"); err != nil {
+				t.Fatal(err)
+			}
+			execfixture.Write(t, source, []byte("#!/bin/sh\necho unapproved\n"), 0o700)
+			if err := launch(client, "replaced"); err != nil {
+				t.Fatal(err)
+			}
+			again, restarted, fresh := start()
+			if cfg.AgentCLI != again.AgentCLI || backend.ConfigurationDigest() != fresh.ConfigurationDigest() {
+				t.Fatal("vendor cleanup changed the retained pin or the served digest")
+			}
+			if err := launch(restarted, "unproved"); err == nil || !strings.Contains(err.Error(), cordon.CheckDeclaration) {
+				t.Fatalf("launch before a fresh pass: %v", err)
+			}
+			if err := restarted.Suite(class).Full(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := launch(restarted, "restarted"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(cfg.AgentCLI); err != nil {
+				t.Fatal(err)
+			}
+			if err := restarted.Suite(class).ProbeBeforeJob(t.Context()); err == nil || !strings.Contains(err.Error(), source) ||
+				!strings.Contains(err.Error(), cfg.AgentCLISHA256) || strings.Contains(err.Error(), "refresh-cordon") || declares(fresh) {
+				t.Fatalf("missing pin failed to withdraw proof with exact restore instructions: %v", err)
+			}
+			if err := launch(client, "refused"); err == nil || !strings.Contains(err.Error(), cordon.CheckAgentCLIPin) {
+				t.Fatalf("launch with neither copy: %v", err)
+			}
+			if _, err := os.Stat(cordon.RunDir(cfg, "refused")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("claimed a run before refusing the pin: %v", err)
+			}
+		})
+	}
+}
+
 func TestAKilledLauncherLeavesItsRunForTheNext(t *testing.T) {
 	t.Parallel()
-	cfg := cordon.HostConfig(t)
-	body, err := json.Marshal(cfg)
+	base := cordon.SuiteConfig(t)
+	approved, err := os.ReadFile(base.AgentCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.AgentCLI = filepath.Join(base.Home, "vendor")
+	execfixture.Write(t, base.AgentCLI, approved, 0o700)
+	cfg, err := launcherFromSettings(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,10 +717,26 @@ func TestAKilledLauncherLeavesItsRunForTheNext(t *testing.T) {
 	if !cordon.ProcessLive(t, agent) {
 		t.Fatal("the agent died with its launcher")
 	}
+	for _, path := range []string{base.AgentCLI, cfg.AgentCLI} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
 	startLauncher(t, cfgPath, socket, seedRoot)
+	if held, err := cordonhost.Holds(t.Context(), socket, testBuild); err != nil || !slices.Contains(held, "restart") {
+		t.Fatalf("holds with no verified pin = %v, %v", held, err)
+	}
 	got := recoverReleased(t, newClient(t, socket, moduleSeeder{}, &records{}), cfg, "restart")
 	requireFailedRecovery(t, got)
 	requireSurvivorsDead(t, cfg, "restart")
+}
+
+func launcherFromSettings(base cordon.Config) (cordon.Config, error) {
+	cfg, err := cordon.NewLauncherConfig(cordon.BackendConfig{
+		AgentCLI: base.AgentCLI, AgentCLISHA256: base.AgentCLISHA256, Projects: base.Projects, ProtectedRoots: base.ProtectedRoots,
+		StallLimit: base.StallLimit, EndGrace: base.EndGrace, EndProofTimeout: base.EndProofTimeout,
+	}, cordon.Account{Home: base.Home, UserTemp: base.UserTemp, UserCache: base.UserCache}, filepath.Dir(base.RunsRoot))
+	return cordon.WithFixtureSignature(cfg), err
 }
 
 func startLauncher(t *testing.T, cfgPath, socket, seedRoot string) *exec.Cmd {
@@ -653,9 +782,16 @@ func serveForTest(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	var cfg cordon.Config
-	if err := json.Unmarshal(body, &cfg); err != nil {
+	var base cordon.Config
+	if err := json.Unmarshal(body, &base); err != nil {
 		return fail(err)
+	}
+	cfg, err := launcherFromSettings(base)
+	if err != nil {
+		return fail(err)
+	}
+	if err := cfg.RetainLauncherClaude(); err != nil {
+		logger.Error("Claude pin unavailable", "error", err)
 	}
 	b, err := cordon.New(cfg, cordonhost.NoForgeSeeder{})
 	if err != nil {

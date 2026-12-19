@@ -10355,6 +10355,12 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   saved and a fresh proof after the restart, and the earlier pin's copy
   stays in place for runs that started under it.
 
+  On a named execution host the launcher's control root holds the same
+  Claude layouts. Only the LaunchAgent's configured source can repair
+  them. Restore the exact build there if both copies are lost. The daemon's
+  refresh and automatic update settings do not change a remote pin.
+  See [Verify a Host's Claude Pin](#verify-a-hosts-claude-pin).
+
   Every launch checks the pins again: an attended launch before it asks
   the programs it pins (the approval probe starts each of them), and each
   writer, Claude review, Codex review, and check just before it starts the
@@ -12037,10 +12043,12 @@ nothing there:
   are `cordon serve`, `-control-root`, `-socket`, `-launch-agent-plist`
   naming the plist itself, and the cordon flags the daemon takes
   (`-cordon-agent-cli` and the rest, under Composition above).
-- **A control root** the run account owns, such as
+- **A private control root** the run account owns (0700), such as
   `~/Library/Application Support/Freeside/launcher`. It is a protected
   root, so no run reaches it; the launcher keeps its runs under
-  `cordon-runs/` and the seeds a client sends under `seeds/` there.
+  `cordon-runs/`, the seeds a client sends under `seeds/`, and the approved
+  Claude build under `cordon-tools/<SHA-256>/` there. A run can read only
+  the retained executable in that tree.
 - **The socket** inside the control root or another `-cordon-protected-root`,
   with a path under 104 bytes. The launcher creates it with mode 0600,
   replacing only a socket an earlier launcher left at that path.
@@ -12062,6 +12070,47 @@ kills the launcher directly; the opt-in live test
 (`internal/cordonhost/forward_live_test.go`, which lists its
 `FREESIDE_EXECUTION_HOST_*` settings) restarts it with `launchctl
 kickstart -k` over a real forward and recovers a check that outlived it.
+
+#### Verify a Host's Claude Pin
+
+Keep the exact vendor files available until the installed launcher has
+confirmed retention. A running process or a newer version number cannot
+tell you whether it can still start Claude.
+
+1. **Update the control plane first.** While the build mismatch keeps new
+   launches off the host, run the old installed binary's `cordon holds` as
+   the run account. Stop for held or unknown work. Follow
+   [Check That a Host Holds No Launch](#check-that-a-host-holds-no-launch)
+   before replacing anything.
+2. **Keep the plist's source and SHA-256 unchanged.** Install the matching
+   release and restart the launcher. After installation checks, before
+   serving, it copies the approved executable as `claude` or
+   `claude.app/Contents/MacOS/claude` with the signed `Info.plist` and
+   `_CodeSignature/CodeResources` under `Contents`. It checks Anthropic's
+   signature on native builds in either layout. A vendor cleanup or a
+   moved version link leaves a verified copy in use across restarts.
+3. **Check locally as the run account.** Use the installed binary and the
+   protected plist's exact argument list, replacing just `serve` with
+   `verify-claude-pin`. For example, with the arguments following `serve`
+   in the shell's positional parameters, run
+   `/opt/freeside/bin/freesided cordon verify-claude-pin "$@"`.
+   The command checks installation, the serving launcher's build, account,
+   and configuration, and the copy. It reads the hello without starting
+   Claude, repairing files, changing proof, or touching held work.
+4. **Require exit 0 and one JSON record.** Match `version` (1),
+   `launcher_build` (the release's launcher build hash), `agent_cli` and
+   `agent_cli_sha256` (the plist values), and `retained_executable` (the
+   absolute path under this control root and digest). A missing command,
+   unreachable launcher, or uncertain result gives no assurance. With no
+   verified copy, new launches fail before Claude receives a credential.
+   Holds and recovery remain available. Restore the exact files at the
+   configured source and verify again after the launcher's next pin
+   check. If the launcher started with a dangling version link and no
+   retained bundle, restart it after restoring the bundle so it detects
+   the layout. The read-only command itself never retries the copy.
+5. **Wait for fresh conformance proof.** The check attests only to the
+   pin. Each class still needs its normal proof after migration, a
+   configuration change, or a restart.
 
 #### Approve A Host For Desktop Control
 

@@ -53,6 +53,9 @@ func retainedClaudeBundled(state, digest, source string) bool {
 }
 
 func (c Config) checkAgentPin() error {
+	if c.launcherPin {
+		return c.RetainLauncherClaude()
+	}
 	if c.agentSource == "" {
 		digest, err := hashFile(c.AgentCLI, maxCLISize)
 		switch {
@@ -74,11 +77,14 @@ func (c Config) checkAgentPin() error {
 }
 
 func (c Config) checkRetainedClaude() error {
-	if err := checkRetained(c.AgentCLI, c.AgentCLISHA256); err != nil {
+	if err := inspectRetained(c.AgentCLI, c.AgentCLISHA256, !c.launcherPin); err != nil {
 		return err
 	}
 	app, ok := claudeBundle(c.AgentCLI)
 	if !ok {
+		if c.launcherPin {
+			return c.verifyStandaloneClaude(c.AgentCLI)
+		}
 		return nil
 	}
 	for _, name := range claudeBundleCompanions {
@@ -110,6 +116,10 @@ func (c Config) retainClaudeFrom(source string) error {
 	if err != nil {
 		return err
 	}
+	return c.retainResolvedClaude(source, resolved)
+}
+
+func (c Config) retainResolvedClaude(source, resolved string) error {
 	if strings.Contains(filepath.Dir(source), ":") || strings.Contains(filepath.Dir(resolved), ":") {
 		return fmt.Errorf("invalid PATH directory for %q", source)
 	}
@@ -117,6 +127,9 @@ func (c Config) retainClaudeFrom(source string) error {
 		return fmt.Errorf("%s is not laid out like the approved build at %s", resolved, c.agentSource)
 	}
 	if !c.agentBundled {
+		if c.launcherPin {
+			return c.retainStandaloneClaude(resolved)
+		}
 		return retain(resolved, c.AgentCLI, c.AgentCLISHA256)
 	}
 	return retainClaudeBundle(resolved, c.AgentCLI, c.AgentCLISHA256, c.agentSigned)
