@@ -29,6 +29,11 @@ extension DecisionDetailView {
             let workingTime: TimeInterval?
         }
 
+        private struct OpenPreview: Identifiable {
+            let id = UUID()
+            let preview: NonImagePreview
+        }
+
         private struct OpenTranscript: Identifiable {
             let id = UUID()
             let bytes: [UInt8]
@@ -40,8 +45,7 @@ extension DecisionDetailView {
         }
 
         @State private var showsImagePreview = false
-        @State private var showsNonImagePreview = false
-        @State private var nonImagePreview: NonImagePreview?
+        @State private var nonImagePreview: OpenPreview?
         @State private var openTranscript: OpenTranscript?
         @State private var previewRequestID: UUID?
         @State private var isDisplayingAttachment = false
@@ -94,7 +98,6 @@ extension DecisionDetailView {
                 nonImagePreview = nil
                 openTranscript = nil
                 showsImagePreview = false
-                showsNonImagePreview = false
                 guard rendersInteractiveControls, isDisplayingAttachment else { return }
                 attachments.endDisplaying(oldDigest)
                 attachments.beginDisplaying(newDigest)
@@ -104,7 +107,6 @@ extension DecisionDetailView {
                 nonImagePreview = nil
                 openTranscript = nil
                 showsImagePreview = false
-                showsNonImagePreview = false
                 guard rendersInteractiveControls, isDisplayingAttachment else { return }
                 isDisplayingAttachment = false
                 attachments.endDisplaying(digest)
@@ -164,15 +166,9 @@ extension DecisionDetailView {
                     }
                 }
                 .font(FreesideFont.attachmentState())
-                .sheet(
-                    isPresented: $showsNonImagePreview,
-                    onDismiss: { nonImagePreview = nil },
-                    content: {
-                        if let nonImagePreview {
-                            NonImageAttachmentSheet(label: label, preview: nonImagePreview)
-                        }
-                    }
-                )
+                .sheet(item: $nonImagePreview) { opened in
+                    NonImageAttachmentSheet(label: label, preview: opened.preview)
+                }
                 .sheet(item: $openTranscript) { opened in
                     if let transcript {
                         AgentTranscriptSheet(
@@ -367,8 +363,7 @@ extension DecisionDetailView {
             if transcript != nil {
                 openTranscript = OpenTranscript(bytes: Array(bytes))
             } else {
-                nonImagePreview = NonImagePreview(bytes: bytes)
-                showsNonImagePreview = true
+                nonImagePreview = OpenPreview(preview: NonImagePreview(bytes: bytes))
             }
         }
 
@@ -527,7 +522,7 @@ extension DecisionDetailView {
                 } else {
                     UnavailableStateView(
                         glyph: .inbox, title: "Preview unavailable",
-                        description: "This \(byteCount(preview.byteCount)) attachment is not text.")
+                        description: "This attachment can't be shown as plain text.")
                 }
             }
         }
