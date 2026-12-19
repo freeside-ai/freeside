@@ -81,7 +81,7 @@ func TestAttendedImportRefusesAProfileForAnotherRepositoryID(t *testing.T) {
 		Backend:      string(domain.BackendFreshVMReadOnlyVolumeHandoff),
 		Capabilities: capabilities, OperatingMode: domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressProviderOnly,
-		ImageRef:   domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:   new(domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base:      domain.BaseRevision{Repo: "example/repo", RepositoryID: 44, BaseRef: "main", BaseSHA: strings.Repeat("b", 40)},
 		Workspace: "test-workspace", AuthIdentityID: &identity.ID, AdmittedAt: now,

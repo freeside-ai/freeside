@@ -107,7 +107,7 @@ func seedReplyBindingIn(t *testing.T, st *store.Store, seed replyBindingSeed, br
 		Backend: "ready-anchor-test", Capabilities: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
 		Base:      domain.BaseRevision{Repo: seed.repo, RepositoryID: seed.repositoryID, BaseRef: "main", BaseSHA: baseSHA},
 		Workspace: "workspace", AdmittedAt: admittedAt,

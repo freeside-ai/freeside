@@ -83,7 +83,7 @@ func handoffCheckFixture(t *testing.T) (*Store, domain.HandoffCheck, domain.Chec
 		Backend: "handoff-test", Capabilities: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
 		Base:      domain.BaseRevision{Repo: "o/r", RepositoryID: 1, BaseRef: "main", BaseSHA: check.EvidenceBaseSHA},
 		Workspace: "workspace", AdmittedAt: time.Date(2026, 11, 5, 11, 0, 0, 0, time.UTC),

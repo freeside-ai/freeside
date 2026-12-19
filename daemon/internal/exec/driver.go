@@ -41,7 +41,7 @@ type StartSpec struct {
 	PolicyDigest       domain.Digest              `json:"policy_digest"`
 	Base               domain.BaseRevision        `json:"base"`
 	Workspace          string                     `json:"workspace"`
-	ImageRef           domain.ImageRef            `json:"image_ref"`
+	ImageRef           *domain.ImageRef           `json:"image_ref"`
 	CredentialMode     domain.CredentialMode      `json:"credential_mode"`
 	EgressProfile      domain.EgressProfile       `json:"egress_profile"`
 	AuthIdentityID     domain.AuthIdentityID      `json:"auth_identity_id"`
@@ -50,7 +50,7 @@ type StartSpec struct {
 	RouteModelID       string                     `json:"route_model_id,omitempty"`
 	NativeEffort       string                     `json:"native_effort,omitempty"`
 	WorkspaceHydration domain.WorkspaceHydration  `json:"workspace_hydration,omitempty"`
-	RunnerClass        domain.RunnerBackendClass  `json:"runner_class,omitempty"`
+	BackendClass       domain.RunnerBackendClass  `json:"runner_class,omitempty"`
 	ExecutionHostID    domain.ExecutionHostID     `json:"execution_host_id,omitempty"`
 }
 
@@ -64,25 +64,31 @@ func StartSpecFromAdmission(a domain.ExecutionAdmission) StartSpec {
 		PolicyDigest:       a.PolicyDigest,
 		Base:               a.Base,
 		Workspace:          a.Workspace,
-		ImageRef:           a.ImageRef,
+		ImageRef:           cloneImageRef(a.ImageRef),
 		CredentialMode:     a.CredentialMode,
 		EgressProfile:      a.EgressProfile,
 		AdmissionID:        a.ID,
 		StageInputs:        cloneStageInputSnapshot(a.StageInputs),
 		WorkspaceHydration: a.WorkspaceHydration,
+		BackendClass:       domain.RunnerBackendClass(a.Backend),
 		ExecutionHostID:    a.ExecutionHostID,
 	}
 	if a.AuthIdentityID != nil {
 		spec.AuthIdentityID = *a.AuthIdentityID
-	}
-	if class := domain.RunnerBackendClass(a.Backend); class.RunsUnderCordon() {
-		spec.RunnerClass = class
 	}
 	if a.AgentBinding != nil {
 		spec.RouteModelID = a.AgentBinding.RouteModelID
 		spec.NativeEffort = a.AgentBinding.NativeEffort
 	}
 	return spec
+}
+
+func cloneImageRef(ref *domain.ImageRef) *domain.ImageRef {
+	if ref == nil {
+		return nil
+	}
+	cloned := *ref
+	return &cloned
 }
 
 func cloneStageInputSnapshot(in *domain.StageInputSnapshot) *domain.StageInputSnapshot {
@@ -109,6 +115,7 @@ func cloneStageInputSnapshot(in *domain.StageInputSnapshot) *domain.StageInputSn
 }
 
 func (s StartSpec) Clone() StartSpec {
+	s.ImageRef = cloneImageRef(s.ImageRef)
 	s.StageInputs = cloneStageInputSnapshot(s.StageInputs)
 	return s
 }

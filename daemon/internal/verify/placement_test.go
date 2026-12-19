@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -61,6 +62,26 @@ func TestVerifyRefusesInvalidPlacement(t *testing.T) {
 				t.Fatal("verified in a room with an invalid placement")
 			}
 		})
+	}
+}
+
+func TestReportsPlacedOnARetiredClassStillParse(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/verify_report_placed.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retired := range []domain.RunnerBackendClass{
+		domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification,
+	} {
+		stored := bytes.ReplaceAll(raw, []byte(domain.BackendCordonedHostProcess), []byte(retired))
+		report, err := ParseReport(stored)
+		if err != nil {
+			t.Fatalf("report placed on %s: %v", retired, err)
+		}
+		if got := report.Steps[0].placement().IsolationClass; got != retired {
+			t.Errorf("step placed on %s, want %s", got, retired)
+		}
 	}
 }
 

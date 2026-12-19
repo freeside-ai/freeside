@@ -47,7 +47,7 @@ func TestRunningConfigurationDigestBindsEachClassOnlyWhereItRuns(t *testing.T) {
 		{"the ward binds nothing off the daemon's host", named, domain.BackendFreshVMReadOnlyVolumeHandoff, ""},
 	}
 	for _, c := range cases {
-		if got := admission.runningConfigurationDigest(c.host, string(c.class), ""); got != c.want {
+		if got := admission.runningConfigurationDigest(c.host, string(c.class), nil); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -56,11 +56,11 @@ func TestRunningConfigurationDigestBindsEachClassOnlyWhereItRuns(t *testing.T) {
 func TestRunningConfigurationDigestWithNoHostConfigurationsBindsNothingOffTheCordon(t *testing.T) {
 	t.Parallel()
 	admission := admissionRunningDigestAdmitter(nil)
-	if got := admission.runningConfigurationDigest("named", string(domain.BackendCordonedHostProcess), ""); got != "" {
+	if got := admission.runningConfigurationDigest("named", string(domain.BackendCordonedHostProcess), nil); got != "" {
 		t.Errorf("named host with no host configurations = %q, want none", got)
 	}
 	delete(admission.cordons, domain.DaemonHostID)
-	if got := admission.runningConfigurationDigest(domain.DaemonHostID, string(domain.BackendCordonedHostProcess), ""); got != "" {
+	if got := admission.runningConfigurationDigest(domain.DaemonHostID, string(domain.BackendCordonedHostProcess), nil); got != "" {
 		t.Errorf("cordoned class on the daemon's host with no cordon = %q, want none rather than the ward's", got)
 	}
 }

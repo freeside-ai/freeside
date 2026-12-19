@@ -168,13 +168,14 @@ func (d *Driver) commitRejection(
 }
 
 func (d *Driver) handoffAndImport(ctx context.Context, in intent) (exec.StageResult, error) {
-	cordoned, err := runnerClassOf(in.Spec)
+	port, err := d.portOf(in.Spec)
 	if err != nil {
 		return exec.StageResult{}, handoffSpecRefusal{err}
 	}
-	if cordoned {
-		return d.cordonHandoff(ctx, in)
-	}
+	return port.launch(ctx, in)
+}
+
+func (d *Driver) wardHandoff(ctx context.Context, in intent) (exec.StageResult, error) {
 	if err := d.seedBase(ctx, in); err != nil {
 		return exec.StageResult{}, err
 	}
@@ -196,7 +197,7 @@ func (d *Driver) handoffAndImport(ctx context.Context, in intent) (exec.StageRes
 		}
 	}
 	closeLive := d.openLiveTranscript(in.InvocationID, d.wardLiveTranscript(in.RunID))
-	handoff, err := d.gate.Handoff(ctx, hs)
+	handoff, err := d.wardLauncher.Handoff(ctx, hs)
 	closeLive()
 	if err != nil {
 		if errors.Is(err, runnerio.ErrWriterFailed) {
@@ -566,7 +567,7 @@ func (d *Driver) currentImportStarted(ctx context.Context, in intent) (bool, err
 func (d *Driver) completeReleasedExportWithOptions(
 	ctx context.Context, in intent, out exportOutcome, importOptions importOptionsProvider,
 ) (exec.StageResult, error) {
-	if err := validateReleasedExport(d.releasedExportRoots(), in, out); err != nil {
+	if err := d.validateReleasedExport(in, out); err != nil {
 		return classifyExportCompletion(out.dir, exec.StageResult{}, err)
 	}
 	usage, capture := d.extractUsage(in, out, in.Export.RecordedAt)
@@ -876,8 +877,8 @@ func (d *Driver) recordExecutionReplay(in intent, replay executionReplay) error 
 	return nil
 }
 
-func validateReleasedExport(roots releasedExportRoots, in intent, out exportOutcome) error {
-	if err := validateReleasedExportPath(roots, in, out.dir); err != nil {
+func (d *Driver) validateReleasedExport(in intent, out exportOutcome) error {
+	if err := d.validateReleasedExportPath(in, out.dir); err != nil {
 		return fmt.Errorf("%w: %w", errDefinitiveExportRejection, err)
 	}
 	clean := filepath.Clean(out.dir)
@@ -946,10 +947,10 @@ func validateReleasedExport(roots releasedExportRoots, in intent, out exportOutc
 	return nil
 }
 
-func validateReleasedExportRecord(
-	roots releasedExportRoots, in intent, out exportOutcome, record domain.ExecutionExport,
+func (d *Driver) validateReleasedExportRecord(
+	in intent, out exportOutcome, record domain.ExecutionExport,
 ) ([]domain.Digest, error) {
-	if err := validateReleasedExportPath(roots, in, out.dir); err != nil {
+	if err := d.validateReleasedExportPath(in, out.dir); err != nil {
 		return nil, err
 	}
 	if record.InvocationID != in.InvocationID ||
@@ -996,53 +997,23 @@ func digestBytes(body []byte) domain.Digest {
 	return domain.Digest(contentaddr.Format(sum[:]))
 }
 
-type releasedExportRoots struct {
-	ward       string
-	cordonRuns string
-}
-
-func (d *Driver) releasedExportRoots() releasedExportRoots {
-	return releasedExportRoots{ward: d.exportRoot, cordonRuns: d.cordonRunsRoot}
-}
-
-func validateReleasedExportPath(roots releasedExportRoots, in intent, dir string) error {
-	cordoned, err := runnerClassOf(in.Spec)
+func (d *Driver) validateReleasedExportPath(in intent, dir string) error {
+	port, err := d.portOf(in.Spec)
 	if err != nil {
 		return err
 	}
-	if cordoned {
-		if roots.cordonRuns == "" || dir != filepath.Join(roots.cordonRuns, in.RunID, "export") {
-			return fmt.Errorf("released export path %q is not cordoned run %s's export: %w",
-				dir, in.RunID, ErrUnsupportedStart)
-		}
-		return nil
-	}
-	clean := filepath.Clean(dir)
-	wantPrefix := "freeside-handoff-" + in.RunID + "-out-"
-	if clean != dir || filepath.Dir(clean) != roots.ward ||
-		!strings.HasPrefix(filepath.Base(clean), wantPrefix) ||
-		len(filepath.Base(clean)) == len(wantPrefix) {
-		return fmt.Errorf("released export path %q is not owned by run %s: %w",
-			dir, in.RunID, ErrUnsupportedStart)
-	}
-	return nil
+	return port.ownsExport(in.RunID, dir)
 }
 
 func (d *Driver) authenticateReleasedExport(ctx context.Context, in intent, dir string) error {
-	if err := validateReleasedExportPath(d.releasedExportRoots(), in, dir); err != nil {
-		return err
-	}
-	cordoned, err := runnerClassOf(in.Spec)
+	port, err := d.portOf(in.Spec)
 	if err != nil {
 		return err
 	}
-	authenticate := d.gate.AuthenticateReleasedExport
-	if cordoned {
-		authenticate = func(ctx context.Context, _, dir string) error {
-			return d.authenticateCordonExport(ctx, in, dir)
-		}
+	if err := port.ownsExport(in.RunID, dir); err != nil {
+		return err
 	}
-	if err := authenticate(ctx, in.RunID, dir); err != nil {
+	if err := port.authenticateExport(ctx, in, dir); err != nil {
 		return fmt.Errorf("authenticate released export for %s: %w", in.InvocationID, err)
 	}
 	return nil
@@ -1434,10 +1405,8 @@ func (d *Driver) retryPendingResultLocked(id domain.InvocationID) error {
 	sess.preJournalCancellation = false
 	delete(d.running, id)
 	if in, err := d.loadIntentAdmission(context.Background(), id); err == nil {
-		if cordoned, classErr := runnerClassOf(in.Spec); classErr == nil && cordoned {
-			d.releaseFinished(context.Background(), []intent{in})
-			return nil
-		}
+		d.releaseFinished(context.Background(), []intent{in})
+		return nil
 	}
 	d.gate.ReleaseFinishedHandoffs(context.Background(), []string{d.provider.RunID(id)})
 	return nil
@@ -1703,7 +1672,7 @@ func (d *Driver) Reconcile(ctx context.Context, held func(error) bool) (Recovery
 			})
 			continue
 		}
-		if cordoned, err := runnerClassOf(in.Spec); err == nil && cordoned && in.Phase == phaseRunning {
+		if port, err := d.portOf(in.Spec); err == nil && port.runsOutliveDaemon() && in.Phase == phaseRunning {
 			record(IntentFailure{
 				Entry: filepath.Base(d.intentPath(in.RunID)), Invocation: in.InvocationID,
 				Err: fmt.Errorf("%w: cordoned run %s is recovered by its attempt's Inspect",
@@ -1962,7 +1931,12 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 	case phaseExported, phaseImportPending:
 		return d.recoverExported(ctx, in)
 	case phaseRunning:
-		started, err := d.handoffStarted(ctx, in)
+		port, err := d.portOf(in.Spec)
+		if err != nil {
+			return fmt.Errorf("%w: inspect running handoff authority: %w",
+				ErrRecoveryRetryable, err)
+		}
+		started, err := port.started(ctx, in)
 		if err != nil {
 			return fmt.Errorf("%w: inspect running handoff authority: %w",
 				ErrRecoveryRetryable, err)
@@ -1971,7 +1945,7 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 			if err := in.refuseResumeRelaunch(); err != nil {
 				return err
 			}
-			if cordoned, err := runnerClassOf(in.Spec); err == nil && cordoned {
+			if port.runsOutliveDaemon() {
 				if err := d.authority.AuthenticateStart(ctx, in.InvocationID, in.Spec); err != nil {
 					return fmt.Errorf("%w: %w", errRelaunchRefused, currentAuthorityFailure(
 						fmt.Errorf("authenticate relaunch of intent %s: %w", in.InvocationID, err)))
@@ -2013,52 +1987,11 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 }
 
 func (d *Driver) recoverRunning(ctx context.Context, in intent) error {
-	cordoned, err := runnerClassOf(in.Spec)
+	port, err := d.portOf(in.Spec)
 	if err != nil {
 		return fmt.Errorf("%w: rebuild running handoff: %w", ErrRecoveryRetryable, err)
 	}
-	if cordoned {
-		return d.recoverCordoned(ctx, in)
-	}
-	hs, err := d.handoffSpecWithoutBuildCache(ctx, in)
-	if err != nil {
-		return fmt.Errorf("%w: rebuild running handoff: %w", ErrRecoveryRetryable, err)
-	}
-	recovered, err := d.gate.Recover(ctx, in.RunID, hs)
-	if err != nil {
-		return fmt.Errorf("%w: ward recovery: %w", ErrRecoveryRetryable, err)
-	}
-	switch recovered.Outcome {
-	case runnerio.RecoveryExported:
-		out := exportOutcome{
-			dir: recovered.ExportDir, manifest: recovered.Manifest,
-			evidence: recovered.Evidence, evidencePresent: recovered.EvidencePresent,
-			commitPlanPresent: recovered.CommitPlanPresent,
-			observedBaseSHA:   recovered.Workspace.ObservedBaseSHA,
-		}
-		return d.recoverReleased(ctx, in, out)
-	case runnerio.RecoveryLoss:
-		if recovered.LossCause != "" {
-			d.logger.Error("stage recovery lost the invocation",
-				"invocation", string(in.InvocationID), "run", in.RunID,
-				"cause", recovered.LossCause)
-		}
-		return d.commitLost(ctx, in.InvocationID, recovered.LossCheck)
-	case runnerio.RecoveryFailed:
-		result, err := d.failedWriterResult(ctx, in, recovered, hs.Size)
-		if err != nil {
-			return err
-		}
-		return d.commitRecoveredTerminal(in.InvocationID, result)
-	case runnerio.RecoveryCanceled:
-		return d.commitRecoveredTerminal(in.InvocationID, exec.StageResult{
-			InvocationID: in.InvocationID,
-			Status:       exec.StatusCanceled,
-			Summary:      d.displayName + " invocation canceled by daemon request.",
-		})
-	}
-	return fmt.Errorf("%w: gate reported recovery outcome %q",
-		ErrRecoveryRetryable, recovered.Outcome)
+	return port.recoverRunning(ctx, in)
 }
 
 func (d *Driver) recoverReleased(ctx context.Context, in intent, out exportOutcome) error {
@@ -2391,7 +2324,7 @@ func cloneDigest(digest *domain.Digest) *domain.Digest {
 func (d *Driver) commitRecordedExport(
 	in intent, out exportOutcome, record domain.ExecutionExport,
 ) error {
-	artifacts, err := validateReleasedExportRecord(d.releasedExportRoots(), in, out, record)
+	artifacts, err := d.validateReleasedExportRecord(in, out, record)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errExportAuthorityConflict, err)
 	}

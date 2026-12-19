@@ -97,9 +97,9 @@ func TestRepairTaskAdmitsAtTheRefusalTipWithoutHydration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if admission.Base.BaseSHA != tip || admission.Base.RepositoryID != 1 ||
-		admission.WorkspaceHydration != domain.WorkspaceHydrationNone || admission.ImageRef != selectionTestImage {
+		admission.WorkspaceHydration != domain.WorkspaceHydrationNone || *admission.ImageRef != selectionTestImage {
 		t.Fatalf("admission base %+v hydration %q image %s, want the refusal's tip, none, and the selected image",
-			admission.Base, admission.WorkspaceHydration, admission.ImageRef)
+			admission.Base, admission.WorkspaceHydration, *admission.ImageRef)
 	}
 
 	var run domain.Run

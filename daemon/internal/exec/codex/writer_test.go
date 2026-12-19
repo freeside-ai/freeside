@@ -217,7 +217,7 @@ func TestCodexWriterProviderRefusalsAndExactResumeGate(t *testing.T) {
 					Repo: "owner/repo", RepositoryID: 1, BaseRef: "main",
 					BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 				},
-				RunnerClass:    domain.BackendCordonedHostProcess,
+				BackendClass:   domain.BackendCordonedHostProcess,
 				CredentialMode: domain.CredentialSubscriptionContained,
 				EgressProfile:  domain.EgressHostOpen,
 				AuthIdentityID: "auth-openai",
@@ -247,7 +247,9 @@ func TestCodexWriterProviderRefusalsAndExactResumeGate(t *testing.T) {
 	}
 
 	badMutations := map[string]func(*stage.ProviderHandoffInput){
-		"wrong runner class":  func(in *stage.ProviderHandoffInput) { in.Spec.RunnerClass = domain.BackendFreshVMReadOnlyVolumeHandoff },
+		"wrong runner class": func(in *stage.ProviderHandoffInput) {
+			in.Spec.BackendClass = domain.BackendFreshVMReadOnlyVolumeHandoff
+		},
 		"wrong credential":    func(in *stage.ProviderHandoffInput) { in.Spec.CredentialMode = domain.CredentialMode("api_key") },
 		"wrong egress":        func(in *stage.ProviderHandoffInput) { in.Spec.EgressProfile = domain.EgressProviderOnly },
 		"specification stage": func(in *stage.ProviderHandoffInput) { in.Spec.StageID = domain.SpecificationStageID(in.Spec.RunID) },
@@ -747,7 +749,7 @@ func (f *codexStageFixture) spec(id domain.InvocationID) exec.StartSpec {
 		RunID:           "run-codex-1",
 		StageID:         "stage-impl",
 		AttemptID:       domain.AttemptID("att-" + string(id)),
-		RunnerClass:     domain.BackendCordonedHostProcess,
+		BackendClass:    domain.BackendCordonedHostProcess,
 		ExecutionHostID: domain.DaemonHostID,
 		CredentialMode:  domain.CredentialSubscriptionContained,
 		EgressProfile:   domain.EgressHostOpen,

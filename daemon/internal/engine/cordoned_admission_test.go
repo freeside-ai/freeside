@@ -90,9 +90,9 @@ func TestWriterAdmissionResolvesTheWriterClass(t *testing.T) {
 				t.Fatalf("admission placed on %s with %s, want %s with %s",
 					admission.Backend, admission.EgressProfile, wantBackend, wantEgress)
 			}
-			if admission.ImageRef != f.engine.admission.environment.ImageRef {
+			if *admission.ImageRef != f.engine.admission.environment.ImageRef {
 				t.Fatalf("admission image = %s, want the selected %s",
-					admission.ImageRef, f.engine.admission.environment.ImageRef)
+					*admission.ImageRef, f.engine.admission.environment.ImageRef)
 			}
 			f.record(t, admission)
 		})
@@ -125,8 +125,8 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	if admission.Backend != string(domain.BackendCordonedHostProcess) {
 		t.Fatalf("admission placed on %s, want the cordon", admission.Backend)
 	}
-	if agentBase := f.engine.admission.environment.ImageRef; admission.ImageRef != agentBase {
-		t.Fatalf("admission image = %s, want the agent base %s", admission.ImageRef, agentBase)
+	if admission.ImageRef != nil {
+		t.Fatalf("admission image = %s, want none beside the bound recipe", *admission.ImageRef)
 	}
 	f.record(t, admission)
 
@@ -179,7 +179,7 @@ func TestSpecifierAdmissionNeedsTheStaticImagesProof(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || !admitted || admission.ImageRef != env.ImageRef ||
+		if err != nil || !admitted || *admission.ImageRef != env.ImageRef ||
 			admission.BackendConfigurationDigest != backend.digestFor(string(env.ImageRef)) {
 			t.Fatalf("admit = %+v, %t, %v; want the agent base under its own proof", admission, admitted, err)
 		}
@@ -874,9 +874,9 @@ func TestCordonedWriterStartsOnANamedHostWhenTheDaemonsHostCant(t *testing.T) {
 				t.Fatal(err)
 			}
 			spec, started := c.driver.StartSpec(c.id)
-			if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != "studio" {
+			if !started || spec.BackendClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != "studio" {
 				t.Fatalf("started %t as %q on %q, want the cordon on studio; hold %+v",
-					started, spec.RunnerClass, spec.ExecutionHostID, storedRunHold(t, c.store, c.runID))
+					started, spec.BackendClass, spec.ExecutionHostID, storedRunHold(t, c.store, c.runID))
 			}
 			if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
 				admission, err := tx.GetExecutionAdmissionRecord(ctx, c.id)

@@ -21,6 +21,23 @@
 // drift), so change a provider's command by adding a member, never by changing
 // what an existing one builds.
 //
+// # Runner Ports and Runner Classes
+//
+// Everything that differs by runner class sits behind one port per class.
+// A class with no port starts nothing, and no class falls back to another's
+// port. The ward's port reads, drains, cancels, and releases the runs it
+// already has; it launches only through Config.WardLauncher, which daemon
+// composition never sets (its ward driver's configuration has no such field)
+// and only fakes pass.
+//
+// An omitted class means two things, kept apart by where the spec comes from.
+// A caller's new start that names no class is a cordoned one. A stored intent
+// that names no class is the ward's, since every build before the cordon wrote
+// it that way, and the ward's intents are still written without one so an
+// older build reads them. The stored reading is applied as the file is
+// decoded, before the comparison with the durable admission, so an intent
+// can't change class by leaving its class out.
+//
 // # Intent Format
 //
 // An update keeps a running cordoned launch only when both builds carry the

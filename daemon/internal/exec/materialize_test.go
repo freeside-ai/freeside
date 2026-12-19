@@ -238,8 +238,9 @@ func newMaterializeFixture(t *testing.T) materializeFixture {
 		OperatingMode:  domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly,
-		ImageRef: domain.ImageRef(
-			"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef: new(domain.ImageRef(
+			"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32),
+		)),
 		SpecDigest:   snapshot.SpecificationDigest,
 		PolicyDigest: snapshot.PolicyDigest,
 		InputDigest:  snapshot.InputDigest,

@@ -482,6 +482,9 @@ func (p claudeProvider) HandoffSpec(
 		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: an agent stage requires an auth identity", ErrUnsupportedStart)
 	}
+	if spec.ImageRef == nil {
+		return runnerio.HandoffSpec{}, fmt.Errorf("%w: a warded handoff names no image", ErrUnsupportedStart)
+	}
 	if want := WorkspaceFor(id); spec.Workspace != want {
 		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: admitted workspace %q, driver derives %q",
@@ -513,7 +516,7 @@ func (p claudeProvider) HandoffSpec(
 				SensitivityClass:     export.EvidenceSensitivitySensitive,
 				ProducerInvocationID: string(id),
 			},
-			Image:             string(spec.ImageRef),
+			Image:             string(*spec.ImageRef),
 			Env:               agentEnv(),
 			EgressProfile:     spec.EgressProfile,
 			OutcomeMarkerPath: writerOutcomePath,

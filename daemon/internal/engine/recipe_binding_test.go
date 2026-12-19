@@ -66,7 +66,7 @@ func TestBindAdmittedRecipeLooksUpNoImageForAPinnedBinding(t *testing.T) {
 	binding.admission.RecipeBinding = pinned.recipeBinding
 	var imageAdmission productionBinding
 	imageAdmission.admission.Base = pinned.admission.Base
-	imageAdmission.admission.ImageRef = domain.ImageRef("registry.example/agent@sha256:" + strings.Repeat("d", 64))
+	imageAdmission.admission.ImageRef = new(domain.ImageRef("registry.example/agent@sha256:" + strings.Repeat("d", 64)))
 	var pinnedErr, imageErr error
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		pinnedErr = bindAdmittedRecipe(ctx, tx, &binding)

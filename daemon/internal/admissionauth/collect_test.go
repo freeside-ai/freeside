@@ -131,7 +131,7 @@ func newCollectFixture(t *testing.T, class domain.RunnerBackendClass) *collectFi
 		Capabilities: capabilities, OperatingMode: domain.ModeUnattended,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  egress, TrustProfileDigest: &profile.ProfileDigest, ExecutionHostID: host,
-		ImageRef:   domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:   new(domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base: domain.BaseRevision{
 			Repo: profile.Repo, RepositoryID: profile.RepositoryID, BaseRef: "main", BaseSHA: strings.Repeat("b", 40),

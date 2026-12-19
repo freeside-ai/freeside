@@ -354,7 +354,7 @@ func (f reviewSubjectFixture) seedProducer(t *testing.T, stageID domain.StageID,
 		OperatingMode:  domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly,
-		ImageRef:       domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:       new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:     f.run.SpecDigest, PolicyDigest: f.run.PolicyDigest, InputDigest: "sha256:input",
 		Base: domain.BaseRevision{
 			Repo: "owner/repo", RepositoryID: corpusRepositoryID, BaseRef: "refs/heads/main", BaseSHA: corpusBaseSHA,

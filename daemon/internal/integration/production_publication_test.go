@@ -1101,7 +1101,7 @@ func (p *productionPublicationHarness) assertRecoveryIdentity(t *testing.T) {
 		*admission.TrustProfileDigest != p.profile.ProfileDigest
 	if run.SpecDigest != admission.SpecDigest || run.PolicyDigest != admission.PolicyDigest ||
 		admission.Base.BaseSHA != p.baseSHA || exported.ObservedBaseSHA != p.baseSHA ||
-		exported.HeadSHA != p.replay.HeadSHA || admission.ImageRef != p.image.ImageRef ||
+		exported.HeadSHA != p.replay.HeadSHA || *admission.ImageRef != p.image.ImageRef ||
 		!reflect.DeepEqual(image, p.image) || profileMismatch ||
 		review.BaseSHA != p.baseSHA || review.HeadSHA != p.replay.HeadSHA ||
 		review.ConfigurationDigest != p.reviewConfigurationDigest ||

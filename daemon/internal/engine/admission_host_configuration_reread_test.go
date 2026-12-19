@@ -17,11 +17,11 @@ func TestAdmissionReadsANamedHostsConfigurationAgainOnEachCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	class := string(domain.BackendCordonedHostProcess)
-	if got := e.admission.runningConfigurationDigest(named, class, ""); got != "sha256:first" {
+	if got := e.admission.runningConfigurationDigest(named, class, nil); got != "sha256:first" {
 		t.Fatalf("first read = %q, want sha256:first", got)
 	}
 	namedNow = "sha256:renamed"
-	if got := e.admission.runningConfigurationDigest(named, class, ""); got != "sha256:renamed" {
+	if got := e.admission.runningConfigurationDigest(named, class, nil); got != "sha256:renamed" {
 		t.Fatalf("read after the host named another configuration = %q, want sha256:renamed", got)
 	}
 }

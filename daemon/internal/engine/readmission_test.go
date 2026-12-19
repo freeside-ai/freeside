@@ -65,7 +65,7 @@ func (d startAuthorityDriver) Start(ctx context.Context, id domain.InvocationID,
 	if admission.ID != spec.AdmissionID {
 		return fmt.Errorf("start of %s cites admission %s, the store holds %s", id, spec.AdmissionID, admission.ID)
 	}
-	if running := d.backend.digestFor(string(admission.ImageRef)); running != admission.BackendConfigurationDigest {
+	if running := d.backend.digestFor(string(*admission.ImageRef)); running != admission.BackendConfigurationDigest {
 		return fmt.Errorf("admission %s binds %s, the backend yields %s: %w",
 			admission.ID, admission.BackendConfigurationDigest, running, domain.ErrAdmissionConfigurationMismatch)
 	}

@@ -146,8 +146,8 @@ func (writerProvider) CordonLaunch(
 			"%w: "+format, append([]any{stage.ErrUnsupportedStart}, args...)...)
 	}
 	switch {
-	case spec.RunnerClass != domain.BackendCordonedHostProcess:
-		return refuse("Codex writer runs only under %s, not %q", domain.BackendCordonedHostProcess, spec.RunnerClass)
+	case spec.BackendClass != domain.BackendCordonedHostProcess:
+		return refuse("Codex writer runs only under %s, not %q", domain.BackendCordonedHostProcess, spec.BackendClass)
 	case spec.CredentialMode != domain.CredentialSubscriptionContained:
 		return refuse("credential mode %q is not subscription_contained", spec.CredentialMode)
 	case spec.EgressProfile != domain.EgressHostOpen:

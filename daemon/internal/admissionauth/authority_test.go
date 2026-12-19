@@ -218,7 +218,7 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 		Backend: string(domain.BackendFreshVMReadOnlyVolumeHandoff), BackendConfigurationDigest: oldDigest,
 		Capabilities: capabilities, OperatingMode: domain.ModeUnattended, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressProviderOnly, TrustProfileDigest: &profile.ProfileDigest,
-		ImageRef:   domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:   new(domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base:      domain.BaseRevision{Repo: profile.Repo, RepositoryID: profile.RepositoryID, BaseRef: "main", BaseSHA: strings.Repeat("b", 40)},
 		Workspace: "test-workspace", AuthIdentityID: &identity.ID, AdmittedAt: now,
@@ -243,7 +243,7 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	authority := admissionauth.Authority{
 		Store: st, Blobs: blobs, Projects: projectPaths(admission.Base, "daemon/**"), CommitAuthors: resolver,
 		BackendConfigurationDigestFor: func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
-			if host != admission.Host() || class != domain.RunnerBackendClass(admission.Backend) || image != string(admission.ImageRef) {
+			if host != admission.Host() || class != domain.RunnerBackendClass(admission.Backend) || image != string(*admission.ImageRef) {
 				return domain.Digest("sha256:" + strings.Repeat("9", 64))
 			}
 			return running

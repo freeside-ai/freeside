@@ -345,8 +345,8 @@ func seedExecutionPublicationChain(
 		OperatingMode:              operatingMode,
 		CredentialMode:             domain.CredentialSubscriptionContained,
 		EgressProfile:              domain.EgressProviderOnly,
-		ImageRef: domain.ImageRef(
-			"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32),
+		ImageRef: new(domain.ImageRef(
+			"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
 		),
 		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest,
 		InputDigest: "sha256:input",

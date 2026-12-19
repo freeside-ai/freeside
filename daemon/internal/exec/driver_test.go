@@ -66,7 +66,7 @@ func fullAdmission(
 		OperatingMode:  domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  egress,
-		ImageRef:       domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:       new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:     execStageDigest("2"), PolicyDigest: execStageDigest("4"), InputDigest: execStageDigest("1"),
 		StageInputs:    &stageInputs,
 		Base:           domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
@@ -130,8 +130,11 @@ func TestStartSpecFromAdmissionCarriesEveryField(t *testing.T) {
 	if spec.AdmissionID != admission.ID {
 		t.Errorf("spec admission_id = %q, want %q", spec.AdmissionID, admission.ID)
 	}
-	if spec.Base != admission.Base || spec.ImageRef != admission.ImageRef {
+	if spec.Base != admission.Base || !reflect.DeepEqual(spec.ImageRef, admission.ImageRef) {
 		t.Errorf("spec base/image disagree with the admission")
+	}
+	if spec.ImageRef == admission.ImageRef {
+		t.Errorf("the spec aliases the admission's image")
 	}
 	if spec.AuthIdentityID != identity {
 		t.Errorf("spec auth_identity_id = %q, want %q", spec.AuthIdentityID, identity)
@@ -167,14 +170,47 @@ func TestStartSpecFromAdmissionCarriesRunnerClass(t *testing.T) {
 		admission domain.ExecutionAdmission
 		want      domain.RunnerBackendClass
 	}{
-		"warded":   {warded, ""},
+		"warded":   {warded, domain.BackendFreshVMReadOnlyVolumeHandoff},
 		"cordoned": {cordoning(t, warded), domain.BackendCordonedHostProcess},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := exec.StartSpecFromAdmission(tc.admission).RunnerClass; got != tc.want {
+			if got := exec.StartSpecFromAdmission(tc.admission).BackendClass; got != tc.want {
 				t.Fatalf("spec runner_class = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStartSpecOfAnAdmissionWithNoImageRoundTrips(t *testing.T) {
+	identity := domain.AuthIdentityID("auth-1")
+	admission := cordoning(t, fullAdmission(t, &identity, domain.EgressProviderOnly, agentBinding()))
+	admission.ImageRef = nil
+	admission.RecipeBinding = &domain.RecipeBinding{
+		Repository: admission.Base.Repo, RepositoryID: admission.Base.RepositoryID,
+		CommitSHA: strings.Repeat("c", 40), RecipeDigest: execStageDigest("8"),
+	}
+	id, err := admission.ComputeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.ID = id
+	if err := admission.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	spec := exec.StartSpecFromAdmission(admission)
+	body, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"image_ref":null`) {
+		t.Fatalf("start spec body has no null image: %s", body)
+	}
+	var decoded exec.StartSpec
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded, spec) {
+		t.Fatalf("decoded start spec = %+v, want %+v", decoded, spec)
 	}
 }
 

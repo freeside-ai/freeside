@@ -47,8 +47,8 @@ type AttentionItem struct {
 type Admission struct {
 	InvocationID              domain.InvocationID `json:"invocation_id"`
 	Stage                     string              `json:"stage"`
-	ImageRef                  domain.ImageRef     `json:"image_ref"`
-	ImageDigest               domain.Digest       `json:"image_digest"`
+	ImageRef                  *domain.ImageRef    `json:"image_ref"`
+	ImageDigest               *domain.Digest      `json:"image_digest"`
 	Base                      domain.BaseRevision `json:"base"`
 	TrustProfileDigest        *domain.Digest      `json:"trust_profile_digest,omitempty"`
 	ReviewConfigurationDigest *domain.Digest      `json:"review_configuration_digest,omitempty"`
@@ -455,11 +455,13 @@ func canonicalRepoPath(p string) bool {
 	return true
 }
 
-func imageDigest(ref domain.ImageRef) domain.Digest {
-	if _, digest, ok := strings.Cut(string(ref), "@"); ok {
-		return domain.Digest(digest)
+func imageDigest(ref *domain.ImageRef) *domain.Digest {
+	if ref == nil {
+		return nil
 	}
-	return ""
+	_, text, _ := strings.Cut(string(*ref), "@")
+	digest := domain.Digest(text)
+	return &digest
 }
 
 func lastStage(run domain.Run) string {

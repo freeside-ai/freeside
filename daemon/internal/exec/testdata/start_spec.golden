@@ -35,5 +35,6 @@
     "image_input_digests": [
       "sha256:6666666666666666666666666666666666666666666666666666666666666666"
     ]
-  }
+  },
+  "runner_class": "fresh_vm_read_only_volume_handoff"
 }

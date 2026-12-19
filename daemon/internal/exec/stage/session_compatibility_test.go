@@ -91,7 +91,7 @@ func sessionSide(
 		InvocationID: id, RunID: "run-1", StageID: "stage-1", AttemptID: "attempt-1",
 		Backend: string(domain.BackendCordonedHostProcess), BackendConfigurationDigest: digest("1"),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
-		EgressProfile: domain.EgressHostOpen, ImageRef: domain.ImageRef("example/agent@" + string(digest("2"))),
+		EgressProfile: domain.EgressHostOpen, ImageRef: new(domain.ImageRef("example/agent@" + string(digest("2")))),
 		SpecDigest: digest("3"), PolicyDigest: digest("4"), InputDigest: digest("5"), StageInputs: &inputs,
 		Base:      domain.BaseRevision{Repo: "owner/repo", RepositoryID: 42, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
 		Workspace: "ws-1", AuthIdentityID: &identity, AdmittedAt: fixedNow,

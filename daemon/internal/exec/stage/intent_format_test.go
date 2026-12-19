@@ -14,6 +14,8 @@ import (
 
 var intentReaderChanges = []string{
 	"codex_cordon_v1 harness selection and transcript completion gate",
+	"a start may name no image",
+	"an intent that names no runner class is the ward's, and the ward launches nothing new",
 }
 
 func TestIntentFormatNamesTheDurableShape(t *testing.T) {

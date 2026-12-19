@@ -71,12 +71,14 @@ type Config struct {
 	Providers      map[domain.HarnessClientKind]stage.Provider
 }
 
-func New(cfg Config) (*Driver, error) {
+func New(cfg Config) (*Driver, error) { return stage.New(StageConfig(cfg)) }
+
+func StageConfig(cfg Config) stage.Config {
 	var providerConfigError error
 	if cfg.Volumes == nil {
 		providerConfigError = errors.New("nil auth store volumes")
 	}
-	return stage.New(stage.Config{
+	return stage.Config{
 		ErrorPrefix: "claude driver",
 		DisplayName: "Claude",
 		Provider:    claudeProvider{volumes: cfg.Volumes},
@@ -109,5 +111,5 @@ func New(cfg Config) (*Driver, error) {
 		Cordons:        cfg.Cordons,
 		CordonRunsRoot: cfg.CordonRunsRoot,
 		HostLost:       cfg.HostLost,
-	})
+	}
 }

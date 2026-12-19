@@ -401,10 +401,10 @@ func TestOtherRunsKeepTheStartCheck(t *testing.T) {
 	}{
 		"a cordoned run not handed over": {phaseSeeding, nil, "start"},
 		"a running ward run": {phaseRunning, func(s *exec.StartSpec) {
-			s.RunnerClass, s.ExecutionHostID, s.EgressProfile = "", "", domain.EgressProviderOnly
+			s.BackendClass, s.ExecutionHostID, s.EgressProfile = "", "", domain.EgressProviderOnly
 		}, "start"},
 		"a running uncordoned run": {phaseRunning, func(s *exec.StartSpec) {
-			s.RunnerClass, s.ExecutionHostID = domain.BackendUncordonedSimulatorHostProcess, "mac-studio"
+			s.BackendClass, s.ExecutionHostID = domain.BackendUncordonedSimulatorHostProcess, "mac-studio"
 		}, "collect"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -179,7 +179,7 @@ func seedImplementationFailure(t *testing.T, f fixture, facts *domain.ExecutionF
 		Capabilities:  domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressProviderOnly,
-		ImageRef:      domain.ImageRef("agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base:      domain.BaseRevision{Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
 		Workspace: "workspace-1", AuthIdentityID: &identityID, AdmittedAt: *f.now,

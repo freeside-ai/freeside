@@ -200,7 +200,7 @@ func (p testProvider) HandoffSpec(
 		RunID: in.RunID,
 		Seed:  runnerio.WorkspaceSeed{Mode: runnerio.SeedBaseCheckout, SourceDir: in.Seed, Base: spec.Base},
 		Agent: runnerio.AgentSpec{
-			Image: string(spec.ImageRef), Command: agentCommand(in.Prompt, "session", in.InvocationID, in.Preparation),
+			Image: string(*spec.ImageRef), Command: agentCommand(in.Prompt, "session", in.InvocationID, in.Preparation),
 			Env: []string{
 				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory",
 				"GIT_CONFIG_VALUE_0=" + workspaceDir,
@@ -319,6 +319,12 @@ func (g *stubGate) releaseCalls() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.releases)
+}
+
+func (g *stubGate) handoffs() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.specs)
 }
 
 func (g *stubGate) lastSpec(t *testing.T) runnerio.HandoffSpec {
@@ -673,11 +679,12 @@ func testStartSpec() exec.StartSpec {
 		InputDigest:  domain.Digest("sha256:" + strings.Repeat("11", 32)),
 		SpecDigest:   domain.Digest("sha256:" + strings.Repeat("22", 32)),
 		PolicyDigest: domain.Digest("sha256:" + strings.Repeat("33", 32)),
-		Base:         testBase, Workspace: testWorkspaceFor(testInvoke), ImageRef: testImage,
+		Base:         testBase, Workspace: testWorkspaceFor(testInvoke), ImageRef: new(testImage),
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly,
 		AuthIdentityID: testAuthID,
 		AdmissionID:    domain.Digest("sha256:" + strings.Repeat("44", 32)),
+		BackendClass:   domain.BackendFreshVMReadOnlyVolumeHandoff,
 	}
 }
 
@@ -974,7 +981,7 @@ func newTestDriver(t *testing.T, gate *stubGate, exports *stubExports) *Driver {
 		Lifetime:        context.Background(),
 		Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 		ExportRoot: filepath.Clean(os.TempDir()),
-		Gate:       gate, Seeder: stubSeeder{}, Exports: exports,
+		Gate:       gate, WardLauncher: gate, Seeder: stubSeeder{}, Exports: exports,
 		ImportStarts: exports, Outcomes: exports,
 		Authority: stubAuthority{},
 		Artifacts: newStubArtifacts(),
@@ -1036,6 +1043,7 @@ func holdIntentAfterOutcome(t *testing.T, d *Driver, records *stubExports, runID
 func newPreparingTestDriver(t *testing.T) *Driver {
 	t.Helper()
 	root := t.TempDir()
+	gate := &stubGate{}
 	d, err := New(Config{
 		ErrorPrefix: "test driver", DisplayName: "Test",
 		Provider:        testProvider{volumes: stubVolumes{volume: testAuthVol}},
@@ -1043,7 +1051,7 @@ func newPreparingTestDriver(t *testing.T) *Driver {
 		Lifetime:        context.Background(),
 		Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 		ExportRoot: filepath.Clean(os.TempDir()),
-		Gate:       &stubGate{}, Seeder: stubSeeder{},
+		Gate:       gate, WardLauncher: gate, Seeder: stubSeeder{},
 		Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
 		Authority:   stubAuthority{},
 		Artifacts:   newStubArtifacts(),
@@ -2249,8 +2257,8 @@ func TestStartRunsPreJobAfterDuplicateArbitration(t *testing.T) {
 	if probes != 1 || loadCalls != 0 {
 		t.Fatalf("refused probes = %d, loads = %d, want 1 and 0", probes, loadCalls)
 	}
-	if probedImage != spec.ImageRef {
-		t.Fatalf("pre-job probed image %q, want the start's image %q", probedImage, spec.ImageRef)
+	if probedImage != *spec.ImageRef {
+		t.Fatalf("pre-job probed image %q, want the start's image %q", probedImage, *spec.ImageRef)
 	}
 	if _, err := d.Inspect(ctx, testInvoke); !errors.Is(err, exec.ErrUnknownInvocation) {
 		t.Fatalf("Inspect after pre-job refusal = %v, want unknown invocation", err)
@@ -3069,9 +3077,9 @@ func TestHandoffSpecBuildCacheSelection(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("chooser calls = %d, want 1", calls)
 		}
-		if gotBase != in.Spec.Base || gotImage != in.Spec.ImageRef || gotCheckout != in.Seed {
+		if gotBase != in.Spec.Base || gotImage != *in.Spec.ImageRef || gotCheckout != in.Seed {
 			t.Errorf("chooser got (%+v, %q, %q), want (%+v, %q, %q)",
-				gotBase, gotImage, gotCheckout, in.Spec.Base, in.Spec.ImageRef, in.Seed)
+				gotBase, gotImage, gotCheckout, in.Spec.Base, *in.Spec.ImageRef, in.Seed)
 		}
 		if hs.BuildCache != want {
 			t.Errorf("hs.BuildCache = %v, want %v", hs.BuildCache, want)

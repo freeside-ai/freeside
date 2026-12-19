@@ -78,7 +78,7 @@ func seedClosureSequenceBound(t *testing.T, boundIssue *int) *closureSequenceFix
 		Backend: "closure-sequence-test", Capabilities: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
 		Base: domain.BaseRevision{
 			Repo: closureStoreRepo, RepositoryID: closureStoreRepoID,

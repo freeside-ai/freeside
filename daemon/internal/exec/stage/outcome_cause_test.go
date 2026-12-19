@@ -170,12 +170,13 @@ func TestPipelineFailureCauseClassification(t *testing.T) {
 		}
 	}
 	writerExit := func(d *Driver, _ context.CancelFunc) {
-		d.gate = &stubGate{
+		gate := &stubGate{
 			handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) { return nil, runnerio.ErrWriterFailed },
 			recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 				return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 1}, nil
 			},
 		}
+		d.gate, d.wardLauncher = gate, gate
 	}
 	for _, tc := range []struct {
 		name        string

@@ -172,7 +172,7 @@ func TestAdmissionSnapshotPersistsWithTheAttempt(t *testing.T) {
 		t.Errorf("recorded attempt = %q, want the dispatched attempt", admission.AttemptID)
 	}
 	env := admissionEnvironment()
-	if admission.ImageRef != env.ImageRef || admission.Base != env.Base ||
+	if *admission.ImageRef != env.ImageRef || admission.Base != env.Base ||
 		admission.CredentialMode != env.CredentialMode || admission.EgressProfile != env.EgressProfile {
 		t.Errorf("recorded environment = %+v, want %+v", admission, env)
 	}

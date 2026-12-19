@@ -165,7 +165,7 @@ func testSubmitCommandSpecificationDigest(
 		Capabilities:  domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressProviderOnly,
-		ImageRef:      domain.ImageRef("agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    implementationRun.SpecDigest, PolicyDigest: implementationRun.PolicyDigest,
 		InputDigest: implementationInputDigest,
 		Base: domain.BaseRevision{

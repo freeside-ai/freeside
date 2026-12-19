@@ -174,8 +174,8 @@ func TestAWardAttemptStartedBeforeRetirementIsStillCollected(t *testing.T) {
 				t.Fatalf("first pass = %v, want an error only when the start went unrecorded", err)
 			}
 			spec, started := c.driver.StartSpec(c.id)
-			if !started || spec.RunnerClass.RunsUnderCordon() {
-				t.Fatalf("started %t on %q, want the ward", started, spec.RunnerClass)
+			if !started || spec.BackendClass != domain.BackendFreshVMReadOnlyVolumeHandoff {
+				t.Fatalf("started %t on %s, want the ward", started, spec.BackendClass)
 			}
 
 			c.engine.simulatesWard = false
@@ -252,8 +252,8 @@ func TestARetiredWardTaskLeavesACordonedTaskRunning(t *testing.T) {
 		t.Fatalf("dispatch = %d, %v; want the cordoned task alone", started, err)
 	}
 	spec, started := driver.StartSpec(productionInvocationID(cordoned))
-	if !started || spec.RunnerClass != domain.BackendCordonedHostProcess {
-		t.Fatalf("the cordoned task started %t on %q", started, spec.RunnerClass)
+	if !started || spec.BackendClass != domain.BackendCordonedHostProcess {
+		t.Fatalf("the cordoned task started %t on %q", started, spec.BackendClass)
 	}
 	refused := productionInvocationID(warded)
 	if _, started := driver.StartSpec(refused); started {

@@ -1068,7 +1068,7 @@ func bindAdmittedRecipe(ctx context.Context, tx *store.ReadTx, binding *producti
 		return err
 	}
 	for _, image := range images {
-		if image.ImageRef == binding.admission.ImageRef {
+		if binding.admission.ImageRef != nil && image.ImageRef == *binding.admission.ImageRef {
 			if binding.image.ID != "" {
 				return fmt.Errorf("multiple project-image records name the admitted image: %w",
 					domain.ErrParentKeyMismatch)

@@ -272,7 +272,7 @@ type taskRecordAdmission struct {
 	OperatingMode      domain.OperatingMode  `json:"operating_mode"`
 	CredentialMode     domain.CredentialMode `json:"credential_mode"`
 	EgressProfile      domain.EgressProfile  `json:"egress_profile"`
-	ImageRef           domain.ImageRef       `json:"image_ref"`
+	ImageRef           *domain.ImageRef      `json:"image_ref"`
 	Base               domain.BaseRevision   `json:"base"`
 	SpecDigest         domain.Digest         `json:"spec_digest"`
 	PolicyDigest       domain.Digest         `json:"policy_digest"`

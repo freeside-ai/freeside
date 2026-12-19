@@ -166,7 +166,7 @@ func ConformanceHandoff(ctx context.Context, in ConformanceInput) (runnerio.Hand
 	hs, err := (claudeProvider{volumes: in.Volumes}).HandoffSpec(ctx, stage.ProviderHandoffInput{
 		InvocationID: in.InvocationID, RunID: RunIDFor(in.InvocationID), Seed: in.Task.Seed,
 		Spec: exec.StartSpec{
-			Base: in.Task.Base, ImageRef: in.Image, AuthIdentityID: in.Identity,
+			Base: in.Task.Base, ImageRef: &in.Image, AuthIdentityID: in.Identity,
 			Workspace: WorkspaceFor(in.InvocationID), CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile: domain.EgressProviderOnly, RouteModelID: in.RouteModelID, NativeEffort: in.NativeEffort,
 		},
@@ -196,7 +196,7 @@ func CordonConformanceLaunch(
 		return stage.CordonLaunch{}, stage.CordonExportRequest{}, fmt.Errorf("incomplete Claude conformance input")
 	}
 	spec := exec.StartSpec{
-		Base: in.Task.Base, AuthIdentityID: in.Identity, RunnerClass: domain.BackendCordonedHostProcess,
+		Base: in.Task.Base, AuthIdentityID: in.Identity, BackendClass: domain.BackendCordonedHostProcess,
 		CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressHostOpen,
 		RouteModelID: in.RouteModelID, NativeEffort: in.NativeEffort,
 	}

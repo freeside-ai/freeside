@@ -718,7 +718,7 @@ func TestCodexWriterTranscriptUsesCodexJSONLForLiveAndFinalRecords(t *testing.T)
 			OperatingMode:  domain.ModeAttendedDev,
 			CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:  domain.EgressHostOpen,
-			ImageRef:       domain.ImageRef("ghcr.io/owner/repo@sha256:" + strings.Repeat("5", 64)),
+			ImageRef:       new(domain.ImageRef("ghcr.io/owner/repo@sha256:" + strings.Repeat("5", 64))),
 			SpecDigest:     d1,
 			PolicyDigest:   d3,
 			InputDigest:    d1,

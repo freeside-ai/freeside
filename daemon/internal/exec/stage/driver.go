@@ -37,6 +37,7 @@ type Config struct {
 	SeedRoot             string
 	ExportRoot           string
 	Gate                 Gate
+	WardLauncher         WardLauncher
 	Seeder               Seeder
 	Exports              ExportRecorder
 	ImportStarts         ImportStartRecorder
@@ -71,6 +72,8 @@ type Driver struct {
 	seedFS              *os.Root
 	seedCleanupWarned   map[domain.InvocationID]string
 	gate                Gate
+	wardLauncher        WardLauncher
+	ports               map[domain.RunnerBackendClass]runnerPort
 	cordons             map[domain.ExecutionHostID]CordonGate
 	cordonRunsRoot      string
 	seeder              Seeder
@@ -213,12 +216,15 @@ func (d *Driver) handoffSpec(ctx context.Context, in intent) (runnerio.HandoffSp
 		return runnerio.HandoffSpec{}, err
 	}
 	if d.buildCache != nil && in.Spec.StageID != domain.SpecificationStageID(in.Spec.RunID) {
-		hs.BuildCache = d.buildCache(ctx, in.Spec.Base, in.Spec.ImageRef, in.Seed)
+		hs.BuildCache = d.buildCache(ctx, in.Spec.Base, *in.Spec.ImageRef, in.Seed)
 	}
 	return hs, nil
 }
 
 func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (runnerio.HandoffSpec, error) {
+	if in.Spec.ImageRef == nil {
+		return runnerio.HandoffSpec{}, fmt.Errorf("%w: a warded handoff names no image", ErrUnsupportedStart)
+	}
 	provider, err := d.providerForIntent(in)
 	if err != nil {
 		return runnerio.HandoffSpec{}, err
@@ -263,7 +269,7 @@ func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (r
 			"%w: provider handoff base differs from the durable input",
 			ErrUnsupportedStart,
 		)
-	case hs.Agent.Image != string(providerInput.Spec.ImageRef):
+	case hs.Agent.Image != string(*providerInput.Spec.ImageRef):
 		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff image differs from the durable input",
 			ErrUnsupportedStart,
@@ -518,7 +524,7 @@ func New(cfg Config) (*Driver, error) {
 	d := &Driver{
 		errorPrefix: cfg.ErrorPrefix, displayName: cfg.DisplayName,
 		dir: cfg.Dir, seedRoot: cfg.SeedRoot, exportRoot: cfg.ExportRoot,
-		gate: cfg.Gate, seeder: cfg.Seeder,
+		gate: cfg.Gate, wardLauncher: cfg.WardLauncher, seeder: cfg.Seeder,
 		cordons: maps.Clone(cfg.Cordons), cordonRunsRoot: cfg.CordonRunsRoot,
 		seedFS:  seedFS,
 		exports: cfg.Exports, importStarts: cfg.ImportStarts,
@@ -548,6 +554,7 @@ func New(cfg Config) (*Driver, error) {
 		currentCheckHolds:   map[domain.InvocationID]currentCheckHold{},
 		seedCleanupWarned:   map[domain.InvocationID]string{},
 	}
+	d.ports = runnerPorts(d)
 	d.live = NewLiveTranscripts(func() time.Time { return d.now() }, d.logger)
 	return d, nil
 }
@@ -577,6 +584,7 @@ func cliSafeMountField(value string) bool {
 }
 
 func (d *Driver) AuthenticateStart(ctx context.Context, id domain.InvocationID, spec exec.StartSpec) error {
+	spec = withNewStartClass(spec)
 	d.mu.Lock()
 	quarantined := d.quarantinedLocked(id)
 	d.mu.Unlock()
@@ -597,6 +605,7 @@ func (d *Driver) AuthenticateStart(ctx context.Context, id domain.InvocationID, 
 func (d *Driver) StartWithInputs(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, load exec.StageInputLoader,
 ) error {
+	spec = withNewStartClass(spec)
 	if lost, err := d.onLostHost(ctx, spec); err != nil {
 		return err
 	} else if lost {
@@ -622,34 +631,22 @@ func (d *Driver) StartWithInputs(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cordoned, err := runnerClassOf(spec)
+	port, err := d.portOf(spec)
 	if err != nil {
 		return err
 	}
-	if err := d.requireStartHost(spec, cordoned); err != nil {
+	if err := port.requireStart(spec); err != nil {
 		return err
 	}
 	seedingMayExist := false
 	defer func() {
-		if !seedingMayExist && !cordoned {
-			d.gate.ReleaseFinishedHandoffs(ctx, []string{runID})
+		if !seedingMayExist && !port.runsOutliveDaemon() {
+			port.release(ctx, []intent{{RunID: runID, Spec: spec}})
 		}
 	}()
-	preJob := d.preJob
-	if cordoned {
-		port, err := d.cordonPort(spec)
-		if err != nil {
-			return err
-		}
-		preJob = func(ctx context.Context, id domain.InvocationID, _ domain.ImageRef) error {
-			return port.PreJob(ctx, id)
-		}
-	}
-	if preJob != nil {
-		if err := preJob(ctx, id, spec.ImageRef); err != nil {
-			return fmt.Errorf("pre-job probe: %w",
-				errors.Join(exec.ErrPreJobRefused, err))
-		}
+	if err := port.preJob(ctx, id, spec); err != nil {
+		return fmt.Errorf("pre-job probe: %w",
+			errors.Join(exec.ErrPreJobRefused, err))
 	}
 	if load == nil {
 		return fmt.Errorf("%w: nil input loader", ErrUnsupportedStart)
@@ -683,14 +680,6 @@ func (d *Driver) StartWithInputs(
 	prompt, err := provider.RenderPrompt(promptInputs)
 	promptErr := err
 
-	preparation := slices.Clone(d.prepare)
-	switch spec.WorkspaceHydration {
-	case domain.WorkspaceHydrationNone:
-		preparation = nil
-	}
-	if cordoned {
-		preparation = nil
-	}
 	var intentHarness domain.HarnessClientKind
 	if harness != "" && harness != domain.HarnessClientClaudeCode {
 		intentHarness = harness
@@ -701,7 +690,7 @@ func (d *Driver) StartWithInputs(
 		Seed: filepath.Join(d.seedRoot, runID), Prompt: prompt,
 		PromptDelivery: delivery,
 		Inputs:         materialized, Instructions: instructions,
-		Preparation: preparation,
+		Preparation: port.preparation(spec),
 		RecordedAt:  now, CommitDate: now,
 	}
 	if err == nil {
@@ -734,11 +723,7 @@ func (d *Driver) StartWithInputs(
 		}
 		return d.saveIntent(in)
 	}
-	if cordoned {
-		if _, _, err := d.cordonLaunch(ctx, in); err != nil {
-			return err
-		}
-	} else if _, err := d.handoffSpecWithoutBuildCache(ctx, in); err != nil {
+	if err := port.checkLaunch(ctx, in); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -795,11 +780,9 @@ func WithTaskCancellation(ctx, task context.Context) context.Context {
 
 func (d *Driver) Close(ctx context.Context) error {
 	type sessionRef struct {
-		id       domain.InvocationID
-		runID    string
-		phase    phase
-		cordoned bool
-		sess     *session
+		id   domain.InvocationID
+		in   intent
+		sess *session
 	}
 	d.mu.Lock()
 	d.closed = true
@@ -819,17 +802,15 @@ func (d *Driver) Close(ctx context.Context) error {
 			))
 			continue
 		}
-		ref.runID = in.RunID
-		ref.phase = in.Phase
-		ref.cordoned, _ = runnerClassOf(in.Spec)
+		ref.in = in
 	}
 	for _, ref := range sessions {
-		if ref.phase == phaseRunning && !ref.cordoned {
-			if err := d.gate.RequestCancellation(ctx, ref.runID); err != nil &&
+		if port, err := d.portOf(ref.in.Spec); err == nil && ref.in.Phase == phaseRunning && !port.runsOutliveDaemon() {
+			if err := port.requestCancellation(ctx, ref.in); err != nil &&
 				!errors.Is(err, runnerio.ErrJournalRecordNotFound) {
 				closeErrs = append(closeErrs, fmt.Errorf(
 					"close %s: cancellation intent for %s: %w",
-					d.errorPrefix, ref.runID, err,
+					d.errorPrefix, ref.in.RunID, err,
 				))
 			}
 		}
@@ -1258,9 +1239,9 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 	if !commitLive {
 		return nil
 	}
-	if cordoned, err := runnerClassOf(in.Spec); err != nil {
+	if port, err := d.portOf(in.Spec); err != nil {
 		return err
-	} else if cordoned {
+	} else if port.runsOutliveDaemon() {
 		return nil
 	}
 	return d.commitLiveCancellation(ctx, id)
@@ -1308,9 +1289,9 @@ func (d *Driver) CancelAndConfirm(ctx context.Context, id domain.InvocationID) e
 			return fmt.Errorf("%w: pipeline is still active", ErrRecoveryRetryable)
 		}
 	}
-	if cordoned, err := runnerClassOf(in.Spec); err != nil {
+	if port, err := d.portOf(in.Spec); err != nil {
 		return err
-	} else if !cordoned {
+	} else if !port.runsOutliveDaemon() {
 		if err := d.confirmWardQuiescence(ctx, id, in.RunID); err != nil {
 			return err
 		}

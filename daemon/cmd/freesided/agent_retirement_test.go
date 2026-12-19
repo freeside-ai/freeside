@@ -323,7 +323,7 @@ func legacyAdmittedTask(t *testing.T, identityID domain.AuthIdentityID) (*store.
 		Backend: string(domain.BackendFreshVMReadOnlyVolumeHandoff), BackendConfigurationDigest: backendDigest,
 		Capabilities: capabilities, OperatingMode: domain.ModeUnattended, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressProviderOnly, TrustProfileDigest: &profile.ProfileDigest,
-		ImageRef:   domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:   new(domain.ImageRef("example/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base:      domain.BaseRevision{Repo: profile.Repo, RepositoryID: profile.RepositoryID, BaseRef: "main", BaseSHA: strings.Repeat("b", 40)},
 		Workspace: "test-workspace", AuthIdentityID: &identity.ID, AdmittedAt: now,

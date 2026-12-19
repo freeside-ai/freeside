@@ -74,7 +74,7 @@ func newAttentionDiscussionFixture(
 		Capabilities:  domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialLocalTrusted,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest,
 		InputDigest: domain.Digest(contentaddr.Sum([]byte("discussion input"))),
 		Base: domain.BaseRevision{

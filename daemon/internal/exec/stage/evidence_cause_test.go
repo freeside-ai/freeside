@@ -92,13 +92,14 @@ func TestImportRefusalCause(t *testing.T) {
 	}
 	paths := map[string]func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport){
 		"live": func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport) {
-			d.gate = &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
+			gate := &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 				return &runnerio.HandoffResult{
 					ExportDir: released.Dir, Manifest: released.Manifest,
 					Evidence: released.Evidence, EvidencePresent: true,
 					Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
 				}, nil
 			}}
+			d.gate, d.wardLauncher = gate, gate
 			d.runPipeline(context.Background(), orphanWithSpec(t, d, phaseSeeding, nil, spec))
 		},
 		"running recovery": func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport) {
