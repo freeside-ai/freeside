@@ -112,6 +112,18 @@ func TestProjectImageRoomRunsPreparationAndRecipeNetworkless(t *testing.T) {
 				t.Errorf("call lacks %q: %q", required, call)
 			}
 		}
+		volumes := 0
+		for _, arg := range call {
+			if arg == "--volume" {
+				volumes++
+			}
+			if strings.HasPrefix(arg, "GOCACHE=") || strings.HasPrefix(arg, "GOLANGCI_LINT_CACHE=") {
+				t.Errorf("unexpected cache environment: %q", arg)
+			}
+		}
+		if volumes != 1 {
+			t.Errorf("got %d volume mounts, want only the workspace: %q", volumes, call)
+		}
 		if slices.Contains(call, "must-not-enter-container") {
 			t.Fatal("host credential entered verification container argv")
 		}
@@ -567,103 +579,6 @@ func TestProjectImageRoomRefusesUnsafeExtraEnv(t *testing.T) {
 			t.Fatalf("a container started: %q", calls)
 		}
 	})
-}
-
-func TestProjectImageRoomMountsABuildCacheForTheRecipeCommandOnly(t *testing.T) {
-	t.Parallel()
-	runtime := newFakeRuntime(t)
-	var calls [][]string
-	room := newProjectImageRoom(
-		"container", verificationProjectImage(t, []string{"prepare", "--offline"}),
-		runtime, verificationRunner(t, runtime, []verify.StepResult{{}, {}, {}, {}}, &calls),
-		nil,
-		verify.DefaultMaxRoomOutputBytes,
-		DefaultLaunchSize(LaunchVerification),
-	)
-	workspace, cache := t.TempDir(), t.TempDir()
-	env := []string{"GIT_CONFIG_VALUE_0=*"}
-	if _, err := room.RunEnv(t.Context(), workspace, []string{"verify"}, env); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.RunWithBuildCache(t.Context(), workspace, cache, []string{"verify"}, env); err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 4 {
-		t.Fatalf("run calls = %d, want 4", len(calls))
-	}
-	fixed := func(call []string) []string {
-		call = slices.Clone(call)
-		for i := range call {
-			if i > 0 && (call[i-1] == "--cidfile" || call[i-1] == "--label") {
-				call[i] = "-"
-			}
-		}
-		return call
-	}
-	if got, want := fixed(calls[2]), fixed(calls[0]); !slices.Equal(got, want) {
-		t.Errorf("seeded preparation = %q, want the cold one's %q", got, want)
-	}
-	resolved, err := filepath.EvalSymlinks(cache)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seed := []string{
-		"--volume", resolved + ":/freeside-build-cache",
-		"--env", "GOCACHE=/freeside-build-cache/go-build",
-		"--env", "GOLANGCI_LINT_CACHE=/freeside-build-cache/golangci-lint",
-	}
-	cold := fixed(calls[1])
-	at := slices.Index(cold, "LC_ALL=C") + 1
-	want := slices.Concat(cold[:at], seed, cold[at:])
-	if got := fixed(calls[3]); !slices.Equal(got, want) {
-		t.Errorf("seeded command = %q, want %q", got, want)
-	}
-}
-
-func TestProjectImageRoomRefusesAnUnsafeBuildCache(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(dir, link); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string]struct {
-		cache string
-		env   []string
-	}{
-		"empty":                       {cache: ""},
-		"relative":                    {cache: "cache"},
-		"mount separator":             {cache: dir + ":/etc"},
-		"symlink":                     {cache: link},
-		"file":                        {cache: file},
-		"missing":                     {cache: filepath.Join(dir, "missing")},
-		"replaced GOCACHE":            {cache: dir, env: []string{"GOCACHE=/elsewhere"}},
-		"replaced golangci cache":     {cache: dir, env: []string{"GOLANGCI_LINT_CACHE=/elsewhere"}},
-		"replaced HOME of a cold run": {cache: dir, env: []string{"HOME=/root"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			runtime := newFakeRuntime(t)
-			var calls [][]string
-			room := newProjectImageRoom(
-				"container", verificationProjectImage(t, []string{"prepare", "--offline"}),
-				runtime, verificationRunner(t, runtime, []verify.StepResult{{}, {}}, &calls),
-				nil,
-				verify.DefaultMaxRoomOutputBytes,
-				DefaultLaunchSize(LaunchVerification),
-			)
-			if _, err := room.RunWithBuildCache(t.Context(), t.TempDir(), tc.cache, []string{"verify"}, tc.env); err == nil {
-				t.Error("RunWithBuildCache accepted it")
-			}
-			if len(calls) != 0 {
-				t.Errorf("a container started: %q", calls)
-			}
-		})
-	}
 }
 
 func TestRefuseExistingCIDFileRefusesEvenADanglingSymlink(t *testing.T) {

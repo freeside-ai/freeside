@@ -761,8 +761,7 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		Rooms:           rooms.rooms,
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: changes,
-		BuildCache: w.verificationBuildCache(ctx, binding, checkoutDir, baseSHA),
-		Now:        binding.reentry.createdAt,
+		Now: binding.reentry.createdAt,
 		Policy: verify.Policy{ExtraVerificationControlPatterns: slices.Clone(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},

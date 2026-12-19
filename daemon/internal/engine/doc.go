@@ -181,7 +181,8 @@
 //   - production_publication_outcome.go recovering and authorizing committed
 //     publication outcomes
 //   - production_verification.go running verification under an approved recipe
-//     and checkpointing its verdict
+//     and checkpointing its verdict. Earlier reports can carry build-cache
+//     evidence, which does not affect reuse
 //   - verification_progress.go the step a running verification started most
 //     recently, kept in memory for display
 //   - verification_memory_held.go end-of-task proof for held verification
@@ -215,8 +216,6 @@
 //     inside image upkeep (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go
 //     candidate image rebuilds and the project-image build gate
-//   - build_cache_choice.go choosing a stored build cache for verification and writers
-//   - build_cache_upkeep.go building a cache from a served default-branch tip
 //   - backup_payloads.go outbox blob extractors read by the backup checkpoint
 //
 // See docs/plan.md §3.2 (interruption budget), §5.3 (execution), §5.4

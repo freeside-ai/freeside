@@ -21,7 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
 const (
@@ -47,7 +47,9 @@ func RunIDFor(id domain.InvocationID) string {
 	return "c" + hex.EncodeToString(sum[:])[:31]
 }
 
-func WorkspaceFor(id domain.InvocationID) string { return ward.WorkspaceRef(RunIDFor(id)) }
+func WorkspaceFor(id domain.InvocationID) string {
+	return wardname.Name(wardname.HandoffPrefix, RunIDFor(id), wardname.Workspace)
+}
 
 type claudeProvider struct {
 	volumes AuthStoreVolumes

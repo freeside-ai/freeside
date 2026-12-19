@@ -81,7 +81,6 @@ func newProjectImageRebuild(
 type repositoryUpkeep struct {
 	loop   repositoryLoop
 	upkeep *engine.ImageUpkeep
-	caches *engine.BuildCacheUpkeep
 }
 
 type imageUpkeeps []repositoryUpkeep

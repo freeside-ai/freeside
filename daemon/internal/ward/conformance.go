@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const writerBuildCacheTarget = "/var/lib/freeside/build-cache"
+
 const fixedContainerPathEnv = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 func validateAgentSpec(
@@ -19,7 +21,6 @@ func validateAgentSpec(
 	statePolicy LaunchStatePolicy,
 	hasPrompt bool,
 	hasInputs bool,
-	hasBuildCache bool,
 ) error {
 	workspaceVolume := names.Workspace
 	for _, e := range spec.Env {
@@ -35,7 +36,7 @@ func validateAgentSpec(
 	if !ok {
 		return failf(CheckControlPlaneIsolation, "agent environment contains a duplicate or malformed key")
 	}
-	if err := checkWriterBuildCacheEnv(envByKey, hasBuildCache); err != nil {
+	if err := checkWriterBuildCacheEnv(envByKey); err != nil {
 		return err
 	}
 
@@ -47,7 +48,6 @@ func validateAgentSpec(
 	stateMounts := 0
 	promptCount := 0
 	inputsCount := 0
-	buildCacheCount := 0
 	stateVolumes := map[string]bool{
 		names.ConfigRoot:     true,
 		names.Continuity:     true,
@@ -80,18 +80,8 @@ func validateAgentSpec(
 		if hasInputs && (strings.HasPrefix(m.Target, InputFilesTarget+"/") || strings.HasPrefix(InputFilesTarget, m.Target+"/")) {
 			return failf(CheckControlPlaneIsolation, "mount overlaps the protected inputs")
 		}
-		if m.Target == WriterBuildCacheTarget || m.Source == names.BuildCache {
-			if !hasBuildCache || m.Target != WriterBuildCacheTarget || m.Source != names.BuildCache ||
-				m.Type != MountVolume || m.ReadOnly ||
-				m.Target == cfg.WorkspaceTarget || strings.HasPrefix(m.Target, cfg.WorkspaceTarget+"/") ||
-				strings.HasPrefix(cfg.WorkspaceTarget, m.Target+"/") {
-				return failf(CheckControlPlaneIsolation, "build-cache mount does not match its protected topology")
-			}
-			buildCacheCount++
-			continue
-		}
-		if hasBuildCache && (strings.HasPrefix(m.Target, WriterBuildCacheTarget+"/") || strings.HasPrefix(WriterBuildCacheTarget, m.Target+"/")) {
-			return failf(CheckControlPlaneIsolation, "mount overlaps the build cache")
+		if m.Target == writerBuildCacheTarget || m.Source == names.BuildCache {
+			return failf(CheckControlPlaneIsolation, "agent spec carries a build-cache mount")
 		}
 		if m.Target == LiveReadMountTarget || m.Source == names.LiveRead {
 			if m.Target != LiveReadMountTarget || m.Source != names.LiveRead ||
@@ -218,9 +208,6 @@ func validateAgentSpec(
 	if (hasInputs && inputsCount != 1) || (!hasInputs && inputsCount != 0) {
 		return failf(CheckControlPlaneIsolation, "agent spec does not carry its exact input topology")
 	}
-	if (hasBuildCache && buildCacheCount != 1) || (!hasBuildCache && buildCacheCount != 0) {
-		return failf(CheckControlPlaneIsolation, "agent spec does not carry its exact build-cache topology")
-	}
 	if instructionMounts != 1 {
 		return failf(CheckControlPlaneIsolation,
 			"agent spec does not carry exactly one vendor-instruction mount")
@@ -239,24 +226,16 @@ func validateAgentSpec(
 	return nil
 }
 
-func checkWriterBuildCacheEnv(envByKey map[string]string, hasBuildCache bool) error {
-	for _, want := range writerBuildCacheEnv {
-		key, _, _ := strings.Cut(want, "=")
-		got, present := envByKey[key]
-		if !hasBuildCache {
-			if present {
-				return failf(CheckControlPlaneIsolation, "cold agent environment carries build-cache variable %s", key)
-			}
-			continue
-		}
-		if !present || got != want {
-			return failf(CheckControlPlaneIsolation, "seeded agent environment omits or alters %s", key)
+func checkWriterBuildCacheEnv(envByKey map[string]string) error {
+	for _, key := range []string{"GOCACHE", "GOLANGCI_LINT_CACHE"} {
+		if _, present := envByKey[key]; present {
+			return failf(CheckControlPlaneIsolation, "agent environment carries build-cache variable %s", key)
 		}
 	}
 	return nil
 }
 
-func verifyAgentAllowlist(rep InspectReport, spec ContainerSpec, buildCacheVolume string) error {
+func verifyAgentAllowlist(rep InspectReport, spec ContainerSpec) error {
 	if rep.ID != spec.Name {
 		return failf(CheckControlPlaneIsolation, "agent inspection identified the wrong container")
 	}
@@ -283,26 +262,16 @@ func verifyAgentAllowlist(rep InspectReport, spec ContainerSpec, buildCacheVolum
 	if !ok {
 		return failf(CheckControlPlaneIsolation, "agent inspection reported a malformed environment")
 	}
-	hasBuildCache := buildCacheVolume != ""
-	if err := checkWriterBuildCacheEnv(repEnvByKey, hasBuildCache); err != nil {
+	if err := checkWriterBuildCacheEnv(repEnvByKey); err != nil {
 		return err
 	}
 	if !sameMounts(rep.Mounts, spec.Mounts) {
 		return failf(CheckCredentialSeparation, "agent inspection reported a different mount topology")
 	}
-	buildCacheMounts := 0
 	for _, m := range rep.Mounts {
-		if m.Target != WriterBuildCacheTarget && (buildCacheVolume == "" || m.Source != buildCacheVolume) {
-			continue
+		if m.Target == writerBuildCacheTarget {
+			return failf(CheckControlPlaneIsolation, "agent inspection reported a build-cache mount")
 		}
-		if !hasBuildCache || m.Target != WriterBuildCacheTarget || m.Source != buildCacheVolume ||
-			m.Type != MountVolume || m.ReadOnly || m.AccessConflict {
-			return failf(CheckControlPlaneIsolation, "agent inspection reported an unapproved build-cache mount")
-		}
-		buildCacheMounts++
-	}
-	if (hasBuildCache && buildCacheMounts != 1) || (!hasBuildCache && buildCacheMounts != 0) {
-		return failf(CheckControlPlaneIsolation, "agent inspection does not match its build-cache topology")
 	}
 	if rep.SSH {
 		return failf(CheckControlPlaneIsolation, "agent has SSH forwarding configured")

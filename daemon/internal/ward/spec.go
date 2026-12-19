@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
@@ -63,16 +62,6 @@ func vendorInstructionMountTarget(vendor domain.AgentVendor) string {
 		return ""
 	}
 	return ""
-}
-
-const (
-	WriterBuildCacheTarget             = "/var/lib/freeside/build-cache"
-	writerBuildCacheVolumeSizeMB int64 = 16 * 1024
-)
-
-var writerBuildCacheEnv = []string{
-	"GOCACHE=" + WriterBuildCacheTarget + "/" + buildcache.GoBuildDir,
-	"GOLANGCI_LINT_CACHE=" + WriterBuildCacheTarget + "/" + buildcache.LintDir,
 }
 
 func registrySetDigest(s HandoffSpec) (domain.Digest, error) {
@@ -222,7 +211,6 @@ func buildAgentSpec(
 	names handoffNames,
 	ownershipLabel Label,
 	proxyURL string,
-	buildCacheSeeded bool,
 	writerNonces ...string,
 ) ContainerSpec {
 	writerNonce := ""
@@ -273,14 +261,6 @@ func buildAgentSpec(
 		)
 	}
 	env := append(slices.Clone(hs.Agent.Env), proxyEnvironment(proxyURL)...)
-	if buildCacheSeeded {
-		mounts = append(mounts, Mount{
-			Type:   MountVolume,
-			Source: names.BuildCache,
-			Target: WriterBuildCacheTarget,
-		})
-		env = append(env, writerBuildCacheEnv...)
-	}
 	return ContainerSpec{
 		Size:    hs.Size,
 		Name:    names.Agent,
@@ -464,41 +444,6 @@ func seederScript(cfg Config) string {
 		"if [ ! -d " + stage + "/.git ]; then exit 92; fi; " +
 		"rm -rf " + ws + "/" + lostFoundDir + "; " +
 		"cp -a " + stage + "/. " + ws + "/; sync"
-}
-
-func buildBuildCacheSeederSpec(cfg Config, hs HandoffSpec, names handoffNames, ownershipLabel Label) ContainerSpec {
-	return ContainerSpec{
-		Size:            hs.Size,
-		Name:            names.BuildCacheSeeder,
-		Image:           cfg.ExporterImage,
-		Command:         buildCacheSeederCommand(cfg),
-		NetworkDisabled: true,
-		Mounts: []Mount{{
-			Type:   MountVolume,
-			Source: names.BuildCache,
-			Target: WriterBuildCacheTarget,
-		}},
-		Labels: append(runLabels(hs.RunID), ownershipLabel),
-	}
-}
-
-func buildCacheSeederCommand(cfg Config) []string {
-	return []string{"sh", "-c", buildCacheSeederScript(cfg)}
-}
-
-func buildCacheSeederScript(cfg Config) string {
-	ready := shellQuote(path.Join(cfg.SeedReadyDir, seedReadyFile))
-	stage := shellQuote(cfg.SeedStageDir)
-	target := shellQuote(WriterBuildCacheTarget)
-	ticks := seederScriptTicks(cfg)
-	return "set -eu; i=0; " +
-		"while [ ! -f " + ready + " ]; do " +
-		"i=$((i+1)); if [ \"$i\" -gt " + strconv.Itoa(ticks) + " ]; then exit 91; fi; " +
-		"sleep 1; done; " +
-		"rm -rf " + target + "/" + lostFoundDir + "; " +
-		"cp -a " + stage + "/. " + target + "/; " +
-		"find " + target + " -type d -exec chmod 0777 {} +; " +
-		"find " + target + " -type f -exec chmod a+rw {} +; sync"
 }
 
 func buildObserverSpec(cfg Config, hs HandoffSpec, names handoffNames, ownershipLabel Label) ContainerSpec {

@@ -20,9 +20,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
 type Config struct {
@@ -50,7 +49,6 @@ type Config struct {
 	PreJob               func(context.Context, domain.InvocationID, domain.ImageRef) error
 	Stall                func(ctx context.Context, id domain.InvocationID, report runnerio.StallReport) error
 	AdoptedRegistryHosts func(ctx context.Context, repositoryID int64) ([]string, error)
-	BuildCache           func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) runnerio.BuildCacheSource
 	Import               importer.Options
 	Preparation          []string
 	Now                  func() time.Time
@@ -89,7 +87,6 @@ type Driver struct {
 	stall               func(context.Context, domain.InvocationID, runnerio.StallReport) error
 	recoveryStall       func(context.Context, RecoveryStall) error
 	adoptedHosts        func(context.Context, int64) ([]string, error)
-	buildCache          func(context.Context, domain.BaseRevision, domain.ImageRef, string) runnerio.BuildCacheSource
 	imports             importer.Options
 	prepare             []string
 	now                 func() time.Time
@@ -171,6 +168,8 @@ type RecoveryStall struct {
 	CurrentCheck bool
 }
 
+const preparationPath = "/usr/local/bin/freeside-project-prepare"
+
 const defaultRecoveryGrace = 30 * time.Minute
 
 const defaultRecoveryNoticeAfter = 5 * time.Minute
@@ -211,17 +210,6 @@ func (d *Driver) validatedProviderRunID(id domain.InvocationID) (string, error) 
 }
 
 func (d *Driver) handoffSpec(ctx context.Context, in intent) (runnerio.HandoffSpec, error) {
-	hs, err := d.handoffSpecWithoutBuildCache(ctx, in)
-	if err != nil {
-		return runnerio.HandoffSpec{}, err
-	}
-	if d.buildCache != nil && in.Spec.StageID != domain.SpecificationStageID(in.Spec.RunID) {
-		hs.BuildCache = d.buildCache(ctx, in.Spec.Base, *in.Spec.ImageRef, in.Seed)
-	}
-	return hs, nil
-}
-
-func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (runnerio.HandoffSpec, error) {
 	if in.Spec.ImageRef == nil {
 		return runnerio.HandoffSpec{}, fmt.Errorf("%w: a warded handoff names no image", ErrUnsupportedStart)
 	}
@@ -249,7 +237,7 @@ func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (r
 			"%w: provider handoff run ID differs from the durable input",
 			ErrUnsupportedStart,
 		)
-	case providerInput.Spec.Workspace != ward.WorkspaceRef(hs.RunID):
+	case providerInput.Spec.Workspace != wardname.Name(wardname.HandoffPrefix, hs.RunID, wardname.Workspace):
 		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff workspace differs from the ward run identity",
 			ErrUnsupportedStart,
@@ -286,7 +274,7 @@ func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (r
 		)
 	case hs.BuildCache != nil:
 		return runnerio.HandoffSpec{}, fmt.Errorf(
-			"%w: provider handoff chose a build cache; it comes from the daemon",
+			"%w: provider handoff supplied an unsupported build cache",
 			ErrUnsupportedStart,
 		)
 	case !vendorInstructionsEqual(hs.Agent.VendorInstructions, in.Instructions):
@@ -494,7 +482,7 @@ func New(cfg Config) (*Driver, error) {
 	case cfg.Now == nil:
 		return nil, newError("nil clock")
 	case len(cfg.Preparation) > 0 &&
-		!slices.Equal(cfg.Preparation, []string{projectimage.PreparationPath}):
+		!slices.Equal(cfg.Preparation, []string{preparationPath}):
 		return nil, newError(
 			"preparation must be empty or the fixed project-image helper")
 	}
@@ -535,7 +523,6 @@ func New(cfg Config) (*Driver, error) {
 		stall:           cfg.Stall,
 		recoveryStall:   cfg.RecoveryStall,
 		adoptedHosts:    cfg.AdoptedRegistryHosts,
-		buildCache:      cfg.BuildCache,
 		imports:         cfg.Import, prepare: slices.Clone(cfg.Preparation),
 		now: cfg.Now, lifetime: cfg.Lifetime, hostLost: cfg.HostLost,
 		logger: pipelineLogger(
@@ -766,12 +753,6 @@ func (d *Driver) SetRecoveryLauncher(launch func(context.Context, domain.RunID, 
 
 func (d *Driver) SetRecoveryObserver(observe func(context.Context, domain.RunID, func(context.Context) error) error) {
 	d.recoveryObserver = observe
-}
-
-func (d *Driver) SetBuildCache(
-	choose func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) runnerio.BuildCacheSource,
-) {
-	d.buildCache = choose
 }
 
 func WithTaskCancellation(ctx, task context.Context) context.Context {

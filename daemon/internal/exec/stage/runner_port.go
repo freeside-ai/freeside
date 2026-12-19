@@ -108,7 +108,7 @@ func (w wardRunner) preparation(spec exec.StartSpec) []string {
 }
 
 func (w wardRunner) checkLaunch(ctx context.Context, in intent) error {
-	_, err := w.d.handoffSpecWithoutBuildCache(ctx, in)
+	_, err := w.d.handoffSpec(ctx, in)
 	return err
 }
 
@@ -292,7 +292,7 @@ func (d *Driver) releaseFinished(ctx context.Context, terminal []intent) {
 }
 
 func (d *Driver) recoverWarded(ctx context.Context, in intent) error {
-	hs, err := d.handoffSpecWithoutBuildCache(ctx, in)
+	hs, err := d.handoffSpec(ctx, in)
 	if err != nil {
 		return fmt.Errorf("%w: rebuild running handoff: %w", ErrRecoveryRetryable, err)
 	}

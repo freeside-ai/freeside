@@ -963,8 +963,7 @@ func (w *productionPublicationWorkflow) runVerification(
 		Rooms:           rooms.rooms,
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: imported.Changes,
-		BuildCache: w.verificationBuildCache(ctx, binding, checkoutDir, binding.admission.Base.BaseSHA),
-		Now:        binding.export.RecordedAt,
+		Now: binding.export.RecordedAt,
 		Policy: verify.Policy{ExtraVerificationControlPatterns: slices.Clone(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},

@@ -11,7 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestTaskCancellationRunningRecoveryKeepsRegistration(t *testing.T) {
@@ -260,7 +259,7 @@ func TestCancelLiveHandoffCommitsBeforeReturning(t *testing.T) {
 		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
-			return nil, ward.ErrHandoffCanceled
+			return nil, ctx.Err()
 		},
 		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
@@ -297,7 +296,7 @@ func TestCloseKeepsLiveHandoffRunningForRecovery(t *testing.T) {
 		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
-			return nil, ward.ErrHandoffCanceled
+			return nil, ctx.Err()
 		},
 		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
@@ -342,7 +341,7 @@ func TestTaskCancellationLiveHandoffCommitsCanceledResult(t *testing.T) {
 				t.Fatal("writer stopped before cancellation intent")
 			}
 			journalClosed = true
-			return nil, ward.ErrHandoffCanceled
+			return nil, ctx.Err()
 		},
 		quiescentFn: func(string) error {
 			if !journalClosed {

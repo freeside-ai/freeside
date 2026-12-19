@@ -533,7 +533,7 @@ func TestBuildAgentSpec(t *testing.T) {
 	cfg := testConfig()
 	hs := testHandoffSpec()
 	names := namesFor(hs.RunID)
-	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
+	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
 
 	if spec.Name != names.Agent {
 		t.Errorf("Name = %q, want %q", spec.Name, names.Agent)
@@ -563,7 +563,7 @@ func TestBuildAgentSpec(t *testing.T) {
 		t.Errorf("live-read mount = %+v, want %q ro at %q",
 			liveRead, names.LiveRead, LiveReadMountTarget)
 	}
-	if err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, false); err != nil {
+	if err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false); err != nil {
 		t.Errorf("validateAgentSpec(generated) = %v, want nil", err)
 	}
 }
@@ -591,7 +591,7 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 		t.Fatalf("leased fixture: Validate() = %v, want nil", err)
 	}
 	names := namesFor(hs.RunID)
-	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
+	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
 
 	if len(spec.Mounts) != 5 {
 		t.Fatalf("len(Mounts) = %d, want 5", len(spec.Mounts))
@@ -613,7 +613,7 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 		t.Errorf("writableCredentialTarget() = %q, want %q", got, want)
 	}
 	if err := validateAgentSpec(
-		cfg, spec, names, writableCredentialTarget(hs), true, hs.Agent.LaunchState, false, false, false,
+		cfg, spec, names, writableCredentialTarget(hs), true, hs.Agent.LaunchState, false, false,
 	); err != nil {
 		t.Errorf("validateAgentSpec(generated leased) = %v, want nil", err)
 	}
@@ -799,7 +799,7 @@ func TestAgentSpecLeasedGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
 	hs := testLeasedHandoffSpec()
-	spec := buildAgentSpec(cfg, hs, namesFor(hs.RunID), testOwnershipLabel(), "http://127.0.0.1:12345", false)
+	spec := buildAgentSpec(cfg, hs, namesFor(hs.RunID), testOwnershipLabel(), "http://127.0.0.1:12345")
 	got, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal leased agent spec: %v", err)

@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestPinnedClaudeUsageDriverLive(t *testing.T) {
@@ -69,9 +68,9 @@ func TestLiveClaudeWriterUsage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	launch := newLiveClaudeLaunch(ctx, t)
-	observe := func() ward.SetupTokenIntegrity {
+	observe := func() runnerio.SetupTokenIntegrity {
 		t.Helper()
-		seen, err := ward.ObserveSetupTokenIntegrity(ctx, launch.runtime, launch.exporter, launch.volume, nil)
+		seen, err := launch.fixture.Observe(ctx)
 		if err != nil {
 			t.Fatal("observe credential volume:", err)
 		}

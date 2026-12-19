@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -36,13 +35,6 @@ func confirmVerificationProcessExit(cmd *exec.Cmd, err error) error {
 }
 
 const ProjectRecipePath = "/usr/local/share/freeside/project-recipe.json"
-
-const buildCacheMount = "/freeside-build-cache"
-
-var buildCacheEnv = []string{
-	"GOCACHE=" + buildCacheMount + "/" + buildcache.GoBuildDir,
-	"GOLANGCI_LINT_CACHE=" + buildCacheMount + "/" + buildcache.LintDir,
-}
 
 type ProjectImageRoom struct {
 	containerPath string
@@ -102,14 +94,12 @@ func newProjectImageRoom(
 	}
 }
 
-var _ verify.BuildCacheRoom = (*ProjectImageRoom)(nil)
-
 func (r *ProjectImageRoom) ReadRecipe(ctx context.Context) ([]byte, error) {
 	if r == nil || r.runtime == nil || r.readCommand == nil || r.containerPath == "" {
 		return nil, errors.New("project-image verification room is not initialized")
 	}
 	result, err := r.runImageCommand(
-		ctx, "", "", []string{"/bin/cat", ProjectRecipePath}, nil, verify.DefaultMaxRecipeBytes,
+		ctx, "", []string{"/bin/cat", ProjectRecipePath}, nil, verify.DefaultMaxRecipeBytes,
 		r.readCommand,
 	)
 	if err != nil {
@@ -142,25 +132,6 @@ func (r *ProjectImageRoom) RunEnv(
 	workdir string,
 	argv, env []string,
 ) (verify.StepResult, error) {
-	return r.run(ctx, workdir, "", argv, env)
-}
-
-func (r *ProjectImageRoom) RunWithBuildCache(
-	ctx context.Context, workdir, cacheDir string, argv, env []string,
-) (verify.StepResult, error) {
-	cache, err := authenticateVerificationDirectory("build cache", cacheDir)
-	if err != nil {
-		return verify.StepResult{}, err
-	}
-	if err := verify.CheckRoomEnv(env, "GOCACHE", "GOLANGCI_LINT_CACHE"); err != nil {
-		return verify.StepResult{}, err
-	}
-	return r.run(ctx, workdir, cache, argv, env)
-}
-
-func (r *ProjectImageRoom) run(
-	ctx context.Context, workdir, cache string, argv, env []string,
-) (verify.StepResult, error) {
 	if r == nil || r.runtime == nil || r.runCommand == nil || r.containerPath == "" {
 		return verify.StepResult{}, errors.New("project-image verification room is not initialized")
 	}
@@ -174,24 +145,24 @@ func (r *ProjectImageRoom) run(
 	if err := verify.CheckRoomEnv(env, "HOME", "LC_ALL"); err != nil {
 		return verify.StepResult{}, err
 	}
-	prepared, err := r.runContainer(ctx, workspace, "", r.image.PreparationCommand, nil)
+	prepared, err := r.runContainer(ctx, workspace, r.image.PreparationCommand, nil)
 	if err != nil || prepared.ExitCode != 0 {
 		return prepared, err
 	}
-	return r.runContainer(ctx, workspace, cache, argv, env)
+	return r.runContainer(ctx, workspace, argv, env)
 }
 
 func (r *ProjectImageRoom) runContainer(
 	ctx context.Context,
-	workspace, cache string,
+	workspace string,
 	argv, env []string,
 ) (result verify.StepResult, err error) {
-	return r.runImageCommand(ctx, workspace, cache, argv, env, r.maxOutput, r.runCommand)
+	return r.runImageCommand(ctx, workspace, argv, env, r.maxOutput, r.runCommand)
 }
 
 func (r *ProjectImageRoom) runImageCommand(
 	ctx context.Context,
-	workspace, cache string,
+	workspace string,
 	argv, env []string,
 	maxOutput int64,
 	command verificationCommand,
@@ -228,12 +199,6 @@ func (r *ProjectImageRoom) runImageCommand(
 			"--env", "HOME=/tmp/freeside-home",
 			"--env", "LC_ALL=C",
 		)
-		if cache != "" {
-			args = append(args, "--volume", cache+":"+buildCacheMount)
-			for _, entry := range buildCacheEnv {
-				args = append(args, "--env", entry)
-			}
-		}
 		for _, entry := range env {
 			args = append(args, "--env", entry)
 		}
