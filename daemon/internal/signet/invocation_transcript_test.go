@@ -636,3 +636,157 @@ func TestInvocationTranscriptFormatFollowsTheAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexWriterTranscriptUsesCodexJSONLForLiveAndFinalRecords(t *testing.T) {
+	t.Parallel()
+	f := newTranscriptFixture(t)
+	runID := domain.RunID("run-codex-writer-transcript")
+	liveInv := domain.InvocationID("inv-codex-writer-live")
+	finalInv := domain.InvocationID("inv-codex-writer-final")
+
+	codexAuthID := domain.AuthIdentityID("codex-main")
+	codexManifest := domain.Digest("sha256:" + strings.Repeat("9", 64))
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(t.Context(), domain.AuthIdentity{
+			ID: codexAuthID, Provider: domain.AuthProviderOpenAI, AccountBinding: "acct-codex-1",
+			AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
+			Interim: domain.InterimClientFacts{AuthStoreVolume: "/var/codex/auth.json", RefreshStrategy: domain.RefreshOnDemand},
+		}, transcriptFixtureTime.Add(-2*time.Minute)); err != nil {
+			return err
+		}
+		if err := tx.RecordClientEnrollment(t.Context(), domain.ClientEnrollment{
+			ID: "codex-main/codex_cli", AuthIdentityID: codexAuthID,
+			HarnessClient: domain.HarnessClientCodexCLI, Route: "openai_chatgpt_codex",
+			AuthMethod: domain.AuthMethodOAuth, CredentialMode: domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: "acct-codex-1",
+		}, transcriptFixtureTime.Add(-time.Minute)); err != nil {
+			return err
+		}
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(t.Context(), codexAuthID, "inv-adopt-codex",
+			&domain.LeaseGenerationBinding{
+				EnrollmentID: "codex-main/codex_cli", Generation: 0,
+				AuthStoreVolume: "/var/codex/auth.json", StoreManifestDigest: &codexManifest,
+			}, transcriptFixtureTime.Add(-50*time.Second), transcriptFixtureTime.Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		_, err = tx.AppendEnrollmentGeneration(t.Context(), domain.EnrollmentGeneration{
+			EnrollmentID: "codex-main/codex_cli", AuthStoreVolume: "/var/codex/auth.json",
+			StoreManifestDigest: &codexManifest, LeaseFence: lease.Fence,
+			TokenExpiry:    new(transcriptFixtureTime.Add(48 * time.Hour)),
+			AccountBinding: "acct-codex-1", RecordedAt: transcriptFixtureTime.Add(-40 * time.Second),
+		}, transcriptFixtureTime.Add(-40*time.Second))
+		return err
+	})
+	seedCodexWriter := func(r domain.RunID, inv domain.InvocationID, claims ...domain.AgentClaim) {
+		attempt := corpusAttempt(r, inv)
+		agentInvocation, err := domain.NewAgentInvocation(
+			inv, []domain.ArtifactID{domain.ArtifactID("spec-" + inv)}, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := corpusRun(r, attempt)
+		run.Stages[0].Name = "implementation"
+		d1 := domain.Digest("sha256:" + strings.Repeat("1", 64))
+		d2 := domain.Digest("sha256:" + strings.Repeat("2", 64))
+		d3 := domain.Digest("sha256:" + strings.Repeat("3", 64))
+		d4 := domain.Digest("sha256:" + strings.Repeat("4", 64))
+		run.SpecDigest = d1
+		run.PolicyDigest = d3
+		snap, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
+			InputDigest:         d1,
+			SpecificationDigest: d1,
+			PromptPackageDigest: d2,
+			PolicyDigest:        d3,
+			VendorInstructions: &domain.VendorInstructionSnapshot{
+				Vendor:   domain.AgentVendorCodex,
+				Delivery: domain.VendorInstructionDeliveryAppendFile,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		authID := codexAuthID
+		adm, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+			InvocationID:   inv,
+			RunID:          r,
+			StageID:        corpusStageID(r),
+			AttemptID:      attempt.ID,
+			Backend:        string(domain.BackendCordonedHostProcess),
+			Capabilities:   domain.CapabilitySnapshot{domain.CapDetachableWorkspace, domain.CapPostExitExport, domain.CapReadOnlyRemount},
+			OperatingMode:  domain.ModeAttendedDev,
+			CredentialMode: domain.CredentialSubscriptionContained,
+			EgressProfile:  domain.EgressHostOpen,
+			ImageRef:       domain.ImageRef("ghcr.io/owner/repo@sha256:" + strings.Repeat("5", 64)),
+			SpecDigest:     d1,
+			PolicyDigest:   d3,
+			InputDigest:    d1,
+			StageInputs:    &snap,
+			Base: domain.BaseRevision{
+				Repo: "owner/repo", RepositoryID: 1, BaseRef: "main",
+				BaseSHA: strings.Repeat("a", 40),
+			},
+			Workspace:       "ws-" + string(inv),
+			AuthIdentityID:  &authID,
+			ExecutionHostID: domain.DaemonHostID,
+			AdmittedAt:      transcriptFixtureTime,
+			AgentBinding: &domain.AdmissionAgentBinding{
+				AgentDigest:          d1,
+				LaunchDigest:         d2,
+				TreatmentDigest:      d3,
+				LineupRevision:       d4,
+				EnrollmentID:         "codex-main/codex_cli",
+				EnrollmentGeneration: 1,
+				StoreManifestDigest:  &codexManifest,
+				EffectiveEgress:      []string{"chatgpt.com:443"},
+				RouteModelID:         "gpt-6.1-terra",
+				NativeEffort:         "high",
+				SelectionSource:      domain.AgentSelectionSourceLineup,
+				SelectionDigest:      d1,
+				SelectionModelID:     "gpt-6.1-terra",
+				SelectionEffort:      string(domain.EffortHigh),
+				HarnessClient:        domain.HarnessClientCodexCLI,
+				LineageGroup:         domain.LineageGroupOf(domain.HarnessClientCodexCLI, "gpt-6.1-terra"),
+				CostOwner:            "operator",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mustWrite(t, func(tx *store.WriteTx) error {
+			if err := tx.PutRun(t.Context(), run); err != nil {
+				return err
+			}
+			if err := tx.RecordExecutionAdmission(t.Context(), adm); err != nil {
+				return err
+			}
+			if err := tx.PutAgentInvocation(t.Context(), agentInvocation); err != nil {
+				return err
+			}
+			if len(claims) == 0 {
+				return nil
+			}
+			return tx.PutAgentClaims(t.Context(), inv, claims)
+		})
+	}
+
+	line := []byte("{\"type\":\"turn.completed\"}\n")
+	*f.live = &stubLive{
+		availability: signet.InvocationTranscriptLive,
+		live:         &signet.LiveTranscript{Start: 0, End: int64(len(line)), Records: line},
+	}
+	seedCodexWriter(runID, liveInv)
+	liveGot := f.mustGet(t, runID, liveInv)
+	if liveGot.Format != signet.InvocationTranscriptCodexJSONL || liveGot.Availability != signet.InvocationTranscriptLive {
+		t.Fatalf("live Codex writer transcript = (%q, %q), want (codex_jsonl, live)", liveGot.Format, liveGot.Availability)
+	}
+
+	finalDigest := f.storeBytes(t, line)
+	seedCodexWriter("run-codex-writer-final", finalInv,
+		transcriptClaimFixture(finalInv, "agent-transcript-codex-final", finalDigest, domain.EvidenceMediaApplicationJSONL))
+	finalGot := f.mustGet(t, "run-codex-writer-final", finalInv)
+	if finalGot.Format != signet.InvocationTranscriptCodexJSONL || finalGot.Availability != signet.InvocationTranscriptAvailable {
+		t.Fatalf("final Codex writer transcript = (%q, %q), want (codex_jsonl, available)", finalGot.Format, finalGot.Availability)
+	}
+}

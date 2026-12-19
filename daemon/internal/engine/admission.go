@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -51,6 +52,7 @@ type AdmissionEnvironment struct {
 	PromptPackageDigest       domain.Digest
 	ReviewConfigurationDigest domain.Digest
 	VendorInstructions        VendorInstructionConfig
+	VendorInstructionsFor     map[domain.AgentVendor]VendorInstructionConfig
 	Base                      domain.BaseRevision
 	Workspace                 string
 	AuthIdentityID            *domain.AuthIdentityID
@@ -65,9 +67,24 @@ func (e AdmissionEnvironment) clone() AdmissionEnvironment {
 		identity := *e.AuthIdentityID
 		e.AuthIdentityID = &identity
 	}
+	if e.VendorInstructionsFor != nil {
+		cloned := make(map[domain.AgentVendor]VendorInstructionConfig, len(e.VendorInstructionsFor))
+		for vendor, cfg := range e.VendorInstructionsFor {
+			cfg.ForbiddenHostPaths = slices.Clone(cfg.ForbiddenHostPaths)
+			cloned[vendor] = cfg
+		}
+		e.VendorInstructionsFor = cloned
+	}
 	if e.Agents != nil {
 		agents := *e.Agents
 		agents.EffectiveEgress = slices.Clone(agents.EffectiveEgress)
+		if agents.VendorEffectiveEgress != nil {
+			byVendor := make(map[domain.AgentVendor][]string, len(agents.VendorEffectiveEgress))
+			for vendor, endpoints := range agents.VendorEffectiveEgress {
+				byVendor[vendor] = slices.Clone(endpoints)
+			}
+			agents.VendorEffectiveEgress = byVendor
+		}
 		e.Agents = &agents
 	}
 	if e.BackupEncryptionWaiver != nil {
@@ -485,6 +502,14 @@ func WithAdmission(backend exec.RunnerBackend, floor []exec.Capability, env Admi
 		}
 		if err := env.VendorInstructions.validate(); err != nil {
 			return fmt.Errorf("with admission: %w", err)
+		}
+		for vendor, cfg := range env.VendorInstructionsFor {
+			if cfg.Vendor != vendor {
+				return fmt.Errorf("with admission: vendor instruction config for %q declares vendor %q", vendor, cfg.Vendor)
+			}
+			if err := cfg.validate(); err != nil {
+				return fmt.Errorf("with admission: vendor %s: %w", vendor, err)
+			}
 		}
 		if env.Agents != nil {
 			if err := env.Agents.validate(); err != nil {
@@ -937,14 +962,6 @@ func (e *Engine) admitAttemptIn(
 				"admit invocation %q: %w", invocationID, err)
 		}
 	}
-	stageInputs, err := e.stageInputSnapshot(
-		ctx, binding, inputDigest, promptPackageDigest, isSpecification, hasRole,
-	)
-	if err != nil {
-		return store.AdmissionOffers{}, false, fmt.Errorf(
-			"admit invocation %q stage inputs: %w", invocationID,
-			undeliverableWriterInputs(binding.run, stage, invocationID, err))
-	}
 	var profileDigest *domain.Digest
 	if env.OperatingMode == domain.ModeUnattended || env.BackupEncryptionWaiver != nil {
 		var profile domain.AutomationTrustProfile
@@ -1014,6 +1031,25 @@ func (e *Engine) admitAttemptIn(
 	} else {
 		admittedAt = e.admission.now()
 	}
+	var (
+		admittedVendor domain.AgentVendor
+		extraForbidden []string
+	)
+	if len(hosts) > 0 && hosts[0].agent != nil {
+		admittedVendor = hosts[0].agent.adapter.Vendor
+		if admittedVendor == domain.AgentVendorCodex &&
+			filepath.IsAbs(hosts[0].agent.generation.AuthStoreVolume) {
+			extraForbidden = append(extraForbidden, hosts[0].agent.generation.AuthStoreVolume)
+		}
+	}
+	stageInputs, err := e.stageInputSnapshotForVendor(
+		ctx, binding, inputDigest, promptPackageDigest, isSpecification, hasRole, admittedVendor, extraForbidden...,
+	)
+	if err != nil {
+		return store.AdmissionOffers{}, false, fmt.Errorf(
+			"admit invocation %q stage inputs: %w", invocationID,
+			undeliverableWriterInputs(binding.run, stage, invocationID, err))
+	}
 	settings, err := admissionSettingsRevisions(env.InstanceSettingsRevision, project.SettingsRevision)
 	if err != nil {
 		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
@@ -1076,6 +1112,7 @@ func signedInHosts(
 	resolve func(domain.ExecutionHostID) (agentAdmission, error),
 ) ([]hostAdmission, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
 	var signedIn []hostAdmission
+	var hostRefusal error
 	closedBy := make(map[domain.ExecutionHostID][]domain.ExecutionHostCondition, len(hosts)+len(closed))
 	for _, host := range hosts {
 		agent, err := resolve(host.host)
@@ -1083,8 +1120,16 @@ func signedInHosts(
 			closedBy[host.host] = []domain.ExecutionHostCondition{domain.ExecutionHostNoAntigravitySignIn}
 			continue
 		}
+		if errors.Is(err, errCodexWriterHostRefused) {
+			hostRefusal = err
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if agent.launch.Writer && agent.adapter.Vendor == domain.AgentVendorCodex {
+			host.agent = &agent
+			return []hostAdmission{host}, closed, nil
 		}
 		if !agent.enrollment.AuthMethod.SignsInPerHost() {
 			for i := range hosts {
@@ -1095,16 +1140,33 @@ func signedInHosts(
 		host.agent = &agent
 		signedIn = append(signedIn, host)
 	}
+	if hostRefusal != nil && len(signedIn) == 0 {
+		if conditions, ok := closed[domain.DaemonHostID]; ok {
+			hold := domain.CordonedLaunchHold{
+				Hosts: []domain.CordonedLaunchHost{{HostID: domain.DaemonHostID, Conditions: slices.Clone(conditions)}},
+			}
+			return nil, nil, errors.Join(errHostsClosed, &domain.CordonedLaunchCapError{Hold: hold})
+		}
+		return nil, nil, hostRefusal
+	}
 	for host, conditions := range closed {
-		closedBy[host] = slices.Clone(conditions)
 		if _, err := resolve(host); errors.Is(err, domain.ErrNoAntigravitySignIn) {
-			closedBy[host] = append(closedBy[host], domain.ExecutionHostNoAntigravitySignIn)
+			closedBy[host] = append(slices.Clone(conditions), domain.ExecutionHostNoAntigravitySignIn)
+		} else if errors.Is(err, errCodexWriterHostRefused) {
+			if hostRefusal == nil {
+				hostRefusal = err
+			}
 		} else if err != nil {
 			return nil, nil, err
+		} else {
+			closedBy[host] = slices.Clone(conditions)
 		}
 	}
 	if len(signedIn) > 0 {
 		return signedIn, closedBy, nil
+	}
+	if len(closedBy) == 0 && hostRefusal != nil {
+		return nil, nil, hostRefusal
 	}
 	var hold domain.CordonedLaunchHold
 	for _, host := range slices.Sorted(maps.Keys(closedBy)) {
@@ -1269,21 +1331,48 @@ func discussionExtension(mediaType domain.TaskAttachmentMediaType) string {
 
 const imageInputArtifactType = domain.ArtifactKindImage
 
-func (e *Engine) stageInputSnapshot(
+func (e AdmissionEnvironment) vendorInstructionsFor(vendor domain.AgentVendor) (VendorInstructionConfig, error) {
+	if vendor == "" {
+		return e.VendorInstructions, nil
+	}
+	if cfg, ok := e.VendorInstructionsFor[vendor]; ok {
+		return cfg, nil
+	}
+	if e.VendorInstructions.Vendor == vendor {
+		return e.VendorInstructions, nil
+	}
+	return VendorInstructionConfig{}, fmt.Errorf("no vendor instruction configuration for %s", vendor)
+}
+
+func (e *Engine) stageInputSnapshotForVendor(
 	ctx context.Context, binding invocationBinding, inputDigest, promptPackageDigest domain.Digest,
-	isSpecification, wardWriter bool,
+	isSpecification, wardWriter bool, vendor domain.AgentVendor, extraForbidden ...string,
 ) (domain.StageInputSnapshot, error) {
-	return e.stageInputSnapshotWithArtifacts(
-		ctx, binding, inputDigest, promptPackageDigest, isSpecification, wardWriter, nil)
+	return e.stageInputSnapshotWithArtifactsForVendor(
+		ctx, binding, inputDigest, promptPackageDigest, isSpecification, wardWriter, nil, vendor, extraForbidden...)
 }
 
 func (e *Engine) stageInputSnapshotWithArtifacts(
 	ctx context.Context, binding invocationBinding, inputDigest, promptPackageDigest domain.Digest,
 	isSpecification, wardWriter bool, prospective map[domain.ArtifactID]domain.Artifact,
 ) (domain.StageInputSnapshot, error) {
-	vendorInstructions, vendorBody, err := snapshotVendorInstructions(
-		ctx, e.admission.environment.VendorInstructions,
-	)
+	return e.stageInputSnapshotWithArtifactsForVendor(
+		ctx, binding, inputDigest, promptPackageDigest, isSpecification, wardWriter, prospective, "")
+}
+
+func (e *Engine) stageInputSnapshotWithArtifactsForVendor(
+	ctx context.Context, binding invocationBinding, inputDigest, promptPackageDigest domain.Digest,
+	isSpecification, wardWriter bool, prospective map[domain.ArtifactID]domain.Artifact, vendor domain.AgentVendor,
+	extraForbidden ...string,
+) (domain.StageInputSnapshot, error) {
+	instructionConfig, err := e.admission.environment.vendorInstructionsFor(vendor)
+	if err != nil {
+		return domain.StageInputSnapshot{}, err
+	}
+	if len(extraForbidden) > 0 {
+		instructionConfig.ForbiddenHostPaths = append(slices.Clone(instructionConfig.ForbiddenHostPaths), extraForbidden...)
+	}
+	vendorInstructions, vendorBody, err := snapshotVendorInstructions(ctx, instructionConfig)
 	if err != nil {
 		return domain.StageInputSnapshot{}, err
 	}

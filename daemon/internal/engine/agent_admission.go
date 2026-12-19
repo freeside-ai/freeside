@@ -30,13 +30,33 @@ func (e *AgentAdmissionRefusal) Unwrap() error { return e.err }
 const cliSubmissionIdentityPrefix = "cli:"
 
 type AgentSelection struct {
-	Tree            agenttree.Tree
-	LineupRevision  domain.Digest
-	Launch          func(domain.RoleName) (domain.LaunchSpec, error)
-	EffectiveEgress []string
-	AttemptBudget   time.Duration
-	ExpiryMargin    time.Duration
-	Gate            func(context.Context) error
+	Tree                  agenttree.Tree
+	LineupRevision        domain.Digest
+	Launch                func(domain.RoleName) (domain.LaunchSpec, error)
+	EffectiveEgress       []string
+	VendorEffectiveEgress map[domain.AgentVendor][]string
+	AttemptBudget         time.Duration
+	ExpiryMargin          time.Duration
+	Gate                  func(context.Context) error
+}
+
+func (s AgentSelection) egressFor(vendor domain.AgentVendor) []string {
+	if len(s.VendorEffectiveEgress) > 0 {
+		return s.VendorEffectiveEgress[vendor]
+	}
+	return s.EffectiveEgress
+}
+
+func harnessVendor(client domain.HarnessClientKind) domain.AgentVendor {
+	switch client {
+	case domain.HarnessClientClaudeCode:
+		return domain.AgentVendorClaude
+	case domain.HarnessClientCodexCLI:
+		return domain.AgentVendorCodex
+	case domain.HarnessClientAntigravityCLI:
+		return domain.AgentVendorAntigravity
+	}
+	return ""
 }
 
 type RoleAgent struct {
@@ -268,7 +288,11 @@ func (s AgentSelection) adapterProofSubstitute(
 	if !ok {
 		return RoleAgent{}, false, nil
 	}
-	for _, authority := range s.EffectiveEgress {
+	egress := s.egressFor(harnessVendor(enrollment.HarnessClient))
+	if len(egress) == 0 {
+		return RoleAgent{}, false, nil
+	}
+	for _, authority := range egress {
 		if !slices.Contains(route.InferenceAuthorities, authority) {
 			return RoleAgent{}, false, nil
 		}
@@ -941,7 +965,7 @@ func (s AgentSelection) validate() error {
 		return fmt.Errorf("agent selection lineup revision %q is not canonical", s.LineupRevision)
 	case s.Launch == nil:
 		return errors.New("agent selection has no launch source")
-	case len(s.EffectiveEgress) == 0:
+	case len(s.EffectiveEgress) == 0 && len(s.VendorEffectiveEgress) == 0:
 		return errors.New("agent selection has no effective egress")
 	case s.AttemptBudget <= 0:
 		return errors.New("agent selection attempt budget is not positive")
@@ -1075,6 +1099,13 @@ func resolveAgentAdmissionOn(
 	if err := checkCodexWriterClass(agent, launch, class); err != nil {
 		return refuse(domain.AdmissionCheckAgentLaunchCoverage, "%v", err)
 	}
+	if err := checkCodexWriterHost(agent, launch, host); err != nil {
+		refused.Check = domain.AdmissionCheckAgentLaunchCoverage
+		return agentAdmission{}, &AgentAdmissionRefusal{
+			Refusal: refused,
+			err:     fmt.Errorf("role %s: %w: %w", role, err, ErrAgentNotAdmissible),
+		}
+	}
 	enrollment, generation := agent.Enrollment, agent.Generation
 	if agent.Line.PromptDigest != promptDigest {
 		return refuse(domain.AdmissionCheckAgentPrompt, "the lineup selects prompt %s, the attempt runs %s", agent.Line.PromptDigest, promptDigest)
@@ -1097,12 +1128,16 @@ func resolveAgentAdmissionOn(
 	if err := domain.ValidateGenerationExpiryMargin(enrollment, generation, deadline, selection.ExpiryMargin); err != nil {
 		return refuse(domain.AdmissionCheckAgentCredentialExpiry, "%v", err)
 	}
-	for _, authority := range selection.EffectiveEgress {
+	egress := selection.egressFor(adapter.Vendor)
+	if len(egress) == 0 {
+		return refuse(domain.AdmissionCheckAgentEgressAuthority, "no effective egress is configured for vendor %s", adapter.Vendor)
+	}
+	for _, authority := range egress {
 		if !slices.Contains(agent.Route.InferenceAuthorities, authority) {
 			return refuse(domain.AdmissionCheckAgentEgressAuthority, "provider endpoint %q is outside the route's inference authorities", authority)
 		}
 	}
-	binding, err := selectionBinding(agent, launch, selection.LineupRevision, selection.EffectiveEgress)
+	binding, err := selectionBinding(agent, launch, selection.LineupRevision, egress)
 	if err != nil {
 		return refuse(domain.AdmissionCheckAgentSnapshot, "%v", err)
 	}

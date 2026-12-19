@@ -267,7 +267,14 @@ func CheckWriterRoles(
 	ctx context.Context, st *store.Store, agents engine.AgentSelection,
 	prompts map[domain.RoleName]domain.Digest, now time.Time,
 ) *RoleAdmissionError {
-	return checkWriterRolesOn(ctx, st, agents, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts, now)
+	return CheckWriterRolesOn(ctx, st, agents, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts, now)
+}
+
+func CheckWriterRolesOn(
+	ctx context.Context, st *store.Store, agents engine.AgentSelection, class domain.RunnerBackendClass,
+	prompts map[domain.RoleName]domain.Digest, now time.Time,
+) *RoleAdmissionError {
+	return checkWriterRolesOn(ctx, st, agents, class, prompts, now)
 }
 
 func checkWriterRolesOn(

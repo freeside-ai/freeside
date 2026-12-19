@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
@@ -41,33 +42,47 @@ type cordonLauncher interface {
 	AntigravityCall(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
 }
 
+type codexWriteLauncher interface {
+	CodexWrite(context.Context, cordon.CodexWriteRequest) (cordon.LaunchResult, error)
+	HasCodexCLI() bool
+}
+
+type codexWriterAccessFunc func(
+	ctx context.Context, runID domain.RunID, identity domain.AuthIdentityID, snapshotPath string,
+	admitted *credential.CodexAdmissionGeneration,
+) (runnerio.CodexAccessSnapshot, error)
+
 type cordonGate struct {
-	backend    cordonLauncher
-	host       domain.ExecutionHostID
-	probe      func(context.Context, domain.RunnerBackendClass) error
-	settle     func(context.Context, domain.RunnerBackendClass, error) error
-	deviceHold func(ctx context.Context, runID string, hold *cordon.DeviceHold) error
-	desktop    *hostDesktop
-	facts      func() *cordon.HostFacts
-	lost       func(context.Context) (bool, error)
-	admission  func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
-	readToken  func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
-	inputBlobs runnerio.InputBlobSource
-	unattended bool
-	scanRoot   string
-	logger     *slog.Logger
-	detaching  atomic.Bool
+	backend      cordonLauncher
+	codexBackend codexWriteLauncher
+	host         domain.ExecutionHostID
+	probe        func(context.Context, domain.RunnerBackendClass) error
+	settle       func(context.Context, domain.RunnerBackendClass, error) error
+	deviceHold   func(ctx context.Context, runID string, hold *cordon.DeviceHold) error
+	desktop      *hostDesktop
+	facts        func() *cordon.HostFacts
+	lost         func(context.Context) (bool, error)
+	admission    func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
+	readToken    func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
+	codexAccess  codexWriterAccessFunc
+	inputBlobs   runnerio.InputBlobSource
+	unattended   bool
+	scanRoot     string
+	logger       *slog.Logger
+	detaching    atomic.Bool
 }
 
 var (
-	_ stage.CordonGate = (*cordonGate)(nil)
-	_ cordonLauncher   = (*cordon.Backend)(nil)
-	_ cordonLauncher   = (*cordonhost.Client)(nil)
+	_ stage.CordonGate   = (*cordonGate)(nil)
+	_ cordonLauncher     = (*cordon.Backend)(nil)
+	_ cordonLauncher     = (*cordonhost.Client)(nil)
+	_ codexWriteLauncher = (*cordon.Backend)(nil)
 )
 
 type cordonGateConfig struct {
 	store        *store.Store
 	readToken    func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
+	codexAccess  codexWriterAccessFunc
 	inputBlobs   runnerio.InputBlobSource
 	unattended   bool
 	scanRoot     string
@@ -78,8 +93,12 @@ type cordonGateConfig struct {
 func newCordonGate(
 	launcher cordonLauncher, host domain.ExecutionHostID, proofs *cordonProofs, cfg cordonGateConfig,
 ) *cordonGate {
+	var codexBackend codexWriteLauncher
+	if host == domain.DaemonHostID {
+		codexBackend, _ = launcher.(codexWriteLauncher)
+	}
 	return &cordonGate{
-		backend: launcher, host: host,
+		backend: launcher, codexBackend: codexBackend, host: host,
 		probe: func(ctx context.Context, class domain.RunnerBackendClass) error {
 			return proofs.PreJob(ctx, host, class)
 		},
@@ -98,7 +117,7 @@ func newCordonGate(
 			})
 			return admission, err
 		},
-		readToken: cfg.readToken, inputBlobs: cfg.inputBlobs,
+		readToken: cfg.readToken, codexAccess: cfg.codexAccess, inputBlobs: cfg.inputBlobs,
 		unattended: cfg.unattended, scanRoot: cfg.scanRoot, logger: cfg.logger,
 	}
 }
@@ -171,7 +190,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	if err := g.refuseLost(ctx); err != nil {
 		return stage.CordonEnd{}, err
 	}
-	class, token, requireProof, err := g.launchCredential(ctx, launch.InvocationID)
+	class, requireProof, runLaunch, err := g.prepareLaunch(ctx, launch)
 	if err != nil {
 		if g.detaching.Load() {
 			return stage.CordonEnd{}, fmt.Errorf("%w: %w", stage.ErrCordonDetached, err)
@@ -200,11 +219,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		if class.NeedsSimulator() {
 			ended = g.watchDeviceHold(ctx, launch.RunID)
 		}
-		res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
-			Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
-			Prompt: launch.Prompt, HostInstructions: launch.Instructions, Args: launch.Args, Token: token, RequireProof: requireProof,
-			Inputs: launch.Inputs, InputBlobs: g.inputBlobs, AskUsage: launch.AskUsage,
-		})
+		res, err := runLaunch(launchCtx)
 		ended(err)
 		if err != nil && (requireProof || pinCheckFailed(err)) {
 			if settleErr := g.settle(ctx, class, err); settleErr != nil {
@@ -217,6 +232,81 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		return stage.CordonEnd{}, cordonPortError(err)
 	}
 	return g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
+}
+
+func (g *cordonGate) prepareLaunch(
+	ctx context.Context, launch stage.CordonLaunch,
+) (domain.RunnerBackendClass, bool, func(context.Context) (cordon.LaunchResult, error), error) {
+	admission, err := g.admission(ctx, launch.InvocationID)
+	if err != nil {
+		return "", false, nil, fmt.Errorf("read the admission of %s: %w", launch.InvocationID, err)
+	}
+	class := domain.RunnerBackendClass(admission.Backend)
+	if !launchable(class, g.host) {
+		return "", false, nil, fmt.Errorf(
+			"admission %s names backend %q, which this host's cordon doesn't launch", launch.InvocationID, admission.Backend)
+	}
+	binding := admission.AgentBinding
+	if binding == nil {
+		return "", false, nil, fmt.Errorf("admission %s binds no enrollment generation", launch.InvocationID)
+	}
+	requireProof := g.requiresProof(admission)
+	switch binding.HarnessClient {
+	case "", domain.HarnessClientClaudeCode:
+		token, err := g.readToken(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
+		if err != nil {
+			return "", false, nil, fmt.Errorf("enrollment %s generation %d: %w",
+				binding.EnrollmentID, binding.EnrollmentGeneration, err)
+		}
+		req := cordon.LaunchRequest{
+			Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
+			Prompt: launch.Prompt, HostInstructions: launch.Instructions, Args: launch.Args, Token: token, RequireProof: requireProof,
+			Inputs: launch.Inputs, InputBlobs: g.inputBlobs, AskUsage: launch.AskUsage,
+		}
+		return class, requireProof, func(launchCtx context.Context) (cordon.LaunchResult, error) {
+			return g.backend.Launch(launchCtx, req)
+		}, nil
+	case domain.HarnessClientCodexCLI:
+		if class != domain.BackendCordonedHostProcess {
+			return "", false, nil, fmt.Errorf("a Codex writer runs only under %s, not %q",
+				domain.BackendCordonedHostProcess, class)
+		}
+		if g.host != domain.DaemonHostID || g.codexBackend == nil || !g.codexBackend.HasCodexCLI() {
+			return "", false, nil, fmt.Errorf("host %q has no pinned Codex CLI for a cordoned writer", g.host)
+		}
+		if g.codexAccess == nil {
+			return "", false, nil, errors.New("cordon gate has no Codex access snapshot reader")
+		}
+		if admission.AuthIdentityID == nil || *admission.AuthIdentityID == "" {
+			return "", false, nil, fmt.Errorf("admission %s names no auth identity for its Codex writer", launch.InvocationID)
+		}
+		if launch.Instructions.Vendor != domain.AgentVendorCodex {
+			return "", false, nil, fmt.Errorf("codex writer launch carries %q instructions", launch.Instructions.Vendor)
+		}
+		if launch.AskUsage {
+			return "", false, nil, errors.New("codex writer launch does not support Claude usage queries")
+		}
+		snapshot, err := g.codexAccess(ctx, admission.RunID, *admission.AuthIdentityID, binding.AuthStoreVolume,
+			&credential.CodexAdmissionGeneration{
+				EnrollmentID: binding.EnrollmentID, Generation: binding.EnrollmentGeneration,
+			})
+		if err != nil {
+			return "", false, nil, fmt.Errorf("identity %s generation %d access snapshot: %w",
+				*admission.AuthIdentityID, binding.EnrollmentGeneration, err)
+		}
+		instructions := launch.Instructions
+		req := cordon.CodexWriteRequest{
+			Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
+			Prompt: launch.Prompt, HostInstructions: &instructions, Args: launch.Args, Credential: snapshot, RequireProof: requireProof,
+			Inputs: launch.Inputs, InputBlobs: g.inputBlobs,
+		}
+		return class, requireProof, func(launchCtx context.Context) (cordon.LaunchResult, error) {
+			return g.codexBackend.CodexWrite(launchCtx, req)
+		}, nil
+	case domain.HarnessClientAntigravityCLI:
+	}
+	return "", false, nil, fmt.Errorf("admission %s names harness %q, which this cordon gate does not launch",
+		launch.InvocationID, binding.HarnessClient)
 }
 
 func (g *cordonGate) takeDesktop(ctx context.Context) (done func(), err error) {
@@ -232,30 +322,6 @@ func (g *cordonGate) takeDesktop(ctx context.Context) (done func(), err error) {
 		return nil, err
 	}
 	return done, nil
-}
-
-func (g *cordonGate) launchCredential(
-	ctx context.Context, id domain.InvocationID,
-) (domain.RunnerBackendClass, runnerio.SetupToken, bool, error) {
-	admission, err := g.admission(ctx, id)
-	if err != nil {
-		return "", runnerio.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
-	}
-	class := domain.RunnerBackendClass(admission.Backend)
-	if !launchable(class, g.host) {
-		return "", runnerio.SetupToken{}, false, fmt.Errorf(
-			"admission %s names backend %q, which this host's cordon doesn't launch", id, admission.Backend)
-	}
-	binding := admission.AgentBinding
-	if binding == nil {
-		return "", runnerio.SetupToken{}, false, fmt.Errorf("admission %s binds no enrollment generation", id)
-	}
-	token, err := g.readToken(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
-	if err != nil {
-		return "", runnerio.SetupToken{}, false, fmt.Errorf("enrollment %s generation %d: %w",
-			binding.EnrollmentID, binding.EnrollmentGeneration, err)
-	}
-	return class, token, g.requiresProof(admission), nil
 }
 
 func launchable(class domain.RunnerBackendClass, host domain.ExecutionHostID) bool {

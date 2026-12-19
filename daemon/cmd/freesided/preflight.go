@@ -217,28 +217,31 @@ func (cfg preflightConfig) storeRecipes() map[domain.Digest]bool {
 }
 
 type databaseInspection struct {
-	SchemaVersion           int
-	ExpectedSchemaVersion   int
-	ProfileDigest           domain.Digest
-	ProfileRepo             string
-	ProfileRepositoryID     int64
-	OpenError               error
-	ProfileError            error
-	ReviewError             error
-	ShadowReviewError       error
-	ShadowReviewAuthorized  bool
-	CredentialError         error
-	SecondCredentialError   error
-	ReviewCredentialError   error
-	ReviewReenrollmentError error
-	ReviewAuthStoreVolume   string
-	ReviewRefreshStrategy   domain.RefreshStrategy
-	ProjectImage            domain.ProjectImage
-	ProjectImageFound       bool
-	AdmittedImage           domain.ProjectImage
-	AdmittedImageFound      bool
-	ProjectImages           []domain.ProjectImage
-	ProjectImageError       error
+	SchemaVersion                int
+	ExpectedSchemaVersion        int
+	ProfileDigest                domain.Digest
+	ProfileRepo                  string
+	ProfileRepositoryID          int64
+	OpenError                    error
+	ProfileError                 error
+	ReviewError                  error
+	ShadowReviewError            error
+	ShadowReviewAuthorized       bool
+	CredentialError              error
+	SecondCredentialError        error
+	CodexWriterCredentialError   error
+	CodexWriterReenrollmentError error
+	CodexWriterRefreshStrategy   domain.RefreshStrategy
+	ReviewCredentialError        error
+	ReviewReenrollmentError      error
+	ReviewAuthStoreVolume        string
+	ReviewRefreshStrategy        domain.RefreshStrategy
+	ProjectImage                 domain.ProjectImage
+	ProjectImageFound            bool
+	AdmittedImage                domain.ProjectImage
+	AdmittedImageFound           bool
+	ProjectImages                []domain.ProjectImage
+	ProjectImageError            error
 }
 
 type imageInspection struct {
@@ -257,6 +260,9 @@ type preflightAgentSelection struct {
 	LineupRevision              domain.Digest
 	AuthIdentityID              domain.AuthIdentityID
 	AuthVolume                  string
+	CodexWriterIdentityID       domain.AuthIdentityID
+	CodexWriterEnrollmentID     domain.ClientEnrollmentID
+	CodexWriterAuthVolume       string
 	SecondAuthVolume            string
 	SecondAuthError             error
 	ReviewProvider              ward.RoutedReviewProvider
@@ -381,6 +387,7 @@ func composePreflight(
 		}
 		manifest.AgentLineupRevision = cfg.Agents.LineupRevision
 		useReviewCredentialCheck(&manifest, cfg.Agents.ReviewProvider)
+		useCodexWriterCredentialCheck(&manifest, cfg.Agents.CodexWriterIdentityID)
 	}
 	reviewDigest, reviewDigestErr := reviewConfigurationDigest(cfg)
 	shadowReviewDigest, shadowReviewDigestErr := preflightShadowReviewConfigurationDigest(cfg)
@@ -744,6 +751,9 @@ func evaluateComposition(
 	if cfg.ShadowReviewAuthSnapshot != "" {
 		forbiddenInstructionPaths = append(forbiddenInstructionPaths, cfg.ShadowReviewAuthSnapshot)
 	}
+	if cfg.Agents.CodexWriterAuthVolume != "" {
+		forbiddenInstructionPaths = append(forbiddenInstructionPaths, cfg.Agents.CodexWriterAuthVolume)
+	}
 	var hostInstructions engine.ReviewHostInstructions
 	if shadowReviewProtectedAccessBlocked {
 		notRunCheck(manifest, "review_instructions", "approved shadow review configuration is required before instruction access")
@@ -913,6 +923,9 @@ func evaluateComposition(
 		evaluateSecondClaudeCredentials(ctx, manifest, cfg, environment, database,
 			shadowReviewProtectedAccessBlocked, agentsErr)
 	}
+	if cfg.Agents.CodexWriterIdentityID != "" {
+		evaluateCodexWriterCredentials(ctx, manifest, cfg, environment, database, now, shadowReviewProtectedAccessBlocked)
+	}
 
 	reviewAuthCheck := "codex_credentials"
 	if cfg.Agents.ReviewProvider.Vendor == domain.AgentVendorClaude {
@@ -959,6 +972,66 @@ func evaluateComposition(
 }
 
 const secondClaudeCredentialCheck = "second_claude_credentials"
+
+const codexWriterCredentialCheck = "codex_writer_credentials" //nolint:gosec // G101: preflight check name, not a credential
+
+func useCodexWriterCredentialCheck(manifest *compositionManifest, identity domain.AuthIdentityID) {
+	if identity == "" {
+		return
+	}
+	for i := range manifest.Checks {
+		if manifest.Checks[i].Name == codexWriterCredentialCheck {
+			return
+		}
+	}
+	manifest.Checks = append(manifest.Checks, compositionCheck{
+		Name: codexWriterCredentialCheck, Status: compositionNotRun, Evidence: "not evaluated",
+	})
+}
+
+func evaluateCodexWriterCredentials(
+	ctx context.Context, manifest *compositionManifest, cfg preflightConfig, environment preflightEnvironment,
+	database databaseInspection, now time.Time, shadowReviewProtectedAccessBlocked bool,
+) {
+	switch {
+	case shadowReviewProtectedAccessBlocked:
+		notRunCheck(manifest, codexWriterCredentialCheck,
+			"approved shadow review configuration is required before credential probing")
+	case cfg.DBPath == "" || database.OpenError != nil:
+		notRunCheck(manifest, codexWriterCredentialCheck, "database inspection did not complete")
+	case database.CodexWriterCredentialError != nil:
+		failCheck(manifest, codexWriterCredentialCheck,
+			"Codex implementer auth identity cannot support the configured leased store",
+			"enroll a ChatGPT subscription OpenAI identity for the Codex implementer")
+	case database.CodexWriterReenrollmentError != nil:
+		failCheck(manifest, codexWriterCredentialCheck,
+			"Codex implementer re-enrollment hold is active or could not be verified",
+			"resolve the hold from a paired client before submission")
+	default:
+		writerCfg := cfg
+		writerCfg.Agents.ReviewAuthIdentityID = cfg.Agents.CodexWriterIdentityID
+		writerCfg.ReviewAuthMode = runnerio.CodexAuthSubscription
+		writerCfg.ReviewAuthSnapshot = cfg.Agents.CodexWriterAuthVolume
+		cred := environment.InspectCodexCredential(
+			ctx, writerCfg, now, database.CodexWriterRefreshStrategy == domain.RefreshOnDemand,
+		)
+		switch {
+		case cred.Error != nil:
+			failCheck(manifest, codexWriterCredentialCheck,
+				"Codex implementer credential snapshot is absent, invalid, or below its lifetime floor",
+				"run freesided renew-codex or codex login then freesided enroll-codex for the Codex implementer")
+		case cfg.Agents.CodexWriterAuthVolume != cred.ResolvedPath:
+			failCheck(manifest, codexWriterCredentialCheck,
+				"Codex implementer auth identity is bound to a different host store",
+				"re-enroll the Codex implementer against the configured auth store")
+		case cred.ExpiresAt == nil:
+			passCheck(manifest, codexWriterCredentialCheck, "Codex implementer access snapshot is ready")
+		default:
+			passCheck(manifest, codexWriterCredentialCheck,
+				"Codex implementer access snapshot is ready until "+cred.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+	}
+}
 
 func evaluateSecondClaudeCredentials(
 	ctx context.Context, manifest *compositionManifest, cfg preflightConfig, environment preflightEnvironment,
@@ -1724,6 +1797,9 @@ func selectWriterLaunch(tree agenttree.Tree, role domain.RoleName, agent engine.
 	if err != nil {
 		return engine.RoleAgent{}, err
 	}
+	if err := engine.ValidateWriterJoin(role, agent, adapter, launch); err != nil {
+		return engine.RoleAgent{}, err
+	}
 	return agent.Select(adapter)
 }
 
@@ -1740,12 +1816,18 @@ func resolvePreflightAgents(
 		if err != nil {
 			return preflightAgentSelection{}, &daemoncompose.RoleAdmissionError{Role: role, Err: err}
 		}
+		if agent.Enrollment.HarnessClient == domain.HarnessClientCodexCLI {
+			selection.CodexWriterIdentityID = agent.Identity.ID
+			selection.CodexWriterEnrollmentID = agent.Enrollment.ID
+			selection.CodexWriterAuthVolume = agent.Generation.AuthStoreVolume
+			continue
+		}
 		if selection.AuthVolume == "" {
 			selection.AuthIdentityID, selection.AuthVolume = agent.Identity.ID, agent.Generation.AuthStoreVolume
 		}
 		if agent.Generation.AuthStoreVolume != selection.AuthVolume {
 			return preflightAgentSelection{}, &daemoncompose.RoleAdmissionError{Role: role, Err: errors.New(
-				"it mounts another credential volume than the implementer; preflight probes one writer volume")}
+				"it mounts another credential volume than the other Claude writers; preflight probes one Claude writer volume")}
 		}
 	}
 	provider, err := daemoncompose.ReviewProviderFor(ctx, st, tree, domain.RoleReviewer)
@@ -1843,6 +1925,32 @@ func (productionPreflightEnvironment) InspectDatabase(
 					err, errors.New("second writer identity cannot support the leased Claude auth store"))
 			}
 		}
+		if cfg.Agents.CodexWriterIdentityID != "" {
+			codexIdentity, err := tx.GetAuthIdentity(ctx, cfg.Agents.CodexWriterIdentityID)
+			var enrollment domain.ClientEnrollment
+			var gen domain.EnrollmentGeneration
+			if err == nil {
+				enrollment, err = tx.GetClientEnrollment(ctx, cfg.Agents.CodexWriterEnrollmentID)
+			}
+			if err == nil {
+				gen, err = tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+			}
+			if err == nil {
+				err = tx.RequireGenerationUnmarked(ctx, enrollment.ID, gen.Ordinal)
+			}
+			inspection.CodexWriterRefreshStrategy = enrollment.RefreshStrategy
+			if err != nil || !codexIdentity.Enabled || codexIdentity.Provider != domain.AuthProviderOpenAI ||
+				codexIdentity.AccountBinding == "" || !codexIdentity.AuthStoreMutationLease ||
+				enrollment.AuthIdentityID != codexIdentity.ID ||
+				enrollment.AuthMethod != domain.AuthMethodOAuth ||
+				enrollment.CredentialMode != domain.CredentialSubscriptionContained ||
+				!enrollment.SupportsReadOnlyAuthSnapshot ||
+				gen.AuthStoreVolume != cfg.Agents.CodexWriterAuthVolume {
+				inspection.CodexWriterCredentialError = errors.Join(
+					err, errors.New("codex writer identity cannot support lease-held Codex auth snapshot refresh"),
+				)
+			}
+		}
 		switch cfg.ReviewAuthMode {
 		case runnerio.CodexAuthSubscription:
 			reviewIdentity, err := tx.GetAuthIdentity(ctx, cfg.Agents.ReviewAuthIdentityID)
@@ -1891,6 +1999,19 @@ func (productionPreflightEnvironment) InspectDatabase(
 		); err != nil || needs {
 			inspection.ReviewReenrollmentError = errors.Join(
 				err, errors.New("codex auth identity has an active re-enrollment hold"),
+			)
+		}
+	}
+	if inspection.ShadowReviewAuthorized && cfg.Agents.CodexWriterIdentityID != "" &&
+		inspection.CodexWriterCredentialError == nil {
+		adapters, err := wardstore.New(st)
+		if err != nil {
+			inspection.CodexWriterReenrollmentError = err
+		} else if needs, err := adapters.AuthState.NeedsCodexAuthReenrollment(
+			ctx, cfg.Agents.CodexWriterIdentityID,
+		); err != nil || needs {
+			inspection.CodexWriterReenrollmentError = errors.Join(
+				err, errors.New("codex writer auth identity has an active re-enrollment hold"),
 			)
 		}
 	}

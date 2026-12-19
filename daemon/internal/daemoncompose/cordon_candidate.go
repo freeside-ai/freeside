@@ -98,13 +98,15 @@ type cordonCandidateProver struct {
 
 func (p *cordonCandidateProver) adapterProof(backend *cordon.Backend) *CordonAdapterProof {
 	return &CordonAdapterProof{
-		Store: p.live.Store, Selection: p.live.Selection, ReadToken: p.live.ReadToken, CodexAccess: p.live.CodexAccess,
+		Store: p.live.Store, Selection: p.live.Selection, ReadToken: p.live.ReadToken,
+		CodexAccess: p.live.CodexAccess, CodexWriterAccess: p.live.CodexWriterAccess,
 		SeedRoot: p.live.SeedRoot, Base: p.live.Base, RequireProof: p.live.RequireProof,
 		Logger: p.live.Logger.With("candidate", true),
 		Hosts: []CordonProofHost{{
 			ID: domain.DaemonHostID, Launcher: backend, Configuration: backend.ConfigurationDigest,
 		}},
-		Reviewer: backend, StateDir: filepath.Join(p.stateDir, cordonAdoptionDir), candidate: newCandidateAdapterProofs(),
+		Reviewer: backend, CodexWriter: backend,
+		StateDir: filepath.Join(p.stateDir, cordonAdoptionDir), candidate: newCandidateAdapterProofs(),
 	}
 }
 

@@ -32,6 +32,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
@@ -246,9 +247,15 @@ func LoadAgentSelection(ctx context.Context, cfg ClaudeDriverConfig) (*engine.Ag
 	}
 	egress := slices.Clone(cfg.ProviderEndpoints)
 	slices.Sort(egress)
+	byVendor := map[domain.AgentVendor][]string{
+		domain.AgentVendorCodex: {"chatgpt.com:443"},
+	}
+	if len(egress) > 0 {
+		byVendor[domain.AgentVendorClaude] = egress
+	}
 	return &engine.AgentSelection{
 		Tree: tree, LineupRevision: revision, Launch: agentbaseline.RoleLaunch,
-		EffectiveEgress: egress, ExpiryMargin: AgentExpiryMargin,
+		EffectiveEgress: egress, VendorEffectiveEgress: byVendor, ExpiryMargin: AgentExpiryMargin,
 	}, nil
 }
 
@@ -930,12 +937,11 @@ func composeClaudeDriver(
 		}
 	}
 	if cfg.OperatingMode == domain.ModeUnattended {
-		var forbiddenInstructionPaths []string
-		if cfg.ReviewAuthSnapshot != "" {
-			forbiddenInstructionPaths = append(forbiddenInstructionPaths, cfg.ReviewAuthSnapshot)
-		}
-		if cfg.ShadowReviewAuthSnapshot != "" {
-			forbiddenInstructionPaths = append(forbiddenInstructionPaths, cfg.ShadowReviewAuthSnapshot)
+		forbiddenInstructionPaths, err := codexForbiddenInstructionPaths(
+			ctx, st, cfg.ReviewAuthSnapshot, cfg.ShadowReviewAuthSnapshot,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("resolve forbidden instruction paths: %w", err)
 		}
 		reviewHostInstructions, err = engine.SnapshotReviewHostInstructions(
 			ctx, cfg.ReviewInstructions, forbiddenInstructionPaths...,
@@ -1014,9 +1020,10 @@ func composeClaudeDriver(
 			Now:        utcNow,
 			Logger:     logger,
 		}.Read,
-		inputBlobs: blobs,
-		unattended: cfg.OperatingMode == domain.ModeUnattended,
-		scanRoot:   filepath.Join(cfg.StateDir, cordonScanDir), logger: logger,
+		codexAccess: generalCodexWriterAccess(cfg, st, adapters),
+		inputBlobs:  blobs,
+		unattended:  cfg.OperatingMode == domain.ModeUnattended,
+		scanRoot:    filepath.Join(cfg.StateDir, cordonScanDir), logger: logger,
 		hostsChanged: trouble.changed,
 	}
 	named, err := composeNamedHosts(ctx, cfg, proofs, transportSeeder{transport: transport}, gateConfig, cordonRuns, logger)
@@ -1119,6 +1126,8 @@ func composeClaudeDriver(
 		}
 		if cordonBackend != nil {
 			cordonProof.Reviewer = cordonBackend.Backend
+			cordonProof.CodexWriter = cordonBackend.Backend
+			cordonProof.CodexWriterAccess = gateConfig.codexAccess
 			cordonProof.Antigravity = newAntigravityReviews(st, utcNow)
 			cordonProof.ProveAntigravity = cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity
 		}
@@ -1199,6 +1208,9 @@ func composeClaudeDriver(
 		Cordons:        cordons,
 		CordonRunsRoot: cordonRuns,
 		HostLost:       hostLost(st),
+		Providers: map[domain.HarnessClientKind]stage.Provider{
+			domain.HarnessClientCodexCLI: codex.WriterProvider(),
+		},
 	})
 	if driverErr != nil {
 		return nil, errors.Join(fmt.Errorf("compose claude driver: %w", driverErr), cordonCloser.Close(ctx))
@@ -1215,6 +1227,27 @@ func composeClaudeDriver(
 	selectionGate := newAgentSelectionGate(st, checkWriterRolesNow(ctx))
 	selectionGate.check = checkWriterRolesNow
 	agents.Gate = selectionGate.admit
+	vendorInstructionsFor := map[domain.AgentVendor]engine.VendorInstructionConfig{
+		domain.AgentVendorClaude: {
+			Vendor:   domain.AgentVendorClaude,
+			Delivery: domain.VendorInstructionDeliveryAppendFile,
+			HostPath: cfg.VendorInstructions,
+		},
+	}
+	if cfg.ReviewInstructions != "" {
+		forbidden, err := codexForbiddenInstructionPaths(
+			ctx, st, cfg.ReviewAuthSnapshot, cfg.ShadowReviewAuthSnapshot,
+		)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("resolve forbidden Codex instruction paths: %w", err), cordonCloser.Close(ctx))
+		}
+		vendorInstructionsFor[domain.AgentVendorCodex] = engine.VendorInstructionConfig{
+			Vendor:             domain.AgentVendorCodex,
+			Delivery:           domain.VendorInstructionDeliveryAppendFile,
+			HostPath:           cfg.ReviewInstructions,
+			ForbiddenHostPaths: forbidden,
+		}
+	}
 	env := engine.AdmissionEnvironment{
 		OperatingMode:             cfg.OperatingMode,
 		CredentialMode:            domain.CredentialSubscriptionContained,
@@ -1223,13 +1256,10 @@ func composeClaudeDriver(
 		ImageRef:                  cfg.defaultWardImage(),
 		PromptPackageDigest:       promptPackage,
 		ReviewConfigurationDigest: reviewConfigurationDigest,
-		VendorInstructions: engine.VendorInstructionConfig{
-			Vendor:   domain.AgentVendorClaude,
-			Delivery: domain.VendorInstructionDeliveryAppendFile,
-			HostPath: cfg.VendorInstructions,
-		},
-		Agents:                   agents,
-		InstanceSettingsRevision: instanceSettingsRevision(cfg.SettingsRevisions),
+		VendorInstructions:        vendorInstructionsFor[domain.AgentVendorClaude],
+		VendorInstructionsFor:     vendorInstructionsFor,
+		Agents:                    agents,
+		InstanceSettingsRevision:  instanceSettingsRevision(cfg.SettingsRevisions),
 	}
 	follower = newConformanceFollower(followerConfig{
 		Ledger: backend,
@@ -1539,6 +1569,111 @@ func routedReviewerConfig(
 		Now:           func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
 		VolumeLifecycleLeaser: volumeLeaser,
 	})
+}
+
+func generalCodexWriterAccess(cfg ClaudeDriverConfig, st *store.Store, adapters *wardstore.Adapters) codexWriterAccessFunc {
+	if cfg.ReviewInputRoot == "" {
+		return nil
+	}
+	reader := credential.CodexAccessReader{Store: st, Auth: credential.CodexAuthConfig{
+		InputRoot:                   cfg.ReviewInputRoot,
+		AccessTokenLifetimeFloor:    time.Hour,
+		AccessTokenRefreshThreshold: 2 * time.Hour,
+		AuthStoreLeaser:             adapters.Leaser,
+		AuthRefresher:               credential.NewCodexAuthHTTPRefresher(),
+		AuthState:                   adapters.AuthState,
+		Now:                         func() time.Time { return time.Now().UTC() },
+		ReleaseTimeout:              codexAccessReleaseTimeout,
+	}}
+	return func(
+		ctx context.Context, runID domain.RunID, identity domain.AuthIdentityID, snapshotPath string,
+		admitted *credential.CodexAdmissionGeneration,
+	) (runnerio.CodexAccessSnapshot, error) {
+		if snapshotPath == "" {
+			if admitted == nil {
+				return runnerio.CodexAccessSnapshot{}, fmt.Errorf(
+					"%w: Codex writer access snapshot needs an admitted enrollment generation",
+					runnerio.ErrInvalidCodexReviewSpec)
+			}
+			var gen domain.EnrollmentGeneration
+			if err := st.Read(ctx, func(tx *store.ReadTx) error {
+				var err error
+				gen, err = tx.CurrentEnrollmentGeneration(ctx, admitted.EnrollmentID)
+				return err
+			}); err != nil {
+				return runnerio.CodexAccessSnapshot{}, fmt.Errorf("read Codex writer enrollment generation %s: %w",
+					admitted.EnrollmentID, err)
+			}
+			if gen.Ordinal != admitted.Generation {
+				return runnerio.CodexAccessSnapshot{}, fmt.Errorf(
+					"%w: enrollment %s generation %d is no longer current (%d)",
+					runnerio.ErrInvalidCodexReviewSpec, admitted.EnrollmentID, admitted.Generation, gen.Ordinal)
+			}
+			snapshotPath = gen.AuthStoreVolume
+		}
+		return reader.Snapshot(ctx, credential.CodexAccessRequest{
+			Launch: credential.CodexAuthLaunch{
+				WorkflowRunID:  runID,
+				AuthMode:       runnerio.CodexAuthSubscription,
+				AuthIdentityID: identity,
+				AuthSnapshot:   snapshotPath,
+			},
+			Admission: admitted,
+		})
+	}
+}
+
+func codexForbiddenInstructionPaths(
+	ctx context.Context, st *store.Store, base ...string,
+) ([]string, error) {
+	paths := make([]string, 0, len(base))
+	add := func(p string) {
+		if p != "" && !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	for _, p := range base {
+		add(p)
+	}
+	if st == nil {
+		return paths, nil
+	}
+	err := st.Read(ctx, func(tx *store.ReadTx) error {
+		identities, err := tx.ListAuthIdentities(ctx)
+		if err != nil {
+			return err
+		}
+		for _, identity := range identities {
+			if !identity.Enabled {
+				continue
+			}
+			enrollments, err := tx.ListClientEnrollments(ctx, identity.ID)
+			if err != nil {
+				return err
+			}
+			for _, enrollment := range enrollments {
+				if enrollment.HarnessClient != domain.HarnessClientCodexCLI ||
+					enrollment.AuthMethod != domain.AuthMethodOAuth {
+					continue
+				}
+				gen, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
+				if errors.Is(err, store.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if filepath.IsAbs(gen.AuthStoreVolume) {
+					add(gen.AuthStoreVolume)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read Codex credential paths for instruction isolation: %w", err)
+	}
+	return paths, nil
 }
 
 func reviewerCodexAccess(cfg ClaudeDriverConfig, st *store.Store, reviewConfig ward.CodexReviewConfig) codexAccessFunc {
