@@ -263,6 +263,7 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     bodyText(message, bounded: !isExpanded.wrappedValue)
                     SentenceDisclosure(label: "Full Message", isExpanded: isExpanded) {}
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
