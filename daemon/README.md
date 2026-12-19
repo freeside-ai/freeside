@@ -10767,6 +10767,46 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   `devlog/2026-12-09-2151-cordoned-launch-conformance.md`,
   `devlog/2026-12-10-2258-reuse-standing-cordoned-proofs.md`,
   `devlog/2026-12-16-1005-review-proof-covers-its-launch.md`.
+- **A saved session is compared before anything resumes it** (#873). Nothing
+  resumes a provider session yet, and no writer adapter declares
+  `exact_resume`; #408 adds the launch. `DecideSession`
+  (`internal/exec/stage`) gives it the decision. It takes the predecessor's
+  and the successor's admissions, each with the selection, adapter, launch,
+  and route it names, and refuses any that isn't the admitted one.
+
+  Each side gets a digest of its adapter, its session format, its launch
+  digest, and the facts the adapter says the session is bound to: route,
+  model, effort, identity, or credential (enrollment and generation). Two
+  sides match when their digests are equal. Cost owner, pricing, billing
+  mode, terms date, and any unbound fact stay out. So does the CLI version:
+  the adapter names the format each side's build writes. A side that lacks a
+  bound fact gets no digest, so two such sides never match.
+
+  The first row that applies decides:
+
+  | What the comparison finds | Outcome | Reason |
+  | --- | --- | --- |
+  | Another adapter, whoever its provider is | `fresh_invocation_required` | `adapter_differs` |
+  | A bound fact is missing on either side | `fresh_invocation_required` | `bound_evidence_missing` |
+  | The format, launch, or a bound fact differs | `fresh_invocation_required` | `session_format_differs`, `launch_differs`, or the fact's own |
+  | No passing proof that the successor's build resumes this launch exactly | `fresh_invocation_required` | `adapter_proof_missing` |
+  | The predecessor's saved state is missing | `invalid_missing_state` | `predecessor_state_missing` |
+  | That state is corrupt or another session's | `invalid_corrupt_state` | `predecessor_state_corrupt` |
+  | The exact session is there | `resume_compatible` | `proven_match` |
+
+  The two `invalid_*` outcomes apply only within one invocation and
+  selection, where a resume needs that state. Between two of either, unusable
+  state gives `fresh_invocation_required` with the same reason.
+
+  **Compatible isn't permission to launch.** `ResumePrecondition` also
+  refuses another invocation or another selection, and passing it leaves the
+  admission, credential lease, fence, and predecessor-absence checks to the
+  launch. The intent can keep the digests, outcome, and reason as evidence.
+  Nothing turns that record back into a decision, and an intent without one
+  proves nothing. Recovery refuses to start an unstarted intent that
+  continues its own session, whatever its record says, and holds it for an
+  operator to stop.
+  Decision record: `devlog/2026-12-18-2010-session-compatibility.md`.
 - **A moved project's specifier runs on the cordon** (#4419). In a project
   moved to cordoned mode (#4423), a task in cordoned mode admits its
   specifier as `cordoned_host_process` with `host_open`, offered only on

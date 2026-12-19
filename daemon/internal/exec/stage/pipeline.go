@@ -1624,7 +1624,8 @@ func (d *Driver) Reconcile(ctx context.Context, held func(error) bool) (Recovery
 		if failure.Invocation != "" && !d.isIntentEntryOf(failure.Entry, failure.Invocation) {
 			failure.Invocation = ""
 		}
-		if errors.Is(failure.Err, ErrRecoveryRetryable) || (held != nil && held(failure.Err)) {
+		if errors.Is(failure.Err, ErrRecoveryRetryable) || errors.Is(failure.Err, errRelaunchRefused) ||
+			(held != nil && held(failure.Err)) {
 			d.logger.Debug("stage recovery held",
 				"intent", failure.Entry, "invocation", string(failure.Invocation),
 				"error", failure.Err.Error())
@@ -1925,6 +1926,9 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 	}
 	switch in.Phase {
 	case phaseSeeding:
+		if err := in.refuseResumeRelaunch(); err != nil {
+			return err
+		}
 		return d.resume(ctx, in)
 	case phaseExported, phaseImportPending:
 		return d.recoverExported(ctx, in)
@@ -1935,6 +1939,9 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 				ErrRecoveryRetryable, err)
 		}
 		if !started {
+			if err := in.refuseResumeRelaunch(); err != nil {
+				return err
+			}
 			if cordoned, err := runnerClassOf(in.Spec); err == nil && cordoned {
 				if err := d.authority.AuthenticateStart(ctx, in.InvocationID, in.Spec); err != nil {
 					return fmt.Errorf("%w: %w", errRelaunchRefused, currentAuthorityFailure(
