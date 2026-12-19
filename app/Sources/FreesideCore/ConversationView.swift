@@ -263,6 +263,7 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     bodyText(message, bounded: !isExpanded.wrappedValue)
                     SentenceDisclosure(label: "Full Message", isExpanded: isExpanded) {}
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -547,14 +548,16 @@ struct MessageComposerSheet: View {
             .background(fieldFrame(isFocused: editorIsFocused))
             .overlay(alignment: .topLeading) { emptyFieldPlaceholder }
         #else
-            Text(message.hasSuffix("\n") ? message + " " : message)
+            Text(editorSizingText)
                 .font(FreesideFont.readerBody)
                 .padding(Self.fieldPadding)
                 .hidden()
                 .accessibilityHidden(true)
                 .frame(
-                    maxWidth: .infinity, minHeight: Self.fieldMinHeight, maxHeight: fieldCap, alignment: .topLeading
+                    maxWidth: .infinity, minHeight: Self.fieldMinHeight,
+                    maxHeight: message.isEmpty ? nil : fieldCap, alignment: .topLeading
                 )
+                .fixedSize(horizontal: false, vertical: message.isEmpty)
                 .overlay {
                     TextEditor(text: messageText)
                         .font(FreesideFont.readerBody)
@@ -572,6 +575,11 @@ struct MessageComposerSheet: View {
 
     #if os(iOS)
         private enum FieldAnchor { case editor }
+
+        private var editorSizingText: String {
+            if message.isEmpty { return Self.fieldPlaceholder }
+            return message.hasSuffix("\n") ? message + " " : message
+        }
 
         private func keepFieldInView(_ reader: ScrollViewProxy) {
             guard fieldIsFocused else { return }
