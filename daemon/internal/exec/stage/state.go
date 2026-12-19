@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -146,7 +145,7 @@ func (i intent) validate() error {
 		i.Export.CommitPlanPresent != (i.Export.Replay.CommitPlanDigest != nil):
 		return fmt.Errorf("driver intent %q replay disagrees with commit-plan presence", i.InvocationID)
 	case len(i.Preparation) > 0 &&
-		!slices.Equal(i.Preparation, []string{projectimage.PreparationPath}):
+		!slices.Equal(i.Preparation, []string{preparationPath}):
 		return fmt.Errorf(
 			"driver intent %q preparation must be empty or the fixed project-image helper",
 			i.InvocationID)

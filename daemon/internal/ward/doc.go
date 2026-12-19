@@ -313,10 +313,6 @@
 //     sticky directory. The writer-outcome marker relies on that, not its
 //     nonce, which a writer sharing the launcher's PID namespace can read from
 //     the launcher's cmdline.
-//   - Project image Go and lint caches: the image's Go launcher keeps a
-//     caller-set GOCACHE, and scripts/check.sh passes a set
-//     GOLANGCI_LINT_CACHE through, so the verification room's build-cache
-//     environment reaches both tools.
 //
 // # Live Tests
 //
@@ -368,8 +364,8 @@
 //     lease lifecycle and credential-store observation, and teardown
 //   - handoff_roles.go handoffRoles, the one ordered table of handoff roles
 //     that names, binds, tears down, and recovers each run object
-//   - build_cache_seed.go unpacking a trusted build cache onto a per-run
-//     writer volume through a credential-free, network-free seeder
+//     including the cache volume and seeder from older runs. New writers
+//     refuse build caches and project-image rooms mount only the workspace.
 //   - state.go per-launch state volumes (config root, continuity, scratch):
 //     creation, seeding, and the observed proof
 //   - scratch.go PrepareScratchParent, the start-up sweep of the ward scratch

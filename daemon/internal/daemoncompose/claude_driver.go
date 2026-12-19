@@ -22,7 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
-	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
@@ -680,15 +679,6 @@ type ClaudeComposition struct {
 	noImageRepos                    *repositorySet
 	issueReadTokens                 publish.TokenSource
 	openIssues                      *publish.OpenIssueLister
-}
-
-func (c *ClaudeComposition) setWriterBuildCache(
-	st *store.Store, caches *buildcache.Store, scratchDir string, logger *slog.Logger,
-) {
-	if c == nil || c.driver == nil || caches == nil {
-		return
-	}
-	c.driver.SetBuildCache(engine.WriterBuildCache(st, caches, scratchDir, logger))
 }
 
 func seedAdmittedImagePointer(

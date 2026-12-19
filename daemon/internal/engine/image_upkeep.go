@@ -39,7 +39,6 @@ type ImageUpkeep struct {
 	Projects           []domain.ProjectID
 	Blobs              signet.EvidenceBlobWriter
 	Running            *RunningWork
-	TipServed          func(tipSHA string)
 	AgentBase          *AgentBaseUpkeep
 
 	settledMu      sync.Mutex
@@ -127,9 +126,6 @@ func (u *ImageUpkeep) run(ctx context.Context, tipSHA string, reuseVerdict bool)
 		if err := u.withdrawAdoptions(ctx, outcome.refusal); err != nil {
 			return outcome, err
 		}
-	}
-	if u.TipServed != nil && (outcome.current || outcome.advanced != nil) {
-		u.TipServed(outcome.tipSHA)
 	}
 	u.settledMu.Lock()
 	baseFault := u.baseFault

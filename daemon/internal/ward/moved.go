@@ -276,7 +276,6 @@ type (
 	SeedMode                    = runnerio.SeedMode
 	WorkspaceSeed               = runnerio.WorkspaceSeed
 	AuthStoreLeaseClaim         = runnerio.AuthStoreLeaseClaim
-	BuildCacheSource            = runnerio.BuildCacheSource
 	HandoffSpec                 = runnerio.HandoffSpec
 	HandoffResult               = runnerio.HandoffResult
 	AuthStoreObservation        = runnerio.AuthStoreObservation

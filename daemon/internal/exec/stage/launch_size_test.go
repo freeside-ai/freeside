@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,7 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func handoffSpecWithPolicy(t *testing.T, policyBody string) (runnerio.HandoffSpec, error) {
@@ -131,7 +131,7 @@ func TestWriterMemoryLimitKillNamesTheFailedResult(t *testing.T) {
 			outcomes := newStubExports()
 			gate := &stubGate{
 				handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
-					return nil, &ward.MemoryLimitError{Class: runnerio.LaunchWriter, Size: size, Cause: runnerio.ErrWriterFailed}
+					return nil, fmt.Errorf("handoff: %w", runnerio.ErrWriterFailed)
 				},
 				recoverFn: killed,
 			}

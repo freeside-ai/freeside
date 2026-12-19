@@ -18,7 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
@@ -237,7 +236,7 @@ func TestCordonedStartRecordsNoPreparation(t *testing.T) {
 	t.Parallel()
 	cordon := &fakeCordon{}
 	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
-	d.prepare = []string{projectimage.PreparationPath}
+	d.prepare = []string{"/usr/local/bin/freeside-project-prepare"}
 	runID := testRunIDFor(testInvoke)
 	cordon.exportFn = func(CordonExportRequest) (CordonExport, error) {
 		return cordonExport(t, cordon.runsRoot, runID, base), nil

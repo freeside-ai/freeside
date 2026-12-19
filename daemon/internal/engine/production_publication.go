@@ -21,7 +21,6 @@ import (
 
 	sqlite "modernc.org/sqlite"
 
-	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -99,7 +98,6 @@ type ProductionPublicationConfig struct {
 	ProveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
 	ProveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
 	RebuildProjectImage               *ProjectImageRebuild
-	BuildCaches                       *buildcache.Store
 	ImageUpkeepPending                func(ctx context.Context, repositoryID int64) (*domain.ImageUpkeepHold, error)
 	OpenIssues                        *publish.OpenIssueLister
 	ReviewSource                      exec.ReviewSource
@@ -207,7 +205,6 @@ type productionPublicationWorkflow struct {
 	verificationReproved              map[domain.InvocationID]bool
 	verificationHeldAlerts            map[domain.InvocationID]bool
 	rebuild                           *ProjectImageRebuild
-	buildCaches                       *buildcache.Store
 	readinessGate                     ProjectReadinessGate
 	projectAuthority                  ProjectAuthoritySource
 	hostVerificationRoom              func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
@@ -375,7 +372,6 @@ func newProductionPublicationWorkflow(
 		proveVerificationAbsent:           cfg.ProveVerificationAbsent,
 		proveVerificationContainersAbsent: cfg.ProveVerificationContainersAbsent,
 		rebuild:                           cfg.RebuildProjectImage,
-		buildCaches:                       cfg.BuildCaches,
 		imageUpkeepPending:                cfg.ImageUpkeepPending,
 		openIssues:                        cfg.OpenIssues,
 		remediationPromptPackage:          cfg.RemediationPromptPackageDigest,

@@ -77,10 +77,6 @@ type runState struct {
 	archiveDir             string
 	seedTreeDigest         string
 	seedSnapshotDir        string
-	buildCacheTempDir      string
-	buildCacheDir          string
-	buildCacheDigest       domain.Digest
-	buildCacheSeeded       bool
 	instructionSnapshotDir string
 	baseArchiveDir         string
 	instructionArchiveDir  string
@@ -109,6 +105,9 @@ type runState struct {
 }
 
 func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffResult, err error) {
+	if hs.BuildCache != nil {
+		return nil, fmt.Errorf("%w: writer build caches are unsupported", ErrInvalidHandoffSpec)
+	}
 	callerCtx := ctx
 	hs = clonePromptSpec(hs)
 	hs.Agent.Command = slices.Clone(hs.Agent.Command)
@@ -221,9 +220,6 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 		if st.seedSnapshotDir != "" {
 			_ = os.RemoveAll(st.seedSnapshotDir)
 		}
-		if st.buildCacheTempDir != "" {
-			_ = os.RemoveAll(st.buildCacheTempDir)
-		}
 		if st.instructionSnapshotDir != "" {
 			_ = os.RemoveAll(st.instructionSnapshotDir)
 		}
@@ -264,15 +260,12 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 	}
 
 	preflightAgentSpec := buildAgentSpec(
-		b.cfg, hs, names, ownershipLabel, "http://127.0.0.1:1", hs.BuildCache != nil, ownershipLabel.Value,
+		b.cfg, hs, names, ownershipLabel, "http://127.0.0.1:1", ownershipLabel.Value,
 	)
 	if err := validateAgentSpec(
 		b.cfg, preflightAgentSpec, names, leasedCredentialTarget(hs), leasedCredentialWritable(hs),
-		hs.Agent.LaunchState, hs.Agent.PromptFile != nil, len(hs.Agent.Inputs) > 0, hs.BuildCache != nil,
+		hs.Agent.LaunchState, hs.Agent.PromptFile != nil, len(hs.Agent.Inputs) > 0,
 	); err != nil {
-		return nil, err
-	}
-	if err := b.resolveBuildCache(ctx, &hs, st); err != nil {
 		return nil, err
 	}
 
@@ -378,13 +371,6 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 			return nil, fmt.Errorf("journal seed observation: %w", err)
 		}
 	}
-	if err := b.seedBuildCache(ctx, hs, names, st); err != nil {
-		return nil, err
-	}
-	if st.buildCacheSeeded && b.cfg.Logger != nil {
-		b.cfg.Logger.Info("writer build cache seeded",
-			"run", hs.RunID, "build_cache", string(st.buildCacheDigest))
-	}
 	if err := b.seedVendorInstructions(ctx, hs, names, st); err != nil {
 		return nil, err
 	}
@@ -419,11 +405,11 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 		return nil, failw(CheckAgentEgress, err, "digest the declared registry set: %v", err)
 	}
 	agentSpec := buildAgentSpec(
-		b.cfg, hs, names, ownershipLabel, proxyURL, st.buildCacheSeeded, ownershipLabel.Value,
+		b.cfg, hs, names, ownershipLabel, proxyURL, ownershipLabel.Value,
 	)
 	if err := validateAgentSpec(
 		b.cfg, agentSpec, names, leasedCredentialTarget(hs), leasedCredentialWritable(hs),
-		hs.Agent.LaunchState, hs.Agent.PromptFile != nil, len(hs.Agent.Inputs) > 0, st.buildCacheSeeded,
+		hs.Agent.LaunchState, hs.Agent.PromptFile != nil, len(hs.Agent.Inputs) > 0,
 	); err != nil {
 		return nil, err
 	}
@@ -437,11 +423,7 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 	if err != nil {
 		return nil, failw(CheckControlPlaneIsolation, err, "inspect agent before execution: %v", err)
 	}
-	buildCacheVolume := ""
-	if st.buildCacheSeeded {
-		buildCacheVolume = names.BuildCache
-	}
-	if err := verifyAgentAllowlist(agentRep, agentSpec, buildCacheVolume); err != nil {
+	if err := verifyAgentAllowlist(agentRep, agentSpec); err != nil {
 		return nil, err
 	}
 	currentNetwork, err := b.rt.InspectNetwork(ctx, names.Network)

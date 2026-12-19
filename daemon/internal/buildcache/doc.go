@@ -1,12 +1,6 @@
-// Package buildcache stores warm build caches that were built from merged
-// code, and unpacks a private copy of one for a verification command or a
-// ward writer.
-//
-// A cache is a Go build cache and a golangci-lint cache, taken from a ward
-// room that started cold and ran the approved recipe on a default-branch
-// tip. The engine builds (engine/build_cache_upkeep.go) and chooses
-// (engine/build_cache_choice.go) caches; this package only seals, stores,
-// unpacks, and removes them.
+// Package buildcache implements the retired Ward cache store. The daemon
+// no longer opens the store, builds caches, or selects them for writers
+// or verification. Existing stores remain on disk.
 //
 // # What a Stored Cache Binds
 //

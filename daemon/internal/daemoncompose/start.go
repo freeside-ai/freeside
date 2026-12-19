@@ -1055,9 +1055,6 @@ func (d *Daemon) startClaudeLoops(
 	d.Go(func() {
 		upkeepTrigger.Run(ctx, logger)
 	})
-	d.Go(func() {
-		loops.BuildCacheTrigger.Run(ctx, logger)
-	})
 	if loops.ReadinessLoop != nil {
 		d.Go(func() {
 			loops.ReadinessLoop(ctx)
