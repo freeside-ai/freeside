@@ -108,7 +108,7 @@ func cordonedCapAdmission(
 		Backend: string(class), Capabilities: capabilities,
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: egress,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:    agentSpecDigest, PolicyDigest: agentPolicyDigest, InputDigest: agentInputDigest,
 		Base: domain.BaseRevision{
 			Repo: originTestRepository, RepositoryID: originTestRepositoryID, BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
@@ -544,7 +544,7 @@ func TestAdmissionOffersRefuseAmbiguousShapes(t *testing.T) {
 			OperatingMode:              domain.ModeUnattended,
 			CredentialMode:             domain.CredentialSubscriptionContained,
 			EgressProfile:              domain.EgressHostOpen,
-			ImageRef:                   domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+			ImageRef:                   new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 			SpecDigest:                 "sha256:spec", PolicyDigest: "sha256:policy", InputDigest: "sha256:input",
 			Base: domain.BaseRevision{
 				Repo: originTestRepository, RepositoryID: originTestRepositoryID,

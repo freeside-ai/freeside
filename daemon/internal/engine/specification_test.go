@@ -372,6 +372,8 @@ type exportingSpecificationDriver struct {
 	now   *time.Time
 }
 
+func (exportingSpecificationDriver) SimulatesWard() {}
+
 func (d exportingSpecificationDriver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Inspection, error) {
 	inspection, err := d.StageDriver.Inspect(ctx, id)
 	if err != nil || inspection.Status != exec.StatusCompleted {
@@ -451,6 +453,7 @@ func (f specificationFixture) newEngineWithTransitionHook(
 		backend = f.backend
 	}
 	engine, err := New(f.store, f.signet, driver,
+		WithSimulatedWard(),
 		WithAdmission(backend, append([]exec.Capability{exec.CapPostExitExport}, f.admissionFloor...), AdmissionEnvironment{
 			OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:       domain.EgressProviderOnly,

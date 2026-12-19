@@ -244,7 +244,7 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	volumes := testAuthStoreVolumes{volume: "enrolled-volume"}
 	hs, err := ConformanceHandoff(t.Context(), ConformanceInput{
 		Task: task, InvocationID: in.InvocationID,
-		Image: in.Spec.ImageRef, Identity: in.Spec.AuthIdentityID, RouteModelID: "claude-model", NativeEffort: "low", Volumes: volumes,
+		Image: *in.Spec.ImageRef, Identity: in.Spec.AuthIdentityID, RouteModelID: "claude-model", NativeEffort: "low", Volumes: volumes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	}
 	cordonIn := in
 	cordonIn.RunID = RunIDFor(in.InvocationID)
-	cordonIn.Spec.RunnerClass, cordonIn.Spec.EgressProfile = domain.BackendCordonedHostProcess, domain.EgressHostOpen
+	cordonIn.Spec.BackendClass, cordonIn.Spec.EgressProfile = domain.BackendCordonedHostProcess, domain.EgressHostOpen
 	wantLaunch, wantExport, err := claudeProvider{}.CordonLaunch(t.Context(), cordonIn)
 	if err != nil {
 		t.Fatal(err)

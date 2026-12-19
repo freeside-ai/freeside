@@ -69,7 +69,7 @@ func holdLaunch(t *testing.T, st *store.Store, name string) domain.InvocationID 
 			Capabilities: domain.CordonedCapabilities(), OperatingMode: domain.ModeAttendedDev,
 			CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressHostOpen,
 			SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
-			ImageRef: domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+			ImageRef: new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 			Base: domain.BaseRevision{
 				Repo: "owner/repo", RepositoryID: 424242, BaseRef: "main", BaseSHA: "deadbeef",
 			},

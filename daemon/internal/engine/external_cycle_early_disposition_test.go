@@ -122,7 +122,7 @@ func seedPublishedReadyItem(t *testing.T, st *store.Store) (domain.Run, domain.A
 		Backend: "early-external-test", Capabilities: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
 		Base:      domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "main", BaseSHA: earlyDispositionBase},
 		Workspace: "workspace", AdmittedAt: admittedAt,

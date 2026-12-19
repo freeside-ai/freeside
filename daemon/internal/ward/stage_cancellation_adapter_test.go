@@ -172,7 +172,7 @@ func TestTaskCancellationRealStageAndJournaledWard(t *testing.T) {
 	var logs bytes.Buffer
 	newDriver := func(gate *ward.Backend) *claude.Driver {
 		t.Helper()
-		d, err := claude.New(claude.Config{
+		cfg := claude.StageConfig(claude.Config{
 			Lifetime: context.Background(), Dir: dir, SeedRoot: fixture.SeedRoot,
 			ExportRoot: fixture.ExportRoot, Gate: gate, Seeder: fixture,
 			Exports: records, ImportStarts: records, Outcomes: records,
@@ -180,6 +180,8 @@ func TestTaskCancellationRealStageAndJournaledWard(t *testing.T) {
 			Now:    func() time.Time { return time.Now().UTC() },
 			Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 		})
+		cfg.WardLauncher = gate
+		d, err := stage.New(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,10 +193,11 @@ func TestTaskCancellationRealStageAndJournaledWard(t *testing.T) {
 	d := newDriver(fixture.Backend)
 	id := domain.InvocationID("inv-real-ward-cancellation")
 	spec := exec.StartSpec{
-		RunID: "run-real-ward-cancel", StageID: "specification", AttemptID: "attempt-" + domain.AttemptID(id),
+		BackendClass: domain.BackendFreshVMReadOnlyVolumeHandoff,
+		RunID:        "run-real-ward-cancel", StageID: "specification", AttemptID: "attempt-" + domain.AttemptID(id),
 		InputDigest: domain.Digest("sha256:" + strings.Repeat("11", 32)),
 		Base:        fixture.Base(), Workspace: claude.WorkspaceFor(id),
-		ImageRef:       domain.ImageRef("example.test/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:       new(domain.ImageRef("example.test/agent@sha256:" + strings.Repeat("ab", 32))),
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly, AuthIdentityID: "identity-fixture",
 		AdmissionID: domain.Digest("sha256:" + strings.Repeat("44", 32)),

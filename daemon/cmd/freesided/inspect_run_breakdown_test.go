@@ -173,7 +173,7 @@ func seedFinishedBreakdownRuns(t *testing.T, st *store.Store, base time.Time, co
 			OperatingMode:  domain.ModeAttendedDev,
 			CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:  domain.EgressProviderOnly,
-			ImageRef:       domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+			ImageRef:       new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 			SpecDigest:     "sha256:spec", PolicyDigest: "sha256:policy", InputDigest: "sha256:input",
 			Base: domain.BaseRevision{
 				Repo: "owner/repo", RepositoryID: 99, BaseRef: "refs/heads/main",

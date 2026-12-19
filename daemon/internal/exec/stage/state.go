@@ -82,7 +82,7 @@ func durableInputsFrom(inputs exec.StageInputs) durableInputs {
 
 func providerPromptInputsFrom(inputs durableInputs, spec exec.StartSpec) ProviderPromptInputs {
 	prompt := ProviderPromptInputs{
-		RunnerClass:    spec.RunnerClass,
+		RunnerClass:    spec.BackendClass,
 		Specification:  slices.Clone(inputs.Specification),
 		PromptPackage:  slices.Clone(inputs.PromptPackage),
 		Policy:         slices.Clone(inputs.Policy),
@@ -441,6 +441,7 @@ func decodeIntent(body []byte) (intent, error) {
 		}
 		return intent{}, err
 	}
+	in.Spec = withStoredIntentClass(in.Spec)
 	if err := in.validate(); err != nil {
 		return intent{}, err
 	}
@@ -511,7 +512,7 @@ func (d *Driver) regateWithCurrentPolicy(
 	if err != nil {
 		return err
 	}
-	cordoned, err := runnerClassOf(i.Spec)
+	port, err := d.portOf(i.Spec)
 	if err != nil {
 		return fmt.Errorf("intent %s: %w", i.InvocationID, err)
 	}
@@ -540,7 +541,7 @@ func (d *Driver) regateWithCurrentPolicy(
 	case i.Spec.CredentialMode != domain.CredentialSubscriptionContained:
 		return fmt.Errorf("%w: intent %s carries credential mode %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.CredentialMode)
-	case !egressFitsClass(cordoned, i.Spec.EgressProfile):
+	case !port.fitsEgress(i.Spec.EgressProfile):
 		return fmt.Errorf("%w: intent %s carries egress profile %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.EgressProfile)
 	case i.Spec.AuthIdentityID == "":
@@ -664,8 +665,8 @@ func (d *Driver) regateWithCurrentPolicy(
 				return fmt.Errorf("%w: completed intent %s has no durable export",
 					ErrUnsupportedStart, i.InvocationID)
 			}
-			artifacts, err := validateReleasedExportRecord(
-				d.releasedExportRoots(), i, i.Export.outcome(), record,
+			artifacts, err := d.validateReleasedExportRecord(
+				i, i.Export.outcome(), record,
 			)
 			if err != nil {
 				return err
@@ -704,8 +705,8 @@ func (d *Driver) regateWithCurrentPolicy(
 				ErrRecoveryRetryable, i.InvocationID, err)
 		}
 		if found {
-			if _, err := validateReleasedExportRecord(
-				d.releasedExportRoots(), i, i.Export.outcome(), record,
+			if _, err := d.validateReleasedExportRecord(
+				i, i.Export.outcome(), record,
 			); err != nil {
 				return fmt.Errorf("%w: %w", errExportAuthorityConflict, err)
 			}
@@ -727,7 +728,7 @@ func (d *Driver) regateWithCurrentPolicy(
 	}
 	if requireCurrent {
 		authenticate := d.authority.AuthenticateStart
-		if cordoned && i.Phase == phaseRunning {
+		if port.runsOutliveDaemon() && i.Phase == phaseRunning {
 			authenticate = d.authority.AuthenticateCollect
 		}
 		if err := authenticate(ctx, i.InvocationID, i.Spec); err != nil {
@@ -752,6 +753,7 @@ func (d *Driver) saveIntent(in intent) error {
 	if err := validateRunID(in.RunID); err != nil {
 		return fmt.Errorf("intent %s run ID: %w", in.InvocationID, err)
 	}
+	in.Spec = asStoredIntentClass(in.Spec)
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("encode driver intent %s: %w", in.InvocationID, err)

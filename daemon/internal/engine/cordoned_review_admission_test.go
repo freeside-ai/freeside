@@ -138,6 +138,31 @@ func (g cordonedReviewGate) putRun(t *testing.T, runID domain.RunID) {
 	}
 }
 
+func (g cordonedReviewGate) refuseRetiredWard(
+	t *testing.T, role domain.RoleName, runID domain.RunID, id domain.InvocationID,
+) {
+	t.Helper()
+	g.w.reviewAdmitter = func(
+		context.Context, domain.RoleName, domain.RunID, domain.InvocationID, domain.RunnerBackendClass, time.Time,
+	) (domain.ReviewAdmission, error) {
+		t.Errorf("the %s reached its admitter", role)
+		return domain.ReviewAdmission{}, errors.New("unreachable")
+	}
+	_, err := g.w.ensureReviewAdmission(t.Context(), role, runID, id)
+	if !errors.Is(err, domain.ErrWardRetired) || !reviewLaunchRefusal(err) {
+		t.Fatalf("%s admission = %v, want ErrWardRetired as a launch refusal", role, err)
+	}
+	if err := g.w.holdReviewForCapacity(t.Context(), runID, id, err); err != nil {
+		t.Fatal(err)
+	}
+	if hold := storedRunHold(t, g.store, runID); hold == nil || hold.Reason != domain.HoldAdmissionPolicyRefused {
+		t.Fatalf("hold = %+v, want %s", hold, domain.HoldAdmissionPolicyRefused)
+	}
+	if _, found, err := g.w.storedReviewAdmission(t.Context(), role, runID, id); err != nil || found {
+		t.Fatalf("stored %s admission = %t, %v; want none", role, found, err)
+	}
+}
+
 func cordonedProject(moved bool, mode domain.ExecutionMode) ProjectAuthority {
 	return ProjectAuthority{
 		ProjectID: "project-shadow", Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main",
@@ -145,7 +170,7 @@ func cordonedProject(moved bool, mode domain.ExecutionMode) ProjectAuthority {
 	}
 }
 
-func TestReviewRunsCordonedOnlyForAMovedCordonedTask(t *testing.T) {
+func TestReviewStartsOnlyCordonedForAMovedCordonedTask(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
@@ -166,12 +191,18 @@ func TestReviewRunsCordonedOnlyForAMovedCordonedTask(t *testing.T) {
 				fillMemory(t, g.store, runID, 4096, 4096, cordonedReviewAt)
 			}
 			id := ProductionReviewInvocationID(runID, 1)
+			if !tc.cordoned {
+				for _, role := range []domain.RoleName{domain.RoleReviewer, domain.RoleShadowReviewer} {
+					g.refuseRetiredWard(t, role, runID, id)
+				}
+				return
+			}
 			admission, err := g.w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if admission.Cordoned() != tc.cordoned {
-				t.Fatalf("admission runs as %s on %q, want cordoned %t", admission.Class(), admission.Host(), tc.cordoned)
+			if !admission.Cordoned() {
+				t.Fatalf("admission runs as %s on %q, want the cordon", admission.Class(), admission.Host())
 			}
 			wantHost := domain.DaemonHostID
 			if admission.Host() != wantHost {
@@ -228,7 +259,7 @@ func TestCordonedReviewRefusalsHoldTheRunAndAdmitNothing(t *testing.T) {
 			g.putRun(t, runID)
 			id := ProductionReviewInvocationID(runID, 1)
 			_, err := g.w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
-			if !cordonedReviewRefusal(err) {
+			if !reviewLaunchRefusal(err) {
 				t.Fatalf("admission = %v, want a cordoned review refusal", err)
 			}
 			if err := g.w.holdReviewForCapacity(ctx, runID, id, err); err != nil {

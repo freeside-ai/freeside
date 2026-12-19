@@ -536,8 +536,8 @@ func TestEnsureReviewAdmissionRefusesAResolverAnswerForAnotherInvocation(t *test
 	asked := ProductionReviewInvocationID(runID, 1)
 	other := ProductionReviewInvocationID(runID, 2)
 	w := &productionPublicationWorkflow{
-		store: st,
-		reviewAdmitter: func(
+		store:         st,
+		simulatesWard: true, reviewAdmitter: func(
 			ctx context.Context, role domain.RoleName, runID domain.RunID, _ domain.InvocationID,
 			class domain.RunnerBackendClass, at time.Time,
 		) (domain.ReviewAdmission, error) {
@@ -567,7 +567,7 @@ func TestReviewAdmissionRetiresAMemoryNoticeARecordedBudgetRaisedWithNoStartupBu
 	}
 	recordFakeReviewIdentities(t, f.store)
 	w := &productionPublicationWorkflow{
-		store: f.store, attention: f.signet, reviewAdmitter: execfake.AdmitReview,
+		store: f.store, attention: f.signet, simulatesWard: true, reviewAdmitter: execfake.AdmitReview,
 		now:              func() time.Time { return *f.now },
 		reviewRetryAfter: make(map[domain.RunID]time.Time),
 		launchBound:      runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone},

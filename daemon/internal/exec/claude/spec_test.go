@@ -58,8 +58,8 @@ func testProviderHandoffInput() stage.ProviderHandoffInput {
 			CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:  domain.EgressProviderOnly,
 			AuthIdentityID: "auth-provider-spec",
-			ImageRef: domain.ImageRef(
-				"127.0.0.1:5014/freeside-agent-claude@sha256:" + strings.Repeat("ab", 32),
+			ImageRef: new(domain.ImageRef(
+				"127.0.0.1:5014/freeside-agent-claude@sha256:" + strings.Repeat("ab", 32)),
 			),
 		},
 		Seed:           "/daemon/seeds/" + RunIDFor(id),

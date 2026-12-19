@@ -640,6 +640,7 @@ var (
 	ErrInvalidExecutionMode                = errors.New("not an execution mode")
 	ErrWardModeUnderCordon                 = errors.New("an admission in ward mode can't run on a class under the cordon")
 	ErrTaskExecutionModeNotWard            = errors.New("a task's setting can only put it in ward mode")
+	ErrWardRetired                         = errors.New("the ward is retired and takes no new launch")
 	ErrWardModeWithoutProjectImage         = errors.New("ward mode needs a project image, and the project has none")
 	ErrSlotVerificationWithoutProjectImage = errors.New("the project has no project image, and so no slot to verify in")
 	ErrUncordonedOnDaemonOwnerHost         = errors.New("an uncordoned launch runs only on a host whose run account isn't the daemon owner's")

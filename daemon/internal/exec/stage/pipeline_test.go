@@ -668,9 +668,11 @@ func TestDurableExportConflictPreservesReleasedDirectory(t *testing.T) {
 func TestReleasedExportPathUsesConfiguredDurableRoot(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	in := intent{RunID: testRunIDFor(testInvoke)}
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	d.exportRoot = root
+	in := intent{RunID: testRunIDFor(testInvoke), Spec: testStartSpec()}
 	valid := filepath.Join(root, "freeside-handoff-"+in.RunID+"-out-valid")
-	if err := validateReleasedExportPath(releasedExportRoots{ward: root}, in, valid); err != nil {
+	if err := d.validateReleasedExportPath(in, valid); err != nil {
 		t.Fatalf("configured durable export path: %v", err)
 	}
 	for _, path := range []string{
@@ -678,7 +680,7 @@ func TestReleasedExportPathUsesConfiguredDurableRoot(t *testing.T) {
 		filepath.Join(root, "freeside-handoff-"+in.RunID+"-out-"),
 		filepath.Join(root, "freeside-handoff-foreign-out-valid"),
 	} {
-		if err := validateReleasedExportPath(releasedExportRoots{ward: root}, in, path); err == nil {
+		if err := d.validateReleasedExportPath(in, path); err == nil {
 			t.Errorf("accepted released export outside the exact run root: %q", path)
 		}
 	}
@@ -687,6 +689,8 @@ func TestReleasedExportPathUsesConfiguredDurableRoot(t *testing.T) {
 func TestReleasedExportBoundaryRejectsTamperedFields(t *testing.T) {
 	t.Parallel()
 	exportRoot := t.TempDir()
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	d.exportRoot = exportRoot
 	makeExport := func(t *testing.T) (intent, exportOutcome) {
 		t.Helper()
 		in := intent{
@@ -739,7 +743,7 @@ func TestReleasedExportBoundaryRejectsTamperedFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in, out := makeExport(t)
 			tc.mutate(t, &out)
-			if err := validateReleasedExport(releasedExportRoots{ward: exportRoot}, in, out); err == nil {
+			if err := d.validateReleasedExport(in, out); err == nil {
 				t.Fatal("tampered gate return was accepted")
 			}
 		})

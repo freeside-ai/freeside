@@ -15,7 +15,7 @@ func (w *productionPublicationWorkflow) reviewClass(
 ) (domain.RunnerBackendClass, error) {
 	class := domain.BackendFreshVMReadOnlyVolumeHandoff
 	if w.projectAuthority == nil {
-		return class, nil
+		return class, refuseRetiredClass(class, w.simulatesWard)
 	}
 	err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		run, err := tx.GetRun(ctx, runID)
@@ -34,14 +34,20 @@ func (w *productionPublicationWorkflow) reviewClass(
 		}
 		answer, err := readTaskMode(ctx, tx, run, project)
 		if err != nil {
-			return err
+			return nameWardRetirement(err, w.simulatesWard)
 		}
 		if answer.movedToCordoned && answer.mode == domain.ExecutionModeCordoned {
 			class = domain.BackendCordonedHostProcess
 		}
 		return nil
 	})
-	return class, err
+	if err != nil {
+		return "", err
+	}
+	if err := refuseRetiredClass(class, w.simulatesWard); err != nil {
+		return "", fmt.Errorf("review class of run %s: %w", runID, err)
+	}
+	return class, nil
 }
 
 func (w *productionPublicationWorkflow) cordonedReviewProof(
@@ -105,8 +111,8 @@ func cordonedReviewUnproved(err error) bool {
 	return errors.Is(err, ErrCordonNotConformant) || store.ConformanceRefusal(err)
 }
 
-func cordonedReviewRefusal(err error) bool {
-	return cordonedReviewCoverageRefusal(err) || cordonedReviewUnproved(err) ||
+func reviewLaunchRefusal(err error) bool {
+	return errors.Is(err, domain.ErrWardRetired) || cordonedReviewCoverageRefusal(err) || cordonedReviewUnproved(err) ||
 		errors.Is(err, domain.ErrCordonedLaunchCap)
 }
 
@@ -127,7 +133,7 @@ func shadowReviewRefusedItemID(id domain.InvocationID) domain.ItemID {
 	return domain.ItemID("shadow-review-refused-" + string(id))
 }
 
-func (w *productionPublicationWorkflow) refuseCordonedShadowReview(
+func (w *productionPublicationWorkflow) refuseShadowReviewLaunch(
 	ctx context.Context, task productionPublicationTask, round int, id domain.InvocationID, cause error,
 ) (bool, error) {
 	if err := w.recordShadowReviewRefused(ctx, task, round, id, cause); err != nil {
@@ -145,7 +151,10 @@ func (w *productionPublicationWorkflow) recordShadowReviewRefused(
 	runID := task.RunID
 	reason := fmt.Sprintf("The shadow review of round %d did not run, because its %s launch was not admitted. ",
 		round, domain.BackendCordonedHostProcess)
-	if sentence := admissionRefusalSentence(holdDetailFor(cause).refusal); sentence != "" {
+	if errors.Is(cause, domain.ErrWardRetired) {
+		reason = fmt.Sprintf("The shadow review of round %d did not run, because it would start in the ward, "+
+			"which is retired. ", round)
+	} else if sentence := admissionRefusalSentence(holdDetailFor(cause).refusal); sentence != "" {
 		reason += sentence
 	} else {
 		reason += "The daemon's host has no current proof of that class. "

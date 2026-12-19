@@ -106,8 +106,11 @@ func InputFilesFor(spec exec.StartSpec) []runnerio.InputFile {
 	return files
 }
 
-type Gate interface {
+type WardLauncher interface {
 	Handoff(ctx context.Context, hs runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
+}
+
+type Gate interface {
 	HandoffStarted(ctx context.Context, runID string) (bool, error)
 	RequestCancellation(ctx context.Context, runID string) error
 	Recover(ctx context.Context, runID string, hs runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)

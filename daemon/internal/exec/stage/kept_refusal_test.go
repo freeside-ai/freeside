@@ -264,7 +264,7 @@ func TestKeptRefusalEndsWithItsCause(t *testing.T) {
 					cancelErr: ErrCordonNoRun,
 				}
 				d, authority, _, _ := newReplacedBuildDriver(t, cordon, phaseRunning, func(s *exec.StartSpec) {
-					s.RunnerClass, s.ExecutionHostID = domain.BackendCordonedHostProcess, studio
+					s.BackendClass, s.ExecutionHostID = domain.BackendCordonedHostProcess, studio
 				})
 				keep(t, d, authority)
 				test.end(t, d, cordon)

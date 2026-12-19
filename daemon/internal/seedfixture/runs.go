@@ -138,7 +138,7 @@ func (s seeder) admit(tx *store.WriteTx, p project, run domain.Run, at time.Time
 		Capabilities:  AdmissionCapabilities,
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialLocalTrusted,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/example/agent@" + string(digest("agent-image"))),
+		ImageRef:      new(domain.ImageRef("ghcr.io/example/agent@" + string(digest("agent-image")))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest,
 		InputDigest: digest("input-" + string(attempt.InvocationID)),
 		Base: domain.BaseRevision{

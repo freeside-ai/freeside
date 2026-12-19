@@ -211,7 +211,7 @@ func TestUpdateDrainHoldsAReviewAdmission(t *testing.T) {
 	}
 	recordFakeReviewIdentities(t, st)
 	now := drainEpoch
-	w := &productionPublicationWorkflow{store: st, reviewAdmitter: execfake.AdmitReview, now: func() time.Time { return now }}
+	w := &productionPublicationWorkflow{store: st, simulatesWard: true, reviewAdmitter: execfake.AdmitReview, now: func() time.Time { return now }}
 	drain := newDrain(st, drainOldBuild, &now)
 	if _, err := drain.Request(ctx); err != nil {
 		t.Fatal(err)

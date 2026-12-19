@@ -192,7 +192,7 @@ func newCordonDriver(t *testing.T, cordon *fakeCordon, gate *stubGate, exports *
 
 func cordonSpec(base string) exec.StartSpec {
 	spec := testStartSpec()
-	spec.RunnerClass = domain.BackendCordonedHostProcess
+	spec.BackendClass = domain.BackendCordonedHostProcess
 	spec.EgressProfile = domain.EgressHostOpen
 	spec.ExecutionHostID = domain.DaemonHostID
 	spec.Base.BaseSHA = base
@@ -688,20 +688,21 @@ func TestCordonedSendMessageGoesThroughThePort(t *testing.T) {
 
 func TestCordonedReleasedExportPath(t *testing.T) {
 	t.Parallel()
-	runs := t.TempDir()
-	in := intent{RunID: testRunIDFor(testInvoke), Spec: cordonSpec("")}
-	roots := releasedExportRoots{ward: filepath.Clean(os.TempDir()), cordonRuns: runs}
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	runs := cordon.runsRoot
+	in := intent{RunID: testRunIDFor(testInvoke), Spec: cordonSpec(base)}
 	valid := filepath.Join(runs, in.RunID, "export")
-	if err := validateReleasedExportPath(roots, in, valid); err != nil {
+	if err := d.validateReleasedExportPath(in, valid); err != nil {
 		t.Fatalf("the run's own export: %v", err)
 	}
 	for _, dir := range []string{
-		filepath.Join(roots.ward, "freeside-handoff-"+in.RunID+"-out-x"),
+		filepath.Join(d.exportRoot, "freeside-handoff-"+in.RunID+"-out-x"),
 		filepath.Join(runs, "another-run", "export"),
 		filepath.Join(runs, in.RunID, "export", "nested"),
 		filepath.Join(runs, in.RunID, "run", "worktree"),
 	} {
-		if err := validateReleasedExportPath(roots, in, dir); !errors.Is(err, ErrUnsupportedStart) {
+		if err := d.validateReleasedExportPath(in, dir); !errors.Is(err, ErrUnsupportedStart) {
 			t.Errorf("accepted %q: %v", dir, err)
 		}
 	}
@@ -771,14 +772,20 @@ func TestCordonedStartRefusals(t *testing.T) {
 		forHost bool
 	}{
 		{"unknown class", true, func(s *exec.StartSpec) {
-			s.RunnerClass = domain.BackendFreshVMReadOnlyVolumeHandoff
+			s.BackendClass = "container"
+		}, false},
+		{"slot class", true, func(s *exec.StartSpec) {
+			s.BackendClass = domain.BackendCredentialFreeHostVerification
+		}, false},
+		{"ward class", true, func(s *exec.StartSpec) {
+			s.BackendClass, s.EgressProfile = domain.BackendFreshVMReadOnlyVolumeHandoff, domain.EgressProviderOnly
 		}, false},
 		{"no cordon composed", false, func(*exec.StartSpec) {}, true},
 		{"cordoned under a ward profile", true, func(s *exec.StartSpec) {
 			s.EgressProfile = domain.EgressProviderOnly
 		}, false},
 		{"warded under the host profile", true, func(s *exec.StartSpec) {
-			s.RunnerClass = ""
+			s.BackendClass = domain.BackendFreshVMReadOnlyVolumeHandoff
 		}, false},
 		{"cordoned with no host", true, func(s *exec.StartSpec) {
 			s.ExecutionHostID = ""
@@ -787,16 +794,23 @@ func TestCordonedStartRefusals(t *testing.T) {
 			s.ExecutionHostID = "mac-studio"
 		}, true},
 		{"uncordoned on the daemon's host", true, func(s *exec.StartSpec) {
-			s.RunnerClass, s.ExecutionHostID = domain.BackendUncordonedSimulatorHostProcess, domain.DaemonHostID
+			s.BackendClass, s.ExecutionHostID = domain.BackendUncordonedSimulatorHostProcess, domain.DaemonHostID
 		}, true},
 		{"warded on another host", true, func(s *exec.StartSpec) {
-			s.RunnerClass, s.EgressProfile, s.ExecutionHostID = "", domain.EgressProviderOnly, "mac-studio"
+			s.BackendClass, s.EgressProfile = domain.BackendFreshVMReadOnlyVolumeHandoff, domain.EgressProviderOnly
+			s.ExecutionHostID = "mac-studio"
+		}, false},
+		{"no class under a ward profile", true, func(s *exec.StartSpec) {
+			s.BackendClass, s.EgressProfile = "", domain.EgressProviderOnly
+		}, false},
+		{"no class and no host", true, func(s *exec.StartSpec) {
+			s.BackendClass, s.ExecutionHostID = "", ""
 		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cordon := &fakeCordon{}
-			d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+			cordon, gate := &fakeCordon{}, &stubGate{}
+			d, base := newCordonDriver(t, cordon, gate, newStubExports())
 			if !tc.cordon {
 				d.cordons = nil
 			}
@@ -816,6 +830,9 @@ func TestCordonedStartRefusals(t *testing.T) {
 			launches, _, _, calls := cordon.snapshot()
 			if len(launches) != 0 {
 				t.Fatalf("a refused start launched %d times", len(launches))
+			}
+			if handoffs := gate.handoffs(); handoffs != 0 {
+				t.Fatalf("a refused start reached the ward %d times", handoffs)
 			}
 			if tc.forHost && calls != 0 {
 				t.Fatalf("a start refused for its host made %d cordon calls", calls)
@@ -925,6 +942,7 @@ func TestWardedStartNeverTouchesTheCordon(t *testing.T) {
 	}}
 	d, _ := newCordonDriver(t, cordon, gate, newStubExports())
 	d.seeder = recoveryGitSeeder{repo: repo}
+	d.wardLauncher = gate
 	spec := testStartSpec()
 	spec.Base.BaseSHA = base
 	if err := startCordoned(t, d, spec); err != nil {
@@ -1124,31 +1142,14 @@ func (b *blockingLiveRead) ReadLiveTranscript(ctx context.Context, _ string, _ i
 	return nil, ctx.Err()
 }
 
-func TestRunnerClassOfRefusesAnUnknownClass(t *testing.T) {
-	t.Parallel()
-	for class, want := range map[domain.RunnerBackendClass]bool{
-		"":                                false,
-		domain.BackendCordonedHostProcess: true,
-		domain.BackendUncordonedSimulatorHostProcess: true,
-	} {
-		if cordoned, err := runnerClassOf(exec.StartSpec{RunnerClass: class}); err != nil || cordoned != want {
-			t.Errorf("runnerClassOf(%q) = %t, %v; want %t", class, cordoned, err, want)
-		}
-	}
-	cordoned, err := runnerClassOf(exec.StartSpec{RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff})
-	if !errors.Is(err, ErrUnsupportedStart) || cordoned {
-		t.Fatalf("runnerClassOf(unknown) = %t, %v; want refused and read as neither", cordoned, err)
-	}
-}
-
-func TestCordonPortReadsAnEmptyHostAsTheDaemons(t *testing.T) {
+func TestCordonGateReadsAnEmptyHostAsTheDaemons(t *testing.T) {
 	t.Parallel()
 	cordon := &fakeCordon{}
 	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
 	spec := cordonSpec(base)
 	spec.ExecutionHostID = ""
-	if port, err := d.cordonPort(spec); err != nil || port != CordonGate(cordon) {
-		t.Fatalf("cordonPort(no host) = %v, %v; want the daemon's host's gate", port, err)
+	if gate, err := d.cordonGate(spec); err != nil || gate != CordonGate(cordon) {
+		t.Fatalf("cordonGate(no host) = %v, %v; want the daemon's host's gate", gate, err)
 	}
 }
 
@@ -1416,7 +1417,7 @@ func TestReleaseFinishedSkipsAnUnknownClassAndAHostWithoutAGate(t *testing.T) {
 	gate := &stubGate{}
 	d, base := newCordonDriver(t, cordon, gate, newStubExports())
 	unknown := cordonSpec(base)
-	unknown.RunnerClass = domain.BackendFreshVMReadOnlyVolumeHandoff
+	unknown.BackendClass = domain.BackendCredentialFreeHostVerification
 	elsewhere := cordonSpec(base)
 	elsewhere.ExecutionHostID = "h0123456789abcdef"
 	d.releaseFinished(context.Background(), []intent{

@@ -126,6 +126,7 @@ func openUnattendedFixtureWith(
 		t.Fatalf("fake.NewStageDriverAt: %v", err)
 	}
 	options := []engine.Option{
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(backend, floor, env, func() time.Time { return admittedAt }),
 		wardedProject(env.Base),
 	}
@@ -408,7 +409,7 @@ func TestStopHoldsAFreshDispatchUnderAnUnconfiguredEngine(t *testing.T) {
 
 	stopOperations(t, f, "stop-cmd-3")
 
-	restarted, err := engine.New(f.store, f.signet, f.driver)
+	restarted, err := engine.New(f.store, f.signet, f.driver, engine.WithSimulatedWard())
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
@@ -466,7 +467,7 @@ func TestBlockingItemHoldsAFreshDispatchUnderAnUnconfiguredEngine(t *testing.T) 
 		t.Fatalf("seed blocker: %v", err)
 	}
 
-	restarted, err := engine.New(f.store, f.signet, f.driver)
+	restarted, err := engine.New(f.store, f.signet, f.driver, engine.WithSimulatedWard())
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
@@ -518,7 +519,7 @@ func TestStopHoldsAReplayUnderAnUnconfiguredEngine(t *testing.T) {
 	stopOperations(t, f, "stop-cmd-4")
 	f.scriptCompletion(invocation, fake.OutcomeComplete)
 
-	restarted, err := engine.New(f.store, f.signet, f.driver)
+	restarted, err := engine.New(f.store, f.signet, f.driver, engine.WithSimulatedWard())
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}

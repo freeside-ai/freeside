@@ -165,7 +165,7 @@ func testSubmitCommandSpecificationDigest(
 		Capabilities:  domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressProviderOnly,
-		ImageRef:      domain.ImageRef("agent@sha256:" + strings.Repeat("a", 64)),
+		ImageRef:      new(domain.ImageRef("agent@sha256:" + strings.Repeat("a", 64))),
 		SpecDigest:    implementationRun.SpecDigest, PolicyDigest: implementationRun.PolicyDigest,
 		InputDigest: implementationInputDigest,
 		Base: domain.BaseRevision{
@@ -304,6 +304,7 @@ func testSubmitCommandSpecificationDigest(
 		}
 	}
 	retryWorkflow, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(submitSpecificationBackend{}, []exec.Capability{exec.CapPostExitExport},
 			workflowAdmission, func() time.Time { return now }),
 		wardedSubmitProject(),
@@ -361,6 +362,7 @@ func testSubmitCommandSpecificationDigest(
 	restrictedAdmission := workflowAdmission
 	restrictedAdmission.EnforceableEgressProfiles = []domain.EgressProfile{domain.EgressProviderOnly}
 	withoutSelectedProfile, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(submitSpecificationBackend{}, []exec.Capability{exec.CapPostExitExport},
 			restrictedAdmission, func() time.Time { return now }),
 		wardedSubmitProject(),
@@ -498,6 +500,7 @@ func approveSubmittedSpecification(t *testing.T, acceptedBody string) approvedSu
 	}
 	identity := domain.AuthIdentityID("auth-submit")
 	workflow, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(submitSpecificationBackend{}, []exec.Capability{exec.CapPostExitExport}, engine.AdmissionEnvironment{
 			OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:       domain.EgressProviderOnly,

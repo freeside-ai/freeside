@@ -135,9 +135,9 @@ func TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory(t *testing.T) {
 	if !started {
 		t.Fatal("a cordoned dispatch with a place free did not start beside a full memory budget")
 	}
-	if spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID {
+	if spec.BackendClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID {
 		t.Fatalf("started with runner class %q on host %q, want the cordon on the daemon's host",
-			spec.RunnerClass, spec.ExecutionHostID)
+			spec.BackendClass, spec.ExecutionHostID)
 	}
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
@@ -257,7 +257,7 @@ func TestACordonedSpecifierWaitsForTheDaemonsHost(t *testing.T) {
 					t.Fatalf("hold = %+v, want %s", got, hold)
 				}
 				if spec, started := driver.StartSpec(id); started {
-					t.Fatalf("the specifier started as %q on %q with the daemon's host %s", spec.RunnerClass, spec.ExecutionHostID, daemon)
+					t.Fatalf("the specifier started as %q on %q with the daemon's host %s", spec.BackendClass, spec.ExecutionHostID, daemon)
 				}
 			}
 			switch daemon {
@@ -270,10 +270,10 @@ func TestACordonedSpecifierWaitsForTheDaemonsHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			spec, started := driver.StartSpec(id)
-			if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID ||
+			if !started || spec.BackendClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID ||
 				spec.EgressProfile != domain.EgressHostOpen {
 				t.Fatalf("started %t as %q on %q with %s, want the cordon on the daemon's host with host_open",
-					started, spec.RunnerClass, spec.ExecutionHostID, spec.EgressProfile)
+					started, spec.BackendClass, spec.ExecutionHostID, spec.EgressProfile)
 			}
 		})
 	}
@@ -311,10 +311,10 @@ func TestACordonedSpecifierStartsOnThePassAfterItsAdmission(t *testing.T) {
 		t.Fatalf("specification quarantine item = %v, want absent", err)
 	}
 	spec, started := driver.StartSpec(id)
-	if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID ||
+	if !started || spec.BackendClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID ||
 		spec.EgressProfile != domain.EgressHostOpen {
 		t.Fatalf("started %t as %q on %q with %s, want the cordon on the daemon's host with host_open",
-			started, spec.RunnerClass, spec.ExecutionHostID, spec.EgressProfile)
+			started, spec.BackendClass, spec.ExecutionHostID, spec.EgressProfile)
 	}
 }
 
@@ -387,9 +387,9 @@ func TestACordonedSpecificationDiscussionStartsOnThePassAfterItsAdmission(t *tes
 		}
 	}
 	spec, started := driver.StartSpec(discussionID)
-	if !admitted || !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.EgressProfile != domain.EgressHostOpen {
+	if !admitted || !started || spec.BackendClass != domain.BackendCordonedHostProcess || spec.EgressProfile != domain.EgressHostOpen {
 		t.Fatalf("admitted before its start %t, started %t as %q with %s, want the cordon with host_open",
-			admitted, started, spec.RunnerClass, spec.EgressProfile)
+			admitted, started, spec.BackendClass, spec.EgressProfile)
 	}
 }
 

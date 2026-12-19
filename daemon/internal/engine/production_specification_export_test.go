@@ -94,7 +94,7 @@ func recordUnattendedAdmission(
 		Backend: string(domain.BackendFreshVMReadOnlyVolumeHandoff), BackendConfigurationDigest: unattendedConfigDigest,
 		Capabilities: ceiling, OperatingMode: domain.ModeUnattended,
 		CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressProviderOnly,
-		ImageRef:   domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:   new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base:           base,
 		Workspace:      "ws-1",

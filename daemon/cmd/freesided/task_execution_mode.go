@@ -90,7 +90,8 @@ func parseTaskExecutionModeConfig(args []string, output io.Writer) (taskExecutio
 	flags.StringVar(&cfg.DBPath, "db", "", "existing SQLite database path (required)")
 	flags.StringVar(&task, "task", "", "task id (required)")
 	flags.StringVar(&mode, "mode", "",
-		"the execution mode to put the task in: only "+string(domain.ExecutionModeWard)+"; or -clear")
+		"the execution mode to put the task in: only "+string(domain.ExecutionModeWard)+
+			", which is retired and refuses each new launch of the task; or -clear")
 	flags.BoolVar(&cfg.Clear, "clear", false,
 		"remove the setting, so a task with no admission yet follows the project's mode; "+
 			"a task already admitted in ward mode stays in it")

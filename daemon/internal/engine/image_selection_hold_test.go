@@ -118,8 +118,8 @@ func TestImageUpkeepHoldClearsWhenTheAttemptDispatches(t *testing.T) {
 		t.Fatalf("hold = %+v after dispatch, want it cleared", hold)
 	}
 	admission, err := h.admission(t)
-	if err != nil || admission.ImageRef != selectionTestImage {
-		t.Fatalf("admission image = %q, %v; want the selected image", admission.ImageRef, err)
+	if err != nil || *admission.ImageRef != selectionTestImage {
+		t.Fatalf("admission image = %q, %v; want the selected image", *admission.ImageRef, err)
 	}
 }
 
@@ -142,8 +142,8 @@ func TestPendingBaseFetchHoldsWithoutAReason(t *testing.T) {
 		t.Fatalf("started %d once the fetch finished, want 1", started)
 	}
 	admission, err := h.admission(t)
-	if err != nil || admission.ImageRef != selectionTestImage {
-		t.Fatalf("admission image = %q, %v; want the selected image", admission.ImageRef, err)
+	if err != nil || *admission.ImageRef != selectionTestImage {
+		t.Fatalf("admission image = %q, %v; want the selected image", *admission.ImageRef, err)
 	}
 	if len(h.bases) != 2 || h.bases[0].BaseSHA == "" || h.bases[1] != h.bases[0] {
 		t.Fatalf("selection bases = %+v, want the run's base on both passes", h.bases)

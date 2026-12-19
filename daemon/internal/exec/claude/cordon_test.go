@@ -20,7 +20,7 @@ import (
 
 func testCordonInput() stage.ProviderHandoffInput {
 	in := testProviderHandoffInput()
-	in.Spec.RunnerClass = domain.BackendCordonedHostProcess
+	in.Spec.BackendClass = domain.BackendCordonedHostProcess
 	in.Spec.EgressProfile = domain.EgressHostOpen
 	return in
 }
@@ -61,10 +61,10 @@ func TestCordonLaunchArgs(t *testing.T) {
 			"--json-schema", specify.OutputJSONSchema, "--model", "claude-opus-5-5", "--effort", "xhigh",
 			"--tools", "Bash,Read,Task")},
 		{name: "simulator", edit: func(in *stage.ProviderHandoffInput) {
-			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+			in.Spec.BackendClass = domain.BackendUncordonedSimulatorHostProcess
 		}, want: writerCLI},
 		{name: "simulator with instructions", edit: func(in *stage.ProviderHandoffInput) {
-			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+			in.Spec.BackendClass = domain.BackendUncordonedSimulatorHostProcess
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
 		}, want: writerCLI},
 	} {

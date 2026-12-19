@@ -43,7 +43,9 @@ func TestAntigravityReviewConfigSetsNoCredentialFloor(t *testing.T) {
 
 func TestAWardedAntigravityReviewIsRefusedWithNoContainer(t *testing.T) {
 	t.Parallel()
-	source, err := newRoutedReviewSource(antigravityReviewProvider(t), ward.CodexReviewSourceConfig{}, nil)
+	source, err := newWardedReviewSource(antigravityReviewProvider(t), ward.CodexReviewSourceConfig{
+		Journal: wardReviewIntentStub{err: ward.ErrCodexReviewIntentNotFound},
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,10 +55,12 @@ func TestAWardedAntigravityReviewIsRefusedWithNoContainer(t *testing.T) {
 	id := domain.InvocationID("review-warded")
 	requestErr := source.RequestReview(t.Context(), id, exec.ReviewRequest{})
 	_, inspectErr := source.Inspect(t.Context(), id)
-	for _, err := range []error{requestErr, inspectErr} {
+	authorityErr := source.(noWardedReview).VerifyRequestAuthority(t.Context(), id, "")
+	for _, err := range []error{requestErr, inspectErr, authorityErr} {
 		if exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration ||
+			!errors.Is(err, domain.ErrWardRetired) ||
 			!strings.Contains(err.Error(), string(domain.HarnessClientAntigravityCLI)) {
-			t.Fatalf("a warded Antigravity review = %v, want a configuration refusal naming the client", err)
+			t.Fatalf("a warded Antigravity review = %v, want a configuration refusal naming the client and the retirement", err)
 		}
 	}
 }
@@ -86,12 +90,16 @@ func TestAnOpenWardAntigravityReviewIsNeverReportedEnded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			source, err := newRoutedReviewSource(
+			source, err := newWardedReviewSource(
 				antigravityReviewProvider(t), ward.CodexReviewSourceConfig{Journal: test.journal}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			refusal := source.(noWardedReview)
+			neverLaunched := errors.Is(test.journal.err, ward.ErrCodexReviewIntentNotFound)
+			if _, err := refusal.Inspect(t.Context(), "review-warded"); errors.Is(err, domain.ErrWardRetired) != neverLaunched {
+				t.Fatalf("inspect = %v, want ErrWardRetired only for a review that never launched", err)
+			}
 			for _, err := range []error{
 				refusal.CancelReview(t.Context(), "review-warded"),
 				refusal.AbortRecoveredReview(t.Context(), "review-warded"),

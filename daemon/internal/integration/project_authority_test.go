@@ -46,6 +46,7 @@ func TestReviewApprovalReadsTheRunsProjectRepository(t *testing.T) {
 		Caps:        exec.NewCapabilitySet(conformantCeiling(t)...),
 	}
 	workflow, err := engine.New(f.store, f.signet, f.driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(backend, []exec.Capability{exec.CapPostExitExport}, env,
 			func() time.Time { return admittedAt }),
 		engine.WithProjectAuthority(projects),

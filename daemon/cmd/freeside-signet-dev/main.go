@@ -604,8 +604,8 @@ func (c controlHandler) seedAgentQuestionAuthority(
 		Capabilities:  domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialLocalTrusted,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef: domain.ImageRef(
-			"ghcr.io/freeside-ai/convergence@sha256:" + strings.Repeat("a", 64),
+		ImageRef: new(domain.ImageRef(
+			"ghcr.io/freeside-ai/convergence@sha256:" + strings.Repeat("a", 64)),
 		),
 		SpecDigest: specDigest, PolicyDigest: policyDigest, InputDigest: inputDigest,
 		Base: domain.BaseRevision{

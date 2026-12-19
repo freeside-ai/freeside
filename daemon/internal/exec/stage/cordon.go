@@ -5,9 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -16,68 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-func runnerClassOf(spec exec.StartSpec) (cordoned bool, err error) {
-	if spec.RunnerClass == "" {
-		return false, nil
-	}
-	if spec.RunnerClass.RunsUnderCordon() {
-		return true, nil
-	}
-	return false, fmt.Errorf("%w: runner class %q has no stage port", ErrUnsupportedStart, spec.RunnerClass)
-}
-
-func (d *Driver) requireStartHost(spec exec.StartSpec, cordoned bool) error {
-	switch {
-	case cordoned && spec.ExecutionHostID == "":
-		return fmt.Errorf("%w: %w: a cordoned start names none", ErrUnsupportedStart, exec.ErrStartHostUnsupported)
-	case spec.RunnerClass.Uncordoned() && spec.ExecutionHostID == domain.DaemonHostID:
-		return fmt.Errorf("%w: %w: %w", ErrUnsupportedStart, exec.ErrStartHostUnsupported,
-			domain.ErrUncordonedOnDaemonOwnerHost)
-	case cordoned:
-		if _, ok := d.cordons[spec.ExecutionHostID]; !ok {
-			return fmt.Errorf("%w: %w: execution host %q has no cordon gate",
-				ErrUnsupportedStart, exec.ErrStartHostUnsupported, spec.ExecutionHostID)
-		}
-	case spec.ExecutionHostID != "" && spec.ExecutionHostID != domain.DaemonHostID:
-		return fmt.Errorf("%w: %w: a warded start runs on the daemon's host, not %q",
-			ErrUnsupportedStart, exec.ErrStartHostUnsupported, spec.ExecutionHostID)
-	}
-	return nil
-}
-
-func egressFitsClass(cordoned bool, profile domain.EgressProfile) bool {
-	if cordoned {
-		return profile == domain.EgressHostOpen
-	}
-	return profile == domain.EgressProviderOnly || profile == domain.EgressProviderRegistry
-}
-
-func (d *Driver) authenticateCordonExport(ctx context.Context, in intent, dir string) error {
-	if in.Phase == phaseCommitted || in.Phase == phaseLost {
-		return nil
-	}
-	port, err := d.cordonPort(in.Spec)
-	if err != nil {
-		return err
-	}
-	err = port.AuthenticateReleasedExport(ctx, in.RunID, dir)
-	if err == nil {
-		return nil
-	}
-	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
-		return nil
-	}
-	_, recorded, lookupErr := d.exports.LookupExecutionExportRecord(ctx, in.InvocationID)
-	if lookupErr != nil {
-		return fmt.Errorf("look up the export record of %s: %w", in.InvocationID, lookupErr)
-	}
-	if recorded {
-		return nil
-	}
-	return err
-}
-
-func (d *Driver) cordonPort(spec exec.StartSpec) (CordonGate, error) {
+func (d *Driver) cordonGate(spec exec.StartSpec) (CordonGate, error) {
 	host := cordonHost(spec)
 	gate, ok := d.cordons[host]
 	if !ok {
@@ -94,7 +30,7 @@ func cordonHost(spec exec.StartSpec) domain.ExecutionHostID {
 }
 
 func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, CordonExportRequest, error) {
-	if _, err := d.cordonPort(in.Spec); err != nil {
+	if _, err := d.cordonGate(in.Spec); err != nil {
 		return CordonLaunch{}, CordonExportRequest{}, err
 	}
 	selected, err := d.providerForIntent(in)
@@ -165,7 +101,7 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 		}
 		return exec.StageResult{}, handoffSpecRefusal{err}
 	}
-	port, err := d.cordonPort(in.Spec)
+	port, err := d.cordonGate(in.Spec)
 	if err != nil {
 		return exec.StageResult{}, handoffSpecRefusal{err}
 	}
@@ -300,7 +236,7 @@ func (d *Driver) recoverCordoned(ctx context.Context, in intent) error {
 	if err != nil {
 		return fmt.Errorf("%w: rebuild cordoned launch: %w", ErrRecoveryRetryable, err)
 	}
-	port, err := d.cordonPort(in.Spec)
+	port, err := d.cordonGate(in.Spec)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
 	}
@@ -337,80 +273,28 @@ func (d *Driver) recoverCordoned(ctx context.Context, in intent) error {
 	return fmt.Errorf("%w: cordon reported recovery outcome %q", ErrRecoveryRetryable, recovered.Outcome)
 }
 
-func (d *Driver) handoffStarted(ctx context.Context, in intent) (bool, error) {
-	cordoned, err := runnerClassOf(in.Spec)
-	if err != nil {
-		return false, err
-	}
-	if !cordoned {
-		return d.gate.HandoffStarted(ctx, in.RunID)
-	}
-	port, err := d.cordonPort(in.Spec)
-	if err != nil {
-		return false, fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
-	}
-	return port.Started(ctx, in.RunID)
-}
-
-func (d *Driver) requestCancellation(ctx context.Context, in intent) error {
-	cordoned, err := runnerClassOf(in.Spec)
-	if err != nil {
-		return err
-	}
-	if !cordoned {
-		return d.gate.RequestCancellation(ctx, in.RunID)
-	}
-	port, err := d.cordonPort(in.Spec)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
-	}
-	return port.RequestCancellation(ctx, in.RunID)
-}
-
 func (d *Driver) SendMessage(ctx context.Context, id domain.InvocationID, ordinal int64, commandID, text string) error {
 	in, err := d.loadIntentAdmission(ctx, id)
 	if err != nil {
 		return err
 	}
-	cordoned, err := runnerClassOf(in.Spec)
+	port, err := d.portOf(in.Spec)
 	if err != nil {
 		return err
 	}
-	if !cordoned {
+	if !port.runsOutliveDaemon() {
 		return fmt.Errorf("%w: invocation %s is a warded writer", ErrCordonNotStreamed, id)
 	}
 	if in.Phase == phaseSeeding {
 		return fmt.Errorf("%w: invocation %s is seeding", ErrCordonNotStarted, id)
 	}
-	port, err := d.cordonPort(in.Spec)
+	gate, err := d.cordonGate(in.Spec)
 	if err != nil {
 		return err
 	}
-	err = port.SendMessage(ctx, in.RunID, ordinal, commandID, text)
+	err = gate.SendMessage(ctx, in.RunID, ordinal, commandID, text)
 	if errors.Is(err, ErrCordonNoRun) && in.Phase == phaseRunning {
 		return fmt.Errorf("%w: invocation %s: %w", ErrCordonNotStarted, id, err)
 	}
 	return err
-}
-
-func (d *Driver) releaseFinished(ctx context.Context, terminal []intent) {
-	var warded []string
-	cordoned := map[domain.ExecutionHostID][]string{}
-	for _, in := range terminal {
-		isCordoned, err := runnerClassOf(in.Spec)
-		switch {
-		case err != nil:
-		case isCordoned:
-			host := cordonHost(in.Spec)
-			cordoned[host] = append(cordoned[host], in.RunID)
-		default:
-			warded = append(warded, in.RunID)
-		}
-	}
-	d.gate.ReleaseFinishedHandoffs(ctx, warded)
-	for _, host := range slices.Sorted(maps.Keys(cordoned)) {
-		if gate, ok := d.cordons[host]; ok {
-			gate.ReleaseFinished(ctx, cordoned[host])
-		}
-	}
 }

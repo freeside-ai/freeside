@@ -337,7 +337,7 @@ func seedAgentQuestion(s seeder, at time.Time) error {
 		Capabilities:  AdmissionCapabilities,
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialLocalTrusted,
 		EgressProfile: domain.EgressCleanVerification,
-		ImageRef:      domain.ImageRef("ghcr.io/example/agent@" + string(digest("review-image"))),
+		ImageRef:      new(domain.ImageRef("ghcr.io/example/agent@" + string(digest("review-image")))),
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
 		Base: domain.BaseRevision{
 			Repo: p.repo, RepositoryID: p.repositoryID, BaseRef: baseRef, BaseSHA: baseSHA,

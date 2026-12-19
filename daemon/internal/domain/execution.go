@@ -21,6 +21,7 @@ const (
 	admissionRecipeBindingEncodingVersion      = "freeside.execution.admission/v8"
 	admissionExecutionHostEncodingVersion      = "freeside.execution.admission/v9"
 	admissionExecutionModeEncodingVersion      = "freeside.execution.admission/v10"
+	admissionNoImageEncodingVersion            = "freeside.execution.admission/v11"
 )
 
 type SettingsRevisions struct {
@@ -139,7 +140,7 @@ type ExecutionAdmission struct {
 	CredentialMode             CredentialMode          `json:"credential_mode"`
 	EgressProfile              EgressProfile           `json:"egress_profile"`
 	CapabilityManifestDigest   *Digest                 `json:"capability_manifest_digest,omitempty"`
-	ImageRef                   ImageRef                `json:"image_ref"`
+	ImageRef                   *ImageRef               `json:"image_ref"`
 	SpecDigest                 Digest                  `json:"spec_digest"`
 	PolicyDigest               Digest                  `json:"policy_digest"`
 	InputDigest                Digest                  `json:"input_digest"`
@@ -341,7 +342,7 @@ type ExecutionAdmissionInput struct {
 	CredentialMode             CredentialMode
 	EgressProfile              EgressProfile
 	CapabilityManifestDigest   *Digest
-	ImageRef                   ImageRef
+	ImageRef                   *ImageRef
 	SpecDigest                 Digest
 	PolicyDigest               Digest
 	InputDigest                Digest
@@ -379,7 +380,7 @@ func NewExecutionAdmission(in ExecutionAdmissionInput) (ExecutionAdmission, erro
 		CredentialMode:             in.CredentialMode,
 		EgressProfile:              in.EgressProfile,
 		CapabilityManifestDigest:   clonePtr(in.CapabilityManifestDigest),
-		ImageRef:                   in.ImageRef,
+		ImageRef:                   clonePtr(in.ImageRef),
 		SpecDigest:                 in.SpecDigest,
 		PolicyDigest:               in.PolicyDigest,
 		InputDigest:                in.InputDigest,
@@ -421,7 +422,7 @@ type canonicalAdmission struct {
 	CredentialMode             CredentialMode          `json:"credential_mode"`
 	EgressProfile              EgressProfile           `json:"egress_profile"`
 	CapabilityManifestDigest   *Digest                 `json:"capability_manifest_digest,omitempty"`
-	ImageRef                   ImageRef                `json:"image_ref"`
+	ImageRef                   *ImageRef               `json:"image_ref"`
 	SpecDigest                 Digest                  `json:"spec_digest"`
 	PolicyDigest               Digest                  `json:"policy_digest"`
 	InputDigest                Digest                  `json:"input_digest"`
@@ -471,6 +472,9 @@ func (a ExecutionAdmission) ComputeID() (Digest, error) {
 	}
 	if a.ExecutionMode != "" {
 		version = admissionExecutionModeEncodingVersion
+	}
+	if a.ImageRef == nil {
+		version = admissionNoImageEncodingVersion
 	}
 	body, err := json.Marshal(canonicalAdmission{
 		Version:                    version,
@@ -560,8 +564,8 @@ func (a ExecutionAdmission) Validate() error {
 		return fmt.Errorf("execution admission %s backend %q: %w",
 			a.InvocationID, a.Backend, ErrUncordonedOnDaemonOwnerHost)
 	}
-	if err := a.ImageRef.Validate(); err != nil {
-		return fmt.Errorf("execution admission %s: %w", a.InvocationID, err)
+	if err := a.validateImage(); err != nil {
+		return err
 	}
 	if a.SpecDigest == "" {
 		return fmt.Errorf("execution admission %s spec_digest: %w", a.InvocationID, ErrEmptyField)
@@ -671,6 +675,23 @@ func (a ExecutionAdmission) validateEgressClass() error {
 			a.InvocationID, a.EgressProfile, a.Backend, ErrInvalidEgressProfile)
 	}
 	return nil
+}
+
+func (a ExecutionAdmission) validateImage() error {
+	if a.ImageRef != nil {
+		if err := a.ImageRef.Validate(); err != nil {
+			return fmt.Errorf("execution admission %s: %w", a.InvocationID, err)
+		}
+		return nil
+	}
+	if !LaunchesWithoutImage(RunnerBackendClass(a.Backend), a.RecipeBinding) {
+		return fmt.Errorf("execution admission %s backend %q image ref: %w", a.InvocationID, a.Backend, ErrEmptyField)
+	}
+	return nil
+}
+
+func LaunchesWithoutImage(class RunnerBackendClass, recipe *RecipeBinding) bool {
+	return recipe != nil && class.RunsUnderCordon()
 }
 
 func (a ExecutionAdmission) validateExecutionMode() error {

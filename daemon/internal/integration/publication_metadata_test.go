@@ -100,6 +100,7 @@ func submitClientForPublication(t *testing.T, h *publicationHarness, image domai
 		ValidateDelivery: func(context.Context, exec.StartSpec) error { return nil },
 	})
 	workflow, err := engine.New(h.store, service, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(productionPublicationBackend(t), nil, engine.AdmissionEnvironment{
 			OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile: domain.EgressProviderOnly, ImageRef: image.ImageRef, PromptPackageDigest: prompt,

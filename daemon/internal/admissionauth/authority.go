@@ -229,7 +229,7 @@ func (a Authority) requireRunnableConfiguration(admission domain.ExecutionAdmiss
 	if current != admission.BackendConfigurationDigest {
 		return fmt.Errorf(
 			"admission %s configuration %s, running %s backend on host %s yields %q for image %s: %w",
-			admission.ID, admission.BackendConfigurationDigest, admission.Backend, admission.Host(), current, admission.ImageRef,
+			admission.ID, admission.BackendConfigurationDigest, admission.Backend, admission.Host(), current, admittedImage(admission),
 			domain.ErrAdmissionConfigurationMismatch)
 	}
 	return nil
@@ -252,13 +252,20 @@ func (a Authority) requireCollectingConfiguration(
 	return tx.RequireCollectingConfigurationConformant(ctx, admission, current)
 }
 
+func admittedImage(admission domain.ExecutionAdmission) string {
+	if admission.ImageRef == nil {
+		return ""
+	}
+	return string(*admission.ImageRef)
+}
+
 func (a Authority) runningConfiguration(admission domain.ExecutionAdmission) (domain.Digest, error) {
 	if a.BackendConfigurationDigestFor == nil {
 		return "", fmt.Errorf("admission %s: no backend configuration to check against: %w",
 			admission.ID, domain.ErrAdmissionConfigurationMismatch)
 	}
 	return a.BackendConfigurationDigestFor(
-		admission.Host(), domain.RunnerBackendClass(admission.Backend), string(admission.ImageRef)), nil
+		admission.Host(), domain.RunnerBackendClass(admission.Backend), admittedImage(admission)), nil
 }
 
 func ResolvedPathAllowlist(

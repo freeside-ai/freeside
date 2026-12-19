@@ -137,7 +137,7 @@ func usageEngineFixtureWith(t *testing.T, cfg usageFixtureConfig) (*Engine, doma
 		Capabilities:  domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: domain.EgressProviderOnly,
-		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:      new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:    usageTestSpecDigest, PolicyDigest: usageTestPolicyDigest, InputDigest: usageTestInputDigest,
 		StageInputs: &stageInputs,
 		Base:        domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},

@@ -98,7 +98,7 @@ func startedWithoutSession(
 	open := func(gate *refusalHoldGate, authority *refusalHoldAuthority) exec.StageDriver {
 		t.Helper()
 		lifetime, stop := context.WithCancel(context.WithoutCancel(t.Context()))
-		driver, err := claude.New(claude.Config{
+		cfg := claude.StageConfig(claude.Config{
 			Lifetime: lifetime, Dir: filepath.Join(root, "driver"),
 			SeedRoot: filepath.Join(root, "seeds"), ExportRoot: root,
 			Gate: gate, Seeder: refusalHoldSeeder{},
@@ -108,6 +108,8 @@ func startedWithoutSession(
 			Authority: authority, Artifacts: struct{ stage.Artifacts }{}, Volumes: refusalHoldVolumes{},
 			Now: time.Now,
 		})
+		cfg.WardLauncher = gate
+		driver, err := stage.New(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,19 +161,20 @@ func refusalHoldStart(t *testing.T, id domain.InvocationID, cordoned bool) (exec
 		t.Fatal(err)
 	}
 	spec := exec.StartSpec{
-		RunID: "run-refused", StageID: "stage-refused", AttemptID: "attempt-refused",
+		BackendClass: domain.BackendFreshVMReadOnlyVolumeHandoff,
+		RunID:        "run-refused", StageID: "stage-refused", AttemptID: "attempt-refused",
 		InputDigest: snapshot.InputDigest, SpecDigest: snapshot.SpecificationDigest, PolicyDigest: snapshot.PolicyDigest,
 		StageInputs: &snapshot,
 		Base: domain.BaseRevision{
 			Repo: "freeside-scenario/widgets", RepositoryID: 1, BaseRef: "main", BaseSHA: strings.Repeat("a", 40),
 		},
 		Workspace:      claude.WorkspaceFor(id),
-		ImageRef:       "example.invalid/agent@sha256:" + domain.ImageRef(strings.Repeat("1", 64)),
+		ImageRef:       new("example.invalid/agent@sha256:" + domain.ImageRef(strings.Repeat("1", 64))),
 		CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressProviderOnly,
 		AuthIdentityID: "auth-1", AdmissionID: put("admission"),
 	}
 	if cordoned {
-		spec.RunnerClass, spec.EgressProfile = domain.BackendCordonedHostProcess, domain.EgressHostOpen
+		spec.BackendClass, spec.EgressProfile = domain.BackendCordonedHostProcess, domain.EgressHostOpen
 		spec.ExecutionHostID = domain.DaemonHostID
 	}
 	materializer, err := exec.NewMaterializer(blobs, exec.MaterializerOptions{MaxInputBytes: 1 << 20, MaxTotalBytes: 4 << 20})

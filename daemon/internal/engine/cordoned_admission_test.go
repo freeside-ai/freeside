@@ -18,6 +18,7 @@ func (f inputFilesFixture) composeCordon(caps ...exec.Capability) {
 		BackendName: string(domain.BackendCordonedHostProcess), Caps: exec.NewCapabilitySet(caps...),
 	}
 	f.engine.admission.cordons = daemonCordon(cordon)
+	f.engine.simulatesWard = false
 }
 
 func daemonCordon(cordon exec.ConfigurationBoundBackend) map[domain.ExecutionHostID]hostCordon {
@@ -76,21 +77,22 @@ func TestWriterAdmissionResolvesTheWriterClass(t *testing.T) {
 			if tc.taskWarded {
 				f.requireTaskWarded(t)
 			}
+			if !tc.cordoned {
+				f.refuseRetiredWard(t, domain.RoleImplementer)
+				return
+			}
 			admission, admitted, err := f.admitAs(t, domain.RoleImplementer)
 			if err != nil || !admitted {
 				t.Fatalf("admit = %t, %v", admitted, err)
 			}
-			wantBackend, wantEgress := stageInputBackend{}.Name(), domain.EgressProviderOnly
-			if tc.cordoned {
-				wantBackend, wantEgress = string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
-			}
+			wantBackend, wantEgress := string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
 			if admission.Backend != wantBackend || admission.EgressProfile != wantEgress {
 				t.Fatalf("admission placed on %s with %s, want %s with %s",
 					admission.Backend, admission.EgressProfile, wantBackend, wantEgress)
 			}
-			if admission.ImageRef != f.engine.admission.environment.ImageRef {
+			if *admission.ImageRef != f.engine.admission.environment.ImageRef {
 				t.Fatalf("admission image = %s, want the selected %s",
-					admission.ImageRef, f.engine.admission.environment.ImageRef)
+					*admission.ImageRef, f.engine.admission.environment.ImageRef)
 			}
 			f.record(t, admission)
 		})
@@ -123,16 +125,17 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	if admission.Backend != string(domain.BackendCordonedHostProcess) {
 		t.Fatalf("admission placed on %s, want the cordon", admission.Backend)
 	}
-	if agentBase := f.engine.admission.environment.ImageRef; admission.ImageRef != agentBase {
-		t.Fatalf("admission image = %s, want the agent base %s", admission.ImageRef, agentBase)
+	if admission.ImageRef != nil {
+		t.Fatalf("admission image = %s, want none beside the bound recipe", *admission.ImageRef)
 	}
 	f.record(t, admission)
 
 	warded := newInputFilesFixture(t)
 	warded.composeCordon()
 	noImageProject(warded.engine, new(domain.ExecutionModeWard))
-	if _, _, err := warded.admitAs(t, domain.RoleImplementer); !errors.Is(err, domain.ErrWardModeWithoutProjectImage) {
-		t.Fatalf("warded project with no image: admit err = %v, want ErrWardModeWithoutProjectImage", err)
+	if _, _, err := warded.admitAs(t, domain.RoleImplementer); !errors.Is(err, domain.ErrWardModeWithoutProjectImage) ||
+		!errors.Is(err, domain.ErrWardRetired) {
+		t.Fatalf("warded project with no image: admit err = %v, want ErrWardRetired over ErrWardModeWithoutProjectImage", err)
 	}
 }
 
@@ -176,7 +179,7 @@ func TestSpecifierAdmissionNeedsTheStaticImagesProof(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || !admitted || admission.ImageRef != env.ImageRef ||
+		if err != nil || !admitted || *admission.ImageRef != env.ImageRef ||
 			admission.BackendConfigurationDigest != backend.digestFor(string(env.ImageRef)) {
 			t.Fatalf("admit = %+v, %t, %v; want the agent base under its own proof", admission, admitted, err)
 		}
@@ -871,9 +874,9 @@ func TestCordonedWriterStartsOnANamedHostWhenTheDaemonsHostCant(t *testing.T) {
 				t.Fatal(err)
 			}
 			spec, started := c.driver.StartSpec(c.id)
-			if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != "studio" {
+			if !started || spec.BackendClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != "studio" {
 				t.Fatalf("started %t as %q on %q, want the cordon on studio; hold %+v",
-					started, spec.RunnerClass, spec.ExecutionHostID, storedRunHold(t, c.store, c.runID))
+					started, spec.BackendClass, spec.ExecutionHostID, storedRunHold(t, c.store, c.runID))
 			}
 			if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
 				admission, err := tx.GetExecutionAdmissionRecord(ctx, c.id)
@@ -938,6 +941,10 @@ func TestAMovedProjectsSpecifierRunsUnderTheCordonOnTheDaemonsHostOnly(t *testin
 				f.setProjectExecutionMode(tc.mode)
 			}
 			f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+			if !tc.cordoned {
+				f.refuseRetiredWard(t, domain.RoleSpecifier)
+				return
+			}
 			binding, stage := f.bindingAs(t, domain.RoleSpecifier)
 			offers, _, admitted, err := f.engine.admitAttemptOffers(t.Context(), binding, stage, binding.invocation.ID)
 			if err != nil || !admitted || len(offers.Admissions) != 1 || len(offers.Closed) != 0 {
@@ -948,10 +955,7 @@ func TestAMovedProjectsSpecifierRunsUnderTheCordonOnTheDaemonsHostOnly(t *testin
 				backend string
 				host    domain.ExecutionHostID
 				egress  domain.EgressProfile
-			}{(stageInputBackend{}).Name(), domain.DaemonHostID, domain.EgressProviderOnly}
-			if tc.cordoned {
-				want.backend, want.egress = string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
-			}
+			}{string(domain.BackendCordonedHostProcess), domain.DaemonHostID, domain.EgressHostOpen}
 			if offer.Backend != want.backend || offer.Host() != want.host || offer.EgressProfile != want.egress {
 				t.Fatalf("specifier offered on %s on %s with %s, want %+v", offer.Backend, offer.Host(), offer.EgressProfile, want)
 			}

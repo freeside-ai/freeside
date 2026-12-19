@@ -71,7 +71,7 @@ func TestProductionDeliveryRefusalRecordsStandardOutcome(t *testing.T) {
 		OperatingMode:  domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly,
-		ImageRef:       domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:       new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:     run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
 		Base: domain.BaseRevision{
 			Repo: "owner/repo", RepositoryID: 42,
@@ -427,6 +427,7 @@ func TestProductionReviewTransientCleanupFailureSchedulesSameInvocationRetry(t *
 	w := &productionPublicationWorkflow{
 		store: st, now: func() time.Time { return now }, workDir: t.TempDir(),
 		reviewSource: source, reviewConfigurationDigest: configDigest,
+		simulatesWard:    true,
 		reviewAdmitter:   fake.AdmitReview,
 		reviewRetryAfter: make(map[domain.RunID]time.Time),
 	}
@@ -525,6 +526,7 @@ func TestProductionReviewWaitsOnARoutedReviewersMarkedWindow(t *testing.T) {
 	w := &productionPublicationWorkflow{
 		store: st, now: func() time.Time { return now }, workDir: t.TempDir(),
 		reviewSource: source, reviewConfigurationDigest: configDigest,
+		simulatesWard:    true,
 		reviewAdmitter:   admitter,
 		reviewRetryAfter: make(map[domain.RunID]time.Time),
 	}

@@ -96,6 +96,7 @@ func TestAdmissionRefusalDetailCoversEveryAdmissionClass(t *testing.T) {
 		detail := admissionRefusalDetail(wrapped)
 		if class.reason != domain.HoldAdmissionPolicyRefused || errors.Is(class.sentinel, ErrProjectImageUnserved) ||
 			errors.Is(class.sentinel, domain.ErrWardModeWithoutProjectImage) ||
+			errors.Is(class.sentinel, domain.ErrWardRetired) ||
 			errors.Is(class.sentinel, ErrProjectSettingsRefused) {
 			if class.check != "" {
 				t.Errorf("%v: reason %q names check %q", class.sentinel, class.reason, class.check)

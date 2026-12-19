@@ -17,10 +17,8 @@ func TestCandidateWritersRoomlessWriterHoldsVerification(t *testing.T) {
 			t.Parallel()
 			f := newInputFilesFixture(t)
 			f.composeCordon()
-			writer, _, err := f.admitAs(t, domain.RoleImplementer)
-			if err != nil {
-				t.Fatal(err)
-			}
+			writer := f.wardedBeforeRetirement(t, domain.RoleImplementer, domain.ExecutionModeWard)
+			var err error
 			writer.Backend = backend
 			if writer.ID, err = writer.ComputeID(); err != nil {
 				t.Fatal(err)

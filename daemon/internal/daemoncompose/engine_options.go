@@ -42,6 +42,7 @@ type ProductionEngine struct {
 	CordonChecks      engine.CordonedCheckPorts
 	Running           *engine.RunningWork
 	StartAuthority    func(context.Context, domain.InvocationID, exec.StartSpec) error
+	SimulatedWard     bool
 }
 
 func (p ProductionEngine) Options() []engine.Option {
@@ -99,6 +100,9 @@ func (p ProductionEngine) Options() []engine.Option {
 	}
 	if p.Running != nil {
 		options = append(options, engine.WithRunningWork(p.Running))
+	}
+	if p.SimulatedWard {
+		options = append(options, engine.WithSimulatedWard())
 	}
 	if p.StartAuthority != nil {
 		options = append(options, engine.WithStartAuthorityCheck(p.StartAuthority))

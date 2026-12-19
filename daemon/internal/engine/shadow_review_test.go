@@ -237,7 +237,7 @@ func TestShadowReviewRecordsClassifiesSamplesAndBlocksReady(t *testing.T) {
 		store: st, attention: attention, workDir: dir,
 		transport: retainingShadowTransport{}, now: func() time.Time { return now.Add(2 * time.Minute) },
 		shadowReviewSource: source, shadowReviewConfigurationDigest: shadowDigest,
-		reviewAdmitter:          fake.AdmitReview,
+		simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		shadowReviewDefaultRate: 0.2,
 		shadowReviewFailure:     func(domain.RunID, int, domain.ReviewFailureClass, error) { failures++ },
 	}
@@ -606,7 +606,7 @@ func TestShadowReviewFailureIsClassifiedAndDoesNotBlockRoutedGate(t *testing.T) 
 	w := &productionPublicationWorkflow{
 		store: st, attention: signet.NewService(st), workDir: t.TempDir(),
 		transport: retainingShadowTransport{}, shadowReviewSource: source,
-		reviewAdmitter:                  fake.AdmitReview,
+		simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		shadowReviewConfigurationDigest: shadowTestDigest("f"),
 		shadowReviewDefaultRate:         1,
 		now:                             func() time.Time { return time.Unix(2, 0).UTC() },
@@ -724,7 +724,7 @@ func TestShadowReviewRejectsResultUnderAnotherAdmission(t *testing.T) {
 	w := &productionPublicationWorkflow{
 		store: st, attention: signet.NewService(st), workDir: t.TempDir(),
 		transport: retainingShadowTransport{}, shadowReviewSource: source,
-		reviewAdmitter:                  fake.AdmitReview,
+		simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		shadowReviewConfigurationDigest: shadowDigest,
 		shadowReviewDefaultRate:         1,
 		now:                             func() time.Time { return time.Unix(3, 0).UTC() },
@@ -811,7 +811,7 @@ func TestLateCompletedShadowReviewExpiresWithoutBlockingRoutedGate(t *testing.T)
 	w := &productionPublicationWorkflow{
 		store: st, attention: signet.NewService(st), workDir: t.TempDir(),
 		transport: retainingShadowTransport{}, shadowReviewSource: source,
-		reviewAdmitter:                  fake.AdmitReview,
+		simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		shadowReviewConfigurationDigest: shadowDigest,
 		shadowReviewDefaultRate:         1,
 		now:                             func() time.Time { return current },
@@ -930,7 +930,7 @@ func TestShadowReviewRefusedForGoodLeavesItsMemoryWait(t *testing.T) {
 	size := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
 	budget := size + 512
 	w := &productionPublicationWorkflow{
-		store: st, workDir: t.TempDir(), reviewAdmitter: fake.AdmitReview,
+		store: st, workDir: t.TempDir(), simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		now:                 func() time.Time { return current },
 		launchBound:         runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone},
 		shadowReviewFailure: func(domain.RunID, int, domain.ReviewFailureClass, error) { abandoned++ },
@@ -977,7 +977,7 @@ func TestReviewAdmissionResetsThePaceOfTheHoldItEnds(t *testing.T) {
 	recordFakeReviewIdentities(t, st)
 	current := time.Date(2026, 8, 24, 15, 0, 0, 0, time.UTC)
 	w := &productionPublicationWorkflow{
-		store: st, reviewAdmitter: fake.AdmitReview, now: func() time.Time { return current },
+		store: st, simulatesWard: true, reviewAdmitter: fake.AdmitReview, now: func() time.Time { return current },
 	}
 	id := ProductionReviewInvocationID(runID, 1)
 	refusal := &domain.UsagePoolExhaustedError{Pool: "identity:fake-review-identity", Active: 1, Limit: 1}

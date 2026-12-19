@@ -220,7 +220,7 @@ func WithNamedHosts(hosts []domain.ExecutionHostID) Option {
 }
 
 func (a *admitter) runningConfigurationDigest(
-	host domain.ExecutionHostID, class string, image domain.ImageRef,
+	host domain.ExecutionHostID, class string, image *domain.ImageRef,
 ) domain.Digest {
 	if runner := domain.RunnerBackendClass(class); runner.RunsUnderCordon() {
 		if cordon, ok := a.cordons[host]; ok && !runner.Uncordoned() {
@@ -232,7 +232,10 @@ func (a *admitter) runningConfigurationDigest(
 		return ""
 	}
 	if bound, ok := a.backend.(exec.ImageBoundBackend); ok {
-		digest, _, _ := bound.ConformanceFor(string(image))
+		if image == nil {
+			return ""
+		}
+		digest, _, _ := bound.ConformanceFor(string(*image))
 		return digest
 	}
 	return a.backendConfigurationDigest
@@ -445,10 +448,9 @@ func (e *Engine) refuseCordonedManifest(ctx context.Context, run domain.Run) err
 }
 
 func cordonedManifestReason(manifest domain.Digest) string {
-	return fmt.Sprintf("This run retries with capability manifest %s, which only a warded writer honors, "+
-		"but its task is in execution mode %s. Its writer attempt waits under backend_not_conformant. "+
-		"Set the task or project execution mode to %s to let it continue, or stop the task.",
-		manifest, domain.ExecutionModeCordoned, domain.ExecutionModeWard)
+	return fmt.Sprintf("This run retries with capability manifest %s, which only a warded writer honored, "+
+		"and the ward is retired. Its writer attempt waits under backend_not_conformant and can't start. "+
+		"Stop the task, then submit the work again without that retry.", manifest)
 }
 
 func writerClassChangedReason(pinned, resolved domain.RunnerBackendClass) string {
@@ -719,7 +721,8 @@ func (e *Engine) admitAttemptIn(
 ) (store.AdmissionOffers, bool, error) {
 	answer, err := e.taskMode(ctx, binding.run, project)
 	if err != nil {
-		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID,
+			nameWardRetirement(err, e.simulatesWard))
 	}
 	cordoned, daemonHostOnly := false, false
 	var class domain.RunnerBackendClass
@@ -739,6 +742,10 @@ func (e *Engine) admitAttemptIn(
 				domain.BackendCordonedHostProcess, errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant))
 		}
 	}
+	if err := refuseRetiredClass(class, e.simulatesWard); err != nil {
+		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+	}
+	withoutImage := domain.LaunchesWithoutImage(class, project.RecipeBinding)
 	var repair *domain.ImageUpkeepRefusal
 	if e.selectImage != nil {
 		var err error
@@ -747,12 +754,18 @@ func (e *Engine) admitAttemptIn(
 			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: read repair refusal: %w", invocationID, err)
 		}
-		image, err := e.selectImage(ctx, invocationID, env.Base, repair)
-		if err != nil {
-			return store.AdmissionOffers{}, false, fmt.Errorf(
-				"admit invocation %q: select image: %w", invocationID, err)
+	}
+	var imageRef *domain.ImageRef
+	if !withoutImage {
+		if e.selectImage != nil {
+			image, err := e.selectImage(ctx, invocationID, env.Base, repair)
+			if err != nil {
+				return store.AdmissionOffers{}, false, fmt.Errorf(
+					"admit invocation %q: select image: %w", invocationID, err)
+			}
+			env.ImageRef = image
 		}
-		env.ImageRef = image
+		imageRef = &env.ImageRef
 	}
 	var (
 		hosts  []hostAdmission
@@ -1074,7 +1087,7 @@ func (e *Engine) admitAttemptIn(
 			CredentialMode:             credentialMode,
 			EgressProfile:              env.EgressProfile,
 			CapabilityManifestDigest:   capabilityManifestDigest,
-			ImageRef:                   env.ImageRef,
+			ImageRef:                   imageRef,
 			SpecDigest:                 binding.run.SpecDigest,
 			PolicyDigest:               binding.run.PolicyDigest,
 			InputDigest:                inputDigest,

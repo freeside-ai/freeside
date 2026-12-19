@@ -304,7 +304,7 @@ func TestScenarioTwoProjectsVerifyAtOnce(t *testing.T) {
 			t.Errorf("%s was admitted on %+v, want %s", project.ID, base, project.Repo)
 		}
 		if err := h.Store.Read(t.Context(), func(tx *store.ReadTx) error {
-			image, found, err := tx.GetProjectImageByRef(t.Context(), admission.ImageRef)
+			image, found, err := tx.GetProjectImageByRef(t.Context(), *admission.ImageRef)
 			if err != nil {
 				return err
 			}

@@ -41,7 +41,7 @@ func admissionInput() domain.ExecutionAdmissionInput {
 		OperatingMode:  domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly,
-		ImageRef:       testImage,
+		ImageRef:       new(domain.ImageRef(testImage)),
 		SpecDigest:     stageDigest("2"), PolicyDigest: stageDigest("4"), InputDigest: stageDigest("1"),
 		StageInputs:    &stageInputs,
 		Base:           domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
@@ -145,7 +145,7 @@ func TestExecutionAdmissionTamperFailsClosed(t *testing.T) {
 			a.Base.BaseSHA = "0ther"
 		}, domain.ErrAdmissionInconsistent},
 		{"swapped image", func(a *domain.ExecutionAdmission) {
-			a.ImageRef = domain.ImageRef("evil/agent@sha256:" + strings.Repeat("ef", 32))
+			a.ImageRef = new(domain.ImageRef("evil/agent@sha256:" + strings.Repeat("ef", 32)))
 		}, domain.ErrAdmissionInconsistent},
 		{"retargeted prompt", func(a *domain.ExecutionAdmission) {
 			a.StageInputs.PromptPackageDigest = stageDigest("f")
@@ -249,10 +249,10 @@ func TestExecutionAdmissionValidate(t *testing.T) {
 			in.EgressProfile = ""
 		}, domain.ErrInvalidEgressProfile},
 		{"tag-only image", func(in *domain.ExecutionAdmissionInput) {
-			in.ImageRef = "ghcr.io/freeside-ai/agent:1.2.3"
+			in.ImageRef = new(domain.ImageRef("ghcr.io/freeside-ai/agent:1.2.3"))
 		}, domain.ErrImageNotDigestPinned},
 		{"short digest image", func(in *domain.ExecutionAdmissionInput) {
-			in.ImageRef = domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 16))
+			in.ImageRef = new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 16)))
 		}, domain.ErrImageNotDigestPinned},
 		{"no policy digest", func(in *domain.ExecutionAdmissionInput) {
 			in.PolicyDigest = ""
@@ -553,7 +553,7 @@ func TestExecutionAdmissionRefusesLegacyAttendedFlag(t *testing.T) {
 		OperatingMode:  domain.ModeAttendedDev,
 		CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile:  domain.EgressProviderOnly,
-		ImageRef:       domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		ImageRef:       new(domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))),
 		SpecDigest:     stageDigest("2"), PolicyDigest: resolvedPolicy.Digest, InputDigest: stageDigest("1"),
 		Base:           domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
 		Workspace:      "freeside-handoff-run-1-ws",
@@ -692,6 +692,96 @@ func TestAdmissionRecipeBindingEncoding(t *testing.T) {
 	malformed.RecipeBinding = &domain.RecipeBinding{Repository: "owner/repo", RepositoryID: 424242}
 	if _, err := domain.NewExecutionAdmission(malformed); !errors.Is(err, domain.ErrRecipeBindingInvalid) {
 		t.Errorf("malformed binding: NewExecutionAdmission() = %v, want ErrRecipeBindingInvalid", err)
+	}
+}
+
+func recipeBoundHostInput(class domain.RunnerBackendClass) domain.ExecutionAdmissionInput {
+	in := admissionInput()
+	in.Backend, in.EgressProfile = string(class), domain.EgressHostOpen
+	in.Capabilities = nil
+	in.ExecutionHostID = "h0123456789abcdef"
+	in.RecipeBinding = new(admissionRecipeBinding())
+	in.ImageRef = nil
+	return in
+}
+
+func TestRecipeBoundHostAdmissionNamesNoImage(t *testing.T) {
+	t.Parallel()
+	for _, class := range domain.AllRunnerBackendClasses {
+		in := recipeBoundHostInput(class)
+		if !class.RunsUnderCordon() {
+			in.EgressProfile, in.ExecutionHostID = domain.EgressProviderOnly, ""
+			if _, err := domain.NewExecutionAdmission(in); !errors.Is(err, domain.ErrEmptyField) {
+				t.Errorf("%s with no image: NewExecutionAdmission() = %v, want ErrEmptyField", class, err)
+			}
+			continue
+		}
+		admission := mustAdmission(t, in)
+		body, err := json.Marshal(admission)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), `"image_ref":null`) {
+			t.Errorf("%s admission body has no null image: %s", class, body)
+		}
+		var decoded domain.ExecutionAdmission
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if err := decoded.Validate(); err != nil || decoded.ID != admission.ID || decoded.ImageRef != nil {
+			t.Errorf("%s decoded admission = %v, image %v; want the same record with no image", class, err, decoded.ImageRef)
+		}
+	}
+
+	unbound := recipeBoundHostInput(domain.BackendCordonedHostProcess)
+	unbound.RecipeBinding = nil
+	if _, err := domain.NewExecutionAdmission(unbound); !errors.Is(err, domain.ErrEmptyField) {
+		t.Errorf("no image and no recipe binding: NewExecutionAdmission() = %v, want ErrEmptyField", err)
+	}
+}
+
+func TestRecordedAdmissionsKeepTheirIDs(t *testing.T) {
+	t.Parallel()
+	host := recipeBoundHostInput(domain.BackendCordonedHostProcess)
+	host.ImageRef = new(domain.ImageRef(testImage))
+	for name, recorded := range map[string]struct {
+		input domain.ExecutionAdmissionInput
+		id    domain.Digest
+	}{
+		"ward":               {admissionInput(), "sha256:e54b58363f345e284c1f21122ff7b0280a492329252690341badae77e1cd2162"},
+		"recipe-bound host":  {host, "sha256:c20e86d5adf1361b101fa51e2f58c564063a97fd64d7a57f2ed7f276c0fedd75"},
+		"host with no image": {recipeBoundHostInput(domain.BackendCordonedHostProcess), "sha256:e85117e87cb7f17e865e198948c6dfb79cdc79b849befc8524ebcde6b66e7df4"},
+	} {
+		if got := mustAdmission(t, recorded.input).ID; got != recorded.id {
+			t.Errorf("%s admission id = %s, want %s: stored records no longer validate", name, got, recorded.id)
+		}
+	}
+}
+
+func TestAnAdmissionsImageIsPartOfItsIdentity(t *testing.T) {
+	t.Parallel()
+	none := mustAdmission(t, recipeBoundHostInput(domain.BackendCordonedHostProcess))
+	in := recipeBoundHostInput(domain.BackendCordonedHostProcess)
+	in.ImageRef = new(domain.ImageRef(testImage))
+	named := mustAdmission(t, in)
+	other := domain.ImageRef("registry.example/agent@sha256:" + strings.Repeat("ab", 32))
+	for name, edit := range map[string]struct {
+		admission domain.ExecutionAdmission
+		image     *domain.ImageRef
+		want      error
+	}{
+		"an image added":       {none, &other, domain.ErrAdmissionInconsistent},
+		"the image removed":    {named, nil, domain.ErrAdmissionInconsistent},
+		"the image changed":    {named, &other, domain.ErrAdmissionInconsistent},
+		"an empty image":       {named, new(domain.ImageRef("")), domain.ErrEmptyField},
+		"an image by its tag":  {named, new(domain.ImageRef("registry.example/agent:latest")), domain.ErrImageNotDigestPinned},
+		"a tag where was none": {none, new(domain.ImageRef("registry.example/agent:latest")), domain.ErrImageNotDigestPinned},
+	} {
+		edited := edit.admission
+		edited.ImageRef = edit.image
+		if err := edited.Validate(); !errors.Is(err, edit.want) {
+			t.Errorf("%s: Validate() = %v, want %v", name, err, edit.want)
+		}
 	}
 }
 

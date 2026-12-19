@@ -156,6 +156,7 @@ func (h *stageContractHarness) build(t *testing.T, seeder Seeder) {
 		SeedRoot:        filepath.Join(h.root, "seeds"),
 		ExportRoot:      filepath.Clean(os.TempDir()),
 		Gate:            h.gate,
+		WardLauncher:    h.gate,
 		Seeder:          seeder,
 		Exports:         h.records,
 		ImportStarts:    h.records,

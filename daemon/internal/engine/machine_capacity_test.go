@@ -151,7 +151,7 @@ func TestReviewUnderAnUnrecordedRuntimeIsRefusedForGood(t *testing.T) {
 	}
 	recordFakeReviewIdentities(t, st)
 	w := &productionPublicationWorkflow{
-		store: st, reviewAdmitter: fake.AdmitReview,
+		store: st, simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		now:         func() time.Time { return time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC) },
 		launchBound: runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"},
 	}

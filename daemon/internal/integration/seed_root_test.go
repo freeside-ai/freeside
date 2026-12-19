@@ -25,12 +25,14 @@ func TestSeedRootHoldsOneCheckoutPerRun(t *testing.T) {
 	seedRoot := filepath.Join(root, "seeds")
 	lifetime, stop := context.WithCancel(t.Context())
 	seeder := &seedRootSeeder{seeded: make(chan string, 2)}
-	driver, err := claude.New(claude.Config{
+	cfg := claude.StageConfig(claude.Config{
 		Lifetime: lifetime, Dir: filepath.Join(root, "driver"), SeedRoot: seedRoot, ExportRoot: root,
 		Gate: seedRootGate{}, Seeder: seeder, Exports: seedRootRecords{}, ImportStarts: seedRootRecords{},
 		Outcomes: seedRootRecords{}, Authority: seedRootAuthority{}, Artifacts: seedRootArtifacts{},
 		Volumes: seedRootVolumes{}, Now: func() time.Time { return fixedSeedRootNow },
 	})
+	cfg.WardLauncher = seedRootGate{}
+	driver, err := stage.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,13 +105,14 @@ func seedRootStart(
 		t.Fatal(err)
 	}
 	spec := exec.StartSpec{
-		RunID: run, StageID: domain.StageID("implement-" + run), AttemptID: domain.AttemptID("attempt-" + invocation),
+		BackendClass: domain.BackendFreshVMReadOnlyVolumeHandoff,
+		RunID:        run, StageID: domain.StageID("implement-" + run), AttemptID: domain.AttemptID("attempt-" + invocation),
 		InputDigest: snapshot.InputDigest, SpecDigest: snapshot.SpecificationDigest, PolicyDigest: snapshot.PolicyDigest,
 		StageInputs: &snapshot,
 		Base: domain.BaseRevision{
 			Repo: repo, RepositoryID: repositoryID, BaseRef: "main", BaseSHA: strings.Repeat("a", 40),
 		},
-		Workspace: claude.WorkspaceFor(invocation), ImageRef: "example.invalid/agent@sha256:" + domain.ImageRef(strings.Repeat("1", 64)),
+		Workspace: claude.WorkspaceFor(invocation), ImageRef: new("example.invalid/agent@sha256:" + domain.ImageRef(strings.Repeat("1", 64))),
 		CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressProviderOnly,
 		AuthIdentityID: "auth-1", AdmissionID: seedRootDigest("admission " + string(run)),
 	}
@@ -150,7 +153,10 @@ func (s *seedRootSeeder) FetchBaseWorktree(ctx context.Context, _, _, _, dir str
 }
 
 type (
-	seedRootGate    struct{ stage.Gate }
+	seedRootGate struct {
+		stage.Gate
+		stage.WardLauncher
+	}
 	seedRootRecords struct {
 		stage.ExportRecorder
 		stage.ImportStartRecorder

@@ -12,8 +12,8 @@ import (
 )
 
 func (d *Driver) onLostHost(ctx context.Context, spec exec.StartSpec) (bool, error) {
-	cordoned, err := runnerClassOf(spec)
-	if err != nil || !cordoned {
+	port, err := d.portOf(spec)
+	if err != nil || !port.runsOutliveDaemon() {
 		return false, nil
 	}
 	host := cordonHost(spec)
