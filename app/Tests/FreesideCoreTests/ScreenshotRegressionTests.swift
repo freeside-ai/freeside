@@ -1049,9 +1049,9 @@
             let latestActivity = retries.map(\.task.last_activity_at).max() ?? screenshotNow
             let supersededProposals =
                 ["a", "b", "c"].enumerated().map { index, suffix in
-                    AttentionFixtures.withdrawnImagePolicyAdoption(
-                        id: "item-effect_proposal-adoption-\(suffix)",
-                        subjectID: "batch-image-policy-adoption-\(suffix)", after: 600 * Double(index + 1))
+                    AttentionFixtures.withdrawnEffectProposal(
+                        id: "item-effect_proposal-withdrawn-\(suffix)",
+                        subjectID: "batch-effect-\(suffix)", after: 600 * Double(index + 1))
                 } + [AttentionFixtures.supersededEffectProposal()]
             let superseded = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             superseded.replaceAll(
@@ -4737,35 +4737,6 @@
                                 filingEffect.item,
                                 at: dynamicTypeSize,
                                 effectProposalFacts: filingEffectFacts,
-                                compactLayout: width != canvasWidth))))
-            }
-            let adoptionEffect = AttentionFixtures.imagePolicyAdoptionEffectProposal()
-            let adoptionEffectStore = InboxStore(client: client)
-            adoptionEffectStore.replaceAll(with: [adoptionEffect])
-            let adoptionEffectDetail = DecisionDetailView(
-                store: adoptionEffectStore,
-                itemID: adoptionEffect.item.id,
-                graphics: .init(),
-                loadsAttachments: false,
-                showsValidationProgress: false,
-                now: screenshotNow)
-            let adoptionEffectFacts = AttentionFixtures.effectProposalFacts(for: adoptionEffect)
-            for (suffix, width, scheme) in [
-                ("", canvasWidth, ColorScheme.light),
-                ("-phone", CGFloat(390), ColorScheme.light),
-                ("-dark", canvasWidth, ColorScheme.dark),
-                ("-phone-dark", CGFloat(390), ColorScheme.dark),
-            ] {
-                surfaces.append(
-                    Surface(
-                        name: "decision-effect_proposal-adoption\(suffix)",
-                        width: width,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            adoptionEffectDetail.screenshotCard(
-                                adoptionEffect.item,
-                                at: dynamicTypeSize,
-                                effectProposalFacts: adoptionEffectFacts,
                                 compactLayout: width != canvasWidth))))
             }
             let commentEffect = AttentionFixtures.issueCommentEffectProposal()

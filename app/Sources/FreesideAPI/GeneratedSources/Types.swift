@@ -201,7 +201,7 @@ public protocol APIProtocol: Sendable {
     func getTaskProposalFacts(_ input: Operations.getTaskProposalFacts.Input) async throws -> Operations.getTaskProposalFacts.Output
     /// Get authenticated effect-proposal facts
     ///
-    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes remain hidden as 404, as do a task_proposal item and an unknown id.
+    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes, task_proposal items, stored image-policy adoption items, and unknown IDs return 404.
     ///
     ///
     /// - Remark: HTTP `GET /attention/items/{item_id}/effect-proposal`.
@@ -830,7 +830,7 @@ extension APIProtocol {
     }
     /// Get authenticated effect-proposal facts
     ///
-    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes remain hidden as 404, as do a task_proposal item and an unknown id.
+    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes, task_proposal items, stored image-policy adoption items, and unknown IDs return 404.
     ///
     ///
     /// - Remark: HTTP `GET /attention/items/{item_id}/effect-proposal`.
@@ -2857,7 +2857,7 @@ public enum Components {
                 case scope
             }
         }
-        /// Store-authenticated, digest-bound effect-proposal facts matched to one exact attention-item snapshot before the client enables a decision. Exactly one kind member (source_issue_closure, follow_up_filing, image_policy_adoption, or issue_comment) is non-null, the one effect_kind names. The opaque subject handle and policy identities stay server-side, as they do for task_proposal.
+        /// Store-authenticated, digest-bound effect-proposal facts matched to one exact attention-item snapshot before the client enables a decision. Exactly one kind member (source_issue_closure, follow_up_filing, or issue_comment) is non-null, the one effect_kind names. The opaque subject handle and policy identities stay server-side, as they do for task_proposal.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/EffectProposalFactsSnapshot`.
@@ -2950,32 +2950,6 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EffectProposalFactsSnapshot/follow_up_filing`.
             public var follow_up_filing: Components.Schemas.EffectProposalFactsSnapshot.follow_up_filingPayload?
-            /// The adoption facts for an image_policy_adoption effect; null for any other effect kind.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/EffectProposalFactsSnapshot/image_policy_adoption`.
-            public struct image_policy_adoptionPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/EffectProposalFactsSnapshot/image_policy_adoption/value1`.
-                public var value1: Components.Schemas.ImagePolicyAdoptionFacts
-                /// Creates a new `image_policy_adoptionPayload`.
-                ///
-                /// - Parameters:
-                ///   - value1:
-                public init(value1: Components.Schemas.ImagePolicyAdoptionFacts) {
-                    self.value1 = value1
-                }
-                public init(from decoder: any Swift.Decoder) throws {
-                    self.value1 = try .init(from: decoder)
-                }
-                public func encode(to encoder: any Swift.Encoder) throws {
-                    try self.value1.encode(to: encoder)
-                }
-            }
-            /// The adoption facts for an image_policy_adoption effect; null for any other effect kind.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/EffectProposalFactsSnapshot/image_policy_adoption`.
-            public var image_policy_adoption: Components.Schemas.EffectProposalFactsSnapshot.image_policy_adoptionPayload?
             /// The comment facts for an issue_comment effect; null for any other effect kind.
             ///
             ///
@@ -3013,7 +2987,6 @@ public enum Components {
             ///   - supersedes: The exact authenticated prior facts for a revised card; null for the initially admitted proposal, and always null for a follow_up_filing or issue_comment effect, which admits no revision.
             ///   - source_issue_closure: The closure facts for a source_issue_closure effect; null for any other effect kind.
             ///   - follow_up_filing: The filing facts for a follow_up_filing effect; null for any other effect kind.
-            ///   - image_policy_adoption: The adoption facts for an image_policy_adoption effect; null for any other effect kind.
             ///   - issue_comment: The comment facts for an issue_comment effect; null for any other effect kind.
             public init(
                 as_of_revision: Components.Schemas.AsOfRevision,
@@ -3024,7 +2997,6 @@ public enum Components {
                 supersedes: Components.Schemas.EffectProposalFactsSnapshot.supersedesPayload? = nil,
                 source_issue_closure: Components.Schemas.EffectProposalFactsSnapshot.source_issue_closurePayload? = nil,
                 follow_up_filing: Components.Schemas.EffectProposalFactsSnapshot.follow_up_filingPayload? = nil,
-                image_policy_adoption: Components.Schemas.EffectProposalFactsSnapshot.image_policy_adoptionPayload? = nil,
                 issue_comment: Components.Schemas.EffectProposalFactsSnapshot.issue_commentPayload? = nil
             ) {
                 self.as_of_revision = as_of_revision
@@ -3035,7 +3007,6 @@ public enum Components {
                 self.supersedes = supersedes
                 self.source_issue_closure = source_issue_closure
                 self.follow_up_filing = follow_up_filing
-                self.image_policy_adoption = image_policy_adoption
                 self.issue_comment = issue_comment
             }
             public enum CodingKeys: String, CodingKey {
@@ -3047,149 +3018,7 @@ public enum Components {
                 case supersedes
                 case source_issue_closure
                 case follow_up_filing
-                case image_policy_adoption
                 case issue_comment
-            }
-        }
-        /// The change an adoption card proposes to answer one policy-class or Swift-manifest-class project-image upkeep refusal (plan §5.7, Project-image upkeep): the refusal record it answers; the recipe digest to approve, the registry authorities to add, and the Swift manifests to adopt, each present only when the refusal needs it; and the repository the adoption widens, served from the card's project's current record. Approving the card records the adoption in the daemon's own image policy, for the card's repository only. Mirrors domain.ImagePolicyAdoptionParameters plus the repository and the manifests that changed.
-        ///
-        ///
-        /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts`.
-        public struct ImagePolicyAdoptionFacts: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/repository`.
-            public var repository: Components.Schemas.ProjectRepository
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/refusal_record_id`.
-            public var refusal_record_id: Components.Schemas.Digest
-            /// The recipe digest to approve; null when the recipe did not change.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/recipe_digest`.
-            public struct recipe_digestPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/recipe_digest/value1`.
-                public var value1: Components.Schemas.Digest
-                /// Creates a new `recipe_digestPayload`.
-                ///
-                /// - Parameters:
-                ///   - value1:
-                public init(value1: Components.Schemas.Digest) {
-                    self.value1 = value1
-                }
-                public init(from decoder: any Swift.Decoder) throws {
-                    self.value1 = try decoder.decodeFromSingleValueContainer()
-                }
-                public func encode(to encoder: any Swift.Encoder) throws {
-                    try encoder.encodeToSingleValueContainer(self.value1)
-                }
-            }
-            /// The recipe digest to approve; null when the recipe did not change.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/recipe_digest`.
-            public var recipe_digest: Components.Schemas.ImagePolicyAdoptionFacts.recipe_digestPayload?
-            /// Registry host names to add to the project's registry set, strictly ascending; empty when only the recipe changed.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/registry_authorities`.
-            public var registry_authorities: [Swift.String]
-            /// The Swift manifests to adopt; null when the refusal names no Swift dependency change.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/swift_manifests`.
-            public struct swift_manifestsPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/swift_manifests/value1`.
-                public var value1: Components.Schemas.SwiftManifestAdoptionFacts
-                /// Creates a new `swift_manifestsPayload`.
-                ///
-                /// - Parameters:
-                ///   - value1:
-                public init(value1: Components.Schemas.SwiftManifestAdoptionFacts) {
-                    self.value1 = value1
-                }
-                public init(from decoder: any Swift.Decoder) throws {
-                    self.value1 = try .init(from: decoder)
-                }
-                public func encode(to encoder: any Swift.Encoder) throws {
-                    try self.value1.encode(to: encoder)
-                }
-            }
-            /// The Swift manifests to adopt; null when the refusal names no Swift dependency change.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImagePolicyAdoptionFacts/swift_manifests`.
-            public var swift_manifests: Components.Schemas.ImagePolicyAdoptionFacts.swift_manifestsPayload?
-            /// Creates a new `ImagePolicyAdoptionFacts`.
-            ///
-            /// - Parameters:
-            ///   - repository:
-            ///   - refusal_record_id:
-            ///   - recipe_digest: The recipe digest to approve; null when the recipe did not change.
-            ///   - registry_authorities: Registry host names to add to the project's registry set, strictly ascending; empty when only the recipe changed.
-            ///   - swift_manifests: The Swift manifests to adopt; null when the refusal names no Swift dependency change.
-            public init(
-                repository: Components.Schemas.ProjectRepository,
-                refusal_record_id: Components.Schemas.Digest,
-                recipe_digest: Components.Schemas.ImagePolicyAdoptionFacts.recipe_digestPayload? = nil,
-                registry_authorities: [Swift.String],
-                swift_manifests: Components.Schemas.ImagePolicyAdoptionFacts.swift_manifestsPayload? = nil
-            ) {
-                self.repository = repository
-                self.refusal_record_id = refusal_record_id
-                self.recipe_digest = recipe_digest
-                self.registry_authorities = registry_authorities
-                self.swift_manifests = swift_manifests
-            }
-            public enum CodingKeys: String, CodingKey {
-                case repository
-                case refusal_record_id
-                case recipe_digest
-                case registry_authorities
-                case swift_manifests
-            }
-        }
-        /// The exact Swift package manifests an adoption card proposes to adopt for its repository: the tip's Swift package directory and the SHA-256 digests of its Package.swift and Package.resolved. Once approved, image upkeep rebuilds at any tip whose manifests equal this pair.
-        ///
-        ///
-        /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts`.
-        public struct SwiftManifestAdoptionFacts: Codable, Hashable, Sendable {
-            /// The Swift package directory relative to the repository root; empty for the root.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/package_dir`.
-            public var package_dir: Swift.String
-            /// The repository-relative paths of the manifests whose digests differ from the image the refusal was measured from.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/changed_manifests`.
-            public var changed_manifests: [Swift.String]
-            /// The SHA-256 digest of the tip's Package.swift, lowercase hex.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/package_swift_sha256`.
-            public var package_swift_sha256: Swift.String
-            /// The SHA-256 digest of the tip's Package.resolved, lowercase hex.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SwiftManifestAdoptionFacts/package_resolved_sha256`.
-            public var package_resolved_sha256: Swift.String
-            /// Creates a new `SwiftManifestAdoptionFacts`.
-            ///
-            /// - Parameters:
-            ///   - package_dir: The Swift package directory relative to the repository root; empty for the root.
-            ///   - changed_manifests: The repository-relative paths of the manifests whose digests differ from the image the refusal was measured from.
-            ///   - package_swift_sha256: The SHA-256 digest of the tip's Package.swift, lowercase hex.
-            ///   - package_resolved_sha256: The SHA-256 digest of the tip's Package.resolved, lowercase hex.
-            public init(
-                package_dir: Swift.String,
-                changed_manifests: [Swift.String],
-                package_swift_sha256: Swift.String,
-                package_resolved_sha256: Swift.String
-            ) {
-                self.package_dir = package_dir
-                self.changed_manifests = changed_manifests
-                self.package_swift_sha256 = package_swift_sha256
-                self.package_resolved_sha256 = package_resolved_sha256
-            }
-            public enum CodingKeys: String, CodingKey {
-                case package_dir
-                case changed_manifests
-                case package_swift_sha256
-                case package_resolved_sha256
             }
         }
         /// One digest-bound, bounded side of an effect-proposal revision.
@@ -3446,7 +3275,7 @@ public enum Components {
                 case search_digest
             }
         }
-        /// A project's repository, such as the one a follow-up issue is filed in or an image-policy adoption widens. repository_id is the forge identity; repo is the project's current name for it, so a rename after the proposal was made shows the new name.
+        /// A project's repository, such as the one a follow-up issue is filed in. repository_id is the forge identity; repo is the project's current name for it, so a rename after the proposal was made shows the new name.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ProjectRepository`.
@@ -4258,7 +4087,7 @@ public enum Components {
         @frozen public enum TaskProposalIntent: String, Codable, Hashable, Sendable, CaseIterable {
             case implement_subject = "implement_subject"
         }
-        /// The effect-registry member an effect_proposal renders. run_proposal is the task-proposal encoding; source_issue_closure proposes closing the source issue a work unit's pull request resolves (plan §5.13); follow_up_filing proposes filing a follow-up issue for a deferred finding or a separate-work verdict (plan §5.17); image_policy_adoption proposes adopting the recipe digest or registry authorities a project-image upkeep refusal names (plan §5.7); issue_comment proposes commenting on the open issue a finding's duplicate search named (plan §7). Matches domain.AllEffectKinds.
+        /// The effect-registry member an effect_proposal renders. run_proposal is the task-proposal encoding; source_issue_closure proposes closing the source issue a work unit's pull request resolves (plan §5.13); follow_up_filing proposes filing a follow-up issue for a deferred finding or a separate-work verdict (plan §5.17); issue_comment proposes commenting on the open issue a finding's duplicate search named (plan §7). Matches domain.AllEffectKinds except for the retired image-policy adoption kind.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/EffectKind`.
@@ -4266,7 +4095,6 @@ public enum Components {
             case run_proposal = "run_proposal"
             case source_issue_closure = "source_issue_closure"
             case follow_up_filing = "follow_up_filing"
-            case image_policy_adoption = "image_policy_adoption"
             case issue_comment = "issue_comment"
             case unknown = "unknown"
         }
@@ -7397,7 +7225,7 @@ public enum Components {
             case verification_failed = "verification_failed"
             case unknown = "unknown"
         }
-        /// The closed, operator-safe hold vocabulary mirrored from domain.RunHoldReason. Values are typed daemon observations, never free text.
+        /// The closed, operator-safe hold vocabulary mirrored from domain.RunHoldReason. Values are typed daemon observations, never free text. The image_upkeep_pending reason is retired and kept for stored hold history.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/RunHoldReason`.
@@ -7426,16 +7254,6 @@ public enum Components {
             case machine_capacity = "machine_capacity"
             case update_drain = "update_drain"
             case cordoned_launch_cap = "cordoned_launch_cap"
-            case unknown = "unknown"
-        }
-        /// What an image_upkeep_pending hold waits on, mirrored from domain.ImageUpkeepPending (plan §5.7, Project-image upkeep): the upkeep job's rebuild, an adoption card, or a maintenance task.
-        ///
-        ///
-        /// - Remark: Generated from `#/components/schemas/ImageUpkeepPending`.
-        @frozen public enum ImageUpkeepPending: String, Codable, Hashable, Sendable, CaseIterable {
-            case rebuild = "rebuild"
-            case adoption_proposal = "adoption_proposal"
-            case maintenance_task = "maintenance_task"
             case unknown = "unknown"
         }
         /// The typed fact beside a quota_window_exhausted hold, mirrored from domain.QuotaWindowHold: the pool and window a provider refused on and the mark that keeps the parked attempt waiting until its reset, and the agents the operator may move the task to instead.
@@ -7660,70 +7478,6 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case running
                 case limit
-            }
-        }
-        /// The typed fact beside an image_upkeep_pending hold, mirrored from domain.ImageUpkeepHold: what the run waits on and, past a rebuild, the upkeep refusal record and the item or task that answers it, each by reference.
-        ///
-        ///
-        /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold`.
-        public struct ImageUpkeepHold: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold/pending`.
-            public var pending: Components.Schemas.ImageUpkeepPending
-            /// The upkeep refusal record; null exactly for a rebuild.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold/refusal_record_id`.
-            public struct refusal_record_idPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold/refusal_record_id/value1`.
-                public var value1: Components.Schemas.Digest
-                /// Creates a new `refusal_record_idPayload`.
-                ///
-                /// - Parameters:
-                ///   - value1:
-                public init(value1: Components.Schemas.Digest) {
-                    self.value1 = value1
-                }
-                public init(from decoder: any Swift.Decoder) throws {
-                    self.value1 = try decoder.decodeFromSingleValueContainer()
-                }
-                public func encode(to encoder: any Swift.Encoder) throws {
-                    try encoder.encodeToSingleValueContainer(self.value1)
-                }
-            }
-            /// The upkeep refusal record; null exactly for a rebuild.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold/refusal_record_id`.
-            public var refusal_record_id: Components.Schemas.ImageUpkeepHold.refusal_record_idPayload?
-            /// The adoption card's item ID; set exactly for adoption_proposal.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold/proposal_item_id`.
-            public var proposal_item_id: Swift.String?
-            /// The maintenance task's ID; set exactly for maintenance_task.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ImageUpkeepHold/maintenance_task_id`.
-            public var maintenance_task_id: Swift.String?
-            /// Creates a new `ImageUpkeepHold`.
-            ///
-            /// - Parameters:
-            ///   - pending:
-            ///   - refusal_record_id: The upkeep refusal record; null exactly for a rebuild.
-            ///   - proposal_item_id: The adoption card's item ID; set exactly for adoption_proposal.
-            ///   - maintenance_task_id: The maintenance task's ID; set exactly for maintenance_task.
-            public init(
-                pending: Components.Schemas.ImageUpkeepPending,
-                refusal_record_id: Components.Schemas.ImageUpkeepHold.refusal_record_idPayload? = nil,
-                proposal_item_id: Swift.String? = nil,
-                maintenance_task_id: Swift.String? = nil
-            ) {
-                self.pending = pending
-                self.refusal_record_id = refusal_record_id
-                self.proposal_item_id = proposal_item_id
-                self.maintenance_task_id = maintenance_task_id
-            }
-            public enum CodingKeys: String, CodingKey {
-                case pending
-                case refusal_record_id
-                case proposal_item_id
-                case maintenance_task_id
             }
         }
         /// The closed admission-check vocabulary mirrored from domain.AdmissionCheck: the check that refused an admission_policy_refused hold. Values are typed daemon observations, never free text.
@@ -8257,32 +8011,6 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunHold/detail`.
             public var detail: Components.Schemas.RunHold.detailPayload?
-            /// What an image_upkeep_pending hold waits on; present exactly beside that reason and null beside every other.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/RunHold/image_upkeep`.
-            public struct image_upkeepPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/RunHold/image_upkeep/value1`.
-                public var value1: Components.Schemas.ImageUpkeepHold
-                /// Creates a new `image_upkeepPayload`.
-                ///
-                /// - Parameters:
-                ///   - value1:
-                public init(value1: Components.Schemas.ImageUpkeepHold) {
-                    self.value1 = value1
-                }
-                public init(from decoder: any Swift.Decoder) throws {
-                    self.value1 = try .init(from: decoder)
-                }
-                public func encode(to encoder: any Swift.Encoder) throws {
-                    try self.value1.encode(to: encoder)
-                }
-            }
-            /// What an image_upkeep_pending hold waits on; present exactly beside that reason and null beside every other.
-            ///
-            ///
-            /// - Remark: Generated from `#/components/schemas/RunHold/image_upkeep`.
-            public var image_upkeep: Components.Schemas.RunHold.image_upkeepPayload?
             /// The full pool of a usage_pool_exhausted hold; present exactly beside that reason and null beside every other. An identity_parallelism hold, which nothing records any more, names no pool.
             ///
             ///
@@ -8377,7 +8105,6 @@ public enum Components {
             ///   - invocation_id:
             ///   - reason:
             ///   - detail: What an admission_policy_refused hold refused; null beside every other reason, and on an admission hold recorded before the detail existed or raised outside admission.
-            ///   - image_upkeep: What an image_upkeep_pending hold waits on; present exactly beside that reason and null beside every other.
             ///   - usage_pool: The full pool of a usage_pool_exhausted hold; present exactly beside that reason and null beside every other. An identity_parallelism hold, which nothing records any more, names no pool.
             ///   - quota_window: The refused window a quota_window_exhausted hold waits on; present exactly beside that reason and null beside every other.
             ///   - machine_capacity: The memory a machine_capacity hold waits on; present exactly beside that reason and null beside every other.
@@ -8389,7 +8116,6 @@ public enum Components {
                 invocation_id: Swift.String? = nil,
                 reason: Components.Schemas.RunHoldReason,
                 detail: Components.Schemas.RunHold.detailPayload? = nil,
-                image_upkeep: Components.Schemas.RunHold.image_upkeepPayload? = nil,
                 usage_pool: Swift.String? = nil,
                 quota_window: Components.Schemas.RunHold.quota_windowPayload? = nil,
                 machine_capacity: Components.Schemas.RunHold.machine_capacityPayload? = nil,
@@ -8401,7 +8127,6 @@ public enum Components {
                 self.invocation_id = invocation_id
                 self.reason = reason
                 self.detail = detail
-                self.image_upkeep = image_upkeep
                 self.usage_pool = usage_pool
                 self.quota_window = quota_window
                 self.machine_capacity = machine_capacity
@@ -8414,7 +8139,6 @@ public enum Components {
                 case invocation_id
                 case reason
                 case detail
-                case image_upkeep
                 case usage_pool
                 case quota_window
                 case machine_capacity
@@ -22645,7 +22369,7 @@ public enum Operations {
     }
     /// Get authenticated effect-proposal facts
     ///
-    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes remain hidden as 404, as do a task_proposal item and an unknown id.
+    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes, task_proposal items, stored image-policy adoption items, and unknown IDs return 404.
     ///
     ///
     /// - Remark: HTTP `GET /attention/items/{item_id}/effect-proposal`.

@@ -2,7 +2,6 @@ package signet
 
 import (
 	"encoding/json"
-	"slices"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -22,7 +21,6 @@ func runContentDigest(run Run, timeline RunTimeline) (domain.Digest, error) {
 	timeline.AsOf = time.Time{}
 	timeline.Clocks = nil
 	timeline.CurrentVerificationStep = nil
-	timeline.Hold = renderHold(timeline.Hold)
 	return contentDigestOf(struct {
 		Run      Run         `json:"run"`
 		Timeline RunTimeline `json:"timeline"`
@@ -32,22 +30,18 @@ func runContentDigest(run Run, timeline RunTimeline) (domain.Digest, error) {
 	})
 }
 
-func taskContentDigest(task Task, timeline TaskTimeline) (domain.Digest, error) {
+func taskContentDigest(task Task, record TaskTimeline) (domain.Digest, error) {
+	timeline := clientTaskTimeline(record)
 	timeline.AsOfRevision = 0
 	timeline.AsOf = time.Time{}
-	sections := make([]TaskTimelineSection, len(timeline.Sections))
-	for i, section := range timeline.Sections {
-		section.Runs = slices.Clone(section.Runs)
+	for _, section := range timeline.Sections {
 		for j := range section.Runs {
 			section.Runs[j].Clocks = nil
-			section.Runs[j].Hold = renderHold(section.Runs[j].Hold)
 		}
-		sections[i] = section
 	}
-	timeline.Sections = sections
 	return contentDigestOf(struct {
-		Task     Task         `json:"task"`
-		Timeline TaskTimeline `json:"timeline"`
+		Task     Task               `json:"task"`
+		Timeline ClientTaskTimeline `json:"timeline"`
 	}{
 		Task:     task,
 		Timeline: timeline,

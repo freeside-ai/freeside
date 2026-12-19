@@ -210,9 +210,9 @@ import Testing
     }
 
     @Test @MainActor func finishedRowsOfWithdrawnCardsNameTheirKindReasonAndSubject() throws {
-        let subjects = ["batch-image-policy-adoption-a", "batch-image-policy-adoption-b"]
+        let subjects = ["batch-effect-a", "batch-effect-b"]
         let items = subjects.enumerated().map { index, subjectID in
-            AttentionFixtures.withdrawnImagePolicyAdoption(
+            AttentionFixtures.withdrawnEffectProposal(
                 id: "item-\(subjectID)", subjectID: subjectID, after: 600 * Double(index + 1)
             ).item
         }

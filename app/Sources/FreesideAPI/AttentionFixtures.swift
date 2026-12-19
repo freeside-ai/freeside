@@ -167,20 +167,19 @@ public enum AttentionFixtures {
             successor: fixture(type: .effect_proposal).item.id)
     }
 
-    public static func withdrawnImagePolicyAdoption(
+    public static func withdrawnEffectProposal(
         id: String, subjectID: String, after offset: TimeInterval
     ) -> Components.Schemas.AttentionItemSnapshot {
-        var adoption = imagePolicyAdoptionEffectProposal()
-        adoption.item.subject = .proposal_batch(
+        var proposal = fixture(type: .effect_proposal)
+        proposal.item.subject = .proposal_batch(
             .init(subject_type: .proposal_batch, subject_id: subjectID, run_id: nil))
-        adoption.item.display_names = .init(
+        proposal.item.display_names = .init(
             value1: .init(
                 project: .init(text: "owner/repo", source: .name),
                 task: .init(text: subjectID, source: .identifier)))
         return closedByDaemon(
-            adoption, id: id, cause: .superseded, after: offset,
-            reason: "Withdrawn: the repository no longer needs this adoption, "
-                + "because its tip or admitted image changed.")
+            proposal, id: id, cause: .superseded, after: offset,
+            reason: "The proposed change is no longer needed.")
     }
 
     public static func resolvedSystemHealth() -> Components.Schemas.AttentionItemSnapshot {
@@ -922,19 +921,6 @@ public enum AttentionFixtures {
         - Record an exhausted budget as a typed failure cause.
         """
 
-    public static func imagePolicyAdoptionEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
-        var snapshot = fixture(type: .effect_proposal)
-        snapshot.item.id = imagePolicyAdoptionItemID
-        snapshot.item.subject = .proposal_batch(
-            .init(subject_type: .proposal_batch, subject_id: "batch-image-policy-adoption", run_id: nil))
-        snapshot.item.reason = "Decide whether to adopt the image policy this repository's tip needs"
-        snapshot.item.requested_decision = [.approve, .decline, .snooze]
-        snapshot.item.pr_head_sha = ""
-        return snapshot
-    }
-
-    static let imagePolicyAdoptionItemID = "item-effect_proposal-adoption"
-
     public static func issueCommentEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .effect_proposal)
         snapshot.item.id = issueCommentItemID
@@ -963,29 +949,6 @@ public enum AttentionFixtures {
         guard snapshot.item._type == .effect_proposal,
             let digest = snapshot.item.evidence_snapshot.first?.digest
         else { return nil }
-        if snapshot.item.id == imagePolicyAdoptionItemID {
-            return .init(
-                as_of_revision: snapshot.as_of_revision,
-                entity_version: snapshot.entity_version,
-                item_version: snapshot.item.item_version,
-                proposal_digest: digest,
-                effect_kind: .image_policy_adoption,
-                supersedes: nil,
-                source_issue_closure: nil,
-                follow_up_filing: nil,
-                image_policy_adoption: .init(
-                    value1: .init(
-                        repository: .init(repo: "owner/repo", repository_id: 84_958_515),
-                        refusal_record_id: "sha256:" + String(repeating: "e", count: 64),
-                        recipe_digest: .init(value1: "sha256:" + String(repeating: "d", count: 64)),
-                        registry_authorities: ["proxy.golang.org"],
-                        swift_manifests: .init(
-                            value1: .init(
-                                package_dir: "app",
-                                changed_manifests: ["app/Package.resolved"],
-                                package_swift_sha256: String(repeating: "a", count: 64),
-                                package_resolved_sha256: String(repeating: "b", count: 64))))))
-        }
         if snapshot.item.id == issueCommentItemID {
             return .init(
                 as_of_revision: snapshot.as_of_revision,
@@ -996,7 +959,6 @@ public enum AttentionFixtures {
                 supersedes: nil,
                 source_issue_closure: nil,
                 follow_up_filing: nil,
-                image_policy_adoption: nil,
                 issue_comment: .init(
                     value1: .init(
                         repository: .init(repo: "owner/repo", repository_id: 84_958_515),

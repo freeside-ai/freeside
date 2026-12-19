@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -53,16 +52,15 @@ type TaskProposalRevisionFacts struct {
 }
 
 type EffectProposalFactsSnapshot struct {
-	AsOfRevision        int64                        `json:"as_of_revision"`
-	EntityVersion       int64                        `json:"entity_version"`
-	ItemVersion         int                          `json:"item_version"`
-	ProposalDigest      domain.Digest                `json:"proposal_digest"`
-	EffectKind          domain.EffectKind            `json:"effect_kind"`
-	Supersedes          *EffectProposalRevisionFacts `json:"supersedes"`
-	SourceIssueClosure  *SourceIssueClosureFacts     `json:"source_issue_closure"`
-	FollowUpFiling      *FollowUpFilingFacts         `json:"follow_up_filing"`
-	ImagePolicyAdoption *ImagePolicyAdoptionFacts    `json:"image_policy_adoption"`
-	IssueComment        *IssueCommentFacts           `json:"issue_comment"`
+	AsOfRevision       int64                        `json:"as_of_revision"`
+	EntityVersion      int64                        `json:"entity_version"`
+	ItemVersion        int                          `json:"item_version"`
+	ProposalDigest     domain.Digest                `json:"proposal_digest"`
+	EffectKind         domain.EffectKind            `json:"effect_kind"`
+	Supersedes         *EffectProposalRevisionFacts `json:"supersedes"`
+	SourceIssueClosure *SourceIssueClosureFacts     `json:"source_issue_closure"`
+	FollowUpFiling     *FollowUpFilingFacts         `json:"follow_up_filing"`
+	IssueComment       *IssueCommentFacts           `json:"issue_comment"`
 }
 
 type IssueCommentFacts struct {
@@ -70,21 +68,6 @@ type IssueCommentFacts struct {
 	IssueNumber int                             `json:"issue_number"`
 	Body        domain.ScreenedIssueText        `json:"body"`
 	Source      domain.IssueCommentSource       `json:"source"`
-}
-
-type ImagePolicyAdoptionFacts struct {
-	Repository          domain.FollowUpFilingRepository `json:"repository"`
-	RefusalRecordID     domain.Digest                   `json:"refusal_record_id"`
-	RecipeDigest        *domain.Digest                  `json:"recipe_digest"`
-	RegistryAuthorities []string                        `json:"registry_authorities"`
-	SwiftManifests      *SwiftManifestAdoptionFacts     `json:"swift_manifests"`
-}
-
-type SwiftManifestAdoptionFacts struct {
-	PackageDir            string   `json:"package_dir"`
-	ChangedManifests      []string `json:"changed_manifests"`
-	PackageSwiftSHA256    string   `json:"package_swift_sha256"`
-	PackageResolvedSHA256 string   `json:"package_resolved_sha256"`
 }
 
 type FollowUpFilingFacts struct {
@@ -171,7 +154,7 @@ type RunTimeline struct {
 	AsOf              time.Time                         `json:"as_of"`
 	RunID             domain.RunID                      `json:"run_id"`
 	Milestones        []domain.RunMilestone             `json:"milestones"`
-	Hold              *domain.RunHoldObservation        `json:"hold"`
+	Hold              *RunHold                          `json:"hold"`
 	Invocations       []domain.InvocationObservation    `json:"invocations"`
 	Completion        *WorkUnitCompletionFacts          `json:"completion"`
 	Review            *RunReviewFacts                   `json:"review"`
@@ -736,16 +719,7 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 			out.FollowUpFiling, err = followUpFilingFacts(project, proposal, superseded, merge)
 			return err
 		case domain.EffectImagePolicyAdoption:
-			project, err := tx.GetProject(ctx, item.ProjectID)
-			if err != nil {
-				return err
-			}
-			out.ImagePolicyAdoption, err = imagePolicyAdoptionFacts(project, proposal, superseded, merge)
-			if err != nil {
-				return err
-			}
-			out.ImagePolicyAdoption.SwiftManifests, err = swiftManifestAdoptionFacts(ctx, tx, proposal.AdoptionProposal)
-			return err
+			return store.ErrNotFound
 		case domain.EffectIssueComment:
 			project, err := tx.GetProject(ctx, item.ProjectID)
 			if err != nil {
@@ -761,60 +735,6 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 		return EffectProposalFactsSnapshot{}, fmt.Errorf("get effect proposal facts %q: %w", id, err)
 	}
 	return out, nil
-}
-
-func imagePolicyAdoptionFacts(
-	project domain.Project, proposal domain.EffectProposal,
-	superseded *domain.EffectProposal, merge *domain.ProspectiveMerge,
-) (*ImagePolicyAdoptionFacts, error) {
-	params := proposal.AdoptionProposal
-	if params == nil || superseded != nil || merge != nil {
-		return nil, ErrInvalidSyncSnapshot
-	}
-	facts := &ImagePolicyAdoptionFacts{
-		Repository:          domain.FollowUpFilingRepository{Repo: project.Repo, RepositoryID: project.RepositoryID},
-		RefusalRecordID:     params.RefusalRecordID,
-		RegistryAuthorities: slices.Clone(params.RegistryAuthorities),
-	}
-	if params.RecipeDigest != nil {
-		digest := *params.RecipeDigest
-		facts.RecipeDigest = &digest
-	}
-	return facts, nil
-}
-
-func swiftManifestAdoptionFacts(
-	ctx context.Context, tx *store.ReadTx, params *domain.ImagePolicyAdoptionParameters,
-) (*SwiftManifestAdoptionFacts, error) {
-	adopted := params.SwiftManifests
-	if adopted == nil {
-		return nil, nil
-	}
-	refusal, err := tx.GetImageUpkeepRefusal(ctx, params.RefusalRecordID)
-	if err != nil {
-		return nil, err
-	}
-	image, err := tx.GetProjectImage(ctx, refusal.MeasuredFromImageID)
-	if err != nil {
-		return nil, err
-	}
-	measured := image.Environment
-	if measured == nil || measured.SwiftPackageDir != adopted.PackageDir {
-		return nil, ErrInvalidSyncSnapshot
-	}
-	changed := []string{}
-	for _, manifest := range []struct{ name, measured, adopted string }{
-		{"Package.swift", measured.PackageSwiftSHA256, adopted.PackageSwiftSHA256},
-		{"Package.resolved", measured.PackageResolvedSHA256, adopted.PackageResolvedSHA256},
-	} {
-		if manifest.measured != manifest.adopted {
-			changed = append(changed, path.Join(adopted.PackageDir, manifest.name))
-		}
-	}
-	return &SwiftManifestAdoptionFacts{
-		PackageDir: adopted.PackageDir, ChangedManifests: changed,
-		PackageSwiftSHA256: adopted.PackageSwiftSHA256, PackageResolvedSHA256: adopted.PackageResolvedSHA256,
-	}, nil
 }
 
 func sourceIssueClosureFacts(
@@ -1092,9 +1012,7 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 			return loaded.timelineErr
 		}
 		faults = loaded.outcomeFaults
-		observation := loaded.observation
-		observation.Hold = renderHold(observation.Hold)
-		out = runTimeline(observation, state.Revision, time.Now().UTC(), loaded.facts, loaded.outcomes)
+		out = runTimeline(loaded.observation, state.Revision, time.Now().UTC(), loaded.facts, loaded.outcomes)
 		return nil
 	})
 	if err != nil {
@@ -1312,7 +1230,7 @@ func runTimeline(
 		AsOf:              asOf,
 		RunID:             observation.RunID,
 		Milestones:        nonNilSlice(observation.Milestones),
-		Hold:              observation.Hold,
+		Hold:              runHold(observation.Hold),
 		Invocations:       nonNilSlice(observation.Invocations),
 		Completion:        facts.completion,
 		Review:            facts.review,
@@ -1736,9 +1654,7 @@ func projectLoadedRunSnapshot(
 	}
 	snapshot := runSnapshot(loaded.run, loaded.snapshot, loaded.observation, loaded.conclusion, state.Revision, displayNames, loaded.facts)
 	if loaded.timelineErr == nil {
-		observation := loaded.observation
-		observation.Hold = renderHold(observation.Hold)
-		timeline := runTimeline(observation, 0, time.Time{}, loaded.facts, loaded.outcomes)
+		timeline := runTimeline(loaded.observation, 0, time.Time{}, loaded.facts, loaded.outcomes)
 		digest, err := runContentDigest(snapshot.Run, timeline)
 		if err != nil {
 			return RunSnapshot{}, fmt.Errorf("run %q content digest: %w", loaded.run.ID, err)

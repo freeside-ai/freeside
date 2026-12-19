@@ -447,33 +447,22 @@ public final class DecisionModel {
         switch facts.effect_kind {
         case .source_issue_closure:
             return facts.follow_up_filing == nil
-                && facts.image_policy_adoption == nil
                 && facts.issue_comment == nil
                 && facts.source_issue_closure?.value1.merge.candidate_head_sha
                     == snapshot.item.pr_head_sha
         case .follow_up_filing:
             guard let filing = facts.follow_up_filing?.value1 else { return false }
             return facts.source_issue_closure == nil
-                && facts.image_policy_adoption == nil
                 && facts.issue_comment == nil
                 && facts.supersedes == nil
                 && filing.title.verdict == .passed
                 && filing.body.verdict == .passed
         case .run_proposal:
             return false
-        case .image_policy_adoption:
-            guard let adoption = facts.image_policy_adoption?.value1 else { return false }
-            return facts.source_issue_closure == nil
-                && facts.follow_up_filing == nil
-                && facts.issue_comment == nil
-                && facts.supersedes == nil
-                && (adoption.recipe_digest != nil || !adoption.registry_authorities.isEmpty
-                    || adoption.swift_manifests != nil)
         case .issue_comment:
             guard let comment = facts.issue_comment?.value1 else { return false }
             return facts.source_issue_closure == nil
                 && facts.follow_up_filing == nil
-                && facts.image_policy_adoption == nil
                 && facts.supersedes == nil
                 && comment.body.verdict == .passed
         case .unknown:

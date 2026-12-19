@@ -16,6 +16,10 @@ var openAPIEnumExemptions = map[string]string{
 	"NullRecipeDigest": "null-only marker for an absent recipe digest; no domain type",
 }
 
+func retiredEffectKind(kind domain.EffectKind) bool {
+	return kind == domain.EffectImagePolicyAdoption
+}
+
 func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 	t.Parallel()
 	body, err := os.ReadFile("../../../api/openapi.yaml")
@@ -35,7 +39,7 @@ func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 	want := map[string][]string{
 		"Action":                     enumStrings(domain.AllActions),
 		"AttentionType":              enumStrings(domain.AllAttentionTypes),
-		"EffectKind":                 enumStrings(domain.AllEffectKinds),
+		"EffectKind":                 enumStrings(slices.DeleteFunc(slices.Clone(domain.AllEffectKinds), retiredEffectKind)),
 		"ClosureProvenance":          enumStrings(domain.AllClosureProvenances),
 		"ClosureFlagOrigin":          enumStrings(domain.AllClosureFlagOrigins),
 		"RequiredCheckState":         enumStrings(domain.AllRequiredCheckStates),
@@ -75,7 +79,6 @@ func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 		"AttemptPurpose":             enumStrings(domain.AllAttemptPurposes),
 		"AdmissionCheck":             enumStrings(domain.AllAdmissionChecks),
 		"AgentSelectionPart":         enumStrings(domain.AllAgentSelectionParts),
-		"ImageUpkeepPending":         enumStrings(domain.AllImageUpkeepPendings),
 		"RunOutcome":                 enumStrings(domain.AllRunOutcomes),
 		"RunLifecycle":               enumStrings(domain.AllRunLifecycles),
 		"RunOutcomePostState":        enumStrings(signet.AllRunOutcomePostStates),
