@@ -234,7 +234,8 @@ func newAgentAdmissionFixtureProving(t *testing.T, proofs ...domain.AdapterConfo
 	f.binding = invocationBinding{run: f.run, invocation: invocation}
 	selection := f.selection
 	f.engine = &Engine{
-		store: st, signet: signet.NewService(st, signet.WithBlobStore(blobs)),
+		simulatesWard: true,
+		store:         st, signet: signet.NewService(st, signet.WithBlobStore(blobs)),
 		specification: &specificationWorkflow{
 			promptPackage: agentTestPrompts[domain.RoleSpecifier].Digest, blobs: blobs,
 		},
@@ -734,11 +735,7 @@ func TestCordonedWriterAdmissionReChecksTheAdapterProofUntilItPasses(t *testing.
 		t.Fatalf("refusal detail = %s, want %s", renderDetail(detail), domain.AdmissionCheckAgentLaunchCoverage)
 	}
 	f.setProjectExecutionMode(new(domain.ExecutionModeWard))
-	if admission, admitted, err := f.admitAs(t, domain.RoleImplementer); err != nil || !admitted ||
-		admission.Backend == string(domain.BackendCordonedHostProcess) {
-		t.Fatalf("warded writer without a cordoned proof = %s, %t, %v; want it admitted to the ward",
-			admission.Backend, admitted, err)
-	}
+	f.refuseRetiredWard(t, domain.RoleImplementer)
 	f.setProjectExecutionMode(new(domain.ExecutionModeCordoned))
 	f.recordProof(t, agentTestProof(t, domain.BackendCordonedHostProcess, &implementation, domain.ConformancePassed))
 	admission, admitted, err := f.admitAs(t, domain.RoleImplementer)

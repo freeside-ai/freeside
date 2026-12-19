@@ -776,6 +776,8 @@ func (e *Engine) dispatchAdmittedIntent(
 		if admitted {
 			fresh, admittedBase = &offers, base
 		}
+	} else if reserved, err := e.refuseRecordedWardLaunch(ctx, invocationID); err != nil {
+		return false, false, e.refuseStart(ctx, entry, invocationID, reserved, err)
 	} else if lost, err := e.lostHostAdmission(ctx, invocationID); err != nil {
 		return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 	} else if lost != nil {

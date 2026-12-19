@@ -621,7 +621,7 @@ func TestAdmitAttemptResolvesInvocationArtifactsIntoStageRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Engine{
-		store: st, signet: attention,
+		store: st, signet: attention, simulatesWard: true,
 		admission: &admitter{
 			backend: stageInputBackend{},
 			floor:   []exec.Capability{exec.CapPostExitExport},

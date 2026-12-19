@@ -215,7 +215,7 @@ func TestExecutionPauseHoldsAReviewAdmission(t *testing.T) {
 	}
 	recordFakeReviewIdentities(t, st)
 	now := drainEpoch
-	w := &productionPublicationWorkflow{store: st, reviewAdmitter: execfake.AdmitReview, now: func() time.Time { return now }}
+	w := &productionPublicationWorkflow{store: st, simulatesWard: true, reviewAdmitter: execfake.AdmitReview, now: func() time.Time { return now }}
 	setExecutionPause(t, st, domain.ExecutionPauseRequested)
 
 	id := ProductionReviewInvocationID(runID, 1)

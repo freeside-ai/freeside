@@ -215,6 +215,10 @@ func ReviewAdmission(
 	}
 }
 
+func refuseWardReviewLaunch(context.Context, exec.ReviewRequest) error {
+	return fmt.Errorf("a review outside the cordon: %w", domain.ErrWardRetired)
+}
+
 func reviewCredential(
 	provider ward.RoutedReviewProvider,
 	read func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error),

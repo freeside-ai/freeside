@@ -473,8 +473,7 @@ func (e *selfCheckHistoryRefused) Error() string {
 
 func (e *selfCheckHistoryRefused) remedy() string {
 	if e.projectImage {
-		return "Remove \"history\" from the command in .freeside/verify.json, " +
-			"or put the task in ward mode with freesided task-execution-mode"
+		return "Remove \"history\" from the command in .freeside/verify.json"
 	}
 	return "Remove \"history\" from the command in .freeside/verify.json, or give the project a project image"
 }

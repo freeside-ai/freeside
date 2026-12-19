@@ -75,6 +75,8 @@
 //     memory reservations for daemon-owned work (queued ahead of task launches
 //     and released only on proof) and the daemon_memory_held alert
 //   - quota_park.go hold on a parked attempt after a quota-window refusal
+//   - ward_retirement.go refusal of launches, new or recorded, that resolve to
+//     a retired runner class
 //   - readmission.go fresh admission of an unstarted attempt after backend
 //     configuration changes, and handling of a refused replay on a started one
 //   - uncordoned_admission.go host admission for an uncordoned writer and the

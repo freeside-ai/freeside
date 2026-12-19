@@ -881,6 +881,7 @@ func (p *productionPublicationHarness) tryNewEngineForMode(
 		environment.AuthIdentityID, environment.Agents = nil, p.agents
 	}
 	options := []engine.Option{
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			productionPublicationBackend(t), nil,
 			environment, func() time.Time { return fakePublicationTime },

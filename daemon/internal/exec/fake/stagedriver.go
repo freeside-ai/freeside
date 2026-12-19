@@ -73,6 +73,8 @@ type StageDriver struct {
 	intents   map[domain.InvocationID]exec.StartSpec
 }
 
+func (*StageDriver) SimulatesWard() {}
+
 func NewStageDriver() *StageDriver {
 	return &StageDriver{
 		scripts:   make(map[domain.InvocationID]StageScript),

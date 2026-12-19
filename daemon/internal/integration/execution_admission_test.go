@@ -112,6 +112,7 @@ func openAdmittingFixtureWith(
 	}
 	env, projects := environment(st)
 	workflow, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(backend, engineFloor, env, func() time.Time { return admittedAt }),
 		engine.WithProjectAuthority(projects))
 	if err != nil {
@@ -251,6 +252,7 @@ func TestAdmissionConfigurationIsDetached(t *testing.T) {
 		t.Fatalf("fake.NewStageDriverAt: %v", err)
 	}
 	workflow, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			fake.RunnerBackend{BackendName: "fake_runner", Caps: exec.NewCapabilitySet(floor...)},
 			floor, env, func() time.Time { return admittedAt }),
@@ -314,6 +316,7 @@ func TestDispatchReplayReusesThePersistedAdmission(t *testing.T) {
 
 	later := admittedAt.Add(3 * time.Hour)
 	replayed, err := engine.New(f.store, f.signet, f.driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			fake.RunnerBackend{BackendName: "fake_runner", Caps: exec.NewCapabilitySet(exec.CapPostExitExport)},
 			floor, admissionEnvironment(), func() time.Time { return later }),
@@ -370,7 +373,7 @@ func TestReplayWithoutAdmissionConfigStillUsesTheRecord(t *testing.T) {
 		t.Fatalf("the first pass must have committed an admission: %v", err)
 	}
 
-	unconfigured, err := engine.New(f.store, f.signet, f.driver)
+	unconfigured, err := engine.New(f.store, f.signet, f.driver, engine.WithSimulatedWard())
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
@@ -415,6 +418,7 @@ func TestReplayUnderADegradedBackendUsesTheRecord(t *testing.T) {
 	}
 
 	degraded, err := engine.New(f.store, f.signet, f.driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			fake.RunnerBackend{BackendName: "fake_runner", Caps: exec.NewCapabilitySet(exec.CapPostExitExport)},
 			floor, admissionEnvironment(), func() time.Time { return admittedAt.Add(time.Hour) }),
@@ -683,6 +687,7 @@ func TestReviewConfigurationMismatchRefusesAdmissionBeforeStarting(t *testing.T)
 		t.Fatalf("seed review configuration blocker: %v", err)
 	}
 	workflow, err := engine.New(f.store, f.signet, f.driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			backend, []exec.Capability{exec.CapPostExitExport}, env,
 			func() time.Time { return admittedAt },
@@ -826,6 +831,7 @@ func TestAdmissionAndAttemptShareOneTransaction(t *testing.T) {
 	}
 	attention := signet.NewService(reopened, signet.WithBlobStore(blobs))
 	restarted, err := engine.New(reopened, attention, f.driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			fake.RunnerBackend{
 				BackendName: "fake_runner",

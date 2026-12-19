@@ -18,6 +18,7 @@ func (f inputFilesFixture) composeCordon(caps ...exec.Capability) {
 		BackendName: string(domain.BackendCordonedHostProcess), Caps: exec.NewCapabilitySet(caps...),
 	}
 	f.engine.admission.cordons = daemonCordon(cordon)
+	f.engine.simulatesWard = false
 }
 
 func daemonCordon(cordon exec.ConfigurationBoundBackend) map[domain.ExecutionHostID]hostCordon {
@@ -76,14 +77,15 @@ func TestWriterAdmissionResolvesTheWriterClass(t *testing.T) {
 			if tc.taskWarded {
 				f.requireTaskWarded(t)
 			}
+			if !tc.cordoned {
+				f.refuseRetiredWard(t, domain.RoleImplementer)
+				return
+			}
 			admission, admitted, err := f.admitAs(t, domain.RoleImplementer)
 			if err != nil || !admitted {
 				t.Fatalf("admit = %t, %v", admitted, err)
 			}
-			wantBackend, wantEgress := stageInputBackend{}.Name(), domain.EgressProviderOnly
-			if tc.cordoned {
-				wantBackend, wantEgress = string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
-			}
+			wantBackend, wantEgress := string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
 			if admission.Backend != wantBackend || admission.EgressProfile != wantEgress {
 				t.Fatalf("admission placed on %s with %s, want %s with %s",
 					admission.Backend, admission.EgressProfile, wantBackend, wantEgress)
@@ -131,8 +133,9 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	warded := newInputFilesFixture(t)
 	warded.composeCordon()
 	noImageProject(warded.engine, new(domain.ExecutionModeWard))
-	if _, _, err := warded.admitAs(t, domain.RoleImplementer); !errors.Is(err, domain.ErrWardModeWithoutProjectImage) {
-		t.Fatalf("warded project with no image: admit err = %v, want ErrWardModeWithoutProjectImage", err)
+	if _, _, err := warded.admitAs(t, domain.RoleImplementer); !errors.Is(err, domain.ErrWardModeWithoutProjectImage) ||
+		!errors.Is(err, domain.ErrWardRetired) {
+		t.Fatalf("warded project with no image: admit err = %v, want ErrWardRetired over ErrWardModeWithoutProjectImage", err)
 	}
 }
 
@@ -938,6 +941,10 @@ func TestAMovedProjectsSpecifierRunsUnderTheCordonOnTheDaemonsHostOnly(t *testin
 				f.setProjectExecutionMode(tc.mode)
 			}
 			f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+			if !tc.cordoned {
+				f.refuseRetiredWard(t, domain.RoleSpecifier)
+				return
+			}
 			binding, stage := f.bindingAs(t, domain.RoleSpecifier)
 			offers, _, admitted, err := f.engine.admitAttemptOffers(t.Context(), binding, stage, binding.invocation.ID)
 			if err != nil || !admitted || len(offers.Admissions) != 1 || len(offers.Closed) != 0 {
@@ -948,10 +955,7 @@ func TestAMovedProjectsSpecifierRunsUnderTheCordonOnTheDaemonsHostOnly(t *testin
 				backend string
 				host    domain.ExecutionHostID
 				egress  domain.EgressProfile
-			}{(stageInputBackend{}).Name(), domain.DaemonHostID, domain.EgressProviderOnly}
-			if tc.cordoned {
-				want.backend, want.egress = string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
-			}
+			}{string(domain.BackendCordonedHostProcess), domain.DaemonHostID, domain.EgressHostOpen}
 			if offer.Backend != want.backend || offer.Host() != want.host || offer.EgressProfile != want.egress {
 				t.Fatalf("specifier offered on %s on %s with %s, want %+v", offer.Backend, offer.Host(), offer.EgressProfile, want)
 			}

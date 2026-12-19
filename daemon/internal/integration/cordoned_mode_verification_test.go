@@ -246,7 +246,8 @@ func TestMovedCordonedModeHistoryCommandIsRefused(t *testing.T) {
 	}
 	_, text := p.blockedEvidenceText(t, domain.ProductionBlockedItemID(p.runID))
 	if !strings.HasPrefix(text, `History refused: recipe command "/usr/bin/git" asks for git history, which a check launch can't give`) ||
-		!strings.Contains(text, "freesided task-execution-mode") || strings.Contains(text, "give the project a project image") {
+		!strings.Contains(text, `Remove "history" from the command`) ||
+		strings.Contains(text, "freesided task-execution-mode") || strings.Contains(text, "give the project a project image") {
 		t.Fatalf("evidence does not give the image project's cause and remedy:\n%s", text)
 	}
 	assertNoWardVerification(t, p, port, builder)

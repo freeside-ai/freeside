@@ -80,6 +80,44 @@ func (f inputFilesFixture) admitInMode(
 	return admission
 }
 
+func (f inputFilesFixture) simulatingWard(t *testing.T, admit func()) {
+	t.Helper()
+	f.engine.simulatesWard = true
+	admit()
+	f.engine.simulatesWard = false
+}
+
+func (f inputFilesFixture) wardedBeforeRetirement(
+	t *testing.T, role domain.RoleName, mode domain.ExecutionMode,
+) domain.ExecutionAdmission {
+	t.Helper()
+	var admission domain.ExecutionAdmission
+	f.simulatingWard(t, func() { admission = f.admitInMode(t, role, mode) })
+	if domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
+		t.Fatalf("the %s's earlier admission is placed on %s, want the ward", role, admission.Backend)
+	}
+	return admission
+}
+
+func (f inputFilesFixture) refuseRetiredWard(t *testing.T, role domain.RoleName) {
+	t.Helper()
+	binding, stage := f.bindingAs(t, role)
+	offers, _, admitted, err := f.engine.admitAttemptOffers(t.Context(), binding, stage, binding.invocation.ID)
+	if admitted || len(offers.Admissions) != 0 || !errors.Is(err, domain.ErrWardRetired) {
+		t.Fatalf("admit the %s = %+v, %t, %v; want ErrWardRetired and nothing offered", role, offers, admitted, err)
+	}
+	if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldAdmissionPolicyRefused ||
+		!invocationDispatchHold(err) || unattendedDispatchRefusal(err) {
+		t.Fatalf("hold = %q, %t; want admission_policy_refused on this invocation alone", reason, ok)
+	}
+	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		_, err := tx.GetExecutionAdmissionRecord(t.Context(), binding.invocation.ID)
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the refused %s left an admission: %v", role, err)
+	}
+}
+
 func withoutRecordedMode(t *testing.T, admission domain.ExecutionAdmission) domain.ExecutionAdmission {
 	t.Helper()
 	admission.ExecutionMode = ""
@@ -118,7 +156,7 @@ func TestTheSimulatorAndDesktopSettingsNeverMoveAWardedWriter(t *testing.T) {
 	}
 }
 
-func TestATaskMovesToWardModeAtItsNextAdmission(t *testing.T) {
+func TestATaskSetToWardModeIsRefusedUntilItsSettingIsCleared(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
@@ -144,20 +182,19 @@ func TestATaskMovesToWardModeAtItsNextAdmission(t *testing.T) {
 			f = f.recordAdmitted(t, domain.RoleImplementer, first)
 
 			tc.tighten(t, f)
-			remediation := f.admitInMode(t, domain.RoleRemediator, domain.ExecutionModeWard)
+			f.refuseRetiredWard(t, domain.RoleRemediator)
 			if _, found, err := readProductionQuarantineItem(t.Context(), f.store,
 				productionQuarantineOccurrenceID(writerClassChangedPrefix, f.run.ID, 1)); err != nil || found {
-				t.Fatalf("a move to ward mode raised a class-change notice: found %t, %v", found, err)
+				t.Fatalf("a refused move to ward mode raised a class-change notice: found %t, %v", found, err)
 			}
-			f = f.recordAdmitted(t, domain.RoleRemediator, remediation)
 
 			tc.loosen(t, f)
-			f.admitInMode(t, domain.RoleImplementer, domain.ExecutionModeWard)
+			f.admitInMode(t, domain.RoleRemediator, domain.ExecutionModeCordoned)
 		})
 	}
 }
 
-func TestATaskAdmittedInWardModeStaysInWardMode(t *testing.T) {
+func TestATaskPinnedToWardByItsHistoryIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
@@ -186,19 +223,17 @@ func TestATaskAdmittedInWardModeStaysInWardMode(t *testing.T) {
 			t.Parallel()
 			f := newExecutionModeFixture(t)
 			tc.ward(t, f)
-			first := f.admitInMode(t, domain.RoleImplementer, domain.ExecutionModeWard)
+			first := f.wardedBeforeRetirement(t, domain.RoleImplementer, domain.ExecutionModeWard)
 			if tc.recorded != nil {
 				first = tc.recorded(t, first)
 			}
 			f = f.recordAdmitted(t, domain.RoleImplementer, first)
 
 			tc.loosen(t, f)
-			for _, role := range []domain.RoleName{
-				domain.RoleImplementer, domain.RoleRemediator, domain.RoleSpecifier,
-			} {
-				f.admitInMode(t, role, domain.ExecutionModeWard)
+			for _, role := range []domain.RoleName{domain.RoleRemediator, domain.RoleSpecifier} {
+				f.refuseRetiredWard(t, role)
 			}
-			f.secondRunOfTheTask(t).admitInMode(t, domain.RoleImplementer, domain.ExecutionModeWard)
+			f.secondRunOfTheTask(t).refuseRetiredWard(t, domain.RoleImplementer)
 		})
 	}
 }
@@ -210,7 +245,11 @@ func TestATaskNotYetAdmittedFollowsItsSettingBothWays(t *testing.T) {
 		domain.ExecutionModeWard, domain.ExecutionModeCordoned, domain.ExecutionModeWard,
 	} {
 		f.setProjectExecutionMode(new(mode))
-		f.admitInMode(t, domain.RoleSpecifier, mode)
+		f.refuseRetiredWard(t, domain.RoleSpecifier)
+		if mode == domain.ExecutionModeWard {
+			f.refuseRetiredWard(t, domain.RoleImplementer)
+			continue
+		}
 		f.admitInMode(t, domain.RoleImplementer, mode)
 	}
 }
@@ -225,10 +264,7 @@ func TestACordonedModeTaskWithAWardedSpecifierGetsACordonedWriter(t *testing.T) 
 			t.Parallel()
 			f := newExecutionModeFixture(t)
 			f.setProjectExecutionMode(nil)
-			specifier := f.admitInMode(t, domain.RoleSpecifier, domain.ExecutionModeCordoned)
-			if specifier.Backend != (stageInputBackend{}).Name() {
-				t.Fatalf("the specifier is placed on %s, want the ward", specifier.Backend)
-			}
+			specifier := f.wardedBeforeRetirement(t, domain.RoleSpecifier, domain.ExecutionModeCordoned)
 			if recorded != nil {
 				specifier = recorded(t, specifier)
 			}
@@ -273,7 +309,7 @@ func TestATaskAdmittedBeforeTheMoveKeepsTheMix(t *testing.T) {
 	if !moved(t, f, time.Time{}) {
 		t.Fatal("a task with no admission doesn't follow its moved project")
 	}
-	specifier := f.admitInMode(t, domain.RoleSpecifier, domain.ExecutionModeCordoned)
+	specifier := f.wardedBeforeRetirement(t, domain.RoleSpecifier, domain.ExecutionModeCordoned)
 	f = f.recordAdmitted(t, domain.RoleSpecifier, specifier)
 	for name, at := range map[string]time.Time{
 		"moved after the warded specifier's admission":  specifier.AdmittedAt.Add(time.Second),
@@ -315,7 +351,7 @@ func TestWardModeWithoutAProjectImageHoldsOnlyItsInvocation(t *testing.T) {
 		},
 		"an earlier ward admission": func(t *testing.T, f inputFilesFixture) inputFilesFixture {
 			return f.recordAdmitted(t, domain.RoleImplementer,
-				f.admitInMode(t, domain.RoleImplementer, domain.ExecutionModeWard))
+				f.wardedBeforeRetirement(t, domain.RoleImplementer, domain.ExecutionModeWard))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -325,8 +361,9 @@ func TestWardModeWithoutAProjectImageHoldsOnlyItsInvocation(t *testing.T) {
 			loseTheImage(f)
 			for _, role := range []domain.RoleName{domain.RoleSpecifier, domain.RoleRemediator} {
 				_, admitted, err := f.admitAs(t, role)
-				if admitted || !errors.Is(err, domain.ErrWardModeWithoutProjectImage) {
-					t.Fatalf("admit the %s = %t, %v; want ErrWardModeWithoutProjectImage", role, admitted, err)
+				if admitted || !errors.Is(err, domain.ErrWardModeWithoutProjectImage) || !errors.Is(err, domain.ErrWardRetired) {
+					t.Fatalf("admit the %s = %t, %v; want ErrWardRetired over ErrWardModeWithoutProjectImage",
+						role, admitted, err)
 				}
 				if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldAdmissionPolicyRefused ||
 					!invocationDispatchHold(err) || unattendedDispatchRefusal(err) {

@@ -225,10 +225,8 @@ func TestNoImageHoldComesBeforeTheHistoryRefusal(t *testing.T) {
 	f := newInputFilesFixture(t)
 	f.composeCordon()
 	f.setProjectExecutionMode(new(domain.ExecutionModeWard))
-	admission, _, err := f.admitAs(t, domain.RoleImplementer)
-	if err != nil {
-		t.Fatal(err)
-	}
+	admission := f.wardedBeforeRetirement(t, domain.RoleImplementer, domain.ExecutionModeWard)
+	var err error
 	admission.Backend = string(domain.BackendCredentialFreeHostVerification)
 	if admission.ID, err = admission.ComputeID(); err != nil {
 		t.Fatal(err)

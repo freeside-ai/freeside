@@ -223,7 +223,8 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	}
 
 	production := ProductionEngine{
-		Lock: parts.Lock, Bound: parts.Bound, Running: parts.Running,
+		SimulatedWard: true,
+		Lock:          parts.Lock, Bound: parts.Bound, Running: parts.Running,
 		Backend: world.Backend, AdmissionFloor: parts.AdmissionFloor,
 		Admission: engine.AdmissionEnvironment{
 			OperatingMode: domain.ModeUnattended, CredentialMode: domain.CredentialSubscriptionContained,

@@ -688,7 +688,7 @@ func (w *productionPublicationWorkflow) requestReviewRound(
 				binding.admission.Base.BaseSHA, task.HeadSHA, err)
 			return reviewRoundInvocation{}, state, true, err
 		}
-		if reviewCapacityRefusal(err) || cordonedReviewRefusal(err) {
+		if reviewCapacityRefusal(err) || reviewLaunchRefusal(err) {
 			return reviewRoundInvocation{}, productionReviewPending, true,
 				w.holdReviewForCapacity(ctx, task.RunID, id, err)
 		}
@@ -1913,8 +1913,11 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 	ctx context.Context, role domain.RoleName, runID domain.RunID, id domain.InvocationID,
 ) (domain.ReviewAdmission, error) {
 	stored, found, err := w.storedReviewAdmission(ctx, role, runID, id)
-	if err != nil || found {
+	if err != nil {
 		return stored, err
+	}
+	if found {
+		return stored, w.refuseRecordedWardReview(ctx, stored)
 	}
 	if w.reviewAdmitter == nil {
 		return domain.ReviewAdmission{}, errors.New("review admission is not configured")

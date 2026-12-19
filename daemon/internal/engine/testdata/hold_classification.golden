@@ -319,6 +319,17 @@
     "refusal_hold_reason": true
   },
   {
+    "case": "the ward is retired and takes no new launch",
+    "hold_reason": "admission_policy_refused",
+    "admission_refusal": null,
+    "invocation_dispatch_hold": true,
+    "unattended_dispatch_refusal": false,
+    "mutable_admission_policy_refusal": false,
+    "operating_gate_hold": "",
+    "cleared_on_start": false,
+    "refusal_hold_reason": true
+  },
+  {
     "case": "ward mode needs a project image, and the project has none",
     "hold_reason": "admission_policy_refused",
     "admission_refusal": null,

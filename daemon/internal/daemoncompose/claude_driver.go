@@ -923,15 +923,14 @@ func composeClaudeDriver(
 			Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
 			VolumeLifecycleLeaser: volumeLeaser,
 		}
-		shadowReviewSource, err = ward.NewClaudeReviewSource(ward.CodexReviewSourceConfig{
-			Lifecycle: claudeLifecycle, Review: shadowConfig, Journal: adapters.Journal,
+		shadowReviewSource, err = newWardedReviewSource(ShadowReviewProvider(), ward.CodexReviewSourceConfig{
+			Review: shadowConfig, Journal: adapters.Journal,
 			WorkspaceSizeMB: cfg.ShadowReviewWorkspaceSizeMB,
 			AuthMode:        runnerio.CodexAuthSetupToken, AuthIdentityID: cfg.ShadowReviewAuthIdentityID,
 			AuthSnapshot: cfg.ShadowReviewAuthSnapshot, InstructionArtifacts: blobs,
 			ConfigurationDigest: shadowReviewDigests.Runtime,
 			CostOwner:           cfg.ShadowReviewCostOwner, Now: utcNow,
-			Admit: ReviewAdmission(st, agents.Tree, shadowRole, utcNow),
-		})
+		}, claudeLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose Claude shadow review source: %w", err)
 		}
@@ -960,7 +959,6 @@ func composeClaudeDriver(
 			InstructionArtifacts: blobs,
 			ConfigurationDigest:  reviewConfigurationDigest,
 			CostOwner:            cfg.ReviewCostOwner, Now: utcNow,
-			Admit: ReviewAdmission(st, agents.Tree, routedRole, utcNow),
 			Credential: reviewCredential(cfg.ReviewProvider, credential.CredentialReader{
 				Store: st,
 				ReadSetupToken: productionSetupTokenReader(
@@ -971,7 +969,7 @@ func composeClaudeDriver(
 			}.Read),
 		}
 		codexAccess = reviewerCodexAccess(cfg, st, reviewConfig)
-		reviewSource, err = newRoutedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
+		reviewSource, err = newWardedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
 		}
@@ -1712,10 +1710,11 @@ func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuth
 	return credential.NewCodexAuthHTTPRefresher()
 }
 
-func newRoutedReviewSource(
+func newWardedReviewSource(
 	provider ward.RoutedReviewProvider, sourceConfig ward.CodexReviewSourceConfig,
 	claudeLifecycle *ward.CodexReviewLifecycle,
 ) (exec.ReviewSource, error) {
+	sourceConfig.Admit = refuseWardReviewLaunch
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
 		return ward.NewCodexReviewSource(sourceConfig)

@@ -42,6 +42,8 @@ var derivedBase = domain.BaseRevision{
 
 type preJobRefusingDriver struct{ exec.StageDriver }
 
+func (preJobRefusingDriver) SimulatesWard() {}
+
 func (d preJobRefusingDriver) Start(
 	context.Context, domain.InvocationID, exec.StartSpec,
 ) error {
@@ -53,6 +55,8 @@ type selectiveStartRefusingDriver struct {
 	invocationID domain.InvocationID
 	err          error
 }
+
+func (selectiveStartRefusingDriver) SimulatesWard() {}
 
 func (d selectiveStartRefusingDriver) Start(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
@@ -91,6 +95,7 @@ func openProductionFixture(t *testing.T) *workflowFixture {
 		Caps:        exec.NewCapabilitySet(exec.CapDetachableWorkspace, exec.CapPostExitExport),
 	}
 	workflow, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(backend, nil, admissionEnvironment(), func() time.Time { return admittedAt }),
 		wardedProject(derivedBase),
 		engine.WithAdmissionDerivation(func(_ context.Context, invocationID domain.InvocationID, _ engine.ProjectAuthority) (string, domain.BaseRevision, error) {
@@ -123,6 +128,7 @@ func unattendedProductionOptionsForIdentity(
 		Caps:        exec.NewCapabilitySet(conformantCeiling(t)...),
 	}
 	return []engine.Option{
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			backend, []exec.Capability{exec.CapPostExitExport}, env,
 			func() time.Time { return admittedAt },

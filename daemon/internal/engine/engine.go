@@ -71,6 +71,7 @@ type Engine struct {
 	refreshUnattendedHealth func(context.Context) error
 	readinessGate           ProjectReadinessGate
 	launchBound             runnerio.LaunchBound
+	simulatesWard           bool
 	pace                    observationPace
 	claudeUsage             ClaudeUsageSink
 	logger                  *slog.Logger
@@ -213,6 +214,7 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 	}
 	if e.productionPublication != nil {
 		e.productionPublication.launchBound = e.launchBound
+		e.productionPublication.simulatesWard = e.simulatesWard
 		e.productionPublication.logger = e.logger
 		for _, err := range e.productionPublication.unremovedScratch {
 			e.logger.Warn("stale verification scratch left in place", "error", err)

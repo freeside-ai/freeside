@@ -719,11 +719,20 @@ func (r noWardedReview) refusal() error {
 	}
 }
 
-func (r noWardedReview) RequestReview(context.Context, domain.InvocationID, exec.ReviewRequest) error {
-	return r.refusal()
+func (r noWardedReview) launchRefusal() error {
+	return &exec.ReviewSourceFailure{
+		Class: domain.ReviewFailureConfiguration, Err: errors.Join(domain.ErrWardRetired, r.refusal()),
+	}
 }
 
-func (r noWardedReview) Inspect(context.Context, domain.InvocationID) (exec.Status, error) {
+func (r noWardedReview) RequestReview(context.Context, domain.InvocationID, exec.ReviewRequest) error {
+	return r.launchRefusal()
+}
+
+func (r noWardedReview) Inspect(ctx context.Context, id domain.InvocationID) (exec.Status, error) {
+	if _, err := r.intents.GetCodexReviewIntent(ctx, string(id)); errors.Is(err, ward.ErrCodexReviewIntentNotFound) {
+		return "", r.launchRefusal()
+	}
 	return "", r.refusal()
 }
 
@@ -736,7 +745,7 @@ func (r noWardedReview) Verify(context.Context, domain.InvocationID, string, str
 }
 
 func (r noWardedReview) VerifyRequestAuthority(context.Context, domain.InvocationID, domain.Digest) error {
-	return r.refusal()
+	return r.launchRefusal()
 }
 
 func (r noWardedReview) CancelReview(ctx context.Context, id domain.InvocationID) error {

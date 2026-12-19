@@ -306,8 +306,15 @@ func (w *productionPublicationWorkflow) refuseShadowReviewAdmission(
 	if reviewCapacityRefusal(err) || errors.Is(err, domain.ErrCordonedLaunchCap) {
 		return w.waitForShadowReviewSlot(ctx, task, routed, id, err)
 	}
-	if cordonedReviewRefusal(err) {
-		return w.refuseCordonedShadowReview(ctx, task, routed.Round, id, err)
+	if errors.Is(err, domain.ErrWardRetired) {
+		if verifier, ok := w.shadowReviewSource.(exec.ReviewRequestAuthorityVerifier); ok {
+			if err := abortShadowReviewRequest(ctx, id, verifier); err != nil {
+				return false, err
+			}
+		}
+	}
+	if reviewLaunchRefusal(err) {
+		return w.refuseShadowReviewLaunch(ctx, task, routed.Round, id, err)
 	}
 	if launchMemoryRefusal(err) {
 		return w.abandonWaitingShadowReview(ctx, task, routed.Round, id, &exec.ReviewSourceFailure{
@@ -407,15 +414,24 @@ func (w *productionPublicationWorkflow) abandonStartedShadowReview(
 	); err != nil {
 		return false, err
 	}
-	sum := sha256.Sum256([]byte("shadow-review-abort\x00" + string(id)))
-	abortAuthority := domain.Digest(contentaddr.Format(sum[:]))
-	if err := verifier.VerifyRequestAuthority(ctx, id, abortAuthority); err == nil {
-		return false, errors.New("shadow review source accepted abort authority")
-	} else if !errors.Is(err, exec.ErrUnknownInvocation) &&
-		!errors.Is(err, domain.ErrParentKeyMismatch) {
+	if err := abortShadowReviewRequest(ctx, id, verifier); err != nil {
 		return false, err
 	}
 	return w.abandonShadowReview(ctx, task, round, id, cause)
+}
+
+func abortShadowReviewRequest(
+	ctx context.Context, id domain.InvocationID, verifier exec.ReviewRequestAuthorityVerifier,
+) error {
+	sum := sha256.Sum256([]byte("shadow-review-abort\x00" + string(id)))
+	abortAuthority := domain.Digest(contentaddr.Format(sum[:]))
+	if err := verifier.VerifyRequestAuthority(ctx, id, abortAuthority); err == nil {
+		return errors.New("shadow review source accepted abort authority")
+	} else if !errors.Is(err, exec.ErrUnknownInvocation) &&
+		!errors.Is(err, domain.ErrParentKeyMismatch) {
+		return err
+	}
+	return nil
 }
 
 func (w *productionPublicationWorkflow) finishShadowReviewEvidence(

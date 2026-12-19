@@ -126,6 +126,8 @@ type malformedInspectionDriver struct {
 	exec.StageDriver
 }
 
+func (malformedInspectionDriver) SimulatesWard() {}
+
 func (d malformedInspectionDriver) Inspect(context.Context, domain.InvocationID) (exec.Inspection, error) {
 	return exec.Inspection{Status: exec.StatusGone, Live: true}, nil
 }
@@ -365,7 +367,7 @@ func TestRunObservationShowsInTransactionBlockOnEveryLane(t *testing.T) {
 				armed: &armed,
 				block: func() { blockUnattendedOperation(t, f, "block-mid-dispatch") },
 			}
-			return []engine.Option{engine.WithAdmission(backend,
+			return []engine.Option{engine.WithSimulatedWard(), engine.WithAdmission(backend,
 				[]exec.Capability{exec.CapPostExitExport}, env, func() time.Time { return admittedAt })}
 		})
 	f.seed(t)

@@ -326,7 +326,7 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 	size := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
 	budget := size + 512
 	w := &productionPublicationWorkflow{
-		store: f.store, attention: f.signet, reviewAdmitter: fake.AdmitReview,
+		store: f.store, attention: f.signet, simulatesWard: true, reviewAdmitter: fake.AdmitReview,
 		now:         func() time.Time { return *f.now },
 		launchBound: runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone},
 	}

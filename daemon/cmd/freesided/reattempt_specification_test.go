@@ -84,6 +84,7 @@ func newFailedSpecification(t *testing.T) failedSpecification {
 	}
 	identity := domain.AuthIdentityID("auth-retry")
 	workflow, err := engine.New(st, attention, driver,
+		engine.WithSimulatedWard(),
 		engine.WithAdmission(submitSpecificationBackend{}, []exec.Capability{exec.CapPostExitExport}, engine.AdmissionEnvironment{
 			OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:       domain.EgressProviderOnly,

@@ -188,6 +188,7 @@ type productionVerificationCheckpoint struct {
 
 type productionPublicationWorkflow struct {
 	launchBound                       runnerio.LaunchBound
+	simulatesWard                     bool
 	logger                            *slog.Logger
 	store                             *store.Store
 	attention                         attentionService

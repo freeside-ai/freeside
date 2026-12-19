@@ -445,10 +445,9 @@ func (e *Engine) refuseCordonedManifest(ctx context.Context, run domain.Run) err
 }
 
 func cordonedManifestReason(manifest domain.Digest) string {
-	return fmt.Sprintf("This run retries with capability manifest %s, which only a warded writer honors, "+
-		"but its task is in execution mode %s. Its writer attempt waits under backend_not_conformant. "+
-		"Set the task or project execution mode to %s to let it continue, or stop the task.",
-		manifest, domain.ExecutionModeCordoned, domain.ExecutionModeWard)
+	return fmt.Sprintf("This run retries with capability manifest %s, which only a warded writer honored, "+
+		"and the ward is retired. Its writer attempt waits under backend_not_conformant and can't start. "+
+		"Stop the task, then submit the work again without that retry.", manifest)
 }
 
 func writerClassChangedReason(pinned, resolved domain.RunnerBackendClass) string {
@@ -719,7 +718,8 @@ func (e *Engine) admitAttemptIn(
 ) (store.AdmissionOffers, bool, error) {
 	answer, err := e.taskMode(ctx, binding.run, project)
 	if err != nil {
-		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID,
+			nameWardRetirement(err, e.simulatesWard))
 	}
 	cordoned, daemonHostOnly := false, false
 	var class domain.RunnerBackendClass
@@ -738,6 +738,9 @@ func (e *Engine) admitAttemptIn(
 				"admit invocation %q: no host's %s backend is composed: %w", invocationID,
 				domain.BackendCordonedHostProcess, errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant))
 		}
+	}
+	if err := refuseRetiredClass(class, e.simulatesWard); err != nil {
+		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 	}
 	var repair *domain.ImageUpkeepRefusal
 	if e.selectImage != nil {
