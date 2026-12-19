@@ -22,4 +22,13 @@
 // arguments: one thread and one turn, and a decoy AGENTS.md committed to the
 // proof checkout whose token appears nowhere in the stream while the
 // delivered instruction token does.
+//
+// ModelLister reads the model list through the same isolated home, sandbox,
+// and relay the usage reader uses. Facts measured on 0.177.4: with
+// openai_base_url pointed at the relay, the app-server asks for the list once
+// with GET <base>/models?client_version=<version>, works when its other
+// ChatGPT requests are refused, and exits when stdin closes; with only
+// chatgpt_base_url set it goes to chatgpt.com directly. When that request
+// fails it answers model/list from its built-in list without an error, so the
+// relay refuses the session unless the provider answered 200.
 package codex

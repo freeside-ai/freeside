@@ -11,6 +11,13 @@ func retainedCodexPath(state, digest string) string {
 	return retainedToolPath(state, digest, "codex")
 }
 
+func RetainedCodexCLI(stateDir, path, digest string) string {
+	if retained := retainedCodexPath(stateDir, digest); checkRetained(retained, digest) == nil {
+		return retained
+	}
+	return path
+}
+
 func (c Config) checkCodexPin() error {
 	if c.codexSource == "" {
 		digest, err := hashFile(c.CodexCLI, maxCLISize)

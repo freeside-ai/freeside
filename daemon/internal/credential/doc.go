@@ -23,6 +23,10 @@
 //     report that carries the token.
 //   - codex_model_discovery.go the Codex CLI's model/list session: the requests
 //     a probe sends, and the decoder that withholds a report carrying a secret.
+//   - codex_read_hold.go holds a Codex enrollment's current generation against
+//     renewal while a host CLI reads with its access token. The usage reader
+//     also requires the store to match the enrollment's recorded digest, which a
+//     lease-held refresh leaves behind; model discovery requires the account.
 //   - credential_read.go reads an enrollment's current token under a read hold
 //     and returns it only when its digest matches the generation's record.
 //   - integrity_probe.go checks every enrolled store against its record.

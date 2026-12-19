@@ -10,9 +10,11 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -50,6 +52,10 @@ func ProductionCodexModelDiscoverer(
 	}
 }
 
+type codexHostModelDiscoverer func(
+	ctx context.Context, enrollment domain.ClientEnrollmentID, generation int,
+) (runnerio.ModelReport, error)
+
 type antigravityModelDiscoverer func(
 	ctx context.Context, enrollment domain.ClientEnrollmentID, identity domain.AuthIdentityID,
 ) (runnerio.ModelReport, error)
@@ -68,6 +74,7 @@ type modelCatalogRefresh struct {
 	codexImage          string
 	readCodex           func(ctx context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error)
 	discoverCodex       CodexModelDiscoverer
+	discoverCodexOnHost codexHostModelDiscoverer
 	discoverAntigravity antigravityModelDiscoverer
 	now                 func() time.Time
 	logger              *slog.Logger
@@ -118,7 +125,12 @@ func newModelCatalogRefresh(
 		store: st, readHostToken: hostReader.Read, readVolumeToken: volumeReader.Read,
 		discoverClaude: discoverClaude, discoverCodex: discoverCodex, now: utcNow, logger: logger,
 	}
-	if codexReviewerConfigured(cfg) {
+	switch {
+	case nativeCodexReviewer(cfg):
+		refresh.discoverCodexOnHost = credential.CodexModelCollector{
+			Store: st, InputRoot: cfg.ReviewInputRoot, List: listRetainedCodexModels(cfg),
+		}.Discover
+	case codexReviewerConfigured(cfg):
 		refresh.codexImage = cfg.ReviewImage
 		refresh.readCodex = wardstore.CodexProbeCredentialReader{Store: st, InputRoot: cfg.ReviewInputRoot, Now: utcNow}.Read
 	}
@@ -128,9 +140,26 @@ func newModelCatalogRefresh(
 	return refresh
 }
 
+func listRetainedCodexModels(
+	cfg ClaudeDriverConfig,
+) func(context.Context, runnerio.CodexAccessSnapshot, string) (runnerio.ModelReport, error) {
+	return func(
+		ctx context.Context, snapshot runnerio.CodexAccessSnapshot, account string,
+	) (runnerio.ModelReport, error) {
+		pin := cfg.Cordon.CodexCLISHA256
+		return codex.ModelLister{
+			CLI: cordon.RetainedCodexCLI(cfg.StateDir, cfg.Cordon.CodexCLI, pin), SHA256: pin,
+		}.List(ctx, snapshot, account)
+	}
+}
+
 func codexReviewerConfigured(cfg ClaudeDriverConfig) bool {
 	return cfg.OperatingMode == domain.ModeUnattended && cfg.ReviewImage != "" && cfg.ReviewInputRoot != "" &&
 		cfg.ReviewAuthMode == runnerio.CodexAuthSubscription
+}
+
+func (r modelCatalogRefresh) discoversCodex() bool {
+	return r.discoverCodexOnHost != nil || r.codexImage != ""
 }
 
 type modelCatalogTarget struct {
@@ -150,7 +179,7 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 	if r.discoverClaude == nil {
 		r.logger.Info("Claude model discovery skipped: no cordon or judgment CLI is configured; the last catalogs stand")
 	}
-	if r.codexImage == "" {
+	if !r.discoversCodex() {
 		r.logger.Info("Codex model discovery skipped: no Codex reviewer is configured")
 	}
 	if r.discoverAntigravity == nil {
@@ -191,6 +220,13 @@ func (r modelCatalogRefresh) discoverTarget(
 		}
 		return RecordModelCatalog(ctx, r.store, report, target.enrollment, r.now)
 	case domain.HarnessClientCodexCLI:
+		if r.discoverCodexOnHost != nil {
+			report, err := r.discoverCodexOnHost(ctx, target.enrollment, target.generation)
+			if err != nil {
+				return domain.DiscoveredModelCatalog{}, err
+			}
+			return RecordModelCatalog(ctx, r.store, report, target.enrollment, r.now)
+		}
 		err = r.reserveProbe(ctx, func(ctx context.Context) error {
 			var err error
 			catalog, err = r.discoverInContainer(ctx, target)
@@ -275,7 +311,7 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 			for _, enrollment := range enrollments {
 				claudeTarget := r.discoverClaude != nil && enrollment.HarnessClient == domain.HarnessClientClaudeCode &&
 					enrollment.AuthMethod == domain.AuthMethodSetupToken
-				codexTarget := r.codexImage != "" && enrollment.HarnessClient == domain.HarnessClientCodexCLI &&
+				codexTarget := r.discoversCodex() && enrollment.HarnessClient == domain.HarnessClientCodexCLI &&
 					enrollment.AuthMethod == domain.AuthMethodOAuth
 				if r.discoverAntigravity != nil && enrollment.HarnessClient == domain.HarnessClientAntigravityCLI &&
 					enrollment.AuthMethod == domain.AuthMethodCLIHeld {

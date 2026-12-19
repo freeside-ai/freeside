@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ const (
 
 var (
 	errUsagePin    = errors.New("cannot verify the host Codex CLI. Check its executable and SHA-256 pin")
-	errUsageLaunch = errors.New("cannot start the isolated Codex usage reader. Check macOS sandbox support and the CLI version")
+	errUsageLaunch = errors.New("cannot start the isolated Codex reader. Check macOS sandbox support and the CLI version")
 	errUsageExpiry = errors.New("the Codex CLI needs at least seven minutes of access token life. Retry after credential renewal")
 )
 
@@ -62,51 +63,61 @@ func (r UsageReader) Read(ctx context.Context, snapshot runnerio.CodexAccessSnap
 	return r.read(ctx, snapshot, req, &usageRelay{})
 }
 
-func (r UsageReader) read(ctx context.Context, snapshot runnerio.CodexAccessSnapshot, req runnerio.UsageCollectionRequest, relay *usageRelay) (result runnerio.UsageCollection, retErr error) {
-	var empty runnerio.UsageCollection
+func (r UsageReader) read(ctx context.Context, snapshot runnerio.CodexAccessSnapshot, req runnerio.UsageCollectionRequest, relay *usageRelay) (runnerio.UsageCollection, error) {
+	var reply []byte
+	err := r.session(ctx, snapshot, req.Enrollment.AccountBinding, relay, relay, func(ctx context.Context, root string) (err error) {
+		reply, err = runUsage(ctx, root, relay, snapshot)
+		return err
+	})
+	if err != nil {
+		return runnerio.UsageCollection{}, err
+	}
+	return UsageResult(reply, req, time.Now().UTC())
+}
+
+func (r UsageReader) session(
+	ctx context.Context, snapshot runnerio.CodexAccessSnapshot, account string, relay *usageRelay, serve http.Handler,
+	run func(ctx context.Context, root string) error,
+) (retErr error) {
 	ctx, cancel := context.WithTimeout(ctx, usageDeadline)
 	defer cancel()
 	if !r.Supported() {
-		return empty, errUsageLaunch
+		return errUsageLaunch
 	}
 	if snapshot.Expires().Before(time.Now().Add(usageFloor)) {
-		return empty, errUsageExpiry
+		return errUsageExpiry
 	}
 	auth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, snapshot.Reveal())
-	if err != nil || *auth.Tokens.RefreshToken != "" || auth.Tokens.AccountID == nil || *auth.Tokens.AccountID != req.Enrollment.AccountBinding {
-		return empty, errUsageExpiry
+	if err != nil || *auth.Tokens.RefreshToken != "" || auth.Tokens.AccountID == nil || *auth.Tokens.AccountID != account {
+		return errUsageExpiry
 	}
 	relay.tokens = auth.Tokens
 	dir, err := os.MkdirTemp("", "freeside-usage-")
 	if err != nil {
-		return empty, errUsageLaunch
+		return errUsageLaunch
 	}
 	defer func() {
 		if os.RemoveAll(dir) != nil {
-			result = empty
 			retErr = errors.Join(errors.New("cannot remove the temporary Codex snapshot. Inspect the daemon's private temporary storage"), retErr)
 		}
 	}()
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return empty, errUsageLaunch
+		return errUsageLaunch
 	}
 	if !r.stageCLI(root) {
-		return empty, errUsagePin
+		return errUsagePin
 	}
-	server, err := relay.start(ctx)
+	server, err := relay.listen(ctx, serve)
 	if err != nil {
-		return empty, err
+		return err
 	}
 	defer func() { _ = server.Close() }()
-	reply, err := runUsage(ctx, root, relay, snapshot)
+	err = run(ctx, root)
 	if server.Shutdown(ctx) != nil || usageExpired(ctx) {
 		err = errUsageTimeout
 	}
-	if gate := relay.verdict(err); gate != nil {
-		return empty, gate
-	}
-	return UsageResult(reply, req, time.Now().UTC())
+	return relay.verdict(err)
 }
 
 func (r UsageReader) stageCLI(root string) bool {
@@ -159,25 +170,25 @@ func usageExpired(ctx context.Context) bool {
 }
 
 func prepareUsage(ctx context.Context, root string, r *usageRelay, snapshot runnerio.CodexAccessSnapshot) (*exec.Cmd, error) {
+	if err := stageHome(root, r, snapshot, ""); err != nil {
+		return nil, err
+	}
+	return usageCommand(ctx, root, r.host, "app-server"), nil
+}
+
+func stageHome(root string, r *usageRelay, snapshot runnerio.CodexAccessSnapshot, config string) error {
 	home, tmp, cwd := filepath.Join(root, "home"), filepath.Join(root, "tmp"), filepath.Join(root, "cwd")
 	for _, dir := range []string{home, tmp, cwd} {
 		if os.Mkdir(dir, 0o700) != nil {
-			return nil, errUsageLaunch
+			return errUsageLaunch
 		}
 	}
-	url := "http://" + r.host
-	config := fmt.Sprintf("chatgpt_base_url=%q\ncli_auth_credentials_store=\"file\"\n", url+r.prefix+"/backend-api")
+	config = fmt.Sprintf("chatgpt_base_url=%q\ncli_auth_credentials_store=\"file\"\n", r.url()+"/backend-api") + config
 	if os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o400) != nil ||
 		os.WriteFile(filepath.Join(home, "auth.json"), snapshot.Reveal(), 0o400) != nil {
-		return nil, errUsageLaunch
+		return errUsageLaunch
 	}
-	cmd := usageCommand(ctx, root, r.host)
-	cmd.Dir = cwd
-	cmd.Env = []string{
-		"HOME=" + home, "CODEX_HOME=" + home, "TMPDIR=" + tmp, "PATH=/usr/bin:/bin",
-		"HTTP_PROXY=" + url, "HTTPS_PROXY=" + url, "NO_PROXY=127.0.0.1", "CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + url + "/oauth/token",
-	}
-	return cmd, nil
+	return nil
 }
 
 func exchangeWithCLI(cmd *exec.Cmd) ([]byte, error) {
@@ -198,8 +209,14 @@ func exchangeWithCLI(cmd *exec.Cmd) ([]byte, error) {
 	return usageExchange(in, out)
 }
 
-func usageCommand(ctx context.Context, root, host string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, usageSandbox, "-D", "ROOT="+root, "-D", "RELAY=localhost:"+strings.TrimPrefix(host, "127.0.0.1:"), "-p", usageProfile, filepath.Join(root, "codex"), "app-server") //nolint:gosec // G204: fixed profile, private staged executable verified by digest, and local listener port
+func usageCommand(ctx context.Context, root, host, verb string) *exec.Cmd {
+	home, proxy := filepath.Join(root, "home"), "http://"+host
+	cmd := exec.CommandContext(ctx, usageSandbox, "-D", "ROOT="+root, "-D", "RELAY=localhost:"+strings.TrimPrefix(host, "127.0.0.1:"), "-p", usageProfile, filepath.Join(root, "codex"), verb) //nolint:gosec // G204: fixed profile and verb, private staged executable verified by digest, and local listener port
+	cmd.Dir = filepath.Join(root, "cwd")
+	cmd.Env = []string{
+		"HOME=" + home, "CODEX_HOME=" + home, "TMPDIR=" + filepath.Join(root, "tmp"), "PATH=/usr/bin:/bin",
+		"HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NO_PROXY=127.0.0.1", "CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + proxy + "/oauth/token",
+	}
 	procbound.Bind(cmd, 0)
 	return cmd
 }
