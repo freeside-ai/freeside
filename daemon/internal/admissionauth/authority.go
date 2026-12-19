@@ -114,6 +114,21 @@ func (k admissionReadKind) valid() bool {
 	}
 }
 
+var _ stage.HarnessAuthority = Authority{}
+
+func (a Authority) AdmittedHarness(
+	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
+) (domain.HarnessClientKind, error) {
+	admission, _, err := a.admission(ctx, id, spec, admissionRecorded)
+	if err != nil {
+		return "", err
+	}
+	if admission.AgentBinding == nil || admission.AgentBinding.HarnessClient == "" {
+		return domain.HarnessClientClaudeCode, nil
+	}
+	return admission.AgentBinding.HarnessClient, nil
+}
+
 func (a Authority) admission(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, kind admissionReadKind,
 ) (domain.ExecutionAdmission, []string, error) {

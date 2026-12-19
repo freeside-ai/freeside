@@ -11,19 +11,20 @@ import (
 )
 
 type CodexWriteRequest struct {
-	Class        domain.RunnerBackendClass
-	RunID        string
-	Repository   string
-	BaseRef      string
-	BaseSHA      string
-	Prompt       []byte
-	Instructions []byte
-	Args         []string
-	Credential   runnerio.CodexAccessSnapshot
-	RequireProof bool
-	Seeder       Seeder
-	Inputs       []runnerio.InputFile
-	InputBlobs   runnerio.InputBlobSource
+	Class            domain.RunnerBackendClass
+	RunID            string
+	Repository       string
+	BaseRef          string
+	BaseSHA          string
+	Prompt           []byte
+	Instructions     []byte
+	HostInstructions *runnerio.VendorInstructions
+	Args             []string
+	Credential       runnerio.CodexAccessSnapshot
+	RequireProof     bool
+	Seeder           Seeder
+	Inputs           []runnerio.InputFile
+	InputBlobs       runnerio.InputBlobSource
 }
 
 func (b *Backend) CodexWrite(ctx context.Context, req CodexWriteRequest) (LaunchResult, error) {
@@ -33,7 +34,8 @@ func (b *Backend) CodexWrite(ctx context.Context, req CodexWriteRequest) (Launch
 	return b.launchCodex(ctx, codexLaunch{
 		class: req.Class, runID: req.RunID, kind: kindCodexWriter,
 		repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.BaseSHA,
-		prompt: req.Prompt, instructions: req.Instructions, args: req.Args, credential: req.Credential,
+		prompt: req.Prompt, instructions: req.Instructions, hostInstructions: req.HostInstructions,
+		args: req.Args, credential: req.Credential,
 		requireProof: req.RequireProof, inputs: req.Inputs, inputBlobs: req.InputBlobs,
 		stage: func(ctx context.Context, l layout) (string, error) {
 			return l.worktree, b.seed(ctx, req.Seeder, req.Repository, req.BaseRef, req.BaseSHA, l)
@@ -51,8 +53,26 @@ func (r CodexWriteRequest) validate() error {
 	if r.Repository == "" || r.BaseRef == "" || r.BaseSHA == "" {
 		return errors.New("cordon: a Codex writer needs its repository, base ref, and base commit")
 	}
-	if len(r.Instructions) == 0 || !utf8.Valid(r.Instructions) {
+	switch {
+	case len(r.Instructions) > 0 && r.HostInstructions != nil:
+		return errors.New("cordon: a Codex writer takes either pre-built instructions or host instructions, not both")
+	case len(r.Instructions) == 0 && r.HostInstructions == nil:
+		return errors.New("cordon: a Codex writer needs instructions")
+	case len(r.Instructions) > 0 && !utf8.Valid(r.Instructions):
 		return errors.New("cordon: a Codex writer needs UTF-8 instructions")
+	case r.HostInstructions != nil:
+		if r.HostInstructions.Vendor != domain.AgentVendorCodex {
+			return fmt.Errorf("cordon: a Codex writer refuses %q host instructions", r.HostInstructions.Vendor)
+		}
+		if err := r.HostInstructions.Validate(); err != nil {
+			return fmt.Errorf("cordon: Codex writer host instructions: %w", err)
+		}
+	}
+	if len(r.Args) == 0 {
+		return errors.New("cordon: a Codex writer needs the Codex CLI's arguments")
+	}
+	if err := CheckCodexArgs(r.Args); err != nil {
+		return err
 	}
 	if len(r.Prompt) == 0 || !utf8.Valid(r.Prompt) {
 		return errors.New("cordon: a Codex writer needs a UTF-8 prompt")

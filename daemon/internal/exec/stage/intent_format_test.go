@@ -12,7 +12,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-var intentReaderChanges = []string{}
+var intentReaderChanges = []string{
+	"codex_cordon_v1 harness selection and transcript completion gate",
+}
 
 func TestIntentFormatNamesTheDurableShape(t *testing.T) {
 	t.Parallel()

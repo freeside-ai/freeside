@@ -1,6 +1,7 @@
 package cordon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -203,4 +204,71 @@ func TestLaunchStartsNothingOverABaseWardsComposerRefuses(t *testing.T) {
 			t.Fatalf("the refused launch left an instruction file: %v", err)
 		}
 	})
+}
+
+func TestComposeCodexInstructionsPrefersOverrideAndIncludesHostOrAbsence(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := writeInstructionTree(root, map[string]string{
+		"AGENTS.md":          "root agents\n",
+		"AGENTS.override.md": "root override\n",
+		"sub/AGENTS.md":      "sub agents\n",
+		".git/AGENTS.md":     "git ignored\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hostBody := []byte("host codex rules\n")
+	bundle, err := composeCodexInstructions(root, runnerio.VendorInstructions{
+		Vendor: domain.AgentVendorCodex, Delivery: domain.VendorInstructionDeliveryAppendFile,
+		Present: true, Digest: domain.Digest(contentaddr.Sum(hostBody)), Body: hostBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(body []byte, needle string) bool { return bytes.Contains(body, []byte(needle)) }
+	for _, want := range []string{"root override", "sub agents", "host codex rules"} {
+		if !has(bundle, want) {
+			t.Fatalf("bundle missing %q:\n%s", want, bundle)
+		}
+	}
+	for _, unwanted := range []string{"root agents", "git ignored"} {
+		if has(bundle, unwanted) {
+			t.Fatalf("bundle unexpectedly included %q:\n%s", unwanted, bundle)
+		}
+	}
+
+	absent, err := composeCodexInstructions(root, runnerio.VendorInstructions{
+		Vendor: domain.AgentVendorCodex, Delivery: domain.VendorInstructionDeliveryAppendFile, Present: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(absent, "No operator-host instruction file was admitted") {
+		t.Fatalf("absent bundle did not record explicit absence:\n%s", absent)
+	}
+
+	if _, err := composeCodexInstructions(root, runnerio.VendorInstructions{
+		Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
+	}); err == nil {
+		t.Fatal("composeCodexInstructions accepted Claude instructions")
+	}
+
+	badHost := []byte{0xff, 0xfe}
+	if _, err := composeCodexInstructions(root, runnerio.VendorInstructions{
+		Vendor: domain.AgentVendorCodex, Delivery: domain.VendorInstructionDeliveryAppendFile,
+		Present: true, Digest: domain.Digest(contentaddr.Sum(badHost)), Body: badHost,
+	}); err == nil {
+		t.Fatal("composeCodexInstructions accepted invalid UTF-8 host instructions")
+	}
+
+	badRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badRoot, "AGENTS.md"), []byte{0xff, 0xfe}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := composeCodexInstructions(badRoot, runnerio.VendorInstructions{
+		Vendor: domain.AgentVendorCodex, Delivery: domain.VendorInstructionDeliveryAppendFile, Present: false,
+	}); err == nil {
+		t.Fatal("composeCodexInstructions accepted invalid UTF-8 repo instructions")
+	}
 }

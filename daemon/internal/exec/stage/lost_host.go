@@ -57,7 +57,7 @@ func (d *Driver) endOnLostHost(ctx context.Context, id domain.InvocationID) erro
 		if in.handedOver() {
 			return d.commitLostLocked(ctx, in, in.HandoffCheck)
 		}
-		_, err = d.commitResultLocked(id, d.cordonRefusedResult(id))
+		_, err = d.commitResultLocked(id, d.cordonRefusedResult(in))
 		return err
 	}()
 	if err != nil {
@@ -68,10 +68,10 @@ func (d *Driver) endOnLostHost(ctx context.Context, id domain.InvocationID) erro
 
 func (i intent) handedOver() bool { return i.HandedOver || i.Phase == phaseRunning }
 
-func (d *Driver) cordonRefusedResult(id domain.InvocationID) exec.StageResult {
+func (d *Driver) cordonRefusedResult(in intent) exec.StageResult {
 	return exec.StageResult{
-		InvocationID: id, Status: exec.StatusFailed,
-		Summary: d.displayName + " cordoned launch was refused before the writer started.",
+		InvocationID: in.InvocationID, Status: exec.StatusFailed,
+		Summary: d.providerDisplayName(in) + " cordoned launch was refused before the writer started.",
 	}
 }
 
@@ -103,23 +103,31 @@ func (d *Driver) refuseLostHostStart(
 	if err != nil {
 		return err
 	}
-	delivery := d.provider.PromptDelivery()
+	provider, harness, err := d.providerFor(ctx, id, spec)
+	if err != nil {
+		return err
+	}
+	delivery := provider.PromptDelivery()
 	if !delivery.valid() {
 		return fmt.Errorf("%w: provider prompt delivery is invalid", ErrUnsupportedStart)
+	}
+	var intentHarness domain.HarnessClientKind
+	if harness != "" && harness != domain.HarnessClientClaudeCode {
+		intentHarness = harness
 	}
 	materialized := durableInputsFrom(inputs)
 	promptInputs := providerPromptInputsFrom(materialized, spec)
 	promptInputs.Delivery = delivery
 	now := d.now().UTC()
 	in := intent{
-		InvocationID: id, RunID: runID, Phase: phaseSeeding, Spec: spec,
+		InvocationID: id, RunID: runID, Harness: intentHarness, Phase: phaseSeeding, Spec: spec,
 		Seed: filepath.Join(d.seedRoot, runID), PromptDelivery: delivery,
 		Inputs: materialized, Instructions: instructions,
 		RecordedAt: now, CommitDate: now,
 	}
-	result := d.cordonRefusedResult(id)
+	result := d.cordonRefusedResult(in)
 	var promptErr error
-	if in.Prompt, promptErr = d.provider.RenderPrompt(promptInputs); promptErr != nil {
+	if in.Prompt, promptErr = provider.RenderPrompt(promptInputs); promptErr != nil {
 		if !errors.Is(promptErr, ErrUnsupportedStart) {
 			return promptErr
 		}

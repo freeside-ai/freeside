@@ -97,7 +97,11 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 	if _, err := d.cordonPort(in.Spec); err != nil {
 		return CordonLaunch{}, CordonExportRequest{}, err
 	}
-	provider, ok := d.provider.(CordonLaunchProvider)
+	selected, err := d.providerForIntent(in)
+	if err != nil {
+		return CordonLaunch{}, CordonExportRequest{}, err
+	}
+	provider, ok := selected.(CordonLaunchProvider)
 	if !ok {
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: the provider can't build a cordoned launch", ErrUnsupportedStart)
@@ -177,7 +181,7 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 		if handedOver {
 			return exec.StageResult{}, fmt.Errorf("%w: cordoned launch: %w", ErrRecoveryRetryable, err)
 		}
-		return d.cordonRefusedResult(in.InvocationID), nil
+		return d.cordonRefusedResult(in), nil
 	}
 	if err != nil {
 		return d.cordonLaunchFailed(ctx, port, in, err)
@@ -229,7 +233,7 @@ func (d *Driver) cordonLaunchFailed(ctx context.Context, port CordonGate, in int
 	if ctx.Err() != nil {
 		return d.cordonCanceledResult(in), nil
 	}
-	return d.cordonRefusedResult(in.InvocationID), nil
+	return d.cordonRefusedResult(in), nil
 }
 
 func cordonedRoleName(in intent) string {
@@ -241,19 +245,20 @@ func cordonedRoleName(in intent) string {
 
 func (d *Driver) cordonFailedResult(ctx context.Context, in intent, end CordonEnd) (exec.StageResult, error) {
 	role := cordonedRoleName(in)
+	name := d.providerDisplayName(in)
 	var summary string
 	switch end.EndedBy {
 	case CordonEndedByExited:
 		switch {
 		case end.ExitCode == -1:
-			summary = fmt.Sprintf("%s %s was ended by a signal.", d.displayName, role)
+			summary = fmt.Sprintf("%s %s was ended by a signal.", name, role)
 		case end.ExitCode >= 1 && end.ExitCode <= 255:
-			summary = fmt.Sprintf("%s %s exited with status %d.", d.displayName, role, end.ExitCode)
+			summary = fmt.Sprintf("%s %s exited with status %d.", name, role, end.ExitCode)
 		default:
 			return exec.StageResult{}, fmt.Errorf("%w: invalid cordoned exit code %d", ErrRecoveryRetryable, end.ExitCode)
 		}
 	case CordonEndedByStalled:
-		summary = fmt.Sprintf("%s %s stalled: it wrote nothing for the cordon's stall limit.", d.displayName, role)
+		summary = fmt.Sprintf("%s %s stalled: it wrote nothing for the cordon's stall limit.", name, role)
 	case CordonEndedByCanceled, CordonEndedByLost:
 		return exec.StageResult{}, fmt.Errorf("%w: a %s cordoned run is not a failed %s", ErrRecoveryRetryable, end.EndedBy, role)
 	}
@@ -268,7 +273,7 @@ func (d *Driver) cordonFailedResult(ctx context.Context, in intent, end CordonEn
 func (d *Driver) cordonCanceledResult(in intent) exec.StageResult {
 	return exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusCanceled,
-		Summary: d.displayName + " invocation canceled by daemon request.",
+		Summary: d.providerDisplayName(in) + " invocation canceled by daemon request.",
 	}
 }
 
@@ -277,7 +282,7 @@ func (d *Driver) cordonExportRefusedResult(in intent, refusal *CordonExportRefus
 		"invocation", string(in.InvocationID), "run", in.RunID, "error", refusal.Err)
 	return exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusFailed,
-		Summary: truncateFailureSummary(d.displayName + " " + cordonedRoleName(in) + "'s export was refused: " + refusal.Reason),
+		Summary: truncateFailureSummary(d.providerDisplayName(in) + " " + cordonedRoleName(in) + "'s export was refused: " + refusal.Reason),
 	}
 }
 

@@ -356,10 +356,16 @@ func TestACodexWriterExportsItsWorktreeOnlyAfterASuccessfulEnd(t *testing.T) {
 			}
 		})
 	}
-	req := codexWriteRequest(t, "run-codex-resume")
-	req.Args = []string{"exec", "resume", "--last", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-m", "gpt-fixture"}
-	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
-	if _, err := b.CodexWrite(t.Context(), req); err == nil || exists(t, layoutFor(cfg.RunsRoot, req.RunID).dir) {
-		t.Fatalf("CodexWrite resumed a session: %v", err)
+	for _, args := range [][]string{
+		{"exec", "resume", "--last", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-m", "gpt-fixture"},
+		{"exec", "fork", "01a28c02-ed88-7de2-85f7-9c32a4890000", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-m", "gpt-fixture"},
+		{"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-m", "gpt-fixture", "--"},
+	} {
+		req := codexWriteRequest(t, "run-codex-resume")
+		req.Args = args
+		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+		if _, err := b.CodexWrite(t.Context(), req); err == nil || exists(t, layoutFor(cfg.RunsRoot, req.RunID).dir) {
+			t.Fatalf("CodexWrite accepted %q: %v", args, err)
+		}
 	}
 }

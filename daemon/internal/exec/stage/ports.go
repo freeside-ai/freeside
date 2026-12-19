@@ -24,18 +24,31 @@ type Provider interface {
 type PromptDelivery string
 
 const (
-	PromptFileV8 PromptDelivery = "file_v8"
+	PromptFileV8        PromptDelivery = "file_v8"
+	PromptCodexCordonV1 PromptDelivery = "codex_cordon_v1"
 )
 
-var AllPromptDeliveries = []PromptDelivery{PromptFileV8}
+var AllPromptDeliveries = []PromptDelivery{PromptFileV8, PromptCodexCordonV1}
 
 func (d PromptDelivery) valid() bool {
 	switch d {
-	case PromptFileV8:
+	case PromptFileV8, PromptCodexCordonV1:
 		return true
 	default:
 		return false
 	}
+}
+
+type NamedProvider interface {
+	DisplayName() string
+}
+
+type ExportCompletionValidator interface {
+	ValidateExportCompletion(evidenceDir string, evidence export.EvidenceManifest) error
+}
+
+type HarnessAuthority interface {
+	AdmittedHarness(context.Context, domain.InvocationID, exec.StartSpec) (domain.HarnessClientKind, error)
 }
 
 type UsageExtractor interface {

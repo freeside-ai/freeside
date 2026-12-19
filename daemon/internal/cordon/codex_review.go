@@ -70,6 +70,7 @@ type codexLaunch struct {
 	kind                         launchKind
 	repository, baseRef, baseSHA string
 	prompt, instructions         []byte
+	hostInstructions             *runnerio.VendorInstructions
 	args                         []string
 	credential                   runnerio.CodexAccessSnapshot
 	requireProof                 bool
@@ -119,7 +120,14 @@ func (b *Backend) launchCodex(ctx context.Context, c codexLaunch) (_ LaunchResul
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	if err := stageCodexHome(l, c.instructions); err != nil {
+	instructions := c.instructions
+	if c.hostInstructions != nil {
+		instructions, err = composeCodexInstructions(dir, *c.hostInstructions)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+	}
+	if err := stageCodexHome(l, instructions); err != nil {
 		return LaunchResult{}, err
 	}
 	if err := writeExclusive(l.codexCatalog, catalog); err != nil {
