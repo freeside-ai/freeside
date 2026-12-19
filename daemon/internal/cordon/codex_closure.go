@@ -85,7 +85,7 @@ func codexArgRefusal(arg, value string) string {
 	flag, inline, hasInline := strings.Cut(arg, "=")
 	switch flag {
 	case "--enable", "-p", "--profile", "--oss", "--local-provider", "-i", "--image",
-		"--dangerously-bypass-approvals-and-sandbox", "--add-dir", "--search", "-", "resume", "review":
+		"--dangerously-bypass-approvals-and-sandbox", "--add-dir", "--search", "-", "--", "resume", "fork", "review":
 		return flag
 	case "-c", "--config":
 		if hasInline {

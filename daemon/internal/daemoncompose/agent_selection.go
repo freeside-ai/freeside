@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
+	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -383,6 +384,183 @@ func ProveSelectedAdapter(
 			continue
 		}
 		candidates = append(candidates, selected)
+	}
+	recheck := func(agent engine.RoleAgent) error { return recheckProofCandidate(ctx, st, agent) }
+	return proveAdapterOnCandidates(ctx, st, logger, proof, candidates, recheck, observe)
+}
+
+func clientForServiceOperator(operator string) (domain.HarnessClientKind, bool) {
+	switch strings.ToLower(strings.TrimSpace(operator)) {
+	case "anthropic":
+		return domain.HarnessClientClaudeCode, true
+	case "openai":
+		return domain.HarnessClientCodexCLI, true
+	case "google":
+		return domain.HarnessClientAntigravityCLI, true
+	default:
+		return "", false
+	}
+}
+
+func roleLineClient(
+	ctx context.Context, st *store.Store, tree agenttree.Tree, line domain.LineupSelection,
+) (domain.HarnessClientKind, bool, error) {
+	var (
+		client domain.HarnessClientKind
+		found  bool
+	)
+	if st != nil {
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			enrollment, err := tx.GetClientEnrollment(ctx, domain.ClientEnrollmentID(line.Names.Enrollment))
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			client, found = enrollment.HarnessClient, true
+			return nil
+		}); err != nil {
+			return "", false, err
+		}
+	}
+	if found {
+		return client, true, nil
+	}
+	var matched domain.HarnessClientKind
+	for _, route := range tree.Routes {
+		if route.Models == nil || route.Models.Mode != domain.ModelListAllow ||
+			!slices.Contains(route.Models.Models, line.Names.Model) {
+			continue
+		}
+		routeClient, ok := clientForServiceOperator(route.Fragment.ServiceOperator)
+		if !ok {
+			continue
+		}
+		if matched != "" && matched != routeClient {
+			return "", false, nil
+		}
+		matched = routeClient
+	}
+	if matched != "" {
+		return matched, true, nil
+	}
+	return "", false, nil
+}
+
+func treeHasCodexWriterAdapter(tree agenttree.Tree) bool {
+	launch, err := agentbaseline.Launch(domain.StageNameImplementation)
+	if err != nil {
+		return false
+	}
+	required := launch.RequiredCapabilitiesUnder(domain.BackendCordonedHostProcess)
+	for _, adapter := range tree.Adapters {
+		if adapter.Fragment.ClientKind != domain.HarnessClientCodexCLI {
+			continue
+		}
+		if len(domain.MissingLaunchCapabilities(adapter.Fragment.LaunchCapabilities, required)) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func ProveSelectedAdapterForRoles(
+	ctx context.Context, st *store.Store, logger *slog.Logger, proof AdapterProof, roles []domain.RoleName,
+	selection engine.AgentSelection, observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error),
+) error {
+	adapter, err := proof.adapter()
+	if err != nil {
+		return err
+	}
+	logger = proof.scopedLogger(logger, adapter)
+	lineup, err := selection.Tree.ResolveLineup()
+	if err != nil {
+		logger.Warn("cannot resolve lineup for adapter conformance", "error", err)
+		return RecordObservedAdapterConformance(ctx, st, proof, nil, err, time.Now().UTC())
+	}
+	var (
+		candidates        []engine.RoleAgent
+		seenEnrollments   = map[domain.ClientEnrollmentID]bool{}
+		sawOwnVendor      bool
+		ownRoleErr        error
+		ownFailedRole     domain.RoleName
+		unknownRoleErr    error
+		unknownFailedRole domain.RoleName
+	)
+	addCandidate := func(agent engine.RoleAgent) {
+		if seenEnrollments[agent.Enrollment.ID] {
+			return
+		}
+		seenEnrollments[agent.Enrollment.ID] = true
+		candidates = append(candidates, agent)
+	}
+	for _, role := range roles {
+		line, ok := lineup.Line(role)
+		if !ok {
+			continue
+		}
+		client, known, err := roleLineClient(ctx, st, selection.Tree, line)
+		if err != nil {
+			return fmt.Errorf("read role %s enrollment for adapter proof: %w", role, err)
+		}
+		if known && client != adapter.ClientKind {
+			continue
+		}
+		if known {
+			sawOwnVendor = true
+		}
+		resolved, err := engine.ResolveRole(ctx, st, selection.Tree, role)
+		if err == nil {
+			if resolved.Enrollment.HarnessClient != adapter.ClientKind {
+				continue
+			}
+			sawOwnVendor = true
+			resolved, err = selectForLaunch(selection, role, resolved)
+		}
+		switch {
+		case errors.Is(err, domain.ErrGenerationIntegrityMarked):
+			logger.Warn("adapter conformance skips the role's subscription: its generation is marked",
+				"role", role, "error", err)
+		case err != nil:
+			if known {
+				if ownRoleErr == nil {
+					ownRoleErr, ownFailedRole = err, role
+				}
+			} else if unknownRoleErr == nil {
+				unknownRoleErr, unknownFailedRole = err, role
+			}
+		default:
+			addCandidate(resolved)
+		}
+		substitutes, subErr := selection.AdapterProofSubstitutes(ctx, st, role)
+		if subErr != nil {
+			return fmt.Errorf("adapter proof substitutes: %w", subErr)
+		}
+		for _, substitute := range substitutes {
+			if substitute.Enrollment.HarnessClient != adapter.ClientKind {
+				continue
+			}
+			selected, selErr := selectForLaunch(selection, role, substitute)
+			if selErr != nil {
+				logger.Info("adapter conformance skips a subscription whose launch does not resolve",
+					"enrollment", substitute.Enrollment.ID, "error", selErr)
+				continue
+			}
+			addCandidate(selected)
+		}
+	}
+	if len(candidates) == 0 {
+		if ownRoleErr != nil {
+			logger.Warn("cannot resolve the role for adapter conformance", "role", ownFailedRole, "error", ownRoleErr)
+			return RecordObservedAdapterConformance(ctx, st, proof, nil, ownRoleErr, time.Now().UTC())
+		}
+		if !sawOwnVendor && unknownRoleErr != nil {
+			logger.Warn("cannot resolve the role for adapter conformance", "role", unknownFailedRole, "error", unknownRoleErr)
+			return RecordObservedAdapterConformance(ctx, st, proof, nil, unknownRoleErr, time.Now().UTC())
+		}
+		logger.Warn("skipping adapter conformance: no subscription could run the proof; the adapter's last record stands")
+		return nil
 	}
 	recheck := func(agent engine.RoleAgent) error { return recheckProofCandidate(ctx, st, agent) }
 	return proveAdapterOnCandidates(ctx, st, logger, proof, candidates, recheck, observe)

@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -537,5 +539,153 @@ func TestUnattendedCodexImplementerWaitsForItsHostsCurrentConfiguration(t *testi
 	f.engine.admission.cordons = daemonCordon(changed)
 	if _, admitted, err := f.admitAs(t, domain.RoleImplementer); admitted || err == nil {
 		t.Fatalf("unattended Codex implementer on a changed configuration = %t, %v; want it held", admitted, err)
+	}
+}
+
+func TestMixedLineupAdmitsSeparateEgressInstructionsAndDaemonHostOnly(t *testing.T) {
+	t.Parallel()
+	claudeHostPath := filepath.Join(t.TempDir(), "CLAUDE.md")
+	codexHostPath := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.WriteFile(claudeHostPath, []byte("claude host instructions\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(codexHostPath, []byte("codex host instructions\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claudeAdapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeCaps := domain.NewLaunchCapabilitySet(
+		domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
+		domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput,
+		domain.LaunchCapContextSeverance,
+	)
+	implStage := domain.StageNameImplementation
+	specStage := domain.StageNameSpecification
+	f := newCodexWriterFixture(t, agentTestAt.Add(48*time.Hour),
+		codexWriterPass(t),
+		codexWriterProof(t, claudeAdapter.Digest, domain.BackendCordonedHostProcess, &implStage, domain.ConformancePassed, claudeCaps),
+		codexWriterProof(t, claudeAdapter.Digest, domain.BackendCordonedHostProcess, &specStage, domain.ConformancePassed, claudeCaps),
+	)
+	f.setProjectExecutionMode(new(domain.ExecutionModeCordoned))
+	proven := composeProvenDaemonCordon(t, f.store, f.engine)
+	f.engine.admission.cordons = map[domain.ExecutionHostID]hostCordon{
+		domain.DaemonHostID: f.engine.admission.cordons[domain.DaemonHostID],
+		"named-mini":        {backend: proven, configurationDigest: proven.ConfigurationDigest()},
+	}
+	f.selection.VendorEffectiveEgress = map[domain.AgentVendor][]string{
+		domain.AgentVendorClaude: {"api.anthropic.com:443"},
+		domain.AgentVendorCodex:  {"chatgpt.com:443"},
+	}
+	sel := f.selection
+	f.engine.admission.environment.Agents = &sel
+	f.engine.admission.environment.VendorInstructions = VendorInstructionConfig{
+		Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile, HostPath: claudeHostPath,
+	}
+	f.engine.admission.environment.VendorInstructionsFor = map[domain.AgentVendor]VendorInstructionConfig{
+		domain.AgentVendorClaude: {
+			Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile, HostPath: claudeHostPath,
+		},
+		domain.AgentVendorCodex: {
+			Vendor: domain.AgentVendorCodex, Delivery: domain.VendorInstructionDeliveryAppendFile, HostPath: codexHostPath,
+		},
+	}
+
+	codexAdm, admitted, err := f.admitAs(t, domain.RoleImplementer)
+	if err != nil || !admitted {
+		t.Fatalf("mixed lineup Codex implementer = %t, %v", admitted, err)
+	}
+	if codexAdm.ExecutionHostID != domain.DaemonHostID {
+		t.Fatalf("Codex implementer host = %q, want %q", codexAdm.ExecutionHostID, domain.DaemonHostID)
+	}
+	if codexAdm.AgentBinding == nil || !slices.Equal(codexAdm.AgentBinding.EffectiveEgress, []string{"chatgpt.com:443"}) {
+		t.Fatalf("Codex implementer egress = %+v", codexAdm.AgentBinding)
+	}
+	if codexAdm.StageInputs == nil || codexAdm.StageInputs.VendorInstructions == nil ||
+		codexAdm.StageInputs.VendorInstructions.Vendor != domain.AgentVendorCodex {
+		t.Fatalf("Codex implementer instructions = %+v", codexAdm.StageInputs)
+	}
+
+	remediatorAdm, err := resolveAgentAdmissionOn(t.Context(), f.store, f.selection, f.run.ID,
+		domain.RoleRemediator, domain.BackendCordonedHostProcess, agentTestPrompts[domain.RoleRemediator].Digest,
+		agentTestAt, domain.DaemonHostID)
+	if err != nil {
+		t.Fatalf("mixed lineup Claude remediator: %v", err)
+	}
+	if !slices.Equal(remediatorAdm.binding.EffectiveEgress, []string{"api.anthropic.com:443"}) {
+		t.Fatalf("Claude remediator egress = %v", remediatorAdm.binding.EffectiveEgress)
+	}
+
+	if _, err := resolveAgentAdmissionOn(t.Context(), f.store, f.selection, f.run.ID,
+		domain.RoleImplementer, domain.BackendCordonedHostProcess, agentTestPrompts[domain.RoleImplementer].Digest,
+		agentTestAt, "named-mini"); !errors.Is(err, errCodexWriterHostRefused) {
+		t.Fatalf("Codex implementer on named host = %v, want errCodexWriterHostRefused", err)
+	}
+
+	delete(f.engine.admission.environment.VendorInstructionsFor, domain.AgentVendorCodex)
+	if _, admitted, err := f.admitAs(t, domain.RoleImplementer); admitted || err == nil {
+		t.Fatalf("Codex implementer without Codex host instructions = %t, %v; want refusal", admitted, err)
+	}
+
+	codexAuthFile := filepath.Join(t.TempDir(), "codex-auth.json")
+	if err := os.WriteFile(codexAuthFile, []byte(`{"tokens":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		if err := tx.ReleaseAuthStoreMutationLease(t.Context(), f.identity.ID, "inv-adopt-codex", f.generation.LeaseFence,
+			agentTestAt.Add(-45*time.Second)); err != nil {
+			return err
+		}
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(t.Context(), f.identity.ID, "inv-alias-codex",
+			&domain.LeaseGenerationBinding{
+				EnrollmentID: f.enrollment.ID, Generation: f.generation.Ordinal,
+				AuthStoreVolume: codexAuthFile, StoreManifestDigest: f.generation.StoreManifestDigest,
+			}, agentTestAt.Add(-30*time.Second), agentTestAt.Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		_, err = tx.AppendEnrollmentGeneration(t.Context(), domain.EnrollmentGeneration{
+			EnrollmentID: f.enrollment.ID, AuthStoreVolume: codexAuthFile,
+			StoreManifestDigest: f.generation.StoreManifestDigest, LeaseFence: lease.Fence,
+			TokenExpiry: f.generation.TokenExpiry, AccountBinding: f.identity.AccountBinding,
+			RecordedAt: agentTestAt.Add(-15 * time.Second),
+		}, agentTestAt.Add(-15*time.Second))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.admission.environment.VendorInstructionsFor[domain.AgentVendorCodex] = VendorInstructionConfig{
+		Vendor:   domain.AgentVendorCodex,
+		Delivery: domain.VendorInstructionDeliveryAppendFile,
+		HostPath: codexAuthFile,
+	}
+	if _, admitted, err := f.admitAs(t, domain.RoleImplementer); admitted || err == nil {
+		t.Fatalf("Codex implementer with host instructions aliasing AuthStoreVolume = %t, %v; want refusal", admitted, err)
+	}
+	f.engine.admission.environment.VendorInstructionsFor[domain.AgentVendorCodex] = VendorInstructionConfig{
+		Vendor:   domain.AgentVendorCodex,
+		Delivery: domain.VendorInstructionDeliveryAppendFile,
+		HostPath: codexHostPath,
+	}
+	if _, admitted, err := f.admitAs(t, domain.RoleImplementer); err != nil || !admitted {
+		t.Fatalf("Codex implementer with distinct host instructions after generation update = %t, %v; want admitted", admitted, err)
+	}
+
+	closed := map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
+		domain.DaemonHostID: {domain.ExecutionHostProofNotCurrent},
+	}
+	_, _, err = signedInHosts(
+		[]hostAdmission{{host: "named-mini"}},
+		closed,
+		func(host domain.ExecutionHostID) (agentAdmission, error) {
+			if host != domain.DaemonHostID {
+				return agentAdmission{}, errCodexWriterHostRefused
+			}
+			return agentAdmission{}, errors.New("should not resolve closed daemon when named host refused")
+		},
+	)
+	if !errors.Is(err, errHostsClosed) {
+		t.Fatalf("signedInHosts with daemon closed and named host open = %v, want errHostsClosed", err)
 	}
 }

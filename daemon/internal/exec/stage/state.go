@@ -36,6 +36,7 @@ const (
 type intent struct {
 	InvocationID   domain.InvocationID         `json:"invocation_id"`
 	RunID          string                      `json:"run_id"`
+	Harness        domain.HarnessClientKind    `json:"harness,omitempty"`
 	Phase          phase                       `json:"phase"`
 	Spec           exec.StartSpec              `json:"spec"`
 	Seed           string                      `json:"seed"`
@@ -125,6 +126,8 @@ func (i intent) validate() error {
 		return fmt.Errorf("driver intent invocation_id: %w", domain.ErrEmptyID)
 	case i.RunID == "":
 		return fmt.Errorf("driver intent run_id: %w", domain.ErrEmptyID)
+	case i.Harness != "" && !slices.Contains(domain.AllHarnessClientKinds, i.Harness):
+		return fmt.Errorf("driver intent harness %q is invalid", i.Harness)
 	case !i.Phase.valid():
 		return fmt.Errorf("driver intent phase %q is invalid", i.Phase)
 	case (i.Phase == phaseExported || i.Phase == phaseImportPending) && i.Export == nil:
@@ -452,6 +455,55 @@ func (d *Driver) regateAdmission(ctx context.Context, i intent) error {
 	return d.regateWithCurrentPolicy(ctx, i, false, false)
 }
 
+func (d *Driver) providerFor(
+	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
+) (Provider, domain.HarnessClientKind, error) {
+	if len(d.providers) == 0 {
+		return d.provider, domain.HarnessClientClaudeCode, nil
+	}
+	ha, ok := d.authority.(HarnessAuthority)
+	if !ok {
+		return nil, "", fmt.Errorf("%w: stage authority cannot authenticate the admitted harness", ErrUnsupportedStart)
+	}
+	harness, err := ha.AdmittedHarness(ctx, id, spec)
+	if err != nil {
+		return nil, "", fmt.Errorf("authenticate admitted harness %s: %w", id, err)
+	}
+	if harness == "" {
+		harness = domain.HarnessClientClaudeCode
+	}
+	if p, ok := d.providers[harness]; ok {
+		return p, harness, nil
+	}
+	if harness == domain.HarnessClientClaudeCode {
+		return d.provider, harness, nil
+	}
+	return nil, "", fmt.Errorf("%w: no stage provider is registered for harness %q", ErrUnsupportedStart, harness)
+}
+
+func (d *Driver) providerForIntent(in intent) (Provider, error) {
+	harness := in.Harness
+	if harness == "" {
+		harness = domain.HarnessClientClaudeCode
+	}
+	if p, ok := d.providers[harness]; ok {
+		return p, nil
+	}
+	if harness == domain.HarnessClientClaudeCode {
+		return d.provider, nil
+	}
+	return nil, fmt.Errorf("%w: no stage provider is registered for harness %q", ErrUnsupportedStart, harness)
+}
+
+func (d *Driver) providerDisplayName(in intent) string {
+	if p, err := d.providerForIntent(in); err == nil {
+		if named, ok := p.(NamedProvider); ok && named.DisplayName() != "" {
+			return named.DisplayName()
+		}
+	}
+	return d.displayName
+}
+
 func (d *Driver) regateWithCurrentPolicy(
 	ctx context.Context, i intent, forceCurrent, applyCurrentPolicy bool,
 ) error {
@@ -463,8 +515,26 @@ func (d *Driver) regateWithCurrentPolicy(
 	if err != nil {
 		return fmt.Errorf("intent %s: %w", i.InvocationID, err)
 	}
+	if err := i.Spec.Base.Validate(); err != nil {
+		return fmt.Errorf("intent %s base: %w", i.InvocationID, err)
+	}
+	if err := d.authority.AuthenticateAdmission(ctx, i.InvocationID, i.Spec); err != nil {
+		return fmt.Errorf("authenticate intent %s: %w", i.InvocationID, err)
+	}
+	provider, admittedHarness, err := d.providerFor(ctx, i.InvocationID, i.Spec)
+	if err != nil {
+		return fmt.Errorf("intent %s: %w", i.InvocationID, err)
+	}
+	intentHarness := i.Harness
+	if intentHarness == "" {
+		intentHarness = domain.HarnessClientClaudeCode
+	}
+	if intentHarness != admittedHarness {
+		return fmt.Errorf("%w: intent %s names harness %q, admission names %q",
+			ErrUnsupportedStart, i.InvocationID, intentHarness, admittedHarness)
+	}
 	switch {
-	case i.RunID != runID:
+	case i.RunID != runID || provider.RunID(i.InvocationID) != runID:
 		return fmt.Errorf("%w: intent %s names run %q, derivation gives %q",
 			ErrUnsupportedStart, i.InvocationID, i.RunID, runID)
 	case i.Spec.CredentialMode != domain.CredentialSubscriptionContained:
@@ -476,19 +546,13 @@ func (d *Driver) regateWithCurrentPolicy(
 	case i.Spec.AuthIdentityID == "":
 		return fmt.Errorf("%w: intent %s names no auth identity",
 			ErrUnsupportedStart, i.InvocationID)
-	case i.Spec.Workspace != d.provider.Workspace(i.InvocationID):
+	case i.Spec.Workspace != provider.Workspace(i.InvocationID):
 		return fmt.Errorf("%w: intent %s names workspace %q, derivation gives %q",
-			ErrUnsupportedStart, i.InvocationID, i.Spec.Workspace, d.provider.Workspace(i.InvocationID))
+			ErrUnsupportedStart, i.InvocationID, i.Spec.Workspace, provider.Workspace(i.InvocationID))
 	case i.Seed != filepath.Join(d.seedRoot, runID):
 		return fmt.Errorf("%w: intent %s names seed %q, derivation gives %q",
 			ErrUnsupportedStart, i.InvocationID, i.Seed,
 			filepath.Join(d.seedRoot, runID))
-	}
-	if err := i.Spec.Base.Validate(); err != nil {
-		return fmt.Errorf("intent %s base: %w", i.InvocationID, err)
-	}
-	if err := d.authority.AuthenticateAdmission(ctx, i.InvocationID, i.Spec); err != nil {
-		return fmt.Errorf("authenticate intent %s: %w", i.InvocationID, err)
 	}
 	if i.Export != nil {
 		if err := d.authenticateReleasedExport(ctx, i, i.Export.Dir); err != nil {
@@ -571,7 +635,7 @@ func (d *Driver) regateWithCurrentPolicy(
 	}
 	promptInputs := providerPromptInputsFrom(i.Inputs, i.Spec)
 	promptInputs.Delivery = i.PromptDelivery
-	wantPrompt, promptErr := d.provider.RenderPrompt(promptInputs)
+	wantPrompt, promptErr := provider.RenderPrompt(promptInputs)
 	if promptErr != nil {
 		if i.Phase != phaseCommitted || i.Result == nil ||
 			i.Result.Status != exec.StatusFailed || i.Prompt != "" ||

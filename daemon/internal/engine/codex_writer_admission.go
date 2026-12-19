@@ -10,8 +10,17 @@ import (
 
 var errCodexWriterRefused = errors.New("a Codex writer is admitted only as the pinned implementer on a ChatGPT subscription")
 
+var errCodexWriterHostRefused = errors.New("a Codex writer runs only on the daemon host")
+
 func isCodexWriter(agent RoleAgent, launch domain.LaunchSpec) bool {
 	return launch.Writer && agent.Enrollment.HarnessClient == domain.HarnessClientCodexCLI
+}
+
+func ValidateWriterJoin(
+	role domain.RoleName, agent RoleAgent, adapter domain.AdapterFragment, launch domain.LaunchSpec,
+) error {
+	_, err := checkCodexWriterJoin(role, agent, adapter, launch)
+	return err
 }
 
 func checkCodexWriterJoin(
@@ -66,4 +75,12 @@ func checkCodexWriterClass(agent RoleAgent, launch domain.LaunchSpec, class doma
 	}
 	return fmt.Errorf("a Codex writer runs only under %s, not %s: %w",
 		domain.BackendCordonedHostProcess, class, errCodexWriterRefused)
+}
+
+func checkCodexWriterHost(agent RoleAgent, launch domain.LaunchSpec, host domain.ExecutionHostID) error {
+	if !isCodexWriter(agent, launch) || host == domain.DaemonHostID {
+		return nil
+	}
+	return fmt.Errorf("a Codex writer runs only on %s, not %s: %w: %w",
+		domain.DaemonHostID, host, errCodexWriterHostRefused, errCodexWriterRefused)
 }

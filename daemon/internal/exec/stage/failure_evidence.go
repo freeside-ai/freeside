@@ -15,11 +15,12 @@ import (
 func (d *Driver) failedWriterResult(
 	ctx context.Context, in intent, recovered *runnerio.RecoveryResult, size runnerio.ContainerSize,
 ) (exec.StageResult, error) {
+	provider, _ := d.providerForIntent(in)
 	result := exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusFailed,
-		Summary: fmt.Sprintf("%s writer exited with status %d.", d.displayName, recovered.FailureStatus),
+		Summary: fmt.Sprintf("%s writer exited with status %d.", d.providerDisplayName(in), recovered.FailureStatus),
 	}
-	if recovered.FailureStatus == d.provider.PrepareFailedStatus() {
+	if provider != nil && recovered.FailureStatus == provider.PrepareFailedStatus() {
 		result.Summary = fmt.Sprintf("Workspace preparation failed before the agent started (status %d): the project-image hydration helper exited nonzero.", recovered.FailureStatus)
 	}
 	if recovered.MemoryLimitKill {
@@ -51,14 +52,15 @@ func (d *Driver) retainFailureEvidence(
 		contentaddr.Sum(evidence.Body) != evidence.Digest {
 		return result, fmt.Errorf("%w: invalid failure transcript", ErrRecoveryRetryable)
 	}
-	if classifier, ok := d.provider.(QuotaRefusalClassifier); ok && result.Cause == "" {
+	provider, _ := d.providerForIntent(in)
+	if classifier, ok := provider.(QuotaRefusalClassifier); ok && result.Cause == "" {
 		if refusal := classifier.ClassifyQuotaRefusal(evidence.Body); refusal != nil {
 			result.Cause = domain.FailureCauseQuota
 			result.QuotaRefusal = refusal
 			result.Summary = truncateFailureSummary(quotaRefusalSummary(*refusal) + " " + result.Summary)
 		}
 	}
-	if extractor, ok := d.provider.(FailureUsageExtractor); ok {
+	if extractor, ok := provider.(FailureUsageExtractor); ok {
 		result.Usage = extractor.ExtractFailureUsage(evidence.Body, in.RecordedAt)
 	}
 	digest := domain.Digest(evidence.Digest)

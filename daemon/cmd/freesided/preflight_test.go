@@ -67,10 +67,12 @@ type fakePreflightEnvironment struct {
 	judgmentRolesError   error
 	judgmentRolesCalls   int
 
-	authVolumes      []string
-	authVolumeErrors map[string]error
-	secondAuthVolume string
-	secondAuthError  error
+	authVolumes           []string
+	authVolumeErrors      map[string]error
+	secondAuthVolume      string
+	secondAuthError       error
+	codexWriterIdentityID domain.AuthIdentityID
+	codexWriterAuthVolume string
 }
 
 func (e *fakePreflightEnvironment) CheckJudgmentRoles(
@@ -106,6 +108,10 @@ func (e *fakePreflightEnvironment) ResolveAgentSelection(
 	}
 	if cfg.SecondAuthIdentityID != "" {
 		agents.SecondAuthVolume, agents.SecondAuthError = e.secondAuthVolume, e.secondAuthError
+	}
+	if e.codexWriterIdentityID != "" {
+		agents.CodexWriterIdentityID = e.codexWriterIdentityID
+		agents.CodexWriterAuthVolume = e.codexWriterAuthVolume
 	}
 	if cfg.ShadowReviewImage == "" {
 		agents.ShadowReviewAuthIdentityID, agents.ShadowReviewCostOwner = "", ""
@@ -2073,4 +2079,110 @@ func TestPreflightResolvesTheShadowReviewerOnlyWhileItsArmIsOn(t *testing.T) {
 			t.Fatal("a shadow arm with no shadow line resolved, want a refusal")
 		}
 	})
+}
+
+func TestPreflightResolvesMixedCodexImplementerAndClaudeWritersSeparately(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	_, patch, err := f.run(t, f.args())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	var codexEnrollment string
+	for _, line := range tree.Lineup {
+		if line.Key == string(domain.RoleReviewer) {
+			codexEnrollment = line.Selection.Names.Enrollment
+		}
+	}
+	if codexEnrollment == "" {
+		t.Fatal("adopted tree has no Codex reviewer enrollment")
+	}
+	codexWriterAdapter, err := agentbaseline.CodexImplementationAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Adapters = append(tree.Adapters, agenttree.Adapter{
+		Name: agentbaseline.CodexImplementationAdapterName, Fragment: codexWriterAdapter,
+	})
+	for i := range tree.Lineup {
+		if tree.Lineup[i].Key == string(domain.RoleImplementer) {
+			tree.Lineup[i].Selection.Names = domain.AgentSelectionNames{
+				Enrollment: codexEnrollment, Model: "gpt-5.6-sol", Effort: string(domain.EffortHigh),
+			}
+		}
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		now := time.Now().UTC()
+		got, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, false, now)
+		if err != nil {
+			t.Fatalf("resolvePreflightAgents(mixed) = %v", err)
+		}
+		if got.CodexWriterIdentityID == "" || got.AuthIdentityID == "" || got.CodexWriterIdentityID == got.AuthIdentityID {
+			t.Fatalf("mixed preflight selection did not separate Codex and Claude writers: %+v", got)
+		}
+		if got.CodexWriterAuthVolume == "" || got.AuthVolume == "" || got.CodexWriterAuthVolume == got.AuthVolume {
+			t.Fatalf("mixed preflight volumes collided: codex=%q claude=%q", got.CodexWriterAuthVolume, got.AuthVolume)
+		}
+
+		badTree := tree
+		badTree.Lineup = slices.Clone(tree.Lineup)
+		for i := range badTree.Lineup {
+			if badTree.Lineup[i].Key == string(domain.RoleSpecifier) {
+				badTree.Lineup[i].Selection.Names = domain.AgentSelectionNames{
+					Enrollment: codexEnrollment, Model: "gpt-5.6-sol", Effort: string(domain.EffortHigh),
+				}
+			}
+		}
+		badRev, err := treeRevision(badTree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolvePreflightAgents(ctx, st, badTree, badRev, runnerio.CodexAuthSubscription, false, now); err == nil {
+			t.Fatal("resolvePreflightAgents accepted a Codex specifier, want refusal")
+		}
+	})
+}
+
+func TestPreflightEvaluatesCodexWriterCredentialsAndForbidsAliasedInstructions(t *testing.T) {
+	t.Parallel()
+	args, environment := claudeReviewerPreflightFixture(t)
+	var inputRoot string
+	for i := range args {
+		if args[i] == "-review-input-root" {
+			inputRoot = args[i+1]
+		}
+	}
+	codexWriterAuth := filepath.Join(inputRoot, "codex-writer-auth.json")
+	if err := os.WriteFile(codexWriterAuth, []byte(`{"tokens":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	environment.codexWriterIdentityID = "codex-writer-1"
+	environment.codexWriterAuthVolume = codexWriterAuth
+
+	manifest, err := runSourcePreflight(t, args, environment)
+	if err != nil {
+		t.Fatalf("composePreflight(mixed Codex implementer) = %v; checks %+v", err, manifest.Checks)
+	}
+	if checkStatus(manifest, codexWriterCredentialCheck) != compositionPassed {
+		t.Fatalf("%s = %q, want passed; checks %+v",
+			codexWriterCredentialCheck, checkStatus(manifest, codexWriterCredentialCheck), manifest.Checks)
+	}
+
+	aliasedArgs := slices.Clone(args)
+	for i := range aliasedArgs {
+		if aliasedArgs[i] == "-review-instructions" {
+			aliasedArgs[i+1] = codexWriterAuth
+		}
+	}
+	aliasedManifest, err := runSourcePreflight(t, aliasedArgs, environment)
+	if !errors.Is(err, errCompositionPreflight) ||
+		checkStatus(aliasedManifest, "review_instructions") != compositionFailed {
+		t.Fatalf("aliased Codex writer auth preflight = %v; checks %+v", err, aliasedManifest.Checks)
+	}
 }

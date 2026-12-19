@@ -641,11 +641,11 @@ lists only the names resolved against it. All under `daemon/`:
   policy, build, and proof as it saves the pin, and goes back to the earlier
   one), `internal/daemoncompose/cordon_candidate.go` (proves such a build
   apart from the live proofs, and confirms the saved one after a restart),
-  `internal/daemoncompose/cordon_gate.go` (reads the setup token a
-  cordoned launch runs with for the admission's own generation, decides
-  when a launch requires the class's proof, keeps a shutdown from
-  canceling a run, and screens a failed run's transcript before it is
-  kept), `internal/cordonhost/` (the host launcher and its client: the
+  `internal/daemoncompose/cordon_gate.go` (reads the setup token or Codex
+  access-only snapshot a cordoned launch runs with for the admission's own
+  generation, refuses Codex writers on non-daemon hosts, decides when a
+  launch requires the class's proof, keeps a shutdown from canceling a
+  run, and screens a failed run's transcript before it is kept), `internal/cordonhost/` (the host launcher and its client: the
   protocol that carries a launch's token and its end report, the install
   check that refuses to serve from an install the run account could
   change, the seed it stages, the conformance records that cross back
@@ -682,8 +682,8 @@ lists only the names resolved against it. All under `daemon/`:
   which turns its result reports as completed),
   `internal/engine/agent_admission.go` (choosing an agent chooses which
   credential runs), `internal/engine/codex_writer_admission.go` (admits a
-  Codex writer only as the implementer, on the pinned adapter, a ChatGPT
-  subscription login, and the cordon),
+  Codex writer only as the implementer, on the daemon host, the pinned
+  adapter, a ChatGPT subscription login, and the cordon),
   `internal/agentbaseline/codex_writer_pin.go` (the adapter and route that
   join compares against), `internal/engine/admission.go` (the
   runner capability floor), `internal/engine/specification_egress.go`
@@ -743,9 +743,10 @@ lists only the names resolved against it. All under `daemon/`:
   daemon host's cordon, and reads its transcript and outcome),
   `internal/exec/claude/review_conformance.go` (judges, from a proof run's
   transcript, which capabilities the cordoned review launch proved),
-  `internal/exec/codex/` (a cordoned Codex review's arguments, its proof
-  launch, and the judge whose verdict decides which capabilities its row
-  proves, and the pinned usage reader's sandbox and provider relay),
+  `internal/exec/codex/` (cordoned Codex review and writer arguments, the
+  Codex writer stage provider and transcript completion gate, their proof
+  launches and judges whose verdicts decide which capabilities their rows
+  prove, and the pinned usage reader's sandbox and provider relay),
   `internal/daemoncompose/cordon_desktop.go` (decides whether a conformance
   pass may capture and type on a host's desktop, or a desktop-control run
   may be using it),
@@ -797,8 +798,9 @@ lists only the names resolved against it. All under `daemon/`:
   adapter for those, refuses a resume across invocations or selections, and
   keeps recovery from launching on a saved decision),
   `internal/daemoncompose/cordon_adapter_proof.go` (proves each cordoned
-  launch, the writer's, the specifier's, and the reviewer's, with a setup
-  token on a host's cordon, and ends, releases, and deletes what an
+  launch, the Claude and Codex writers', the specifier's, and the
+  reviewers', on a host's cordon without letting one vendor's broken line
+  withdraw another's coverage, and ends, releases, and deletes what an
   interrupted proof left),
   `internal/daemoncompose/agent_cutover.go` (`reviewCredential` reads the
   setup token a review admission runs with, and `ReviewAdmission`

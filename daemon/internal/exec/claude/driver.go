@@ -68,6 +68,7 @@ type Config struct {
 	Cordons        map[domain.ExecutionHostID]stage.CordonGate
 	CordonRunsRoot string
 	HostLost       func(context.Context, domain.ExecutionHostID) (bool, error)
+	Providers      map[domain.HarnessClientKind]stage.Provider
 }
 
 func New(cfg Config) (*Driver, error) {
@@ -79,6 +80,7 @@ func New(cfg Config) (*Driver, error) {
 		ErrorPrefix: "claude driver",
 		DisplayName: "Claude",
 		Provider:    claudeProvider{volumes: cfg.Volumes},
+		Providers:   cfg.Providers,
 		CredentialMount: stage.CredentialMountPolicy{
 			Target: credentialMountTarget, Manifest: runnerio.CredentialManifestSetupToken,
 		},

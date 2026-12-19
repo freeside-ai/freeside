@@ -505,7 +505,12 @@ func (d *Driver) extractUsage(
 		d.logger.Warn("export has no evidence channel; recording no usage", attrs...)
 		return nil, nil
 	}
-	extractor, ok := d.provider.(UsageExtractor)
+	provider, err := d.providerForIntent(in)
+	if err != nil {
+		d.logger.Warn("provider unavailable for usage extraction; recording no usage", append(attrs, "error", err)...)
+		return nil, nil
+	}
+	extractor, ok := provider.(UsageExtractor)
 	if !ok {
 		d.logger.Warn("provider extracts no usage; recording no usage", attrs...)
 		return nil, nil
@@ -565,12 +570,36 @@ func (d *Driver) completeReleasedExportWithOptions(
 		return classifyExportCompletion(out.dir, exec.StageResult{}, err)
 	}
 	usage, capture := d.extractUsage(in, out, in.Export.RecordedAt)
+	if err := d.validateExportCompletion(in, out); err != nil {
+		return classifyExportCompletion(out.dir, exec.StageResult{Usage: usage, ClaudeUsage: capture}, err)
+	}
 	result, err := d.finish(ctx, in, out, importOptions, usage, capture)
 	if err != nil {
 		result.Usage = usage
 	}
 	result.ClaudeUsage = capture
 	return classifyExportCompletion(out.dir, result, err)
+}
+
+func (d *Driver) validateExportCompletion(in intent, out exportOutcome) error {
+	provider, err := d.providerForIntent(in)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errDefinitiveExportRejection, err)
+	}
+	validator, ok := provider.(ExportCompletionValidator)
+	if !ok {
+		return nil
+	}
+	if !out.evidencePresent {
+		return fmt.Errorf("%w: %w: released export has no evidence manifest",
+			errDefinitiveExportRejection, importer.ErrEvidenceInvalid)
+	}
+	if err := validator.ValidateExportCompletion(
+		filepath.Join(out.dir, export.EvidenceBlobsDirname), out.evidence,
+	); err != nil {
+		return fmt.Errorf("%w: %w: %w", errDefinitiveExportRejection, importer.ErrEvidenceInvalid, err)
+	}
+	return nil
 }
 
 func classifyExportCompletion(

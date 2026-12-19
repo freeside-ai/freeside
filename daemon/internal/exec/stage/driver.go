@@ -29,6 +29,7 @@ type Config struct {
 	ErrorPrefix          string
 	DisplayName          string
 	Provider             Provider
+	Providers            map[domain.HarnessClientKind]Provider
 	CredentialMount      CredentialMountPolicy
 	ProviderConfigError  error
 	Lifetime             context.Context
@@ -79,6 +80,7 @@ type Driver struct {
 	authority           AdmissionAuthority
 	artifacts           Artifacts
 	provider            Provider
+	providers           map[domain.HarnessClientKind]Provider
 	credentialMount     CredentialMountPolicy
 	preJob              func(context.Context, domain.InvocationID, domain.ImageRef) error
 	stall               func(context.Context, domain.InvocationID, runnerio.StallReport) error
@@ -217,8 +219,12 @@ func (d *Driver) handoffSpec(ctx context.Context, in intent) (runnerio.HandoffSp
 }
 
 func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (runnerio.HandoffSpec, error) {
+	provider, err := d.providerForIntent(in)
+	if err != nil {
+		return runnerio.HandoffSpec{}, err
+	}
 	providerInput := providerHandoffInputFrom(in)
-	hs, err := d.provider.HandoffSpec(ctx, providerInput)
+	hs, err := provider.HandoffSpec(ctx, providerInput)
 	if err != nil {
 		return runnerio.HandoffSpec{}, err
 	}
@@ -486,6 +492,11 @@ func New(cfg Config) (*Driver, error) {
 		return nil, newError(
 			"preparation must be empty or the fixed project-image helper")
 	}
+	for harness, provider := range cfg.Providers {
+		if !slices.Contains(domain.AllHarnessClientKinds, harness) || provider == nil {
+			return nil, newError("every harness provider needs a valid harness client and non-nil provider")
+		}
+	}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("new %s: %w", cfg.ErrorPrefix, err)
 	}
@@ -512,7 +523,7 @@ func New(cfg Config) (*Driver, error) {
 		seedFS:  seedFS,
 		exports: cfg.Exports, importStarts: cfg.ImportStarts,
 		outcomes: cfg.Outcomes, authority: cfg.Authority,
-		artifacts: cfg.Artifacts, provider: cfg.Provider,
+		artifacts: cfg.Artifacts, provider: cfg.Provider, providers: maps.Clone(cfg.Providers),
 		credentialMount: cfg.CredentialMount,
 		preJob:          cfg.PreJob,
 		stall:           cfg.Stall,
@@ -656,13 +667,20 @@ func (d *Driver) StartWithInputs(
 	if err != nil {
 		return fmt.Errorf("protected paths: %w", err)
 	}
-	delivery := d.provider.PromptDelivery()
+	provider, harness, err := d.providerFor(ctx, id, spec)
+	if err != nil {
+		return err
+	}
+	if provider.RunID(id) != runID {
+		return fmt.Errorf("%w: provider run ID for %s differs from driver run ID %q", ErrUnsupportedStart, id, runID)
+	}
+	delivery := provider.PromptDelivery()
 	if !delivery.valid() {
 		return fmt.Errorf("%w: provider prompt delivery is invalid", ErrUnsupportedStart)
 	}
 	promptInputs := providerPromptInputsFrom(materialized, spec)
 	promptInputs.Delivery = delivery
-	prompt, err := d.provider.RenderPrompt(promptInputs)
+	prompt, err := provider.RenderPrompt(promptInputs)
 	promptErr := err
 
 	preparation := slices.Clone(d.prepare)
@@ -673,9 +691,13 @@ func (d *Driver) StartWithInputs(
 	if cordoned {
 		preparation = nil
 	}
+	var intentHarness domain.HarnessClientKind
+	if harness != "" && harness != domain.HarnessClientClaudeCode {
+		intentHarness = harness
+	}
 	now := d.now().UTC()
 	in := intent{
-		InvocationID: id, RunID: runID, Phase: phaseSeeding, Spec: spec,
+		InvocationID: id, RunID: runID, Harness: intentHarness, Phase: phaseSeeding, Spec: spec,
 		Seed: filepath.Join(d.seedRoot, runID), Prompt: prompt,
 		PromptDelivery: delivery,
 		Inputs:         materialized, Instructions: instructions,
@@ -1398,7 +1420,6 @@ func (d *Driver) commitPreJournalCancellation(
 	result := exec.StageResult{
 		InvocationID: id,
 		Status:       exec.StatusCanceled,
-		Summary:      d.displayName + " invocation canceled by daemon request.",
 	}
 	d.mu.Lock()
 	committed, err := d.commitPreJournalCancellationLocked(id, result)
@@ -1423,6 +1444,9 @@ func (d *Driver) commitPreJournalCancellationLocked(
 	in, err := d.loadIntentAdmission(context.Background(), id)
 	if err != nil {
 		return false, err
+	}
+	if result.Summary == "" {
+		result.Summary = d.providerDisplayName(in) + " invocation canceled by daemon request."
 	}
 	switch in.Phase {
 	case phaseCommitted, phaseLost:
