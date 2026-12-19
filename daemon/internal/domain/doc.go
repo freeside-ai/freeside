@@ -134,6 +134,8 @@
 //     for, its digest, and the adapter a launch shape picks (§5.4)
 //   - role.go a role's launch shape, stage, and judgment sites
 //   - launch.go digest-addressed stage launch specs
+//   - session_compatibility.go whether a successor may resume a predecessor's
+//     saved session, and the evidence an invocation keeps of it (§5.8)
 //   - machine_capacity.go launch memory reservations and capacity holds
 //   - cordon_adoption.go a vendor CLI update's adoption: the candidate, its
 //     states and reasons, and the owner policy read from the cordon settings
@@ -356,6 +358,15 @@
 // inference's tests keep the two lists in sync. LineageRelation records a
 // judging role's lineage group against a writing role's (plan §7) as a fact,
 // never a gate.
+//
+// CompareSessions compares two admitted sides over the facts the adapter says
+// its session format binds (plan §5.8). SessionComparison.Decide then needs the
+// state of the exact predecessor session. SessionContinuation is the evidence
+// of that decision and grants nothing: compatibility holds across invocations
+// and selections, while a resume is limited to one of each. A side's CLI
+// version (AdapterFragment.HarnessBuild) isn't compared. The adapter names the
+// format for each side's build instead, and the resume proof is the successor
+// build's own.
 //
 // A RoutingPolicy revision (plan §5.4) selects a usage pool and enrollment for
 // a new task when the operator chose none for the role. It ranks pools by
