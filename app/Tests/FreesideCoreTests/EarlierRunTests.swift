@@ -88,7 +88,7 @@ import Testing
             try await app.press(row)
             try await app.expect(history)
             try await app.scrollToTop(history)
-            let place = try #require(app.frame(history))
+            let place = try #require(app.placeInPage(history))
             try await app.press(history)
             #expect(app.detail == .run(taskID: app.taskID, runID: Self.runID))
 
@@ -101,9 +101,9 @@ import Testing
             try await app.press("Back to Task")
             #expect(app.detail == .taskPage(taskID: app.taskID, leadingItemID: nil))
             try await app.expect(history)
-            let returns = { app.frame(history).map { abs($0.minY - place.minY) < app.rowHeight } == true }
+            let returns = { app.placeInPage(history).map { abs($0.minY - place.minY) < app.rowHeight } == true }
             await app.settle(until: returns)
-            #expect(returns(), "left at \(place), returned to \(String(describing: app.frame(history)))")
+            #expect(returns(), "left at \(place), returned to \(String(describing: app.placeInPage(history)))")
         }
 
         @MainActor private final class HostedApp {
@@ -207,12 +207,22 @@ import Testing
                 return (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
             }
 
-            func scrollToTop(_ label: String) async throws {
+            func placeInPage(_ label: String) -> CGRect? {
+                guard let clip = page?.contentView, let frame = frame(label), !frame.isEmpty else { return nil }
+                let viewport = window.convertToScreen(clip.convert(clip.bounds, to: nil))
+                guard viewport.contains(frame) else { return nil }
+                return frame.offsetBy(dx: -viewport.minX, dy: -viewport.maxY)
+            }
+
+            private var page: NSScrollView? {
                 func all(_ view: NSView) -> [NSScrollView] {
                     ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all)
                 }
-                let page = try #require(
-                    all(host).max { $0.contentView.bounds.width < $1.contentView.bounds.width })
+                return all(host).max { $0.contentView.bounds.width < $1.contentView.bounds.width }
+            }
+
+            func scrollToTop(_ label: String) async throws {
+                let page = try #require(page)
                 let start = try #require(frame(label))
                 let distance = window.frame.maxY - 150 - start.maxY
                 page.contentView.scroll(to: NSPoint(x: 0, y: page.contentView.bounds.minY + distance))
