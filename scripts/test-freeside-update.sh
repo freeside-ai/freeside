@@ -170,6 +170,7 @@ done
 case "$command" in
 check-database)
     echo check-database >>"$CASE_DIR/steps"
+    [[ ! -e "$CASE_DIR/review-unapproved" || " $* " != *" -require-review-approval "* ]] || exit 1
     [[ ! -e "$CASE_DIR/database-refused" ]]
     ;;
 execution)
@@ -494,6 +495,15 @@ case_a_failed_database_check_changes_nothing() {
     unchanged
 }
 
+case_an_unapproved_reviewer_keeps_an_executing_daemon() {
+    begin_case 'an unapproved reviewer keeps an executing daemon'
+    touch "$CASE_DIR/review-unapproved"
+    run_update
+    is rc "$RC" 1
+    is steps "$(steps)" "check-database,"
+    unchanged
+}
+
 case_a_missing_database_is_reported() {
     begin_case 'a missing database is reported'
     rm "$STATE/freeside.db" "$CASE_DIR/serving"
@@ -508,6 +518,7 @@ case_an_identical_daemon_keeps_running() {
     rm -r "$STAGED"
     make_app "$STAGED" new 6 a ABCDE12345
     write_request 6 a
+    touch "$CASE_DIR/review-unapproved"
     run_update
     is rc "$RC" 0
     is outcome "$(status .outcome)" ready

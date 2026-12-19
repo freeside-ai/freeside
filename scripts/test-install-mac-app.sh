@@ -693,8 +693,7 @@ cat >"$STUB_AGENT_TEMPLATE" <<'PLIST'
 </plist>
 PLIST
 
-# The daemon stand-in every case bundles. check-database records its
-# arguments and exits with STUB_CHECK_DATABASE_RC. drain records its action
+# The daemon stand-in every case bundles. drain records its action
 # and answers as STUB_DRAIN says: absent (the default) refuses as freesided
 # does with no daemon running, unsupported fails as a daemon older than the
 # drain command does, and running answers -status with the next line of
@@ -755,8 +754,16 @@ execution)
     exit 0
     ;;
 check-database)
-    printf '%s\n' "$@" >"$STUB_CASE_DIR/check-database-args"
-    printf 'check-database\n' >>"$STUB_CASE_DIR/install-steps"
+    printf '%s\n' "$@" >>"$STUB_CASE_DIR/check-database-args"
+    step=check-database
+    for argument in "$@"; do
+        [[ "$argument" != -require-review-approval ]] || step="check-database review"
+    done
+    printf '%s\n' "$step" >>"$STUB_CASE_DIR/install-steps"
+    if [[ "$step" == "check-database review" && "${STUB_REVIEW_APPROVAL:-}" == refused ]]; then
+        echo "freesided check-database: this build's reviewer configuration is not approved by every active trust profile" >&2
+        exit 1
+    fi
     exit "${STUB_CHECK_DATABASE_RC:-0}"
     ;;
 drain)
@@ -917,6 +924,7 @@ begin_case() {
     unset STUB_TERM_ON_CANCEL
     unset STUB_APP_RUNNING
     unset STUB_CHECK_DATABASE_RC
+    unset STUB_REVIEW_APPROVAL
     unset STUB_SNAPSHOT_FAILS
     unset STUB_UNDO_LOCKED
     unset STUB_UNDO_RC
@@ -3052,6 +3060,94 @@ else
 fi
 assert_app_is new
 assert_absent "$checkpoint_dir"
+
+for force in "" --force; do
+    begin_update_case "an executing daemon whose new reviewer is unapproved keeps running${force:+ ($force)}" \
+        "review-unapproved${force}"
+    mkdir -p "$state_dir"
+    printf 'live database\n' >"$prod_db"
+    old_inode=$(inode "$destination")
+    export STUB_EXECUTION=running
+    export STUB_REVIEW_APPROVAL=refused
+    execution_statuses "$EXECUTES"
+    drain_statuses "$READY" "$LIFTED"
+    run_built_installer ${force:+"$force"}
+    unset STUB_REVIEW_APPROVAL
+    assert_rc 1
+    assert_contains "reviewer configuration is not approved by every active trust profile"
+    assert_contains "the new freesided failed its database check; the installed app and daemon are unchanged"
+    assert_steps 'go build' 'execution status' 'check-database review'
+    assert_file_contains "$CASE_DIR/check-database-args" -require-review-approval
+    assert_inode "$destination" "$old_inode" "a refused reviewer check replaced the installed app"
+    assert_app_is old
+    assert_file_contains "$prod_db" "live database"
+    assert_absent "$CASE_DIR/drain-calls"
+    assert_absent "$CASE_DIR/defaults-calls"
+    assert_absent "$checkpoint_dir"
+    assert_absent "$destination.install-staging"
+done
+
+begin_update_case "an executing daemon whose new reviewer is approved updates" review-approved
+mkdir -p "$state_dir"
+printf 'live database\n' >"$prod_db"
+export STUB_EXECUTION=running
+execution_statuses "$EXECUTES" "$EXECUTES"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_steps 'go build' 'execution status' 'check-database review' 'drain request' 'drain status' \
+    'defaults read' 'defaults delete' pgrep snapshot 'defaults delete' "open $destination" \
+    'drain status' 'execution status' 'execution status'
+assert_app_is new
+
+begin_update_case "a daemon that begins executing during the check is checked before the drain" \
+    review-began-executing
+mkdir -p "$state_dir"
+printf 'live database\n' >"$prod_db"
+export STUB_EXECUTION=running
+export STUB_REVIEW_APPROVAL=refused
+execution_statuses "$SERVES_ONLY" "$EXECUTES"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+unset STUB_REVIEW_APPROVAL
+assert_rc 1
+assert_contains "the reviewer approval wasn't checked with the database; checking it before the drain"
+assert_steps 'go build' 'execution status' check-database 'execution status' 'check-database review'
+assert_absent "$CASE_DIR/drain-calls"
+assert_app_is old
+
+begin_update_case "a daemon serving without execution updates without the reviewer check" \
+    review-serving-only
+mkdir -p "$state_dir"
+printf 'live database\n' >"$prod_db"
+export STUB_EXECUTION=running
+export STUB_REVIEW_APPROVAL=refused
+execution_statuses "$SERVES_ONLY"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+unset STUB_REVIEW_APPROVAL
+assert_rc 0
+assert_file_omits "$CASE_DIR/check-database-args" -require-review-approval
+assert_omits "the running daemon executes"
+assert_app_is new
+
+begin_case "an unchanged executing daemon gets the ordinary database check" daemon-unchanged-executing
+destination=$CASE_DIR/Applications/Freeside.app
+export STUB_BUILD_SUCCEEDS=true
+export STUB_MARKER_SET=true
+install_first_generation
+rm -f "$CASE_DIR/execution-calls"
+daemon_dir=$CASE_DIR/home/Library/Application\ Support/Freeside/daemon
+mkdir -p "$daemon_dir"
+printf 'live database\n' >"$daemon_dir/freeside.db"
+export STUB_EXECUTION=running
+export STUB_REVIEW_APPROVAL=refused
+execution_statuses "$EXECUTES"
+run_built_installer
+unset STUB_EXECUTION STUB_REVIEW_APPROVAL
+assert_rc 0
+assert_steps 'go build' 'defaults read' check-database pgrep
+assert_absent "$CASE_DIR/execution-calls"
 
 # A first install that drained an executing daemon running elsewhere takes
 # no checkpoint, but its new daemon must execute too.

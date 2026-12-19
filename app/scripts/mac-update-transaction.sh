@@ -31,7 +31,16 @@
 #
 # What its steps guarantee:
 #   - Nothing running is touched until the new daemon has checked a copy of the
-#     tier's database (#3107).
+#     tier's database (#3107). When a changed prod daemon replaces one that
+#     reports it executes, the check also requires every active trust profile
+#     to approve the reviewer configuration the new build would compose
+#     (`-require-review-approval`, #4946), with or without a forced drain,
+#     because without that approval the new daemon serves without executing and
+#     the comparison after the swap can tell only once the drain has lifted.
+#     The running daemon's status is read before the check, and again before
+#     the drain when it didn't report executing then; the reviewer check runs
+#     at that point if it does now. A release with the same daemon bytes reads
+#     it only there, since an unchanged daemon keeps running.
 #   - A changed, running daemon is drained, never stopped, before the swap. The
 #     new bundle's freesided sends every drain request. A failure or interrupt
 #     before the new app verifies cancels only this run's drain and puts back
@@ -83,6 +92,7 @@ configure_update_transaction() {
     drain_error=""
     drain_stuck_after=600
     old_daemon_executes=false
+    review_approval_checked=false
     daemon_unchanged=false
     update_lift_seen=false
     bundled_daemon=""
@@ -831,12 +841,25 @@ registration_is_current() {
     [[ "$(defaults read "$bundle_id" "$registration_marker" 2>/dev/null)" == 1 ]]
 }
 
+run_database_check() {
+    local review_flag=""
+    if [[ "$target" == prod && "$old_daemon_executes" == true ]]; then
+        review_flag=-require-review-approval
+    fi
+    "$bundled_daemon" check-database -environment "$target" -db "$db_path" \
+        -state-dir "$daemon_state_dir" ${review_flag:+"$review_flag"} ||
+        die "the new freesided failed its database check; the installed app and daemon are unchanged"
+    [[ -z "$review_flag" ]] || review_approval_checked=true
+}
+
 check_new_daemon_database() {
     if [[ -e "$db_path" ]]; then
+        if [[ "$daemon_unchanged" == false ]] && ! cmp -s "$installed_daemon" "$bundled_daemon" &&
+            daemon_executes "$bundled_daemon"; then
+            old_daemon_executes=true
+        fi
         echo "$transaction_name: checking the new freesided against a copy of the $target database"
-        "$bundled_daemon" check-database -environment "$target" -db "$db_path" \
-            -state-dir "$daemon_state_dir" ||
-            die "the new freesided failed its database check; the installed app and daemon are unchanged"
+        run_database_check
     else
         echo "$transaction_name: skipped the database check: the $target tier has no database yet"
     fi
@@ -855,9 +878,15 @@ drain_running_daemon() {
         drain_flag=-force
         drain_kind="forced drain"
     fi
-    if daemon_executes "$bundled_daemon"; then
+    if [[ "$old_daemon_executes" == false ]] && daemon_executes "$bundled_daemon"; then
         old_daemon_executes=true
+    fi
+    if [[ "$old_daemon_executes" == true ]]; then
         echo "$transaction_name: the running daemon executes; the new one must execute too"
+        if [[ "$target" == prod && "$review_approval_checked" == false && -e "$db_path" ]]; then
+            echo "$transaction_name: the reviewer approval wasn't checked with the database; checking it before the drain"
+            run_database_check
+        fi
     fi
     drain_requested=true
     trap undo_update EXIT
