@@ -234,8 +234,12 @@
 // stderr stays apart. The inbox steers a running turn, Cancel sends
 // session/cancel before the process is ended, and the relay's turn records are
 // written to acp-result.json for the launch to return; a clean exit alone
-// proves no turn. Nothing routes to it, and it never exports.
-// Rationale: devlog/2026-12-17-1940-antigravity-acp-relay.md.
+// proves no turn. Once the process has ended, the feed discards its unread
+// input and closes that input only after the relay has read the end of its
+// output, so a turn the CLI left unfinished reads lost, never failed,
+// whichever pipe closes first. Nothing routes to it, and it never exports.
+// Rationale: devlog/2026-12-17-1940-antigravity-acp-relay.md and
+// devlog/2026-12-18-2101-antigravity-feed-close-order.md.
 //
 // SignInAntigravity (antigravity_signin.go) runs the sign-in at the host's own
 // terminal, creates a fresh home, and checks it with a confined model list.

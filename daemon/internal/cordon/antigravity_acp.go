@@ -234,11 +234,11 @@ func (f *acpFeed) stdin() io.Reader { return f.toAgentR }
 func (f *acpFeed) stdout() io.Writer { return f.fromAgentW }
 
 func (f *acpFeed) agentEnded() {
-	f.markExited()
-	go func() { _, _ = io.Copy(io.Discard, f.toAgentR) }()
+	f.exitOnce.Do(func() {
+		close(f.exited)
+		go func() { _, _ = io.Copy(io.Discard, f.toAgentR) }()
+	})
 }
-
-func (f *acpFeed) markExited() { f.exitOnce.Do(func() { close(f.exited) }) }
 
 func (f *acpFeed) start(ctx context.Context, stopWatch context.CancelFunc) {
 	f.started, f.stopWatch = true, stopWatch
@@ -264,9 +264,8 @@ func (f *acpFeed) start(ctx context.Context, stopWatch context.CancelFunc) {
 func (f *acpFeed) stop() (acpResultRecord, error) {
 	var runErr error
 	f.stopOnce.Do(func() {
-		f.markExited()
+		f.agentEnded()
 		_ = f.fromAgentW.Close()
-		_ = f.toAgentR.CloseWithError(io.ErrClosedPipe)
 		if f.started {
 			f.unwatch()
 			runErr = <-f.done
@@ -274,6 +273,7 @@ func (f *acpFeed) stop() (acpResultRecord, error) {
 		if f.relay != nil {
 			<-f.relay.Done()
 		}
+		_ = f.toAgentR.CloseWithError(io.ErrClosedPipe)
 		_ = f.cfg.Policy.Close()
 		f.mu.Lock()
 		if f.relay != nil {
@@ -295,7 +295,11 @@ func (f *acpFeed) run(ctx context.Context) error {
 		runErr = f.converse(ctx, relay)
 	}
 	runErr = errors.Join(runErr, f.closeInput())
-	_ = f.toAgentW.Close()
+	select {
+	case <-f.exited:
+	default:
+		_ = f.toAgentW.Close()
+	}
 	return runErr
 }
 
