@@ -284,15 +284,15 @@ struct RoutingPolicyEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(ask: "Change Agent Order")
+            ReaderSheetHeader(title: "Change Agent Order")
             VStack(alignment: .leading, spacing: 20) {
                 RoutingPolicyNotices(model: model)
                 if let draft = model.draft {
                     editor(draft)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, ReaderSheetScale.inset)
+            .padding(.bottom, 20)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .readerTreatment()

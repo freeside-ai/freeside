@@ -203,7 +203,7 @@ struct PoolLimitEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(ask: "Edit Pool Limits", binding: poolID)
+            ReaderSheetHeader(title: "Edit Pool Limits", context: poolID)
             VStack(alignment: .leading, spacing: ReaderScale.groupGap + 4) {
                 if let pool = model.pools.first(where: { $0.pool.id == poolID })?.pool {
                     form(pool)
@@ -217,8 +217,8 @@ struct PoolLimitEditor: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, ReaderSheetScale.inset)
+            .padding(.bottom, 20)
         }
         .readerTreatment()
         .onChange(of: model.settled) { _, result in

@@ -79,7 +79,8 @@
             window.orderBack(nil)
             for _ in 0..<100 where window.attachedSheet == nil { try await Task.sleep(for: .milliseconds(30)) }
             sheet = try #require(window.attachedSheet)
-            let preferred = ReaderDocumentScale.width(parentWidth: size.width)
+            let preferred = ReaderSheetScale.width(
+                ReaderSheetScale.writingWidth, presenterWidth: size.width)
             try await settle { $0 == preferred }
         }
 
@@ -102,6 +103,7 @@
                     isPresented = true
                 }
                 .sheet(isPresented: $isPresented, content: content)
+                .measuresSheetPresenter()
         }
     }
 

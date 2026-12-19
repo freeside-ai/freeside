@@ -164,9 +164,9 @@ No sheet but one uses a navigation bar: the iPhone New Task composer puts
 Cancel and Submit in its bar, the iOS form idiom (owner decision ◆3,
 4 Nov 2026, `devlog/2026-11-04-1251-settings-usage-gate-answers.md`), and
 draws no header, since its placeholder is the ask. Every other sheet opens
-with its ask inline in the
-serif (`FreesideSheetHeader`, clamped to two lines where an attachment's
-claim label could push the footer off the sheet) and ends in a Freeside
+with its title inline in the
+serif (`ReaderSheetHeader`, or `ReaderDocumentHeader`, which scrolls where an
+attachment's claim label could push the footer off the sheet) and ends in a Freeside
 footer row fixed outside the scroll, a Cancel and submit pair or a reader's
 single secondary Done that Return and Escape both dismiss
 (`devlog/2026-09-12-0945-chrome-under-design-language.md`). The
@@ -174,9 +174,10 @@ writing, proposal, and confirmation sheets are Reader sheets (#4872): New
 Task and its recovery sheet, the message composers, start with changes,
 approve with changes, snooze, every confirmation, and Pending Stops open
 with a title and an optional line of context instead of an eyebrow and an
-ask. Devices, the iPhone's notification setup, reviewer output, and the
-iPhone specification and diff readers still take the whole R11 shape, an
-eyebrow keyword over the ask. The attachment readers keep the title alone; conversation
+ask. The document, attachment, and reviewer output readers (#4873) and the
+Change Agent Order and Edit Pool Limits sheets in Settings (#4922) open the
+same way. Devices and the iPhone's notification setup still take the whole
+R11 shape, an eyebrow keyword over the ask. Conversation
 attachments are outside the refined-interfaces sweeps.
 
 ## Open Questions

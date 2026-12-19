@@ -1,21 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
-    import AppKit
-#endif
-
-enum ReaderDocumentScale {
-    static let preferredWidth: CGFloat = 720
-    static let minimumWidth: CGFloat = 380
-    static let parentMargin: CGFloat = 20
-    static let inset: CGFloat = 20
-
-    static func width(parentWidth: CGFloat?) -> CGFloat {
-        guard let parentWidth else { return preferredWidth }
-        return min(preferredWidth, max(minimumWidth, parentWidth - 2 * parentMargin))
-    }
-}
-
 struct ReaderDocumentHeader: View {
     let title: String
     var context: String? = nil
@@ -55,7 +39,7 @@ struct ReaderDocumentSheet<Content: View>: View {
     var body: some View {
         switch reading {
         case .scrolling:
-            framed(SpecApprovalReaderViewport(inset: ReaderDocumentScale.inset) { content })
+            framed(SpecApprovalReaderViewport(inset: ReaderSheetScale.inset) { content })
                 .modifier(ReaderDocumentPresentation())
         case .filling:
             framed(content.frame(maxWidth: .infinity, maxHeight: .infinity))
@@ -63,15 +47,15 @@ struct ReaderDocumentSheet<Content: View>: View {
         case .still:
             framed(
                 content
-                    .padding(ReaderDocumentScale.inset)
+                    .padding(ReaderSheetScale.inset)
                     .frame(maxWidth: .infinity, alignment: .topLeading))
         }
     }
 
     private var header: some View {
         ReaderDocumentHeader(title: title, context: context)
-            .padding(.horizontal, ReaderDocumentScale.inset)
-            .padding(.top, ReaderDocumentScale.inset)
+            .padding(.horizontal, ReaderSheetScale.inset)
+            .padding(.top, ReaderSheetScale.inset)
             .padding(.bottom, 14)
     }
 
@@ -96,63 +80,18 @@ struct ReaderDocumentSheet<Content: View>: View {
 }
 
 private struct ReaderDocumentPresentation: ViewModifier {
-    #if os(macOS)
-        @State private var parentWidth: CGFloat?
-    #endif
+    @Environment(\.sheetPresenterSize) private var presenterSize
 
     func body(content: Content) -> some View {
         #if os(macOS)
             content
-                .frame(width: ReaderDocumentScale.width(parentWidth: parentWidth))
+                .frame(
+                    width: ReaderSheetScale.width(
+                        ReaderSheetScale.writingWidth, presenterWidth: presenterSize?.width)
+                )
                 .frame(minHeight: 420, idealHeight: 640)
-                .background { SheetParentWidthReader(width: $parentWidth) }
         #else
             content.freesideSheetPresentation()
         #endif
     }
 }
-
-#if os(macOS)
-    private struct SheetParentWidthReader: NSViewRepresentable {
-        @Binding var width: CGFloat?
-
-        func makeNSView(context: Context) -> SheetParentWidthView {
-            let view = SheetParentWidthView()
-            view.report = { width = $0 }
-            return view
-        }
-
-        func updateNSView(_ view: SheetParentWidthView, context: Context) {
-            view.report = { width = $0 }
-        }
-    }
-
-    private final class SheetParentWidthView: NSView {
-        var report: ((CGFloat) -> Void)?
-        private var observation: NSObjectProtocol?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            observation.map(NotificationCenter.default.removeObserver)
-            observation = nil
-            guard window != nil else { return }
-            observation = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResizeNotification, object: nil, queue: .main
-            ) { [weak self] note in
-                let resized = (note.object as? NSWindow).map(ObjectIdentifier.init)
-                MainActor.assumeIsolated {
-                    guard let self, let parent = self.window?.sheetParent, resized == ObjectIdentifier(parent)
-                    else { return }
-                    self.measure()
-                }
-            }
-            measure()
-            DispatchQueue.main.async { [weak self] in self?.measure() }
-        }
-
-        private func measure() {
-            guard let parent = window?.sheetParent else { return }
-            report?(parent.contentLayoutRect.width)
-        }
-    }
-#endif
