@@ -23,6 +23,20 @@ var codexCordonedReview = cordonedReviewVendor{
 	result:       reviewjournal.CodexReviewFinalMessage,
 	normalize:    reviewjournal.NormalizeCodexReview,
 	verify:       reviewjournal.CodexReviewSourceOutcome.VerifyCodexEvidence,
+	confirm:      confirmCodexReviewConfiguration,
+}
+
+func confirmCodexReviewConfiguration(
+	_ context.Context, s *cordonedReviewSource, _ domain.InvocationID, res cordon.LaunchResult,
+) error {
+	if res.EndedBy != cordon.EndedByExited || res.Configuration == s.cfg.configurationDigest {
+		return nil
+	}
+	return &exec.ReviewSourceFailure{
+		Class: domain.ReviewFailureTransient,
+		Err: fmt.Errorf("the review ran under configuration %q, and the approved one is %s",
+			res.Configuration, s.cfg.configurationDigest),
+	}
 }
 
 func codexCordonedReviewArgs(s *cordonedReviewSource, req exec.ReviewRequest, runID string) ([]string, error) {
@@ -57,8 +71,9 @@ func launchCodexCordonedReview(
 		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
 		Prompt:       []byte(reviewjournal.CodexReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
 		Instructions: start.instructions, Args: start.args, Credential: snapshot, RequireProof: true,
-		Checkout: workspaceSeeder{workspace: req.Workspace},
-		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
+		Configuration: s.cfg.configurationDigest,
+		Checkout:      workspaceSeeder{workspace: req.Workspace},
+		Inputs:        start.inputs, InputBlobs: s.cfg.inputBlobs,
 	}
 	return func(ctx context.Context) (cordon.LaunchResult, error) { return s.cfg.backend.CodexReview(ctx, launch) }, nil
 }

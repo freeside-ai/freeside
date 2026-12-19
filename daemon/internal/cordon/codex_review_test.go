@@ -60,7 +60,7 @@ func codexReviewRequest(t *testing.T, id string) CodexReviewRequest {
 		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main",
 		HeadSHA: "0123456789abcdef0123456789abcdef01234567", Prompt: []byte("review the candidate"),
 		Instructions: []byte("# Review instructions\n"), Args: codexFixtureArgs(),
-		Credential: snapshot, Checkout: &fakeSeeder{},
+		Credential: snapshot, Checkout: &fakeSeeder{}, Configuration: "sha256:review-configuration",
 	}
 }
 
@@ -106,8 +106,11 @@ func TestCodexReviewKeepsTheSnapshotOutOfTheRunAndRelaysItsToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CodexReview: %v", err)
 		}
-		if got.EndedBy != EndedByExited || got.ExitCode != 0 {
+		if got.EndedBy != EndedByExited || got.ExitCode != 0 || got.Configuration != req.Configuration {
 			t.Fatalf("CodexReview = %+v", got)
+		}
+		if recovered, err := b.RecoverReview(t.Context(), id); err != nil || recovered != got {
+			t.Fatalf("RecoverReview = %+v, %v; want the run's own end and configuration %+v", recovered, err, got)
 		}
 		if snapshotDuringRun {
 			t.Fatal("the staged snapshot was still on disk while the CLI ran")

@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -178,4 +181,15 @@ func (b *Backend) sealedCodexCatalog(ctx context.Context, model string) ([]byte,
 		b.codexSeal.proven[model] = true
 	}
 	return bytes.Clone(b.codexSeal.catalog), nil
+}
+
+func CodexReviewLaunchDigest(args []string) domain.Digest {
+	body, err := json.Marshal(slices.Concat(
+		args, codexClosureArgs("<catalog>"), codexProviderArgs(codexRelayName, "<relay>"),
+		[]string{"-", codexRefreshVariable, codexUpstream, reviewjournal.ReviewFindingsJSONSchema},
+	))
+	if err != nil {
+		panic(fmt.Sprintf("marshal the Codex review launch: %v", err))
+	}
+	return domain.Digest(contentaddr.Sum(body))
 }

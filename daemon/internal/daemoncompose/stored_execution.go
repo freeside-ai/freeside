@@ -235,12 +235,16 @@ func ManualInitiatorLookup(
 	}
 }
 
-func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverConfig, error) {
+func storedRunConfig(projects []RunSettings, launch RunLaunch) ClaudeDriverConfig {
 	launch.Served = make([]ServedProject, 0, len(projects))
 	for _, project := range projects {
 		launch.Served = append(launch.Served, project.servedProject())
 	}
-	cfg := NewClaudeDriverConfig(projects[0], launch)
+	return NewClaudeDriverConfig(projects[0], launch)
+}
+
+func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverConfig, error) {
+	cfg := storedRunConfig(projects, launch)
 	if cfg.Judgments == (JudgmentConfig{}) {
 		return cfg, nil
 	}

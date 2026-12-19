@@ -187,6 +187,10 @@ type cordonAdapterStandingDocument struct {
 	Bindings []cordonAdapterStandingBinding `json:"bindings"`
 }
 
+type codexProofAccessFunc func(
+	context.Context, domain.AuthIdentityID, credential.CodexAdmissionGeneration,
+) (runnerio.CodexAccessSnapshot, error)
+
 type CordonAdapterProof struct {
 	Store             *store.Store
 	Selection         func(context.Context) (*engine.AgentSelection, error)
@@ -199,7 +203,7 @@ type CordonAdapterProof struct {
 	Logger            *slog.Logger
 	Reviewer          cordonReviewer
 	CodexWriter       codexWriteLauncher
-	CodexAccess       func(context.Context, domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error)
+	CodexAccess       codexProofAccessFunc
 	CodexWriterAccess codexWriterAccessFunc
 	Antigravity       *antigravityReviews
 
@@ -1187,7 +1191,9 @@ func (p *CordonAdapterProof) prepareReview(ctx context.Context, agent engine.Rol
 }
 
 func (p *CordonAdapterProof) prepareCodexReview(ctx context.Context, agent engine.RoleAgent) (cordonReviewProofRun, error) {
-	snapshot, err := p.CodexAccess(ctx, agent.Identity.ID)
+	snapshot, err := p.CodexAccess(ctx, agent.Identity.ID, credential.CodexAdmissionGeneration{
+		EnrollmentID: agent.Enrollment.ID, Generation: agent.Generation.Ordinal,
+	})
 	if err != nil {
 		err = fmt.Errorf("identity %s's access-only snapshot: %w", agent.Identity.ID, err)
 		if !errors.Is(err, credential.ErrCodexAuthNeedsReenrollment) && credential.ClassifyCodexLaunchFailure(err) == domain.ReviewFailureTransient {

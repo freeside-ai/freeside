@@ -872,8 +872,11 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 				f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: host})
 				f.proof.Reviewer = fake
 				var asked []domain.AuthIdentityID
-				f.proof.CodexAccess = func(_ context.Context, id domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
-					asked = append(asked, id)
+				var admitted []credential.CodexAdmissionGeneration
+				f.proof.CodexAccess = func(
+					_ context.Context, id domain.AuthIdentityID, generation credential.CodexAdmissionGeneration,
+				) (runnerio.CodexAccessSnapshot, error) {
+					asked, admitted = append(asked, id), append(admitted, generation)
 					if tc.accessErr != nil {
 						return runnerio.CodexAccessSnapshot{}, tc.accessErr
 					}
@@ -916,9 +919,12 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 					launched := fake.codexLaunches[0]
 					if launched.Credential.IsZero() || !launched.RequireProof ||
 						launched.Class != domain.BackendCordonedHostProcess ||
-						!slices.Equal(asked, []domain.AuthIdentityID{"codex-review"}) {
-						t.Fatalf("Codex launch = class %q, require proof %t, credential %t, identities asked %v",
-							launched.Class, launched.RequireProof, !launched.Credential.IsZero(), asked)
+						!slices.Equal(asked, []domain.AuthIdentityID{"codex-review"}) ||
+						!slices.Equal(admitted, []credential.CodexAdmissionGeneration{{
+							EnrollmentID: reviewer.Enrollment.ID, Generation: reviewer.Generation.Ordinal,
+						}}) {
+						t.Fatalf("Codex launch = class %q, require proof %t, credential %t, identities asked %v at %+v",
+							launched.Class, launched.RequireProof, !launched.Credential.IsZero(), asked, admitted)
 					}
 				}
 				if left := f.leftBehind(t); len(left) != 0 || len(fake.runs) != 0 {
@@ -983,7 +989,7 @@ func TestAnInterruptedCordonedCodexProofFailsOnlyTheCodexRow(t *testing.T) {
 		fake.noCodexCLI = true
 		f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: newProofCordon(t)})
 		f.proof.Reviewer = fake
-		f.proof.CodexAccess = func(context.Context, domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
+		f.proof.CodexAccess = func(context.Context, domain.AuthIdentityID, credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error) {
 			return testProofCodexAccess(t), nil
 		}
 		if err := f.proof.Prove(ctx); err != nil {

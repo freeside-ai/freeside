@@ -126,7 +126,7 @@ func newModelCatalogRefresh(
 		discoverClaude: discoverClaude, discoverCodex: discoverCodex, now: utcNow, logger: logger,
 	}
 	switch {
-	case nativeCodexReviewer(cfg):
+	case NativeCodexReviewer(cfg):
 		refresh.discoverCodexOnHost = credential.CodexModelCollector{
 			Store: st, InputRoot: cfg.ReviewInputRoot, List: listRetainedCodexModels(cfg),
 		}.Discover

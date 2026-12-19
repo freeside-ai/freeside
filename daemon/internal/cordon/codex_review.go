@@ -20,19 +20,20 @@ var ErrNoCodexCLI = errors.New("cordon: no Codex CLI is pinned on this host")
 const CodexHomeVariable = "CODEX_HOME"
 
 type CodexReviewRequest struct {
-	Class        domain.RunnerBackendClass
-	RunID        string
-	Repository   string
-	BaseRef      string
-	HeadSHA      string
-	Prompt       []byte
-	Instructions []byte
-	Args         []string
-	Credential   runnerio.CodexAccessSnapshot
-	RequireProof bool
-	Checkout     Seeder
-	Inputs       []runnerio.InputFile
-	InputBlobs   runnerio.InputBlobSource
+	Class         domain.RunnerBackendClass
+	RunID         string
+	Repository    string
+	BaseRef       string
+	HeadSHA       string
+	Prompt        []byte
+	Instructions  []byte
+	Args          []string
+	Credential    runnerio.CodexAccessSnapshot
+	RequireProof  bool
+	Checkout      Seeder
+	Inputs        []runnerio.InputFile
+	InputBlobs    runnerio.InputBlobSource
+	Configuration domain.Digest
 }
 
 type CodexReviewPaths struct {
@@ -54,7 +55,7 @@ func (b *Backend) CodexReview(ctx context.Context, req CodexReviewRequest) (Laun
 		class: req.Class, runID: req.RunID, kind: kindCodexReview,
 		repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.HeadSHA,
 		prompt: req.Prompt, instructions: req.Instructions, args: req.Args, credential: req.Credential,
-		requireProof: req.RequireProof, inputs: req.Inputs, inputBlobs: req.InputBlobs,
+		requireProof: req.RequireProof, configuration: req.Configuration, inputs: req.Inputs, inputBlobs: req.InputBlobs,
 		stage: func(ctx context.Context, l layout) (string, error) {
 			if err := req.Checkout.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.HeadSHA, l.checkout); err != nil {
 				return "", fmt.Errorf("cordon: copy the review's checkout: %w", err)
@@ -74,6 +75,7 @@ type codexLaunch struct {
 	args                         []string
 	credential                   runnerio.CodexAccessSnapshot
 	requireProof                 bool
+	configuration                domain.Digest
 	inputs                       []runnerio.InputFile
 	inputBlobs                   runnerio.InputBlobSource
 	stage                        func(context.Context, layout) (dir string, err error)
@@ -146,7 +148,7 @@ func (b *Backend) launchCodex(ctx context.Context, c codexLaunch) (_ LaunchResul
 		return LaunchResult{}, err
 	}
 	res, err := b.supervise(ctx, l, supervisorRequest{
-		RunID: c.runID, Kind: c.kind, CodexRelay: &codexRelayRequest{Upstream: codexUpstream},
+		RunID: c.runID, Kind: c.kind, Configuration: c.configuration, CodexRelay: &codexRelayRequest{Upstream: codexUpstream},
 		Repository: c.repository, BaseRef: c.baseRef, BaseSHA: c.baseSHA,
 		Program: supervisedProcess{
 			Argv: b.programArgv(l, b.cfg.CodexCLI, slices.Concat(c.args, codexClosureArgs(l.codexCatalog), []string{"-"})...),

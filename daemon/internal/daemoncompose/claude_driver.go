@@ -923,7 +923,7 @@ func composeClaudeDriver(
 			Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
 			VolumeLifecycleLeaser: volumeLeaser,
 		}
-		shadowReviewSource, err = newWardedReviewSource(ShadowReviewProvider(), ward.CodexReviewSourceConfig{
+		shadowReviewSource, err = newWardedReviewSource(ClaudeDriverConfig{ReviewProvider: ShadowReviewProvider()}, ward.CodexReviewSourceConfig{
 			Review: shadowConfig, Journal: adapters.Journal,
 			WorkspaceSizeMB: cfg.ShadowReviewWorkspaceSizeMB,
 			AuthMode:        runnerio.CodexAuthSetupToken, AuthIdentityID: cfg.ShadowReviewAuthIdentityID,
@@ -969,7 +969,7 @@ func composeClaudeDriver(
 			}.Read),
 		}
 		codexAccess = reviewerCodexAccess(cfg, st, reviewConfig)
-		reviewSource, err = newWardedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
+		reviewSource, err = newWardedReviewSource(cfg, sourceConfig, claudeLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
 		}
@@ -1130,13 +1130,15 @@ func composeClaudeDriver(
 			cordonProof.ProveAntigravity = cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity
 		}
 		if cordonBackend != nil && codexAccess != nil {
-			cordonProof.CodexAccess = func(ctx context.Context, identity domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
+			cordonProof.CodexAccess = func(
+				ctx context.Context, identity domain.AuthIdentityID, admitted credential.CodexAdmissionGeneration,
+			) (runnerio.CodexAccessSnapshot, error) {
 				if identity != cfg.ReviewAuthIdentityID {
 					return runnerio.CodexAccessSnapshot{}, fmt.Errorf(
 						"%w: the reviewer line runs identity %s, and the daemon delivers only %s's credential",
 						runnerio.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
 				}
-				return codexAccess(ctx, cordonAdapterProofRunID, nil)
+				return codexAccess(ctx, cordonAdapterProofRunID, &admitted)
 			}
 		}
 		if cordonBackend != nil {
@@ -1711,12 +1713,16 @@ func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuth
 }
 
 func newWardedReviewSource(
-	provider ward.RoutedReviewProvider, sourceConfig ward.CodexReviewSourceConfig,
+	cfg ClaudeDriverConfig, sourceConfig ward.CodexReviewSourceConfig,
 	claudeLifecycle *ward.CodexReviewLifecycle,
 ) (exec.ReviewSource, error) {
+	provider := cfg.ReviewProvider
 	sourceConfig.Admit = refuseWardReviewLaunch
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
+		if NativeCodexReviewer(cfg) {
+			return noWardedReview{harness: provider.HarnessClient, intents: sourceConfig.Journal}, nil
+		}
 		return ward.NewCodexReviewSource(sourceConfig)
 	case domain.AgentVendorClaude:
 		sourceConfig.Lifecycle = claudeLifecycle
@@ -1783,6 +1789,9 @@ func ClaudeReviewConfigurationDigest(cfg ClaudeDriverConfig) (domain.Digest, err
 	provider := cfg.ReviewProvider
 	if provider.Vendor == domain.AgentVendorAntigravity {
 		return antigravityReviewConfigurationDigest(cfg)
+	}
+	if provider.Vendor == domain.AgentVendorCodex && NativeCodexReviewer(cfg) {
+		return codexReviewConfigurationDigest(cfg)
 	}
 	digest, err := provider.ConfigurationDigest(RoutedReviewConfig(provider, ward.CodexReviewConfig{
 		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",

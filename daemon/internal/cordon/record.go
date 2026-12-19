@@ -14,6 +14,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -133,6 +134,7 @@ type supervisorRequest struct {
 	AskUsage        bool               `json:"ask_usage,omitempty"`
 	Model           string             `json:"model,omitempty"`
 	CodexRelay      *codexRelayRequest `json:"codex_relay,omitempty"`
+	Configuration   domain.Digest      `json:"configuration,omitempty"`
 }
 
 func (r supervisorRequest) check(runID string) error {
@@ -162,15 +164,20 @@ func (r supervisorRequest) check(runID string) error {
 	return nil
 }
 
-func readRequestKind(l layout, runID string) (launchKind, error) {
+func readRequest(l layout, runID string) (supervisorRequest, error) {
 	var req supervisorRequest
 	if err := readRecord(l.request, &req); err != nil {
-		return "", err
+		return supervisorRequest{}, err
 	}
 	if err := req.check(runID); err != nil {
-		return "", fmt.Errorf("%w: %w", errMalformedRecord, err)
+		return supervisorRequest{}, fmt.Errorf("%w: %w", errMalformedRecord, err)
 	}
-	return req.Kind, nil
+	return req, nil
+}
+
+func readRequestKind(l layout, runID string) (launchKind, error) {
+	req, err := readRequest(l, runID)
+	return req.Kind, err
 }
 
 const claimVersion = "freeside.cordon.claim/v1"
