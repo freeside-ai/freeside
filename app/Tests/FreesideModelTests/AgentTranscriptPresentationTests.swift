@@ -411,7 +411,7 @@ import Testing
         #expect(Presentation.Format(.claude_stream_json) == .claude)
         #expect(Presentation.Format(.codex_jsonl) == .codex)
         #expect(Presentation.Format(.antigravity_stream_json) == .antigravity)
-        #expect(Presentation.Format(.acp) == .raw)
+        #expect(Presentation.Format(.acp) == .acp)
         #expect(Presentation.Format(.unknown) == .raw)
 
         let finished =
@@ -542,6 +542,15 @@ import Testing
                 #"{"event":"step_update","step_update":{"step_index":6,"step_type":"agent_response","state":"DONE","text_delta":"Checking café 🚀."}}"#,
                 at: 6)
             return lines
+        case .acp:
+            return [
+                #"{"dir":"out","msg":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"Fix the café 🚀."}]}}}"#,
+                "agy: retrying transport",
+                "",
+                #"{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c1","kind":"read","title":"read_file(a)","status":"in_progress"}}}}"#,
+                #"{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}}}}"#,
+                #"{"dir":"in","msg":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}"#,
+            ]
         case .raw:
             return try chunkedStreamLines(for: .claude)
         }
@@ -557,7 +566,7 @@ import Testing
         return nil
     }
 
-    @Test(arguments: [AgentTranscriptPresentation.Format.claude, .codex, .antigravity, .raw])
+    @Test(arguments: [AgentTranscriptPresentation.Format.claude, .codex, .antigravity, .acp, .raw])
     func incrementalParsingMatchesOneShotAcrossChunkBoundaries(format: AgentTranscriptPresentation.Format) throws {
         let lines = try Self.chunkedStreamLines(for: format)
         let bytes = Array(lines.joined(separator: "\n").utf8)

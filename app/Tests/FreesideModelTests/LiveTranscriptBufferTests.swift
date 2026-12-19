@@ -186,6 +186,40 @@ import Testing
         #expect(trimmedWithPartialLine)
     }
 
+    @Test func anACPUpdateChangesItsShownCallInPlaceAndAGapRebuilds() {
+        func update(_ fields: String) -> String {
+            #"{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"update":{\#(fields)}}}}"# + "\n"
+        }
+        func states(_ value: AgentTranscriptPresentation) -> [AgentTranscriptPresentation.ToolCall.State] {
+            value.entries.compactMap { if case .toolCall(let call) = $0 { call.state } else { nil } }
+        }
+        var buffer = LiveTranscriptBuffer()
+        let call = update(
+            #""sessionUpdate":"tool_call","toolCallId":"c1","kind":"read","title":"read_file(a)","status":"in_progress""#
+        )
+        #expect(buffer.take(Self.answer(.live, live: Self.live(call, start: 0))) == .showLive)
+        let first = buffer.presentation(format: .acp)
+        #expect(states(first) == [.running])
+
+        let done = update(#""sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed""#)
+        let split = done.index(done.startIndex, offsetBy: 30)
+        buffer.append(Self.live(String(done[..<split]), start: buffer.end))
+        #expect(states(buffer.presentation(format: .acp)) == [.running])
+        buffer.append(Self.live(String(done[split...]), start: buffer.end))
+        let second = buffer.presentation(format: .acp)
+        #expect(states(second) == [.done])
+        #expect(second.entries.map(\.id) == first.entries.map(\.id))
+        #expect(second == AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false, format: .acp))
+
+        #expect(buffer.presentation(format: .claude).entries.isEmpty)
+        #expect(buffer.presentation(format: .acp) == second)
+
+        buffer.append(Self.live(done, start: 900, omitted: true))
+        let rebuilt = buffer.presentation(format: .acp)
+        #expect(rebuilt == AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false, format: .acp))
+        #expect(states(rebuilt) == [.doneWithoutPermission])
+    }
+
     private static func assistantMessage(_ text: String) -> String {
         #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"\#(text)"}]}}"# + "\n"
     }

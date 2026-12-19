@@ -24,7 +24,7 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
         package static let longOutputLineCount = 8
         package static let tailLineLimit = 4
 
-        init(_ text: String) {
+        package init(_ text: String) {
             self.text = text
             let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
             lineCount = lines.count
@@ -97,12 +97,18 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
         case message(id: Int, text: String)
         case reasoning(Reasoning)
         case work(Work)
+        case prompt(id: Int, text: String)
+        case toolCall(ToolCall)
+        case turnEnding(TurnEnding)
+        case note(id: Int, Note)
 
         package var id: Int {
             switch self {
-            case .message(let id, _): id
+            case .message(let id, _), .prompt(let id, _), .note(let id, _): id
             case .reasoning(let reasoning): reasoning.id
             case .work(let work): work.id
+            case .toolCall(let call): call.id
+            case .turnEnding(let ending): ending.id
             }
         }
     }
@@ -203,10 +209,19 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
             } else if ranges.isEmpty {
                 ranges.append(0..<0)
             }
-            let (entries, result, underWay) = builder.finish(streamEnded: streamEnded)
+            let entries: [Entry]
+            var result: Result?
+            var underWay: Call?
+            var contextUse: ContextUse?
+            if format == .acp {
+                (entries, contextUse) = builder.acp.finish(streamEnded: streamEnded)
+            } else {
+                (entries, result, underWay) = builder.finish(streamEnded: streamEnded)
+            }
             return AgentTranscriptPresentation(
-                entries: entries, underWay: underWay, result: result, unreadable: unreadable, bytes: bytes,
-                lineRanges: ranges, endsWithPartialLine: partial)
+                entries: entries, underWay: underWay, result: result, contextUse: contextUse,
+                reportsTurns: format == .acp, unreadable: unreadable, bytes: bytes, lineRanges: ranges,
+                endsWithPartialLine: partial)
         }
 
         private mutating func parseCompletedLine(_ line: some Collection<UInt8>, number: Int) {
@@ -222,6 +237,8 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
     package let entries: [Entry]
     package let underWay: Call?
     package let result: Result?
+    package let contextUse: ContextUse?
+    package let reportsTurns: Bool
     package let unreadable: [Line]
     package let endsWithPartialLine: Bool
     private let bytes: [UInt8]
@@ -231,6 +248,15 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
     package var byteCount: Int { bytes.count }
 
     package var failedEnding: String {
+        if reportsTurns {
+            let showsEnding = entries.contains { entry in
+                if case .turnEnding = entry { return true }
+                return false
+            }
+            return showsEnding
+                ? "The invocation failed. Each turn above shows its own ending."
+                : "The invocation failed, and its transcript shows no turn."
+        }
         guard let result else { return "The run ended without a final message." }
         if !result.isError { return "The agent sent a final message, but the invocation failed." }
         if result.subtype == "error_max_turns" { return "The agent stopped at its turn limit." }
@@ -238,14 +264,15 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
     }
 
     package enum Format: Sendable, Equatable {
-        case claude, codex, antigravity, raw
+        case claude, codex, antigravity, acp, raw
 
         package init(_ tag: Components.Schemas.InvocationTranscriptFormat) {
             switch tag {
             case .claude_stream_json: self = .claude
             case .codex_jsonl: self = .codex
             case .antigravity_stream_json: self = .antigravity
-            case .acp, .unknown: self = .raw
+            case .acp: self = .acp
+            case .unknown: self = .raw
             }
         }
 
@@ -265,12 +292,14 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
     }
 
     private init(
-        entries: [Entry], underWay: Call?, result: Result?, unreadable: [Line], bytes: [UInt8],
-        lineRanges: [Range<Int>], endsWithPartialLine: Bool
+        entries: [Entry], underWay: Call?, result: Result?, contextUse: ContextUse?, reportsTurns: Bool,
+        unreadable: [Line], bytes: [UInt8], lineRanges: [Range<Int>], endsWithPartialLine: Bool
     ) {
         self.entries = entries
         self.underWay = underWay
         self.result = result
+        self.contextUse = contextUse
+        self.reportsTurns = reportsTurns
         self.unreadable = unreadable
         self.bytes = bytes
         self.lineRanges = lineRanges
@@ -285,6 +314,7 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
         }
 
         let format: Format
+        var acp = ACPTranscriptReader()
         var items: [Item] = []
         var calls: [Call] = []
         var callIndexByToolUseID: [String: Int] = [:]
@@ -301,6 +331,7 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
             case .claude: applyClaude(object)
             case .codex: applyCodex(object)
             case .antigravity: applyAntigravity(object)
+            case .acp: acp.apply(object)
             case .raw: false
             }
         }

@@ -185,17 +185,24 @@ private actor HeldTranscriptTransport: ClientTransport {
     @Test func aMissingOrUnknownFormatReadsAsUnknownAndANullOneFails() async throws {
         let runID = RunFixtures.activeRunID
         let invocationID = "inv-\(runID)-2"
-        let cases: [(@Sendable (inout [String: Any]) -> Void, Components.Schemas.InvocationTranscriptFormat)] = [
-            ({ $0["format"] = nil }, .unknown),
-            ({ $0["format"] = "jsonrpc_v9" }, .unknown),
-            ({ $0["format"] = "acp" }, .acp),
-        ]
-        for (rewrite, format) in cases {
+        let cases:
+            [(
+                @Sendable (inout [String: Any]) -> Void, Components.Schemas.InvocationTranscriptFormat,
+                AgentTranscriptPresentation.Format
+            )] = [
+                ({ $0["format"] = nil }, .unknown, .raw),
+                ({ $0["format"] = "jsonrpc_v9" }, .unknown, .raw),
+                ({ $0["format"] = "acp" }, .acp, .acp),
+            ]
+        for (rewrite, format, reader) in cases {
             let answer = try await coordinator(rewrite: rewrite).invocationTranscript(
                 runID: runID, invocationID: invocationID)
             #expect(answer.format == format)
             #expect(Array(answer.live?.value1.records.data ?? []) == Array(RunFixtures.runningTranscript.utf8))
-            #expect(AgentTranscriptPresentation.Format(answer.format) == .raw)
+            #expect(AgentTranscriptPresentation.Format(answer.format) == reader)
+            let shown = AgentTranscriptPresentation(
+                bytes: Array(RunFixtures.runningTranscript.utf8), streamEnded: false, format: reader)
+            #expect(shown.entries.isEmpty)
         }
         await #expect(throws: (any Error).self) {
             try await coordinator(rewrite: { $0["format"] = NSNull() }).invocationTranscript(
