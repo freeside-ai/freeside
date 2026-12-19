@@ -6,6 +6,7 @@ struct AgentTranscriptSheet: View {
     enum Outcome: Equatable {
         case finished
         case failed
+        case ended
         case running
     }
 
@@ -342,7 +343,7 @@ struct AgentTranscriptSheet: View {
 
     @ViewBuilder
     private func scrolled(_ presentation: AgentTranscriptPresentation) -> some View {
-        let openAtFirst = outcome == .failed ? presentation.finalFailureFolds : []
+        let openAtFirst = (outcome == .failed ? presentation.finalFailureFolds : []).union(presentation.proposalFolds)
         let shown = Group {
             if showsRawLines {
                 RawView(presentation: presentation, mediaType: mediaType, lazy: rendersScrollableContent)
@@ -570,30 +571,52 @@ private struct ConversationContent: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
+        let conversation = TranscriptConversation(
+            presentation: presentation, prompt: prompt, operatorMessages: operatorMessages)
         TranscriptStack(lazy: lazy, spacing: TranscriptLayout.entryGap) {
             if let prompt {
                 PromptBubble(text: prompt)
             }
             switch outcome {
-            case .finished:
+            case .finished, .ended:
                 FoldRow(
-                    isOpen: fold("worked"), isFoldable: !presentation.entries.isEmpty
+                    isOpen: fold("worked"), isFoldable: !conversation.folded.isEmpty
                 ) {
-                    Text(AgentTranscriptSheetText.worked(workingTime, locale: locale))
+                    VStack(alignment: .leading, spacing: 4) {
+                        if outcome == .ended {
+                            Text(AgentTranscriptSheetText.invocationEnded)
+                                .font(FreesideFont.readerChoice)
+                                .foregroundStyle(Color.ink)
+                            Text(AgentTranscriptSheetText.outcomeUnreported)
+                                .foregroundStyle(Color.ink)
+                        }
+                        Text(
+                            AgentTranscriptSheetText.worked(
+                                workingTime, foldedTurns: conversation.foldedEndings, locale: locale)
+                        )
                         .foregroundStyle(Color.inkDim)
+                    }
+                    .multilineTextAlignment(.leading)
                 }
                 .padding(.bottom, 12)
                 .overlay(alignment: .bottom) { ReaderRule() }
                 if fold("worked").wrappedValue {
-                    entries
-                    if presentation.result?.message != nil || presentation.result?.answer != nil { ReaderRule() }
+                    entries(conversation.folded)
+                    if presentation.result?.message != nil || presentation.result?.answer != nil
+                        || !conversation.shown.isEmpty
+                    {
+                        ReaderRule()
+                    }
                 }
+                entries(conversation.shown)
                 ending
-                messages
+                messages(conversation.trailing)
+                contextUse
             case .failed:
-                entries
+                entries(conversation.rows)
                 ending
-                messages
+                messages(conversation.trailing)
+                contextUse
                 VStack(alignment: .leading, spacing: 4) {
                     Text(AgentTranscriptSheetText.failed(workingTime, locale: locale))
                         .font(FreesideFont.readerChoice)
@@ -611,11 +634,12 @@ private struct ConversationContent: View {
                     Text("Earlier activity isn't shown")
                         .foregroundStyle(Color.inkDim)
                 }
-                entries
+                entries(conversation.rows)
                 if let call = presentation.underWay {
                     CallRow(call: call, fold: fold)
                 }
-                messages
+                messages(conversation.trailing)
+                contextUse
             }
             if unreadableCount > 0 {
                 unreadable
@@ -640,22 +664,31 @@ private struct ConversationContent: View {
         }
     }
 
-    private var messages: some View {
-        ForEach(operatorMessages, id: \.command_id) { message in
+    private func messages(_ messages: [Components.Schemas.OperatorMessage]) -> some View {
+        ForEach(messages, id: \.command_id) { message in
             OperatorMessageBubble(message: message)
         }
     }
 
     @ViewBuilder
-    private var entries: some View {
-        ForEach(presentation.entries) { entry in
-            switch entry {
-            case .message(_, let text):
-                MessageText(text: text)
-            case .reasoning(let reasoning):
+    private var contextUse: some View {
+        if let use = presentation.contextUse {
+            Text(AgentTranscriptSheetText.contextUse(use)).foregroundStyle(Color.inkDim)
+        }
+    }
+
+    private func entries(_ rows: [TranscriptConversation.Row]) -> some View {
+        ForEach(rows) { row in
+            switch row {
+            case .operatorMessage(let message): OperatorMessageBubble(message: message)
+            case .entry(.message(_, let text)): MessageText(text: text)
+            case .entry(.reasoning(let reasoning)):
                 ReasoningRow(reasoning: reasoning, isOpen: fold("thought-\(reasoning.id)"))
-            case .work(let work):
-                WorkGroup(work: work, fold: fold)
+            case .entry(.work(let work)): WorkGroup(work: work, fold: fold)
+            case .entry(.prompt(_, let text)): PromptBubble(text: text)
+            case .entry(.toolCall(let call)): ToolCallRow(call: call, fold: fold)
+            case .entry(.turnEnding(let ending)): TurnEndingRow(ending: ending)
+            case .entry(.note(_, let note)): TranscriptNoteRow(text: AgentTranscriptSheetText.note(note))
             }
         }
     }
@@ -822,7 +855,7 @@ private struct OperatorMessageBubble: View {
     }
 }
 
-private struct FoldRow<Label: View>: View {
+struct FoldRow<Label: View>: View {
     @Binding var isOpen: Bool
     var isFoldable = true
     @ViewBuilder let label: () -> Label
@@ -851,7 +884,7 @@ private struct FoldRow<Label: View>: View {
 }
 
 extension View {
-    fileprivate func nestedWork() -> some View {
+    func nestedWork() -> some View {
         padding(.leading, 14)
             .overlay(alignment: .leading) { Color.secondaryBorder.frame(width: 1) }
     }
@@ -963,7 +996,7 @@ private struct CallRow: View {
     }
 }
 
-private struct OutputBlock: View {
+struct OutputBlock: View {
     let output: AgentTranscriptPresentation.Output
     @Binding var showsAll: Bool
 

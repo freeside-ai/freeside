@@ -23,6 +23,9 @@
             case steeringDraft
             case steeringRetry
             case unsent
+            case acpRunning
+            case acpFinished
+            case acpOpen
 
             var surface: String {
                 switch self {
@@ -40,6 +43,9 @@
                 case .steeringDraft: "agent-transcript-steering-draft"
                 case .steeringRetry: "agent-transcript-steering-retry"
                 case .unsent: "agent-transcript-unsent"
+                case .acpRunning: "agent-transcript-acp-running"
+                case .acpFinished: "agent-transcript-acp-finished"
+                case .acpOpen: "agent-transcript-acp-open"
                 }
             }
         }
@@ -49,6 +55,7 @@
         static func sheet(_ state: State) -> AnyView {
             switch state {
             case .running, .steering, .steeringWaiting, .steeringDraft, .steeringRetry: return runningSheet(state)
+            case .acpRunning, .acpFinished, .acpOpen: return acpSheet(state)
             case .finished, .open, .failed, .end, .unreadable, .raw, .structured, .structuredFailed, .unsent: break
             }
             let structured = state == .structured || state == .structuredFailed
@@ -121,6 +128,24 @@
                     rendersScrollableContent: false))
         }
 
+        private static func acpSheet(_ state: State) -> AnyView {
+            let isRunning = state == .acpRunning
+            let bytes = Array(acpTranscript(ended: !isRunning).utf8)
+            let now = Date(timeIntervalSince1970: 1_795_000_000)
+            let presentation = AgentTranscriptPresentation(bytes: bytes, streamEnded: !isRunning, format: .acp)
+            let running = AgentTranscriptSheet.Running(
+                presentation: presentation, startedAt: now.addingTimeInterval(-(4 * 60 + 12)), now: now)
+            return AnyView(
+                AgentTranscriptSheet(
+                    digest: digest, bytes: bytes, mediaType: "application/jsonl", title: "Implementation · Attempt 1",
+                    outcome: isRunning ? .running : .finished, format: .acp, workingTime: isRunning ? nil : 16 * 60,
+                    prompt: prompt, running: isRunning ? running : nil,
+                    operatorMessages: [operatorMessage(1, steer, at: now.addingTimeInterval(-90), state: .delivered)],
+                    folds: AgentTranscriptFoldPreferences(
+                        defaults: nil, open: [digest: openFolds(state, presentation)]),
+                    presentation: presentation, rendersScrollableContent: false))
+        }
+
         private static let steer = "Keep the probe’s retry as it is; only move the bind."
         private static let longDraft =
             "Before you finish:\n1. Run go vet on rig/.\n2. Say which tests you skipped, and why the staging database was needed for them."
@@ -143,8 +168,10 @@
             }
             switch state {
             case .finished, .failed, .raw, .running, .structured, .structuredFailed, .steering, .steeringWaiting,
-                .steeringDraft, .steeringRetry, .unsent:
+                .steeringDraft, .steeringRetry, .unsent, .acpRunning, .acpFinished:
                 return []
+            case .acpOpen:
+                return ["worked"]
             case .unreadable:
                 return ["unreadable"]
             case .open:
@@ -239,6 +266,130 @@
                 say(final), record(["type": "result", "subtype": "success", "is_error": false, "result": final]),
             ]
             return lines.joined(separator: "\n") + "\n"
+        }
+
+        static func acpTranscript(ended: Bool) -> String {
+            let tree = "/Users/Shared/freeside/run-12/tree"
+            let diff: [String: Any] = [
+                "type": "diff", "path": tree + "/rig/runner.go",
+                "oldText": "\tprobe.Start(ctx)\n\tlistener := fixture.Listen()\n",
+                "newText": "\tlistener := fixture.Listen()\n\tprobe.Start(ctx)\n",
+            ]
+            var lines = [
+                acp("out", ["id": 2, "method": "session/new", "params": ["cwd": tree]]),
+                acp("in", ["id": 2, "result": ["sessionId": "sess-1"]]),
+                acpPrompt(4, prompt),
+                acpText("agent_thought_chunk", thought),
+                acpText("agent_message_chunk", m1),
+                acpCall("read-1", "read", "in_progress", "read_file(rig/runner.go)", tree + "/rig/runner.go"),
+                acpCall("read-1", nil, "completed", nil, nil),
+                acpCall("edit-1", "edit", "pending", "write_file(rig/runner.go)", tree + "/rig/runner.go"),
+                acp(
+                    "in",
+                    [
+                        "id": 0, "method": "session/request_permission",
+                        "params": [
+                            "sessionId": "sess-1",
+                            "options": [
+                                ["optionId": "allow", "name": "Allow", "kind": "allow_once"],
+                                ["optionId": "deny", "name": "Deny", "kind": "reject_once"],
+                            ],
+                            "toolCall": [
+                                "toolCallId": "edit-1", "kind": "edit", "title": "write_file(rig/runner.go)",
+                                "status": "pending", "content": [diff],
+                            ] as [String: Any],
+                        ],
+                    ]),
+                acp(
+                    "out", ["id": 0, "result": ["outcome": ["outcome": "selected", "optionId": "deny"]]],
+                    policy: "rejected: the call is not a recognized read"),
+                acpCall("edit-1", nil, "failed", nil, nil),
+                acp(
+                    "in",
+                    [
+                        "id": 4,
+                        "result": [
+                            "stopReason": "end_turn",
+                            "usage": [
+                                "inputTokens": 9_100, "outputTokens": 210, "cachedReadTokens": 0,
+                                "cachedWriteTokens": 0, "thoughtTokens": 1_237, "totalTokens": 10_547,
+                            ],
+                        ],
+                    ]),
+                acpPrompt(5, steer),
+                acpText("agent_message_chunk", "I can’t write to rig/. I’ll check where the bind happens instead."),
+                acpCall("read-2", "read", "in_progress", "read_file(rig/probe.go)", tree + "/rig/probe.go"),
+                acp(
+                    "in",
+                    [
+                        "method": "session/update",
+                        "params": [
+                            "sessionId": "sess-1",
+                            "update": ["sessionUpdate": "usage_update", "used": 12_204, "size": 1_048_576],
+                        ],
+                    ]),
+            ]
+            if ended {
+                lines += [
+                    acpCall("read-2", nil, "completed", nil, nil),
+                    acpText(
+                        "agent_message_chunk",
+                        "The bind belongs ahead of the probe in rig/runner.go. Freeside refused my edit, so nothing changed."
+                    ),
+                    acp(
+                        "in",
+                        [
+                            "id": 5,
+                            "result": [
+                                "stopReason": "end_turn",
+                                "usage": ["inputTokens": 11_800, "outputTokens": 96, "totalTokens": 12_204],
+                            ],
+                        ]),
+                ]
+            }
+            return lines.joined(separator: "\n") + "\n"
+        }
+
+        private static func acp(_ direction: String, _ frame: [String: Any], policy: String? = nil) -> String {
+            var object: [String: Any] = [
+                "dir": direction, "msg": frame.merging(["jsonrpc": "2.0"]) { current, _ in current },
+            ]
+            object["policy"] = policy
+            return record(object)
+        }
+
+        private static func acpPrompt(_ id: Int, _ text: String) -> String {
+            acp(
+                "out",
+                [
+                    "id": id, "method": "session/prompt",
+                    "params": ["sessionId": "sess-1", "prompt": [["type": "text", "text": text]]],
+                ])
+        }
+
+        private static func acpText(_ type: String, _ text: String) -> String {
+            acp(
+                "in",
+                [
+                    "method": "session/update",
+                    "params": [
+                        "sessionId": "sess-1",
+                        "update": ["sessionUpdate": type, "content": ["type": "text", "text": text]],
+                    ],
+                ])
+        }
+
+        private static func acpCall(
+            _ id: String, _ kind: String?, _ status: String, _ title: String?, _ path: String?
+        ) -> String {
+            var update: [String: Any] = [
+                "sessionUpdate": title == nil ? "tool_call_update" : "tool_call", "toolCallId": id, "status": status,
+            ]
+            update["kind"] = kind
+            update["title"] = title
+            update["locations"] = path.map { [["path": $0]] }
+            return acp(
+                "in", ["method": "session/update", "params": ["sessionId": "sess-1", "update": update]])
         }
 
         private static let specificationPrompt =

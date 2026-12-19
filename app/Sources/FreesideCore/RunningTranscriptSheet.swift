@@ -36,6 +36,24 @@ struct RunningTranscriptSheet: View {
         return held
     }
 
+    static func shownOutcome(
+        kept: AgentTranscriptSheet.Outcome?, reported: AgentTranscriptSheet.Outcome?
+    ) -> AgentTranscriptSheet.Outcome {
+        kept == .ended ? reported ?? .ended : kept ?? .running
+    }
+
+    nonisolated static func unreportedOutcome(
+        bytes: [UInt8], format: AgentTranscriptPresentation.Format
+    ) -> AgentTranscriptSheet.Outcome {
+        switch format {
+        case .raw: return .finished
+        case .acp: return .ended
+        case .claude, .codex, .antigravity:
+            let presentation = AgentTranscriptPresentation(bytes: bytes, streamEnded: true, format: format)
+            return presentation.result?.isError == false ? .finished : .failed
+        }
+    }
+
     private struct Kept: Equatable {
         let digest: String
         let mediaType: String
@@ -63,7 +81,8 @@ struct RunningTranscriptSheet: View {
     var body: some View {
         AgentTranscriptSheet(
             digest: kept?.digest ?? invocationID, bytes: kept?.bytes ?? [],
-            mediaType: kept?.mediaType ?? "application/jsonl", title: title, outcome: kept?.outcome ?? .running,
+            mediaType: kept?.mediaType ?? "application/jsonl", title: title,
+            outcome: Self.shownOutcome(kept: kept?.outcome, reported: endedOutcome),
             format: kept?.format ?? format,
             workingTime: kept == nil ? nil : workingTime, prompt: kept == nil ? prompt : kept?.prompt,
             running: kept == nil ? running : nil, operatorMessages: messages.messages(merging: operatorMessages),
@@ -241,13 +260,10 @@ struct RunningTranscriptSheet: View {
         let outcome: AgentTranscriptSheet.Outcome
         if let endedOutcome {
             outcome = endedOutcome
-        } else if !format.readsEvents {
-            outcome = .finished
         } else {
-            let finished = await Task.detached(priority: .userInitiated) {
-                AgentTranscriptPresentation(bytes: held, streamEnded: true, format: format).result?.isError == false
+            outcome = await Task.detached(priority: .userInitiated) {
+                Self.unreportedOutcome(bytes: held, format: format)
             }.value
-            outcome = finished ? .finished : .failed
         }
         guard !Task.isCancelled else { return }
         kept = Kept(
