@@ -743,6 +743,10 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/daemoncompose/cordon_codex_review.go` (hands a cordoned Codex
   review the access-only credential of the reviewer line's identity on the
   daemon host's cordon, and reads its transcript and outcome),
+  `internal/daemoncompose/native_codex_review.go` (decides when the Codex
+  reviewer is the cordoned launch and nothing else, computes the
+  configuration digest its approval names, and holds an automatic CLI
+  update until that approval covers the new build),
   `internal/exec/claude/review_conformance.go` (judges, from a proof run's
   transcript, which capabilities the cordoned review launch proved),
   `internal/exec/codex/` (cordoned Codex review and writer arguments, the
@@ -985,7 +989,9 @@ lists only the names resolved against it. All under `daemon/`:
   kept claim wins.
 - **Review results:** `internal/reviewjournal/` (turns a reviewer's
   untrusted output into findings, binds each outcome to its request by
-  evidence it recomputes on read, and composes the review prompt).
+  evidence it recomputes on read, and composes the review prompt) and
+  `internal/reviewstore/` (the store-backed journal, which re-checks that
+  binding on every read).
 - **Kept reviewer output:** `internal/signet/review_evidence.go`, which
   serves a routed reviewer's kept output only when the credential screen
   in `internal/reviewjournal/review_evidence.go` passes, and otherwise
@@ -1155,7 +1161,9 @@ lists only the names resolved against it. All under `daemon/`:
   the record of each project image, refuses serving one repository both with
   and without an image, leaves out a project whose own checks fail, and
   decides when no project uses the ward, after which the daemon runs no ward
-  proof), and
+  proof), `internal/daemoncompose/containers_off.go` (decides from the
+  settings and the database that no ward work is left, after which a start
+  skips the container checks), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).

@@ -5083,10 +5083,13 @@ The host checks run before composition and stop at the first failure, which
 the card names with what it found and its fix. They use the preflight's names:
 `host_tools.container` (an executable file at the stored path),
 `host_tools.git` (`git` resolves on the daemon's `PATH`), `exporter_image`,
-`reviewer_image`, `shadow_reviewer_image` when configured, and
+`reviewer_image` unless the reviewer runs only as a host process,
+`shadow_reviewer_image` when configured, and
 `agent_base_image` for a project with no project image (each in the local
 image store), `seed_root` (a clean seed checkout), `prompt_packages`,
-and `review_instructions`. Before checking `seed_root`, a start removes
+and `review_instructions`. An entirely cordoned installation skips the
+container CLI and image checks (Start Without Containers, below). Before
+checking `seed_root`, a start removes
 leftover per-pass image scratch a crashed daemon left under
 `<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep` (after
 holding the App authority lock, so a declined gate removes nothing).
@@ -5099,6 +5102,35 @@ file the instance section names, which the daemon reads in place of
 `-manual-submission-config`) the same way. The preflight's rig checks have no rig to
 check here, and the per-project checks are the readiness record's
 (`project_readiness`).
+
+**Start without containers.** An installation whose work is all cordoned
+starts with no container CLI, service, or image. The start decides once, from
+the stored settings and the database, and skips `host_tools.container` and the
+image checks only when all of these hold:
+
+- The reviewer is a Codex subscription and the `cordon` section pins a Codex
+  CLI (A Cordoned Codex Review).
+- No shadow reviewer image is set.
+- Every served project has moved to cordoned mode and has no project image.
+- No ward work is left: no ward launch or review without a proven end, no
+  memory reservation for container work, no ward review's workspace, and no
+  interrupted ward proof.
+- No task that can still be stopped ran or was verified in a container, since
+  proving that stop lists containers. Finish, abandon, or delete such a task
+  first.
+- Each enabled Claude setup-token enrollment's current token is in the host
+  token store.
+
+If one doesn't hold, or can't be read, the container checks run as before and
+the log names the reason. A project that hasn't moved still needs them, since
+the move itself is recorded by a running daemon. The other host checks, the
+review approval, and the launch proofs always apply. A start without containers
+rebuilds no project image and reads no credential volume, so a damaged Claude
+token on the host counts as damaged whatever its old volume holds. Stopping an
+already finished task that once ran in a container waits for the next start,
+which needs the containers again. The `images` section
+still names its images, `images.agent_base` included, because the settings and
+each launch's admission record require a reference. None of them has to exist.
 
 The store opens under the unattended admission floor and approves the
 current `approved_recipe` and each `retained_recipes` digest of every
@@ -5569,7 +5601,8 @@ freesided auth add \
 
 `-agent-image` is optional for Codex. Given it, the command discovers the new
 enrollment's models once enrollment succeeds (below); without it, the command
-says the next daemon start with a Codex reviewer will.
+says the next daemon start with a Codex reviewer will. A host with no
+containers omits it.
 
 **Claude.** Run `claude setup-token` and give the printed token on standard
 input, never as an argument: at a terminal the command prompts without echo,
@@ -5635,7 +5668,8 @@ freesided auth check-volume \
 ```
 
 **When a container probe's export runs out of time.** `probe-lineup`'s writer
-and reviewer calls and Codex model discovery run in a probe container. Each
+and reviewer calls, and Codex model discovery with `-agent-image`, run in a
+probe container. Each
 reads its answer by exporting the stopped container, within an eight-minute
 budget. Apple
 `container` 1.1.0 builds the whole archive before it writes, and on a
@@ -5692,18 +5726,24 @@ reasoning efforts in the CLI's order, and Codex reports no resolved model. The
 session runs under the store's access token with the refresh token stripped,
 behind egress that admits only the Codex provider, and is refused when the
 token expires within ten minutes. `auth add -client codex_cli` and
-`renew-codex` discover after they succeed when given `-agent-image`. At daemon
-start the discovery runs only when the reviewer is a Codex subscription
-reviewer (an unattended daemon with `-review-auth-mode subscription`): each
-enabled identity's
-Codex OAuth enrollment is discovered in `-review-image`, its store read from
-`-review-input-root` under the identity's read hold, after the Claude
-enrollments. A store outside that root, a live mutation lease on the
-identity, or a failed session logs one warning and keeps the last catalog;
-the daemon logs one line when it skips Codex discovery. The CLI answers
-`model/list` from a bundled list even without a working credential, so a
-catalog shows what the pinned CLI lists, which may not be what the account
-can run.
+`renew-codex` discover this way after they succeed when given
+`-agent-image`.
+
+At daemon start no container is used. When the reviewer is a Codex
+subscription reviewer (an unattended daemon with `-review-auth-mode
+subscription`) and the cordon pins a Codex CLI, each enabled identity's Codex
+OAuth enrollment is discovered with that host CLI, after the Claude
+enrollments. The daemon reads the store from `-review-input-root` under the
+identity's read hold, checks the enrollment's current generation and account,
+and never refreshes the token, so one that expires too soon fails the session.
+The CLI runs under Seatbelt as the usage reader's does (Read Codex Subscription
+Usage), with an access-only sign-in. Its one provider request goes through a
+relay that adds the token and forwards only the model list. The CLI answers
+from a bundled list when that request fails, so the daemon keeps an answer only
+after the provider accepted the request. A store outside the root, a live
+mutation lease, a pin that doesn't match, or a failed session logs one warning
+and keeps the last catalog, and the daemon logs one line when it skips Codex
+discovery. A catalog approves no review and proves no launch.
 
 Antigravity enrollments get a `model_catalog` from `agy models`, the CLI's
 own account call, which starts no model turn. At daemon start, when the
@@ -6245,6 +6285,18 @@ run `freesided preflight` with the deployment's flags, take the manifest's
 `freesided onboard -review-config-digest` before the next unattended run.
 A Claude reviewer's digest is unchanged.
 
+**Upgrade to the cordoned Codex reviewer.** When the review auth mode is
+`subscription` and the cordon pins a Codex CLI, the Codex reviewer runs only as
+a cordoned review (A Cordoned Codex Review), and its configuration digest names
+the pinned build and the launch instead of an image (#4905). An approval given
+for an image doesn't cover it, so the installed daemon composes no driver until
+the owner approves the new digest. Run `freesided preflight` with the
+deployment's flags and `-cordon-codex-cli` and `-cordon-codex-cli-sha256`, take
+`review_configuration_digest`, and approve it with `freesided onboard
+-review-config-digest`. **Every later Codex pin needs the same approval**, since
+the digest names the build. A project still in ward mode can't use this reviewer
+until it moves.
+
 **Upgrade past the Claude reviewer's stream output.** The build that
 streams the Claude reviewer's events (#4410) runs its review command with
 `--output-format stream-json --verbose` and reads the result from the
@@ -6620,7 +6672,9 @@ freesided renew-codex \
 Given the optional `-agent-image`, renewal then rediscovers the models of the
 identity's Codex enrollments from the renewed store (see
 [Enroll An Agent Credential](#enroll-an-agent-credential)); a failed
-discovery prints a warning and renewal still succeeds.
+discovery prints a warning and renewal still succeeds. Without the flag,
+renewal needs no container, and the next daemon start with a Codex reviewer
+rediscovers them.
 
 Pass the daemon's approved recipe set, repeating `-approved-recipe` as needed.
 Renewal requires the existing database to match the binary's schema and never
@@ -7712,7 +7766,9 @@ repository and base, active profile, review configuration, source identities,
 seed, image digests and tool capabilities, each agent image's CLI version
 against the harness build the daemon pins for that CLI, credential readiness,
 and build-egress posture. An image whose CLI reports another version fails its
-role's image check with both versions named. Every check reports `passed`,
+role's image check with both versions named. A cordoned Codex reviewer
+(`-cordon-codex-cli` and `-cordon-codex-cli-sha256`) has its host CLI checked
+against the pin, and no reviewer image is probed for it. Every check reports `passed`,
 `failed`, or `not_run` with evidence; a failure also carries remediation and
 returns nonzero. Build-egress reachability is explicitly `not_run`: this gate
 validates that configuration without performing a live build-egress probe.
@@ -10362,7 +10418,13 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   3. **Switch.** The daemon holds new work, waits for running work, checks
      the policy, settings, build, and proof (4 hours at most) again, saves
      the pin, and restarts. If work outlasts the proof, new work opens again
-     and the next try waits 6 hours.
+     and the next try waits 6 hours. With a Codex subscription reviewer, a new
+     Codex build also waits until each repository's trust profile approves the
+     review configuration that names it. The log's warning gives the digest to
+     approve. Approve it only when the update can finish: until the pin is
+     saved, the running build's reviews hold, and a restart in between leaves
+     the daemon without a driver until the running build's digest is approved
+     again or `refresh-cordon` pins the approved build.
   4. **Confirm.** New work stays held until the host and its Claude and Codex
      launches are proved under the saved pin. If that fails, or takes over 30
      minutes, the daemon saves the earlier pin, restarts, and confirms that
@@ -10370,7 +10432,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
      approves `proof_launch`, but its result never sends an update back. If it
      fails, only Antigravity reviews hold. If it can't run, its last record
      stands, as at any restart, unless the update ends `unserved`, or
-     `superseded` after its pin was saved.
+     `superseded` after its pin was saved. The daemon doesn't go back to an
+     earlier Codex build whose review configuration is no longer approved; the
+     update ends `unserved`.
 
   **Read it** with `freesided execution status -db "$DB"`. Its `cli_updates`
   carries the policy (revision, who, when), whether an update holds new work,
@@ -10884,7 +10948,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   version, run `freesided settings refresh-cordon`. It retains the newly
   approved build under its digest before it saves the pin, so the
   restarted proof runs that copy even if the package changes again first
-  (Store Instance And Project Settings). Status reports the
+  (Store Instance And Project Settings). Approve the new pin's review
+  configuration too (below). Status reports the
   configured source path. Older copies stay available to running processes.
   The cordon's suite checks the binary against its
   digest, as it does the agent CLI's, so a pin takes effect at the next
@@ -10989,6 +11054,18 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   warded image's Codex CLI; the cordon's pin is its own binary, so a new
   pin is proved by the next start, not by an image's pass. Decision
   record: `devlog/2026-12-10-1846-cordoned-codex-review.md`.
+
+  With a subscription and a pin, this is the only Codex reviewer. Its review
+  configuration digest covers the pinned build, the launch's arguments and tool
+  closure, the prompt, the model and effort, the sign-in, and the payer, and
+  names no image (#4905). The trust profile has to approve that digest, and the
+  approval, the host's proof, and the adapter's row are checked separately: none
+  stands in for another. Each run records the digest it started under. A review
+  recovered after a restart under another digest, or started by a build that
+  recorded none, is discarded as a transient failure, and the next round runs it
+  again. An answer is served only once the run is proved ended and released. An
+  open warded review from before the change stays held until its journal shows it
+  closed. Decision record: `devlog/2026-12-18-2150-native-codex-review.md`.
 - **A Cordoned Antigravity Review** (#4638). An Antigravity reviewer (Neon
   or another Gemini model) of a task whose mode resolves to `cordoned` runs
   `agy -p` on the daemon's host, with review auth mode `cli_held`, once that
