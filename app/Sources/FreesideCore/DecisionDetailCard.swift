@@ -11,7 +11,6 @@ private typealias CardScale = DecisionCardComposition.Scale
 #endif
 
 extension DecisionDetailView {
-    @ViewBuilder
     func card(
         _ item: Components.Schemas.AttentionItem,
         proposalFacts: Components.Schemas.TaskProposalFactsSnapshot?,
@@ -21,7 +20,7 @@ extension DecisionDetailView {
         compactLayout: Bool,
         onPage: Bool,
         actionRegionFrameChanged: ((CGRect) -> Void)? = nil
-    ) -> some View {
+    ) -> AnyView {
         let composition = DecisionCardComposition.forType(item._type)
         let register = unverified(
             item,
@@ -37,14 +36,17 @@ extension DecisionDetailView {
             onPage: onPage)
         let stackedLayout = accessibilityLayout || compactLayout
         if item._type == .agent_question {
-            questionCard(
-                modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
+            return AnyView(
+                questionCard(
+                    modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged))
         } else if DecisionCardComposition.drawsReader(item._type) {
-            readerCard(
-                modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
+            return AnyView(
+                readerCard(
+                    modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged))
         } else {
-            boxedCard(
-                modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
+            return AnyView(
+                boxedCard(
+                    modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged))
         }
     }
 
