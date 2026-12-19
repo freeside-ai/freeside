@@ -522,7 +522,7 @@ extension DecisionDetailView {
                 } else {
                     UnavailableStateView(
                         glyph: .inbox, title: "Preview unavailable",
-                        description: "This \(byteCount(preview.byteCount)) attachment is not text.")
+                        description: "This attachment can't be shown as plain text.")
                 }
             }
         }
