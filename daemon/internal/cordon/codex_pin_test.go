@@ -197,12 +197,18 @@ func TestRetainedCodexServesTheFirstProofAfterItsSourceGoes(t *testing.T) {
 	if err := os.WriteFile(target, []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if got := RetainedCodexCLI(state, source, digest); got != source {
+		t.Fatalf("a corrupt copy resolved to %s, want the configured %s", got, source)
+	}
 	if err := d.RetainCodex(state); err != nil {
 		t.Fatal(err)
 	}
 
 	if err := os.RemoveAll(filepath.Join(codex.Root, "1.0.0")); err != nil {
 		t.Fatal(err)
+	}
+	if got := RetainedCodexCLI(state, source, digest); got != target {
+		t.Fatalf("with its source gone the pin resolved to %s, want %s", got, target)
 	}
 	execfixture.Write(t, filepath.Join(root, "codex"), []byte("#!/bin/sh\nexit 3\n"), 0o700)
 	cfg, err := NewDaemonConfig(BackendConfig{

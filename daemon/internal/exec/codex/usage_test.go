@@ -2,6 +2,8 @@ package codex
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -164,4 +166,22 @@ func TestProviderFailureDoesNotExposeAccountOrResponse(t *testing.T) {
 			}
 		}
 	}
+}
+
+func usageFixture(t *testing.T, life time.Duration) (runnerio.CodexAccessSnapshot, runnerio.UsageCollectionRequest) {
+	t.Helper()
+	jwt := func(s string) string { return "e30." + base64.RawURLEncoding.EncodeToString([]byte(s)) + ".fixture" }
+	tokens := &runnerio.CodexAuthTokens{
+		IDToken:     jwt(`{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture","chatgpt_account_id":"synthetic","chatgpt_plan_type":"pro"}}`),
+		AccessToken: jwt(fmt.Sprintf(`{"exp":%d}`, time.Now().Add(life).Unix())), RefreshToken: new(""), AccountID: new("synthetic"),
+	}
+	body, err := json.Marshal(runnerio.CodexAuthFile{AuthMode: "chatgpt", Tokens: tokens})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := runnerio.NewCodexAccessSnapshot(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot, runnerio.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: "synthetic-enrollment", AccountBinding: "synthetic"}, Generation: 1}
 }

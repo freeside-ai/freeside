@@ -41,26 +41,31 @@ func TestAntigravityReviewConfigSetsNoCredentialFloor(t *testing.T) {
 	}
 }
 
-func TestAWardedAntigravityReviewIsRefusedWithNoContainer(t *testing.T) {
+func TestAReviewerWithNoContainerRefusesAWardedReview(t *testing.T) {
 	t.Parallel()
-	source, err := newWardedReviewSource(antigravityReviewProvider(t), ward.CodexReviewSourceConfig{
-		Journal: wardReviewIntentStub{err: ward.ErrCodexReviewIntentNotFound},
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := source.(noWardedReview); !ok {
-		t.Fatalf("source = %T, want the refusal", source)
-	}
-	id := domain.InvocationID("review-warded")
-	requestErr := source.RequestReview(t.Context(), id, exec.ReviewRequest{})
-	_, inspectErr := source.Inspect(t.Context(), id)
-	authorityErr := source.(noWardedReview).VerifyRequestAuthority(t.Context(), id, "")
-	for _, err := range []error{requestErr, inspectErr, authorityErr} {
-		if exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration ||
-			!errors.Is(err, domain.ErrWardRetired) ||
-			!strings.Contains(err.Error(), string(domain.HarnessClientAntigravityCLI)) {
-			t.Fatalf("a warded Antigravity review = %v, want a configuration refusal naming the client and the retirement", err)
+	for client, cfg := range map[domain.HarnessClientKind]ClaudeDriverConfig{
+		domain.HarnessClientAntigravityCLI: {ReviewProvider: antigravityReviewProvider(t)},
+		domain.HarnessClientCodexCLI:       nativeCodexConfig(),
+	} {
+		source, err := newWardedReviewSource(cfg, ward.CodexReviewSourceConfig{
+			Journal: wardReviewIntentStub{err: ward.ErrCodexReviewIntentNotFound},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := source.(noWardedReview); !ok {
+			t.Fatalf("%s source = %T, want the refusal", client, source)
+		}
+		id := domain.InvocationID("review-warded")
+		requestErr := source.RequestReview(t.Context(), id, exec.ReviewRequest{})
+		_, inspectErr := source.Inspect(t.Context(), id)
+		authorityErr := source.(noWardedReview).VerifyRequestAuthority(t.Context(), id, "")
+		for _, err := range []error{requestErr, inspectErr, authorityErr} {
+			if exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration ||
+				!errors.Is(err, domain.ErrWardRetired) ||
+				!strings.Contains(err.Error(), string(client)) {
+				t.Fatalf("a warded %s review = %v, want a configuration refusal naming the client and the retirement", client, err)
+			}
 		}
 	}
 }
@@ -91,7 +96,7 @@ func TestAnOpenWardAntigravityReviewIsNeverReportedEnded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			source, err := newWardedReviewSource(
-				antigravityReviewProvider(t), ward.CodexReviewSourceConfig{Journal: test.journal}, nil)
+				ClaudeDriverConfig{ReviewProvider: antigravityReviewProvider(t)}, ward.CodexReviewSourceConfig{Journal: test.journal}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

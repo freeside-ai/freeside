@@ -30,7 +30,7 @@ const (
 func newProjectImageRebuild(
 	cfg ClaudeDriverConfig, dbPath string, st *store.Store, memory *engine.DaemonMemory,
 ) (*engine.ProjectImageRebuild, error) {
-	if cfg.Rebuild.BaseBuildRef == "" {
+	if cfg.Rebuild.BaseBuildRef == "" || cfg.containersOff {
 		return nil, nil
 	}
 	scratch := filepath.Join(cfg.SeedRoot, projectImageRebuildScratchDir)

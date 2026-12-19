@@ -53,6 +53,7 @@ type ClaudeDriverConfig struct {
 	RecipeBinding                      *domain.RecipeBinding
 	ExporterImage                      string
 	ContainerBin                       string
+	containersOff                      bool
 	SeedRoot                           string
 	StateDir                           string
 	RigTokenFile                       string
@@ -753,6 +754,35 @@ func followerProve(
 	return func(ctx context.Context, image domain.ImageRef) error { return prove(ctx, image, true) }
 }
 
+func composeWardBackend(
+	cfg ClaudeDriverConfig, adapters *wardstore.Adapters, leaser ward.AuthStoreLeaser, blobs *signet.BlobStore,
+	wardScratch string, logger *slog.Logger,
+) (ward.Runtime, ward.Config, *ward.Backend, error) {
+	runtime := cfg.containerRuntime()
+	wardConfig := ward.Config{
+		AgentImage:              string(cfg.defaultWardImage()),
+		ExporterImage:           cfg.ExporterImage,
+		ExporterCommand:         export.HelperCommand(),
+		SeedRoot:                cfg.SeedRoot,
+		ExportRoot:              filepath.Join(cfg.StateDir, "ward-exports"),
+		ScratchParent:           wardScratch,
+		ProviderEndpoints:       cfg.ProviderEndpoints,
+		WriterStopTimeout:       cfg.WriterStopTimeout,
+		StallInterval:           cfg.WriterStallInterval,
+		Scanner:                 exportscan.Scanner{},
+		AuthStoreLeaser:         leaser,
+		Journal:                 adapters.Journal,
+		Logger:                  logger,
+		InputBlobs:              blobs,
+		ReleaseRuntimeResources: ProductionRigRuntimeReleaser(cfg.StateDir, cfg.RigTokenFile),
+	}
+	backend, err := ward.New(runtime, wardConfig)
+	if err != nil {
+		return nil, ward.Config{}, nil, fmt.Errorf("compose ward backend: %w", err)
+	}
+	return runtime, wardConfig, backend, nil
+}
+
 func composeClaudeDriver(
 	ctx context.Context, st *store.Store, blobs *signet.BlobStore, cfg ClaudeDriverConfig,
 	wardScratch string, work daemonWorkRunner, usage engine.ClaudeUsageSink,
@@ -839,28 +869,10 @@ func composeClaudeDriver(
 	if adapterErr != nil {
 		return nil, fmt.Errorf("compose ward store adapters: %w", adapterErr)
 	}
-	runtime := ward.NewCLIRuntime(cfg.ContainerBin)
 	conformanceLeaser := &AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
-	wardConfig := ward.Config{
-		AgentImage:              string(cfg.defaultWardImage()),
-		ExporterImage:           cfg.ExporterImage,
-		ExporterCommand:         export.HelperCommand(),
-		SeedRoot:                cfg.SeedRoot,
-		ExportRoot:              filepath.Join(cfg.StateDir, "ward-exports"),
-		ScratchParent:           wardScratch,
-		ProviderEndpoints:       cfg.ProviderEndpoints,
-		WriterStopTimeout:       cfg.WriterStopTimeout,
-		StallInterval:           cfg.WriterStallInterval,
-		Scanner:                 exportscan.Scanner{},
-		AuthStoreLeaser:         conformanceLeaser,
-		Journal:                 adapters.Journal,
-		Logger:                  logger,
-		InputBlobs:              blobs,
-		ReleaseRuntimeResources: ProductionRigRuntimeReleaser(cfg.StateDir, cfg.RigTokenFile),
-	}
-	backend, backendErr := ward.New(runtime, wardConfig)
-	if backendErr != nil {
-		return nil, fmt.Errorf("compose ward backend: %w", backendErr)
+	runtime, wardConfig, backend, err := composeWardBackend(cfg, adapters, conformanceLeaser, blobs, wardScratch, logger)
+	if err != nil {
+		return nil, err
 	}
 	if err := recoverAdapterConformance(ctx, st, backend, cfg, conformanceLeaser); err != nil {
 		return nil, err
@@ -923,7 +935,7 @@ func composeClaudeDriver(
 			Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
 			VolumeLifecycleLeaser: volumeLeaser,
 		}
-		shadowReviewSource, err = newWardedReviewSource(ShadowReviewProvider(), ward.CodexReviewSourceConfig{
+		shadowReviewSource, err = newWardedReviewSource(ClaudeDriverConfig{ReviewProvider: ShadowReviewProvider()}, ward.CodexReviewSourceConfig{
 			Review: shadowConfig, Journal: adapters.Journal,
 			WorkspaceSizeMB: cfg.ShadowReviewWorkspaceSizeMB,
 			AuthMode:        runnerio.CodexAuthSetupToken, AuthIdentityID: cfg.ShadowReviewAuthIdentityID,
@@ -960,16 +972,15 @@ func composeClaudeDriver(
 			ConfigurationDigest:  reviewConfigurationDigest,
 			CostOwner:            cfg.ReviewCostOwner, Now: utcNow,
 			Credential: reviewCredential(cfg.ReviewProvider, credential.CredentialReader{
-				Store: st,
-				ReadSetupToken: productionSetupTokenReader(
-					runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
-				HostTokens: hostTokens,
-				Now:        utcNow,
-				Logger:     logger,
+				Store:          st,
+				ReadSetupToken: cfg.setupTokenVolumeReader(runtime, wardScratch),
+				HostTokens:     hostTokens,
+				Now:            utcNow,
+				Logger:         logger,
 			}.Read),
 		}
 		codexAccess = reviewerCodexAccess(cfg, st, reviewConfig)
-		reviewSource, err = newWardedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
+		reviewSource, err = newWardedReviewSource(cfg, sourceConfig, claudeLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
 		}
@@ -1011,12 +1022,11 @@ func composeClaudeDriver(
 	gateConfig := cordonGateConfig{
 		store: st,
 		readToken: credential.CredentialReader{
-			Store: st,
-			ReadSetupToken: productionSetupTokenReader(
-				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
-			HostTokens: hostTokens,
-			Now:        utcNow,
-			Logger:     logger,
+			Store:          st,
+			ReadSetupToken: cfg.setupTokenVolumeReader(runtime, wardScratch),
+			HostTokens:     hostTokens,
+			Now:            utcNow,
+			Logger:         logger,
 		}.Read,
 		codexAccess: generalCodexWriterAccess(cfg, st, adapters),
 		inputBlobs:  blobs,
@@ -1130,13 +1140,15 @@ func composeClaudeDriver(
 			cordonProof.ProveAntigravity = cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity
 		}
 		if cordonBackend != nil && codexAccess != nil {
-			cordonProof.CodexAccess = func(ctx context.Context, identity domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
+			cordonProof.CodexAccess = func(
+				ctx context.Context, identity domain.AuthIdentityID, admitted credential.CodexAdmissionGeneration,
+			) (runnerio.CodexAccessSnapshot, error) {
 				if identity != cfg.ReviewAuthIdentityID {
 					return runnerio.CodexAccessSnapshot{}, fmt.Errorf(
 						"%w: the reviewer line runs identity %s, and the daemon delivers only %s's credential",
 						runnerio.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
 				}
-				return codexAccess(ctx, cordonAdapterProofRunID, nil)
+				return codexAccess(ctx, cordonAdapterProofRunID, &admitted)
 			}
 		}
 		if cordonBackend != nil {
@@ -1711,12 +1723,16 @@ func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuth
 }
 
 func newWardedReviewSource(
-	provider ward.RoutedReviewProvider, sourceConfig ward.CodexReviewSourceConfig,
+	cfg ClaudeDriverConfig, sourceConfig ward.CodexReviewSourceConfig,
 	claudeLifecycle *ward.CodexReviewLifecycle,
 ) (exec.ReviewSource, error) {
+	provider := cfg.ReviewProvider
 	sourceConfig.Admit = refuseWardReviewLaunch
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
+		if NativeCodexReviewer(cfg) {
+			return noWardedReview{harness: provider.HarnessClient, intents: sourceConfig.Journal}, nil
+		}
 		return ward.NewCodexReviewSource(sourceConfig)
 	case domain.AgentVendorClaude:
 		sourceConfig.Lifecycle = claudeLifecycle
@@ -1783,6 +1799,9 @@ func ClaudeReviewConfigurationDigest(cfg ClaudeDriverConfig) (domain.Digest, err
 	provider := cfg.ReviewProvider
 	if provider.Vendor == domain.AgentVendorAntigravity {
 		return antigravityReviewConfigurationDigest(cfg)
+	}
+	if provider.Vendor == domain.AgentVendorCodex && NativeCodexReviewer(cfg) {
+		return codexReviewConfigurationDigest(cfg)
 	}
 	digest, err := provider.ConfigurationDigest(RoutedReviewConfig(provider, ward.CodexReviewConfig{
 		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",

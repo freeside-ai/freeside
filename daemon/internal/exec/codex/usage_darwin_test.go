@@ -3,8 +3,6 @@ package codex
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,27 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
-
-func usageFixture(t *testing.T, life time.Duration) (runnerio.CodexAccessSnapshot, runnerio.UsageCollectionRequest) {
-	t.Helper()
-	jwt := func(s string) string { return "e30." + base64.RawURLEncoding.EncodeToString([]byte(s)) + ".fixture" }
-	tokens := &runnerio.CodexAuthTokens{
-		IDToken:     jwt(`{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture","chatgpt_account_id":"synthetic","chatgpt_plan_type":"pro"}}`),
-		AccessToken: jwt(fmt.Sprintf(`{"exp":%d}`, time.Now().Add(life).Unix())), RefreshToken: new(""), AccountID: new("synthetic"),
-	}
-	body, err := json.Marshal(runnerio.CodexAuthFile{AuthMode: "chatgpt", Tokens: tokens})
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := runnerio.NewCodexAccessSnapshot(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return snapshot, runnerio.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: "synthetic-enrollment", AccountBinding: "synthetic"}, Generation: 1}
-}
 
 func TestPinnedUsageLoopback(t *testing.T) {
 	t.Parallel()
@@ -80,7 +59,7 @@ func TestPinnedUsageLoopback(t *testing.T) {
 	control := &usageRelay{transport: provider, tokens: auth.Tokens}
 	ctx, cancel := context.WithTimeout(t.Context(), usageDeadline)
 	defer cancel()
-	server, err := control.start(ctx)
+	server, err := control.listen(ctx, control)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +81,36 @@ func TestPinnedUsageLoopback(t *testing.T) {
 		t.Fatal("snapshot changed")
 	}
 	testUsageConfinement(t)
+}
+
+func TestPinnedModelListLoopback(t *testing.T) {
+	t.Parallel()
+	cli := os.Getenv("FREESIDE_CODEX_USAGE_LIVE_CLI")
+	if cli == "" {
+		t.Skip("opt in with a pinned host CLI and synthetic loopback provider")
+	}
+	lister := ModelLister{CLI: cli, SHA256: os.Getenv("FREESIDE_CODEX_USAGE_LIVE_SHA256")}
+	snapshot, _ := usageFixture(t, usageFloor+usageDeadline)
+	status := http.StatusOK
+	provider := usageTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != "GET" || !strings.HasPrefix(req.URL.String(), "https://chatgpt.com"+modelsPath) || req.Header.Get("ChatGPT-Account-ID") != "synthetic" {
+			t.Error("unexpected upstream request")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"models":[]}`))}, nil
+	})
+	relay := &modelRelay{usageRelay: usageRelay{transport: provider}}
+	report, err := lister.list(t.Context(), snapshot, "synthetic", relay)
+	if err != nil || !relay.requested || relay.refresh || !strings.HasPrefix(report.CLIBuild, "codex-cli ") || len(report.Models) == 0 {
+		t.Fatalf("pinned model list: err=%v requested=%t refresh=%t build=%q models=%d", err, relay.requested, relay.refresh, report.CLIBuild, len(report.Models))
+	}
+	status = http.StatusInternalServerError
+	if _, err := lister.list(t.Context(), snapshot, "synthetic", &modelRelay{usageRelay: usageRelay{transport: provider}}); !errors.Is(err, errModelProvider) {
+		t.Fatalf("the CLI's built-in list stood in for a failed provider: %v", err)
+	}
+	lister.SHA256 = strings.Repeat("0", 64)
+	if _, err := lister.list(t.Context(), snapshot, "synthetic", &modelRelay{usageRelay: usageRelay{transport: provider}}); !errors.Is(err, errUsagePin) {
+		t.Fatal("wrong binary digest admitted")
+	}
 }
 
 func testUsageConfinement(t *testing.T) {

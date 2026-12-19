@@ -457,7 +457,10 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	return LaunchResult{ExitCode: end.ExitCode, EndedBy: end.EndedBy, TranscriptPath: l.transcript, StderrPath: l.stderr}, nil
+	return LaunchResult{
+		ExitCode: end.ExitCode, EndedBy: end.EndedBy, TranscriptPath: l.transcript, StderrPath: l.stderr,
+		Configuration: req.Configuration,
+	}, nil
 }
 
 const supervisorPollInterval = 100 * time.Millisecond

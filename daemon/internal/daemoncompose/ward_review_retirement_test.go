@@ -71,7 +71,7 @@ func TestWardedReviewSourcesNeverLaunch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			source, err := newWardedReviewSource(provider, ward.CodexReviewSourceConfig{
+			source, err := newWardedReviewSource(ClaudeDriverConfig{ReviewProvider: provider}, ward.CodexReviewSourceConfig{
 				Lifecycle: lifecycle, Review: review, Journal: adapters.Journal, WorkspaceSizeMB: 512,
 				AuthMode: tc.auth, AuthIdentityID: "identity", AuthSnapshot: "snapshot",
 				InstructionArtifacts: reviewInstructionBlobs{}, ConfigurationDigest: digest, CostOwner: "operator",

@@ -43,8 +43,10 @@ func productionHostProbes() hostProbes {
 }
 
 func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) error {
-	if err := checkContainerCLI(cfg.ContainerBin); err != nil {
-		return err
+	if !cfg.containersOff {
+		if err := checkContainerCLI(cfg.ContainerBin); err != nil {
+			return err
+		}
 	}
 	if _, err := probes.lookPath("git"); err != nil {
 		return &HostCheckError{
@@ -52,22 +54,9 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 			Fix: "install the Xcode command line tools with xcode-select --install", Err: err,
 		}
 	}
-	images := []struct{ check, ref string }{
-		{"exporter_image", cfg.ExporterImage},
-	}
-	if cfg.ReviewAuthMode != runnerio.CodexAuthCLIHeld {
-		images = append(images, struct{ check, ref string }{"reviewer_image", cfg.ReviewImage})
-	}
-	if cfg.hasNoImageProject() {
-		images = append(images, struct{ check, ref string }{"agent_base_image", string(cfg.AgentBaseImage)})
-	}
-	if cfg.ShadowReviewImage != "" {
-		images = append(images, struct{ check, ref string }{"shadow_reviewer_image", cfg.ShadowReviewImage})
-	}
-	for _, image := range images {
-		if err := probes.imageInStore(ctx, cfg.ContainerBin, image.ref); err != nil {
-			evidence, fix := ImageStoreFailure(image.ref, err)
-			return &HostCheckError{Check: image.check, Evidence: evidence, Fix: fix, Err: err}
+	if !cfg.containersOff {
+		if err := checkImages(ctx, cfg, probes); err != nil {
+			return err
 		}
 	}
 	if err := probes.seedClean(ctx, cfg.SeedRoot); err != nil {
@@ -101,6 +90,28 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 			Fix: "provide a stable review-instructions file outside the credential snapshot, set with " +
 				"freesided settings set -section review",
 			Err: err,
+		}
+	}
+	return nil
+}
+
+func checkImages(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) error {
+	images := []struct{ check, ref string }{
+		{"exporter_image", cfg.ExporterImage},
+	}
+	if cfg.ReviewAuthMode != runnerio.CodexAuthCLIHeld && !NativeCodexReviewer(cfg) {
+		images = append(images, struct{ check, ref string }{"reviewer_image", cfg.ReviewImage})
+	}
+	if cfg.hasNoImageProject() {
+		images = append(images, struct{ check, ref string }{"agent_base_image", string(cfg.AgentBaseImage)})
+	}
+	if cfg.ShadowReviewImage != "" {
+		images = append(images, struct{ check, ref string }{"shadow_reviewer_image", cfg.ShadowReviewImage})
+	}
+	for _, image := range images {
+		if err := probes.imageInStore(ctx, cfg.ContainerBin, image.ref); err != nil {
+			evidence, fix := ImageStoreFailure(image.ref, err)
+			return &HostCheckError{Check: image.check, Evidence: evidence, Fix: fix, Err: err}
 		}
 	}
 	return nil

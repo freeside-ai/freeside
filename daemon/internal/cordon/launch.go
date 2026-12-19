@@ -70,6 +70,7 @@ type LaunchResult struct {
 	EndedBy        EndedBy
 	TranscriptPath string
 	StderrPath     string
+	Configuration  domain.Digest
 }
 
 type BlockedError struct {

@@ -371,14 +371,6 @@ func carriesAnySecretRun(text []byte, secrets [][]byte) bool {
 	return runnerio.CarriesAnySecretRun(text, secrets)
 }
 
-func reportCarriesSecret(report ModelReport, secrets [][]byte) bool {
-	return runnerio.ReportCarriesSecret(report, secrets)
-}
-
-func launchableModelStrings(id, resolvedModel, displayName string, efforts []string) bool {
-	return runnerio.LaunchableModelStrings(id, resolvedModel, displayName, efforts)
-}
-
 func lineupProbeValue(v string) bool { return runnerio.LaunchOptionValue(v) }
 
 func firstLine(b []byte) string { return runnerio.FirstLine(b) }

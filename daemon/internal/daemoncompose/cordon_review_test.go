@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +43,7 @@ type fakeReviewCordon struct {
 	mu               sync.Mutex
 	dir              string
 	runs             map[string]*fakeReviewRun
+	configurations   map[string]domain.Digest
 	noCodexCLI       bool
 	noAntigravityCLI bool
 	antigravityErr   error
@@ -63,7 +66,7 @@ func (c *fakeReviewCordon) end(runID string, result cordon.LaunchResult) {
 		return
 	default:
 	}
-	run.result = result
+	run.result, run.result.Configuration = result, c.configurations[runID]
 	close(run.ended)
 }
 
@@ -104,6 +107,9 @@ func (v *fakeReviewCordonView) CodexReview(ctx context.Context, req cordon.Codex
 	if !v.HasCodexCLI() {
 		return cordon.LaunchResult{}, cordon.ErrNoCodexCLI
 	}
+	v.cordon.mu.Lock()
+	v.cordon.configurations[req.RunID] = req.Configuration
+	v.cordon.mu.Unlock()
 	return v.launch(ctx, req.RunID, !req.Credential.IsZero() && len(req.Instructions) != 0 && len(req.Prompt) != 0 &&
 		req.Checkout != nil && len(req.Args) != 0)
 }
@@ -308,7 +314,7 @@ func newVendorCordonedReviewHarness(t *testing.T, vendor domain.AgentVendor) *co
 	h := &cordonedReviewHarness{
 		vendor: vendor, st: st,
 		admissions: &admittedReviews{byID: map[domain.InvocationID]domain.ReviewAdmission{}},
-		cordon:     &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}},
+		cordon:     &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}, configurations: map[string]domain.Digest{}},
 		journal:    adapters.Journal,
 		blobs:      reviewInstructionBlobs{},
 		scenarios:  map[domain.InvocationID]contract.Scenario{},
@@ -708,5 +714,137 @@ func TestCordonedCodexReviewRefusesBeforeItLaunches(t *testing.T) {
 				t.Fatalf("outcome = %+v, ready %t, %v; want a ready %s failure", outcome, ready, err, tc.want)
 			}
 		})
+	}
+}
+
+const codexReviewThread = `{"type":"thread.started","thread_id":"t"}` + "\n" + `{"type":"turn.started"}` + "\n"
+
+func codexReviewAnswer(t *testing.T, message string) string {
+	t.Helper()
+	text, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codexReviewThread + `{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":` + string(text) + "}}\n" +
+		`{"type":"turn.completed","usage":{"input_tokens":3,"cached_input_tokens":0,"output_tokens":2}}`
+}
+
+func TestCodexReviewRecoveredAfterARestartKeepsOnlyItsOwnAnswer(t *testing.T) {
+	t.Parallel()
+	finding := `{"findings":[{"severity":"P1","location":{"path":"a.go","start_line":3,"end_line":4},"explanation":"The loop reads past the end."}]}`
+	for name, tc := range map[string]struct {
+		answer        func(*testing.T) string
+		configuration domain.Digest
+		status        int
+		findings      int
+		failure       domain.ReviewFailureClass
+	}{
+		"a finding":       {answer: func(t *testing.T) string { return codexReviewAnswer(t, finding) }, findings: 1},
+		"an empty result": {answer: func(t *testing.T) string { return codexReviewAnswer(t, `{"findings":[]}`) }},
+		"an answer from another configuration": {
+			answer:        func(t *testing.T) string { return codexReviewAnswer(t, `{"findings":[]}`) },
+			configuration: "sha256:another-build", failure: domain.ReviewFailureTransient,
+		},
+		"a malformed answer": {
+			answer: func(t *testing.T) string { return codexReviewAnswer(t, `no findings`) }, failure: domain.ReviewFailureContradiction,
+		},
+		"no answer": {
+			answer:  func(*testing.T) string { return codexReviewThread + `{"type":"turn.completed","usage":{}}` },
+			failure: domain.ReviewFailureContradiction,
+		},
+		"a failed exit": {
+			answer: func(t *testing.T) string { return codexReviewAnswer(t, `{"findings":[]}`) }, status: 1,
+			failure: domain.ReviewFailureTransient,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			h := newCordonedCodexReviewHarness(t).(*cordonedReviewHarness)
+			id := domain.InvocationID("review-recovered")
+			req := h.Prepare(t, id, contract.Scenario{})
+			if err := h.source.RequestReview(ctx, id, req); err != nil {
+				t.Fatal(err)
+			}
+			h.AwaitReady(t, id)
+			h.kill()
+			if tc.configuration != "" {
+				h.cordon.configurations[cordonedReviewRunID(id)] = tc.configuration
+			}
+			h.endWith(t, id, tc.status, tc.answer(t))
+			source := h.Restart(t)
+			if _, err := source.Poll(ctx, id); !errors.Is(err, exec.ErrResultNotReady) {
+				t.Fatalf("poll before recovery = %v, want no result", err)
+			}
+			if _, err := source.Inspect(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			h.awaitOutcome(t, id)
+			result, err := source.Poll(ctx, id)
+			if tc.failure != "" {
+				if got := exec.ClassifyReviewSourceFailure(err); !errors.Is(err, exec.ErrNoResult) || got != tc.failure {
+					t.Fatalf("poll = %+v, %v (%s); want no result and a %s failure", result, err, got, tc.failure)
+				}
+				return
+			}
+			if err != nil || len(result.Findings) != tc.findings || result.InvocationID != id ||
+				result.BaseSHA != req.BaseSHA || result.HeadSHA != req.HeadSHA ||
+				result.ConfigurationDigest != h.source.cfg.configurationDigest || !result.Admission.Equal(req.Admission) {
+				t.Fatalf("poll = %+v, %v; want %d findings bound to the admitted request", result, err, tc.findings)
+			}
+		})
+	}
+}
+
+type unendedReviewCordonView struct {
+	*fakeReviewCordonView
+	ended *atomic.Bool
+}
+
+func (v unendedReviewCordonView) ReleaseFinished(ctx context.Context, runIDs []string) error {
+	if !v.ended.Load() {
+		return nil
+	}
+	return v.fakeReviewCordonView.ReleaseFinished(ctx, runIDs)
+}
+
+func TestCodexReviewAnswerStaysUnavailableUntilItsRunIsProvedEnded(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedCodexReviewHarness(t).(*cordonedReviewHarness)
+	var ended atomic.Bool
+	unproved := func() {
+		h.source.cfg.backend = unendedReviewCordonView{fakeReviewCordonView: h.source.cfg.backend.(*fakeReviewCordonView), ended: &ended}
+	}
+	unproved()
+	id := domain.InvocationID("review-unproved")
+	if err := h.source.RequestReview(ctx, id, h.Prepare(t, id, contract.Scenario{})); err != nil {
+		t.Fatal(err)
+	}
+	h.AwaitReady(t, id)
+	h.endWith(t, id, 0, codexReviewAnswer(t, `{"findings":[]}`))
+	waitFor(t, "the stored answer", func() bool {
+		outcome, _, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
+		return err == nil && outcome.Result != nil && !h.source.isRunning(id)
+	})
+	if result, err := h.source.Poll(ctx, id); !errors.Is(err, exec.ErrResultNotReady) {
+		t.Fatalf("poll with the run unproved = %+v, %v; want no result", result, err)
+	}
+	h.Restart(t)
+	unproved()
+	if _, err := h.source.Inspect(ctx, id); !errors.Is(err, errCordonedReviewRunNotEnded) {
+		t.Fatalf("inspect after a restart with the run unproved = %v, want it held", err)
+	}
+	if result, err := h.source.Poll(ctx, id); !errors.Is(err, exec.ErrResultNotReady) {
+		t.Fatalf("poll after a restart with the run unproved = %+v, %v; want no result", result, err)
+	}
+	ended.Store(true)
+	waitFor(t, "the proved release", func() bool {
+		status, err := h.source.Inspect(ctx, id)
+		return err == nil && status == exec.StatusCompleted
+	})
+	result, err := h.source.Poll(ctx, id)
+	if err != nil || result.InvocationID != id {
+		t.Fatalf("poll after the release = %+v, %v; want the one stored answer", result, err)
 	}
 }

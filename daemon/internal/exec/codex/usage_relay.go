@@ -21,7 +21,7 @@ const usagePath = "/backend-api/wham/usage"
 var (
 	errUsageNetwork = errors.New("cannot reach the Codex usage provider. Check connectivity and retry")
 	errUsageRefresh = errors.New("the Codex CLI attempted to renew its sign-in. Wait for credential renewal before retrying")
-	errUsageTimeout = errors.New("the Codex usage request timed out. Check connectivity and retry")
+	errUsageTimeout = errors.New("the Codex provider request timed out. Check connectivity and retry")
 )
 
 type usageRelay struct {
@@ -33,7 +33,9 @@ type usageRelay struct {
 	failure                    error
 }
 
-func (r *usageRelay) start(ctx context.Context) (*http.Server, error) {
+func (r *usageRelay) url() string { return "http://" + r.host + r.prefix }
+
+func (r *usageRelay) listen(ctx context.Context, serve http.Handler) (*http.Server, error) {
 	var config net.ListenConfig
 	listener, err := config.Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -47,7 +49,7 @@ func (r *usageRelay) start(ctx context.Context) (*http.Server, error) {
 	}
 	r.prefix = "/" + rand.Text()
 	server := &http.Server{
-		Handler: r, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: usageDeadline,
+		Handler: serve, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: usageDeadline,
 		MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
@@ -58,20 +60,40 @@ func (r *usageRelay) start(ctx context.Context) (*http.Server, error) {
 }
 
 func (r *usageRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	r.mu.Lock()
-	if req.Method != http.MethodGet || req.Host != r.host || req.RequestURI != r.prefix+usagePath ||
-		req.ContentLength != 0 || len(req.TransferEncoding) != 0 || req.Header.Get("ChatGPT-Account-ID") != *r.tokens.AccountID || r.requested {
-		r.denied = true
-		if strings.HasSuffix(req.URL.Path, "/oauth/token") || strings.EqualFold(req.Host, "auth.openai.com:443") {
-			r.refresh = true
-		}
-		r.mu.Unlock()
-		w.WriteHeader(http.StatusForbidden)
+	if req.RequestURI != r.prefix+usagePath || !r.admits(req) || !r.claim() {
+		r.deny(w, req)
 		return
 	}
-	r.requested = true
-	r.mu.Unlock()
 	body, err := r.fetch(req.Context())
+	r.answer(w, body, err)
+}
+
+func (r *usageRelay) admits(req *http.Request) bool {
+	return req.Method == http.MethodGet && req.Host == r.host && req.ContentLength == 0 && len(req.TransferEncoding) == 0 &&
+		req.Header.Get("ChatGPT-Account-ID") == *r.tokens.AccountID
+}
+
+func (r *usageRelay) claim() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.requested {
+		return false
+	}
+	r.requested = true
+	return true
+}
+
+func (r *usageRelay) deny(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	r.denied = true
+	if strings.HasSuffix(req.URL.Path, "/oauth/token") || strings.EqualFold(req.Host, "auth.openai.com:443") {
+		r.refresh = true
+	}
+	r.mu.Unlock()
+	w.WriteHeader(http.StatusForbidden)
+}
+
+func (r *usageRelay) answer(w http.ResponseWriter, body []byte, err error) {
 	if err != nil {
 		r.mu.Lock()
 		r.failure = err
@@ -109,15 +131,15 @@ func usageHTTPTransport(deadline time.Time) *http.Transport {
 	}
 }
 
-func (r *usageRelay) fetch(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://chatgpt.com"+usagePath, nil)
+func (r *usageRelay) send(ctx context.Context, target string, client http.Header) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://chatgpt.com"+target, nil)
 	if err != nil {
 		return nil, errUsageNetwork
 	}
+	req.Header = client
 	req.Header.Set("Authorization", "Bearer "+r.tokens.AccessToken)
 	req.Header.Set("ChatGPT-Account-ID", *r.tokens.AccountID)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "freeside-usage/1")
 	if usageExpired(ctx) {
 		return nil, errUsageTimeout
 	}
@@ -135,6 +157,14 @@ func (r *usageRelay) fetch(ctx context.Context) ([]byte, error) {
 			return nil, errUsageTimeout
 		}
 		return nil, errUsageNetwork
+	}
+	return resp, nil
+}
+
+func (r *usageRelay) fetch(ctx context.Context) ([]byte, error) {
+	resp, err := r.send(ctx, usagePath, http.Header{"User-Agent": {"freeside-usage/1"}})
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -51,14 +52,12 @@ const (
 	lineupProbeCodexExpiryFloor       = 10 * time.Minute
 	LineupProbePrompt                 = "Reply with the single word OK."
 	lineupProbeInput                  = lineupProbeRoot + "/input"
-	lineupProbeCodexClientName        = "freeside-model-discovery"
-	lineupProbeCodexInitializeRequest = `{"id":1,"method":"initialize","params":{"clientInfo":` +
-		`{"name":"` + lineupProbeCodexClientName + `","version":"1"}}}`
-	lineupProbeCodexInitialized = `{"method":"initialized"}`
-	lineupProbeCodexPageLimit   = 100
-	lineupProbeCodexMaxPages    = 8
-	lineupProbeCodexAnswerTicks = 120
-	lineupProbeCodexExitTicks   = 10
+	lineupProbeCodexInitializeRequest = credential.CodexModelListInitialize
+	lineupProbeCodexInitialized       = credential.CodexModelListInitialized
+	lineupProbeCodexPageLimit         = credential.CodexModelListPageLimit
+	lineupProbeCodexMaxPages          = credential.CodexModelListMaxPages
+	lineupProbeCodexAnswerTicks       = 120
+	lineupProbeCodexExitTicks         = 10
 )
 
 const (

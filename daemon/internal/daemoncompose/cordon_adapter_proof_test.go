@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -376,7 +377,8 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 	access := reviewerCodexAccess(cfg, st, routedReviewerConfig(cfg, egress, adapters, nil))
 	ctx, cancel := context.WithTimeout(t.Context(), adapterProofBudget)
 	defer cancel()
-	snapshot, err := access(ctx, cordonAdapterProofRunID, nil)
+	snapshot, err := access(ctx, cordonAdapterProofRunID,
+		&credential.CodexAdmissionGeneration{EnrollmentID: enrollmentID, Generation: 1})
 	if err != nil {
 		t.Fatalf("the daemon's wiring gave the proof no access snapshot: %v", err)
 	}

@@ -118,17 +118,20 @@ func (b *Backend) RecoverReview(ctx context.Context, runID string) (LaunchResult
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	kind, err := readRequestKind(l, runID)
+	request, err := readRequest(l, runID)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return LaunchResult{}, err
-	case !kind.isReview():
-		return LaunchResult{}, fmt.Errorf("cordon: %s is a %s launch, not a review", runID, kind)
+	case !request.Kind.isReview():
+		return LaunchResult{}, fmt.Errorf("cordon: %s is a %s launch, not a review", runID, request.Kind)
 	}
 	end, _, err := b.awaitEnd(ctx, l, runID)
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	return LaunchResult{ExitCode: end.ExitCode, EndedBy: end.EndedBy, TranscriptPath: l.transcript, StderrPath: l.stderr}, nil
+	return LaunchResult{
+		ExitCode: end.ExitCode, EndedBy: end.EndedBy, TranscriptPath: l.transcript, StderrPath: l.stderr,
+		Configuration: request.Configuration,
+	}, nil
 }

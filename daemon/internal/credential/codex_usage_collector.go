@@ -40,58 +40,32 @@ func (c CodexUsageCollector) CollectUsage(ctx context.Context, req runnerio.Usag
 	if req.Enrollment.HarnessClient != domain.HarnessClientCodexCLI || req.Enrollment.AuthMethod != domain.AuthMethodOAuth {
 		return runnerio.UsageCollection{Availability: domain.AvailabilityUnsupported, Detail: "Codex usage needs a subscription signed in with OAuth."}, nil
 	}
-	holder, err := NewCredentialReadHolder()
-	if err != nil {
-		return empty, errUsageCredential
-	}
-	now := func() time.Time { return time.Now().UTC() }
-	start := now()
-	expires := start.Add(DefaultCredentialReadHold)
-	ctx, cancel := context.WithDeadline(ctx, expires)
-	defer cancel()
-	var hold domain.AuthStoreReadHold
-	var gen domain.EnrollmentGeneration
-	err = c.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		e, err := tx.GetClientEnrollment(ctx, req.Enrollment.ID)
-		if err != nil || e != req.Enrollment || e.CredentialMode != domain.CredentialSubscriptionContained || !e.SupportsReadOnlyAuthSnapshot {
-			return errUsageCredential
-		}
-		identity, err := tx.GetAuthIdentity(ctx, e.AuthIdentityID)
-		if err != nil || !identity.Enabled || identity.Provider != domain.AuthProviderOpenAI || identity.AccountBinding != e.AccountBinding || e.AccountBinding == "" {
-			return errUsageCredential
-		}
-		hold, err = tx.AcquireAuthStoreReadHold(ctx, e.AuthIdentityID, holder, start, expires)
-		if err != nil {
+	var result runnerio.UsageCollection
+	err := holdCodexGeneration(ctx, c.Store, req.Enrollment.ID, req.Generation,
+		func(e domain.ClientEnrollment) bool { return e == req.Enrollment },
+		func(ctx context.Context, gen domain.EnrollmentGeneration, held func() bool) error {
+			if gen.StoreManifestDigest == nil {
+				return errUsageCredential
+			}
+			snapshot, err := codexStoredSnapshot(c.InputRoot, gen, gen.StoreManifestDigest)
+			if errors.Is(err, ErrCredentialReadDigestMismatch) {
+				return errors.New("the Codex store changed since enrollment. Check for rotation and verify a matching enrollment generation before retrying")
+			}
+			if err != nil || !held() {
+				return errUsageCredential
+			}
+			result, err = c.Read(ctx, snapshot, req)
 			return err
-		}
-		gen, err = tx.CurrentEnrollmentGeneration(ctx, e.ID)
-		if err != nil || gen.Ordinal != req.Generation || gen.AccountBinding != e.AccountBinding || gen.StoreManifestDigest == nil {
-			return errUsageCredential
-		}
-		return tx.RequireGenerationUnmarked(ctx, e.ID, gen.Ordinal)
-	})
-	if errors.Is(err, store.ErrLeaseHeld) {
-		return empty, errors.New("the Codex credentials are being updated. Retry after renewal finishes")
-	}
-	if err != nil {
-		return empty, errUsageCredential
-	}
-	defer CredentialReader{Store: c.Store, Now: now}.ReleaseHold(ctx, hold)
-	snapshot, err := codexUsageSnapshot(c.InputRoot, gen)
-	if errors.Is(err, ErrCredentialReadDigestMismatch) {
-		return empty, errors.New("the Codex store changed since enrollment. Check for rotation and verify a matching enrollment generation before retrying")
-	}
-	if err != nil || !hold.HeldAt(now()) {
-		return empty, errUsageCredential
-	}
-	result, err := c.Read(ctx, snapshot, req)
-	if !hold.HeldAt(now()) {
-		return empty, errors.Join(errUsageCredential, err)
+		})
+	if errors.Is(err, errUsageCredential) {
+		return empty, err
 	}
 	return result, err
 }
 
-func codexUsageSnapshot(root string, gen domain.EnrollmentGeneration) (runnerio.CodexAccessSnapshot, error) {
+func codexStoredSnapshot(
+	root string, gen domain.EnrollmentGeneration, recorded *domain.Digest,
+) (runnerio.CodexAccessSnapshot, error) {
 	var empty runnerio.CodexAccessSnapshot
 	path := gen.AuthStoreVolume
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || !filepath.IsAbs(path) || filepath.Clean(path) != path {
@@ -124,7 +98,7 @@ func codexUsageSnapshot(root string, gen domain.EnrollmentGeneration) (runnerio.
 	if err != nil || int64(len(body)) != info.Size() {
 		return empty, errUsageCredential
 	}
-	if domain.Digest(contentaddr.Sum(body)) != *gen.StoreManifestDigest {
+	if recorded != nil && domain.Digest(contentaddr.Sum(body)) != *recorded {
 		return empty, ErrCredentialReadDigestMismatch
 	}
 	auth, _, err := runnerio.InspectCodexHostAuth(runnerio.CodexAuthSubscription, body)

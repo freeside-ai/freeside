@@ -113,12 +113,11 @@ func productionJudgmentCredentials(
 	scratchParent string, hostTokens *claudetoken.Store, logger *slog.Logger,
 ) *JudgmentCredentials {
 	reader := credential.CredentialReader{
-		Store: st,
-		ReadSetupToken: productionSetupTokenReader(
-			runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), scratchParent),
-		HostTokens: hostTokens,
-		Now:        func() time.Time { return time.Now().UTC() },
-		Logger:     logger,
+		Store:          st,
+		ReadSetupToken: cfg.setupTokenVolumeReader(runtime, scratchParent),
+		HostTokens:     hostTokens,
+		Now:            func() time.Time { return time.Now().UTC() },
+		Logger:         logger,
 	}
 	read := func(ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
 		id, err := engine.NewDaemonWorkID("judgment-credential")

@@ -2,69 +2,17 @@ package wardstore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
-
-func marshalCodexReview(value any) ([]byte, error) {
-	body, err := json.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("marshal Codex review journal: %w", err)
-	}
-	return body, nil
-}
-
-func decodeCodexReview[T any](body []byte) (T, error) {
-	var value T
-	if err := strictjson.Decode(body, &value, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
-		if errors.Is(err, strictjson.ErrTrailingData) {
-			return value, errors.New("decode Codex review journal: trailing JSON value")
-		}
-		return value, fmt.Errorf("decode Codex review journal: %w", err)
-	}
-	return value, nil
-}
-
-func classifyCodexReviewMutation(err error) error {
-	if errors.Is(err, store.ErrImmutableConflict) {
-		return errors.Join(runnerio.ErrConformance, err)
-	}
-	return err
-}
-
-func verifyCodexReviewBody(record store.CodexReviewOpaqueRecord) error {
-	bodyDigest := contentaddr.Sum(record.Body)
-	if record.BodyDigest != bodyDigest {
-		return fmt.Errorf(
-			"persisted body digest %q does not match %q", record.BodyDigest, bodyDigest)
-	}
-	return nil
-}
-
-func verifyCodexReviewStateBody(record store.CodexReviewOpaqueRecord) error {
-	authority := make([]byte, 0, len(record.State)+1+len(record.Body))
-	authority = append(authority, record.State...)
-	authority = append(authority, 0)
-	authority = append(authority, record.Body...)
-	bodyDigest := contentaddr.Sum(authority)
-	if record.BodyDigest != bodyDigest {
-		return fmt.Errorf(
-			"persisted state/body digest %q does not match %q", record.BodyDigest, bodyDigest)
-	}
-	return nil
-}
 
 type Adapters struct {
 	Journal    *Journal
@@ -76,6 +24,7 @@ type Adapters struct {
 }
 
 type Journal struct {
+	*reviewstore.Journal
 	store *store.Store
 }
 
@@ -92,7 +41,7 @@ func New(st *store.Store) (*Adapters, error) {
 	authState := credential.NewCodexAuthStore(st, time.Now)
 	claude := credential.NewEnrollmentStore(st)
 	return &Adapters{
-		Journal:    &Journal{store: st},
+		Journal:    &Journal{Journal: reviewstore.New(st), store: st},
 		Leaser:     credential.NewStoreLeaser(st),
 		AuthState:  authState,
 		Enrollment: credential.NewCodexEnrollmentJournal(st, authState),
@@ -104,7 +53,7 @@ func New(st *store.Store) (*Adapters, error) {
 func (a *Journal) PutCodexReviewWorkspaceBinding(
 	ctx context.Context, binding ward.CodexReviewWorkspaceBinding,
 ) error {
-	body, err := marshalCodexReview(binding)
+	body, err := reviewstore.MarshalRecord(binding)
 	if err != nil {
 		return err
 	}
@@ -115,17 +64,17 @@ func (a *Journal) PutCodexReviewWorkspaceBinding(
 		return readErr
 	})
 	if errors.Is(err, store.ErrNotFound) {
-		return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return reviewstore.ClassifyMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			return tx.RecordCodexReviewWorkspace(ctx, binding.SourceRunID, binding.Volume, body)
 		}))
 	}
 	if err != nil {
 		return err
 	}
-	if err := verifyCodexReviewBody(existing); err != nil {
+	if err := reviewstore.VerifyBody(existing); err != nil {
 		return errors.Join(runnerio.ErrConformance, err)
 	}
-	prior, err := decodeCodexReview[ward.CodexReviewWorkspaceBinding](existing.Body)
+	prior, err := reviewstore.DecodeRecord[ward.CodexReviewWorkspaceBinding](existing.Body)
 	if err != nil {
 		return errors.Join(runnerio.ErrConformance, err)
 	}
@@ -137,105 +86,9 @@ func (a *Journal) PutCodexReviewWorkspaceBinding(
 		binding.CreationFingerprint == "" {
 		return errors.Join(runnerio.ErrConformance, store.ErrImmutableConflict)
 	}
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	return reviewstore.ClassifyMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.FinalizeCodexReviewWorkspace(ctx, binding.SourceRunID, existing.Body, body)
 	}))
-}
-
-func (a *Journal) PutCodexReviewRequest(
-	ctx context.Context, id string, request exec.ReviewRequest,
-) error {
-	if err := request.Validate(); err != nil {
-		return err
-	}
-	body, err := marshalCodexReview(request)
-	if err != nil {
-		return err
-	}
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordCodexReviewRequest(ctx, id, body)
-	}))
-}
-
-func (a *Journal) GetCodexReviewRequest(
-	ctx context.Context, id string,
-) (exec.ReviewRequest, error) {
-	var record store.CodexReviewOpaqueRecord
-	err := a.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		record, err = tx.GetCodexReviewRequest(ctx, id)
-		return err
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return exec.ReviewRequest{}, exec.ErrUnknownInvocation
-	}
-	if err != nil {
-		return exec.ReviewRequest{}, err
-	}
-	if err := verifyCodexReviewBody(record); err != nil {
-		return exec.ReviewRequest{}, errors.Join(reviewjournal.ErrCodexReviewRequestRejected, err)
-	}
-	request, err := decodeCodexReview[exec.ReviewRequest](record.Body)
-	if err != nil {
-		return exec.ReviewRequest{}, errors.Join(reviewjournal.ErrCodexReviewRequestRejected, err)
-	}
-	if err := request.Validate(); err != nil {
-		return exec.ReviewRequest{}, errors.Join(reviewjournal.ErrCodexReviewRequestRejected, err)
-	}
-	return request, nil
-}
-
-func (a *Journal) PutCodexReviewOutcome(
-	ctx context.Context, id string, outcome reviewjournal.CodexReviewSourceOutcome,
-) error {
-	if err := outcome.Validate(); err != nil {
-		return err
-	}
-	if outcome.InvocationID != domain.InvocationID(id) {
-		return domain.ErrParentKeyMismatch
-	}
-	body, err := marshalCodexReview(outcome)
-	if err != nil {
-		return err
-	}
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordCodexReviewOutcome(ctx, id, body)
-	}))
-}
-
-func (a *Journal) GetCodexReviewOutcome(
-	ctx context.Context, id string,
-) (reviewjournal.CodexReviewSourceOutcome, bool, error) {
-	var record store.CodexReviewOpaqueRecord
-	err := a.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		record, err = tx.GetCodexReviewOutcome(ctx, id)
-		return err
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return reviewjournal.CodexReviewSourceOutcome{}, false, reviewjournal.ErrCodexReviewOutcomeNotFound
-		}
-		return reviewjournal.CodexReviewSourceOutcome{}, false, err
-	}
-	if err := verifyCodexReviewStateBody(record); err != nil {
-		return reviewjournal.CodexReviewSourceOutcome{}, false, errors.Join(
-			reviewjournal.ErrCodexReviewOutcomeRejected, err)
-	}
-	outcome, err := decodeCodexReview[reviewjournal.CodexReviewSourceOutcome](record.Body)
-	if err != nil {
-		return reviewjournal.CodexReviewSourceOutcome{}, false,
-			errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, err)
-	}
-	if err := outcome.Validate(); err != nil {
-		return reviewjournal.CodexReviewSourceOutcome{}, false,
-			errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, err)
-	}
-	if outcome.InvocationID != domain.InvocationID(id) {
-		return reviewjournal.CodexReviewSourceOutcome{}, false,
-			errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, domain.ErrParentKeyMismatch)
-	}
-	return outcome, record.State == "ready", nil
 }
 
 func (a *Journal) ListCodexReviewOutcomeIDs(ctx context.Context) ([]string, error) {
@@ -248,12 +101,6 @@ func (a *Journal) ListCodexReviewOutcomeIDs(ctx context.Context) ([]string, erro
 		return nil, err
 	}
 	return ids, nil
-}
-
-func (a *Journal) MarkCodexReviewOutcomeReady(ctx context.Context, id string) error {
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.MarkCodexReviewOutcomeReady(ctx, id)
-	}))
 }
 
 func (a *Journal) GetCodexReviewWorkspaceBinding(
@@ -271,10 +118,10 @@ func (a *Journal) GetCodexReviewWorkspaceBinding(
 		}
 		return ward.CodexReviewWorkspaceBinding{}, err
 	}
-	if err := verifyCodexReviewBody(record); err != nil {
+	if err := reviewstore.VerifyBody(record); err != nil {
 		return ward.CodexReviewWorkspaceBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
-	binding, err := decodeCodexReview[ward.CodexReviewWorkspaceBinding](record.Body)
+	binding, err := reviewstore.DecodeRecord[ward.CodexReviewWorkspaceBinding](record.Body)
 	if err != nil {
 		return ward.CodexReviewWorkspaceBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
@@ -300,11 +147,11 @@ func (a *Journal) ListCodexReviewWorkspaceIDs(ctx context.Context) ([]string, er
 func (a *Journal) DeleteCodexReviewWorkspaceBinding(
 	ctx context.Context, binding ward.CodexReviewWorkspaceBinding,
 ) error {
-	body, err := marshalCodexReview(binding)
+	body, err := reviewstore.MarshalRecord(binding)
 	if err != nil {
 		return err
 	}
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	return reviewstore.ClassifyMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.DeleteCodexReviewWorkspace(ctx, binding.SourceRunID, binding.Volume, body)
 	}))
 }
@@ -312,11 +159,11 @@ func (a *Journal) DeleteCodexReviewWorkspaceBinding(
 func (a *Journal) BeginCodexReviewIntent(
 	ctx context.Context, intent ward.CodexReviewLaunchIntent,
 ) error {
-	body, err := marshalCodexReview(intent)
+	body, err := reviewstore.MarshalRecord(intent)
 	if err != nil {
 		return err
 	}
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	return reviewstore.ClassifyMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.BeginCodexReviewIntent(ctx, intent.RunID, string(intent.State), body)
 	}))
 }
@@ -336,10 +183,10 @@ func (a *Journal) GetCodexReviewIntent(
 	if err != nil {
 		return ward.CodexReviewLaunchIntent{}, err
 	}
-	if err := verifyCodexReviewStateBody(record); err != nil {
+	if err := reviewstore.VerifyStateBody(record); err != nil {
 		return ward.CodexReviewLaunchIntent{}, errors.Join(runnerio.ErrConformance, err)
 	}
-	intent, err := decodeCodexReview[ward.CodexReviewLaunchIntent](record.Body)
+	intent, err := reviewstore.DecodeRecord[ward.CodexReviewLaunchIntent](record.Body)
 	if err != nil {
 		return ward.CodexReviewLaunchIntent{}, errors.Join(runnerio.ErrConformance, err)
 	}
@@ -367,15 +214,15 @@ func (a *Journal) updateCodexReviewIntent(
 	requireOutcomeAbsent bool,
 	mutate func(*ward.CodexReviewLaunchIntent) error,
 ) error {
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	return reviewstore.ClassifyMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		record, err := tx.GetCodexReviewIntent(ctx, runID)
 		if err != nil {
 			return err
 		}
-		if err := verifyCodexReviewStateBody(record); err != nil {
+		if err := reviewstore.VerifyStateBody(record); err != nil {
 			return errors.Join(runnerio.ErrConformance, err)
 		}
-		intent, err := decodeCodexReview[ward.CodexReviewLaunchIntent](record.Body)
+		intent, err := reviewstore.DecodeRecord[ward.CodexReviewLaunchIntent](record.Body)
 		if err != nil {
 			return errors.Join(runnerio.ErrConformance, err)
 		}
@@ -398,7 +245,7 @@ func (a *Journal) updateCodexReviewIntent(
 			}
 			return err
 		}
-		after, err := marshalCodexReview(intent)
+		after, err := reviewstore.MarshalRecord(intent)
 		if err != nil {
 			return err
 		}
@@ -468,11 +315,11 @@ func (a *Journal) CloseCodexReviewIntent(ctx context.Context, runID string) erro
 func (a *Journal) PutCodexReviewBinding(
 	ctx context.Context, binding ward.CodexReviewJournalBinding,
 ) error {
-	body, err := marshalCodexReview(binding)
+	body, err := reviewstore.MarshalRecord(binding)
 	if err != nil {
 		return err
 	}
-	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	return reviewstore.ClassifyMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RecordCodexReviewBinding(ctx, binding.RunID, body)
 	}))
 }
@@ -492,10 +339,10 @@ func (a *Journal) GetCodexReviewBinding(
 		}
 		return ward.CodexReviewJournalBinding{}, err
 	}
-	if err := verifyCodexReviewBody(record); err != nil {
+	if err := reviewstore.VerifyBody(record); err != nil {
 		return ward.CodexReviewJournalBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
-	binding, err := decodeCodexReview[ward.CodexReviewJournalBinding](record.Body)
+	binding, err := reviewstore.DecodeRecord[ward.CodexReviewJournalBinding](record.Body)
 	if err != nil {
 		return ward.CodexReviewJournalBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
@@ -189,6 +190,8 @@ type preflightConfig struct {
 	PublicationCredentialsDir   string
 	AuthorityLock               *publish.AuthorityWriterLock
 	ReviewWorkspaceSizeMB       int64
+	CordonCodexCLI              string
+	CordonCodexCLISHA256        string
 	ShadowReviewImage           string
 	ShadowReviewAuthSnapshot    string
 	ShadowReviewWorkspaceSizeMB int64
@@ -464,6 +467,10 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 	flags.StringVar(&cfg.PublicationStateDir, "publication-state-dir", "", "publication state directory (required)")
 	flags.StringVar(&cfg.PublicationCredentialsDir, "publication-credentials-dir", "", "publication credentials directory (required)")
 	flags.Int64Var(&cfg.ReviewWorkspaceSizeMB, "review-workspace-size-mb", 8192, "review workspace size")
+	flags.StringVar(&cfg.CordonCodexCLI, "cordon-codex-cli", "",
+		"absolute path of the pinned Codex CLI the daemon runs a cordoned Codex review with (set with -cordon-codex-cli-sha256)")
+	flags.StringVar(&cfg.CordonCodexCLISHA256, "cordon-codex-cli-sha256", "",
+		"SHA-256 of -cordon-codex-cli in lowercase hex; required with it")
 	flags.StringVar(&cfg.ShadowReviewImage, "shadow-review-image", "", "digest-pinned Claude shadow reviewer image (optional)")
 	flags.StringVar(&cfg.ShadowReviewAuthSnapshot, "shadow-review-auth-snapshot", "", "Claude setup-token snapshot under review-input-root")
 	flags.Int64Var(&cfg.ShadowReviewWorkspaceSizeMB, "shadow-review-workspace-size-mb", 8192, "Claude shadow review workspace size")
@@ -498,6 +505,12 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 	if !slices.Contains(daemoncompose.ReviewAuthModes, cfg.ReviewAuthMode) {
 		return preflightConfig{}, errors.New("-review-auth-mode is not subscription, api_key, or setup_token")
 	}
+	if (cfg.CordonCodexCLI == "") != (cfg.CordonCodexCLISHA256 == "") {
+		return preflightConfig{}, errors.New("-cordon-codex-cli and -cordon-codex-cli-sha256 are set together or not at all")
+	}
+	if cfg.CordonCodexCLI != "" && !filepath.IsAbs(cfg.CordonCodexCLI) {
+		return preflightConfig{}, errors.New("-cordon-codex-cli must be an absolute path")
+	}
 	if cfg.ShadowReviewImage != "" &&
 		(cfg.ShadowReviewAuthSnapshot == "" ||
 			cfg.ShadowReviewWorkspaceSizeMB <= 0 || math.IsNaN(cfg.ShadowReviewRate) ||
@@ -527,6 +540,9 @@ func newCompositionManifest(cfg preflightConfig, daemonBuild string, now time.Ti
 	}
 	if cfg.SecondAuthIdentityID != "" {
 		names = append(names, secondClaudeCredentialCheck)
+	}
+	if daemoncompose.NativeCodexReviewer(reviewDriverConfig(cfg)) {
+		names = append(names, nativeReviewerCLICheck)
 	}
 	if cfg.ShadowReviewImage != "" {
 		names = append(names, "shadow_reviewer_image")
@@ -789,6 +805,22 @@ func evaluateComposition(
 		passCheck(manifest, "seed_root", "canonical seed root is clean")
 	}
 
+	nativeReviewer := daemoncompose.NativeCodexReviewer(reviewDriverConfig(cfg))
+	switch {
+	case !nativeReviewer:
+	case rigErr != nil:
+		notRunCheck(manifest, nativeReviewerCLICheck, "rig state root was unavailable")
+	default:
+		if err := cordon.CheckCodexCLI(
+			manifest.Rig.Resources.StateRoot, cfg.CordonCodexCLI, cfg.CordonCodexCLISHA256,
+		); err != nil {
+			failCheck(manifest, nativeReviewerCLICheck, "the pinned Codex CLI is absent or isn't the build its digest names",
+				"restore the pinned build, or set the Codex CLI path and digest together and approve the review configuration they give")
+		} else {
+			passCheck(manifest, nativeReviewerCLICheck, "the Codex CLI that runs cordoned reviews matches its pinned digest "+cfg.CordonCodexCLISHA256)
+		}
+	}
+
 	reviewerCLI := cfg.Agents.ReviewProvider.CLI
 	imageChecks := []struct {
 		check       string
@@ -826,6 +858,10 @@ func evaluateComposition(
 		}
 		if image.check == "reviewer_image" && cfg.ReviewAuthMode == runnerio.CodexAuthCLIHeld {
 			notRunCheck(manifest, image.check, "no container runs a CLI-held reviewer")
+			continue
+		}
+		if image.check == "reviewer_image" && nativeReviewer {
+			notRunCheck(manifest, image.check, "no container runs a cordoned Codex reviewer")
 			continue
 		}
 		if shadowReviewProtectedAccessBlocked {
@@ -1496,13 +1532,20 @@ func reviewConfigurationDigest(cfg preflightConfig) (domain.Digest, error) {
 	); err != nil {
 		return "", err
 	}
-	return daemoncompose.ClaudeReviewConfigurationDigest(daemoncompose.ClaudeDriverConfig{
+	return daemoncompose.ClaudeReviewConfigurationDigest(reviewDriverConfig(cfg))
+}
+
+const nativeReviewerCLICheck = "reviewer_cli"
+
+func reviewDriverConfig(cfg preflightConfig) daemoncompose.ClaudeDriverConfig {
+	return daemoncompose.ClaudeDriverConfig{
 		ReviewProvider: cfg.Agents.ReviewProvider, ReviewInputRoot: cfg.ReviewInputRoot,
 		ReviewImage: cfg.ReviewImage, ExporterImage: cfg.ExporterImage,
 		ReviewModel: cfg.Agents.ReviewModel, ReviewReasoningEffort: cfg.Agents.ReviewReasoningEffort,
 		ReviewWorkspaceSizeMB: cfg.ReviewWorkspaceSizeMB, ReviewAuthMode: cfg.ReviewAuthMode,
 		ReviewAuthIdentityID: cfg.Agents.ReviewAuthIdentityID, ReviewCostOwner: cfg.Agents.ReviewCostOwner,
-	})
+		Cordon: cordon.BackendConfig{CodexCLI: cfg.CordonCodexCLI, CodexCLISHA256: cfg.CordonCodexCLISHA256},
+	}
 }
 
 const claudeReviewCredentialCheck = "claude_review_credentials"

@@ -957,3 +957,76 @@ func TestTurningUpdatesOffStopsARunningProof(t *testing.T) {
 		h.requireEnd(domain.CordonAdoptionCanceled, domain.CordonAdoptionRevoked)
 	})
 }
+
+func TestACodexBuildTheOwnerHasNotApprovedIsNeverAdopted(t *testing.T) {
+	t.Parallel()
+	unapproved := func(context.Context, domain.CordonPin) error { return domain.ErrReviewConfigurationUnapproved }
+	h := newAdoptionHost(t, bothVendors...)
+	h.install(domain.AgentVendorCodex, "second", "signed 2.1.4")
+	installed, err := h.worker.find(domain.AgentVendorCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := h.saved().Pin(domain.AgentVendorCodex)
+	h.worker.tools.codexApproved = unapproved
+	h.step()
+	if attempts := h.attempts(); len(attempts) != 0 || len(h.proofs) != 0 {
+		t.Fatalf("attempts %+v and %d proofs, want none", attempts, len(h.proofs))
+	}
+	h.install(domain.AgentVendorClaude, "second", "signed 2.1.4")
+	h.now = h.now.Add(cordonAdoptionScanInterval)
+	h.step()
+	if last := h.requireEnd(domain.CordonAdoptionDraining, ""); last.Vendor != domain.AgentVendorClaude {
+		t.Fatalf("attempt on %s, want Claude's update unaffected", last.Vendor)
+	}
+
+	h = newAdoptionHost(t, domain.AgentVendorCodex)
+	h.install(domain.AgentVendorCodex, "second", "signed 2.1.4")
+	var asked []domain.CordonPin
+	h.worker.tools.codexApproved = func(_ context.Context, pin domain.CordonPin) error {
+		asked = append(asked, pin)
+		return nil
+	}
+	h.step()
+	h.requireEnd(domain.CordonAdoptionDraining, "")
+	if len(asked) != 1 || asked[0].SHA256 != installed.Pin.SHA256 {
+		t.Fatalf("asked for %+v, want the installed build", asked)
+	}
+	h.worker.tools.codexApproved = unapproved
+	if h.step() {
+		t.Fatal("restarted into a build whose approval was withdrawn")
+	}
+	h.requireEnd(domain.CordonAdoptionDeferred, domain.CordonAdoptionOtherControl)
+	if got := h.saved().Pin(domain.AgentVendorCodex).SHA256; got != first.SHA256 {
+		t.Fatalf("saved pin = %s, want the first build", got)
+	}
+	h.requireNewWork(nil)
+}
+
+func TestACodexFallbackNeedsTheEarlierBuildsApproval(t *testing.T) {
+	t.Parallel()
+	h := newAdoptionHost(t, domain.AgentVendorCodex)
+	h.install(domain.AgentVendorCodex, "second", "signed 2.1.4")
+	h.step()
+	if !h.step() {
+		t.Fatal("the proved build wasn't saved")
+	}
+	committed := h.requireEnd(domain.CordonAdoptionCommitted, "")
+	h.confirms = func() (bool, error) {
+		return false, adoptionFailure(domain.CordonAdoptionConformanceFailed, "the pass failed")
+	}
+	h.restart()
+	h.worker.tools.codexApproved = func(_ context.Context, pin domain.CordonPin) error {
+		if pin == committed.Prior {
+			return domain.ErrReviewConfigurationUnapproved
+		}
+		return nil
+	}
+	if h.step() {
+		t.Fatal("restarted into a build the owner's approval no longer names")
+	}
+	h.requireEnd(domain.CordonAdoptionUnserved, domain.CordonAdoptionFallbackNotAllowed)
+	if h.saved().Pin(domain.AgentVendorCodex) != committed.Proposed() {
+		t.Fatal("the saved pin moved")
+	}
+}

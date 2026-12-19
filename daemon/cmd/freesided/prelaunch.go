@@ -1397,6 +1397,9 @@ func deputyPreflightConfig(
 		Launch:                    true,
 		SettingsDigest:            settings.Digest,
 	}
+	if settings.Cordon != nil {
+		cfg.CordonCodexCLI, cfg.CordonCodexCLISHA256 = settings.Cordon.CodexCLI, settings.Cordon.CodexCLISHA256
+	}
 	if second := settings.AgentTree.SecondWriter; second != nil {
 		cfg.SecondAuthIdentityID = domain.AuthIdentityID(second.AuthIdentity)
 		cfg.SecondAuthVolume = second.AuthVolume

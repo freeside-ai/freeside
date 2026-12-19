@@ -38,6 +38,7 @@ type cordonAdoptionTools struct {
 	unconfirmed   func(context.Context) ([]cordonedLaunchProof, error)
 	recover       func(context.Context) error
 	report        func(domain.AgentVendor, domain.CLIVersion)
+	codexApproved func(context.Context, domain.CordonPin) error
 }
 
 type cordonAdoptionWorker struct {
@@ -225,20 +226,25 @@ func (w *cordonAdoptionWorker) consider(
 	installed, findErr := w.find(vendor)
 	refused := errors.Is(findErr, cordon.ErrSignatureRefused)
 	if findErr != nil && !refused {
-		if w.trouble == nil {
-			w.trouble = map[domain.AgentVendor]string{}
-		}
-		if w.trouble[vendor] != findErr.Error() {
-			w.trouble[vendor] = findErr.Error()
-			w.logger.Warn("can't read the installed CLI build; the pinned build keeps serving", "vendor", vendor, "error", findErr)
-		}
+		w.noteTrouble(vendor, "can't read the installed CLI build; the pinned build keeps serving", findErr)
 		return false, nil
 	}
-	delete(w.trouble, vendor)
 	saved := policy.Settings.Pin(vendor)
 	if !refused && installed.Pin.SHA256 == saved.SHA256 {
+		delete(w.trouble, vendor)
 		return false, nil
 	}
+	if !refused {
+		switch err := w.reviewApproved(ctx, vendor, installed.Pin); {
+		case errors.Is(err, domain.ErrReviewConfigurationUnapproved):
+			w.noteTrouble(vendor, "the owner hasn't approved the review configuration on the installed CLI build; "+
+				"the pinned build keeps serving", err)
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+	}
+	delete(w.trouble, vendor)
 	candidate := domain.CordonAdoptionCandidate{
 		Vendor: vendor, Prior: saved, ProposedPath: installed.Pin.Path, ProposedSHA256: installed.Pin.SHA256,
 		PolicyRevision: policy.Revision, SourceRevision: policy.SettingsRevision, DaemonBuild: w.build,
@@ -253,6 +259,25 @@ func (w *cordonAdoptionWorker) consider(
 	}
 	defer endWork()
 	return true, w.prove(ctx, policy, attempt, installed)
+}
+
+func (w *cordonAdoptionWorker) noteTrouble(vendor domain.AgentVendor, message string, err error) {
+	if w.trouble == nil {
+		w.trouble = map[domain.AgentVendor]string{}
+	}
+	if w.trouble[vendor] != err.Error() {
+		w.trouble[vendor] = err.Error()
+		w.logger.Warn(message, "vendor", vendor, "error", err)
+	}
+}
+
+func (w *cordonAdoptionWorker) reviewApproved(
+	ctx context.Context, vendor domain.AgentVendor, pin domain.CordonPin,
+) error {
+	if vendor != domain.AgentVendorCodex || w.tools.codexApproved == nil {
+		return nil
+	}
+	return w.tools.codexApproved(ctx, pin)
 }
 
 func (w *cordonAdoptionWorker) begin(
@@ -687,6 +712,11 @@ func (w *cordonAdoptionWorker) commit(ctx context.Context, adoption domain.Cordo
 	if installed.Pin != adoption.Proposed() {
 		return adoptionFailure(domain.CordonAdoptionBuildChanged, "the installed build changed after the proof")
 	}
+	if err := w.reviewApproved(ctx, adoption.Vendor, adoption.Proposed()); errors.Is(err, domain.ErrReviewConfigurationUnapproved) {
+		return &cordonAdoptionEnd{domain.CordonAdoptionDeferred, domain.CordonAdoptionOtherControl, err.Error()}
+	} else if err != nil {
+		return err
+	}
 	return w.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := cordonAdoptionWanted(ctx, &tx.ReadTx, adoption); err != nil {
 			return err
@@ -822,6 +852,12 @@ func (w *cordonAdoptionWorker) fallBack(
 	if _, err := w.keptPrior(adoption); err != nil {
 		return false, w.giveUp(ctx, adoption, domain.CordonAdoptionFallbackMissing, errors.Join(cause, err))
 	}
+	if err := w.reviewApproved(ctx, adoption.Vendor, adoption.Prior); err != nil {
+		if !errors.Is(err, domain.ErrReviewConfigurationUnapproved) {
+			return false, err
+		}
+		return false, w.giveUp(ctx, adoption, domain.CordonAdoptionFallbackNotAllowed, errors.Join(cause, err))
+	}
 	if idle, err := w.idle(ctx); err != nil || !idle {
 		return false, err
 	}
@@ -917,7 +953,7 @@ func readCordonAdoptionStatus(ctx context.Context, st *store.Store) (*CordonAdop
 
 func newCordonAdoptionWorker(
 	st *store.Store, stateDir string, build domain.Digest, started time.Time, claudeWiring *ClaudeComposition,
-	failure error, logger *slog.Logger,
+	failure error, codexApproved func(context.Context, domain.CordonPin) error, logger *slog.Logger,
 ) *cordonAdoptionWorker {
 	w := &cordonAdoptionWorker{
 		store: st, stateDir: stateDir, build: build, started: started, failure: failure,
@@ -933,6 +969,7 @@ func newCordonAdoptionWorker(
 			version: func(ctx context.Context, kept cordon.RetainedCLI) (domain.CLIVersion, error) {
 				return kept.Version(ctx)
 			},
+			codexApproved: codexApproved,
 		},
 	}
 	if claudeWiring == nil || claudeWiring.cordonCandidates == nil {

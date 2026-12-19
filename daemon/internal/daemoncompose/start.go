@@ -453,6 +453,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		if err := SweepImageScratch(cfg.Claude.SeedRoot, logger); err != nil {
 			logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
 		}
+		decideContainersOff(parent, st, cfg.Claude, nowOrWallClock(cfg.Now)(), logger)
 		if err := checkHost(parent, *cfg.Claude, productionHostProbes()); err != nil {
 			return nil, composeErr(err)
 		}
@@ -648,7 +649,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	}
 	if pausable && cfg.StoredExecution != nil {
 		adoption := newCordonAdoptionWorker(
-			st, cfg.StateDir, build, started, claudeWiring, cfg.StoredExecution.CompositionFailure, logger)
+			st, cfg.StateDir, build, started, claudeWiring, cfg.StoredExecution.CompositionFailure,
+			StoredCodexPinApproval(st, switches.enabled, cfg.StoredExecution.Launch, nowOrWallClock(cfg.Now)), logger)
 		adoption.readiness, adoption.restart = attention.RestartReadiness, d.RequestRestart
 		adoption.work, adoption.now = running, nowOrWallClock(cfg.Now)
 		d.Go(func() { adoption.run(ctx) })

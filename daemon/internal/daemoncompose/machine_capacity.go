@@ -56,7 +56,8 @@ func (cfg StartOptions) launchBound(ctx context.Context) (runnerio.LaunchBound, 
 		return runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}, nil
 	}
 	bound := runnerio.LaunchBound{BudgetMiB: cfg.MemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone}
-	if cfg.Claude != nil {
+	usesContainers := cfg.Claude != nil && !cfg.Claude.containersOff
+	if usesContainers {
 		version, err := ward.NewCLIRuntime(cfg.Claude.ContainerBin).Version(ctx)
 		if err != nil {
 			return runnerio.LaunchBound{}, err
@@ -68,7 +69,7 @@ func (cfg StartOptions) launchBound(ctx context.Context) (runnerio.LaunchBound, 
 			return runnerio.LaunchBound{}, fmt.Errorf("a default %s launch: %w", class, err)
 		}
 	}
-	if cfg.Claude != nil {
+	if usesContainers {
 		if err := daemonWorkFits(policySizeBound(bound)); err != nil {
 			return runnerio.LaunchBound{}, err
 		}

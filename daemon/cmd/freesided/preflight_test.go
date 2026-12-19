@@ -17,6 +17,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -2184,5 +2185,57 @@ func TestPreflightEvaluatesCodexWriterCredentialsAndForbidsAliasedInstructions(t
 	if !errors.Is(err, errCompositionPreflight) ||
 		checkStatus(aliasedManifest, "review_instructions") != compositionFailed {
 		t.Fatalf("aliased Codex writer auth preflight = %v; checks %+v", err, aliasedManifest.Checks)
+	}
+}
+
+func TestPreflightCoversACordonedCodexReviewer(t *testing.T) {
+	t.Parallel()
+	preflightWith := func(pin ...string) (compositionManifest, *fakePreflightEnvironment, error) {
+		args, environment := preflightFixture(t)
+		manifest, err := runSourcePreflight(t, append(args, pin...), environment)
+		return manifest, environment, err
+	}
+	cli := filepath.Join(t.TempDir(), "codex")
+	execfixture.Write(t, cli, []byte("pinned codex"), 0o700)
+	sum := strings.TrimPrefix(contentaddr.Sum([]byte("pinned codex")), "sha256:")
+
+	warded, _, err := preflightWith()
+	if err != nil {
+		t.Fatalf("warded preflight = %v; checks %+v", err, warded.Checks)
+	}
+	native, environment, err := preflightWith("-cordon-codex-cli", cli, "-cordon-codex-cli-sha256", sum)
+	if err != nil {
+		t.Fatalf("native preflight = %v; checks %+v", err, native.Checks)
+	}
+	if environment.imageCalls["codex"] != 0 || checkStatus(native, "reviewer_image") != compositionNotRun ||
+		checkStatus(native, nativeReviewerCLICheck) != compositionPassed ||
+		checkStatus(native, "codex_credentials") != compositionPassed {
+		t.Fatalf("image probes = %v; checks %+v", environment.imageCalls, native.Checks)
+	}
+	if native.ReviewConfigurationDigest == warded.ReviewConfigurationDigest {
+		t.Fatal("the cordoned reviewer reports the container reviewer's digest, so one approval covers both")
+	}
+	if checkStatus(warded, nativeReviewerCLICheck) != "" {
+		t.Fatalf("checks %+v, want no CLI check for a container reviewer", warded.Checks)
+	}
+
+	stale, _, err := preflightWith("-cordon-codex-cli", cli, "-cordon-codex-cli-sha256", strings.Repeat("0", 64))
+	if !errors.Is(err, errCompositionPreflight) || checkStatus(stale, nativeReviewerCLICheck) != compositionFailed {
+		t.Fatalf("preflight on another build = %v; checks %+v", err, stale.Checks)
+	}
+	inert := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(inert, []byte("pinned codex"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused, _, err := preflightWith("-cordon-codex-cli", inert, "-cordon-codex-cli-sha256", sum)
+	if !errors.Is(err, errCompositionPreflight) || checkStatus(refused, nativeReviewerCLICheck) != compositionFailed {
+		t.Fatalf("preflight on a file nothing can run = %v; checks %+v", err, refused.Checks)
+	}
+	args, unpinned := preflightFixture(t)
+	var report bytes.Buffer
+	if err := runPreflightCommandWithEnvironment(t.Context(), append(args, "-cordon-codex-cli", cli),
+		&report, &bytes.Buffer{}, unpinned, time.Now(), "2dce6570ee23",
+	); err == nil || errors.Is(err, errCompositionPreflight) || report.Len() != 0 {
+		t.Fatalf("preflight with no digest = %v, report %q; want its flags refused before any check", err, report.String())
 	}
 }

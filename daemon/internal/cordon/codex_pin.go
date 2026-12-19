@@ -3,12 +3,20 @@ package cordon
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 )
 
 func retainedCodexPath(state, digest string) string {
 	return retainedToolPath(state, digest, "codex")
+}
+
+func RetainedCodexCLI(stateDir, path, digest string) string {
+	if retained := retainedCodexPath(stateDir, digest); checkRetained(retained, digest) == nil {
+		return retained
+	}
+	return path
 }
 
 func (c Config) checkCodexPin() error {
@@ -37,6 +45,27 @@ func (c Config) codexSources() []string {
 		sources = append(sources, path)
 	}
 	return sources
+}
+
+func CheckCodexCLI(stateDir, path, digest string) error {
+	if !sha256Hex.MatchString(digest) {
+		return errors.New("the pinned Codex CLI digest isn't 64 lowercase hex digits")
+	}
+	if checkRetained(retainedCodexPath(stateDir, digest), digest) == nil {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", path)
+	}
+	got, err := hashFile(path, maxCLISize)
+	if err == nil && got != digest {
+		err = fmt.Errorf("%s is %s, not the pinned %s", path, got, digest)
+	}
+	return err
 }
 
 func (d PinDiscovery) RetainCodex(stateDir string) error {
