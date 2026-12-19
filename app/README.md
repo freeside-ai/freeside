@@ -821,6 +821,18 @@ xcodebuild -project Freeside.xcodeproj -scheme FreesideIOS \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
+The installers build Release, which compiles each module whole, so the
+compiler replaces every `some View` with its real type across files. When
+one view's type grows too large, a Release build aborts with "Possible
+non-terminating type substitution detected" under a `While silgen
+emitFunction` line naming the view, while Debug builds and tests still
+pass. `swift build -c release --target FreesideCore` reproduces it. To
+measure how many substitution steps a tree needs, add
+`-Xswiftc -Xfrontend -Xswiftc -max-substitution-count=<n>` and lower `<n>`
+until it aborts; the dump names the largest function. Cut the type with
+`AnyView` rather than raising the limit: `DecisionDetailView.card` wraps
+each of its three layouts in its own `AnyView` for this reason.
+
 On Linux, `Package.swift` declares only `FreesideAPI`, `FreesideModel`, and
 their tests. `bash scripts/check.sh app linux` from the repository root
 builds and tests those targets, as CI's `linux` job does inside the
