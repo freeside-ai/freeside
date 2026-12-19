@@ -900,6 +900,16 @@ until it aborts; the dump names the largest function. Cut the type with
 `AnyView` rather than raising the limit: `DecisionDetailView.card` wraps
 each of its three layouts in its own `AnyView` for this reason.
 
+`bash scripts/check.sh app build-mac`, and so CI's `apps` job and
+Freeside's macOS verification, builds `FreesideMac` in Release for
+`arm64` only, while `build-ios` stays on Debug, so the shared targets
+compile in both configurations. A Debug-only CI let #4882's Release
+crash reach `main`, where only a later install found it. The `arm64` pin
+keeps the build to one architecture, since the crash doesn't depend on
+it. Two gaps remain: CI no longer compiles the `#if DEBUG` blocks in
+`Apps/macOS/FreesideMacApp.swift`, and an `x86_64`-only failure still
+waits for an install, which builds universal.
+
 On Linux, `Package.swift` declares only `FreesideAPI`, `FreesideModel`, and
 their tests. `bash scripts/check.sh app linux` from the repository root
 builds and tests those targets, as CI's `linux` job does inside the

@@ -774,6 +774,7 @@ xcode_settings=$'CODE_SIGNING_ALLOWED=NO\nCOMPILER_INDEX_STORE_ENABLE=NO'
 # shellcheck disable=SC2016 # $(inherited) is xcodebuild's, not the shell's
 xcode_room_setting='OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox'
 ios_settings=$'ARCHS=arm64\nONLY_ACTIVE_ARCH=YES'
+mac_settings=$'-configuration\nRelease\nARCHS=arm64\nONLY_ACTIVE_ARCH=YES'
 
 begin_case "app test, build-mac, and build-ios add nothing without APP_MACVERIFY"
 swift_stub=$(make_stub swift 0)
@@ -785,6 +786,7 @@ PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-mac
 assert_rc 0
 app_args_match "$xcode_stub" "$(xcode_base FreesideMac platform=macOS)
 $xcode_settings
+$mac_settings
 build"
 PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-ios
 assert_rc 0
@@ -803,6 +805,7 @@ app_args_match "$xcode_stub" "$(xcode_base FreesideMac platform=macOS)
 $xcode_room_options
 $xcode_settings
 $xcode_room_setting
+$mac_settings
 build"
 PATH="$TMP:$PATH" APP_MACVERIFY=1 run_check app build-ios
 assert_rc 0
