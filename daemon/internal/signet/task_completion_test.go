@@ -225,7 +225,7 @@ func TestCompleteTaskHTTPPayloadsReplayConflictsAndLifecycle(t *testing.T) {
 	if timelineResp.Code != http.StatusOK {
 		t.Fatalf("timeline status=%d body=%s", timelineResp.Code, timelineResp.Body.String())
 	}
-	var timeline signet.TaskTimeline
+	var timeline signet.ClientTaskTimeline
 	if err := json.Unmarshal(timelineResp.Body.Bytes(), &timeline); err != nil {
 		t.Fatal(err)
 	}

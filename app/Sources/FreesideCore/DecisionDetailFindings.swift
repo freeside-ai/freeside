@@ -616,7 +616,6 @@ extension DecisionDetailView {
         }
         if let effectProposalFacts {
             rows.append(contentsOf: AttentionDisplay.followUpFilingDetailRows(effectProposalFacts))
-            rows.append(contentsOf: AttentionDisplay.imagePolicyAdoptionDetailRows(effectProposalFacts))
             rows.append(contentsOf: AttentionDisplay.issueCommentDetailRows(effectProposalFacts))
         }
         return rows

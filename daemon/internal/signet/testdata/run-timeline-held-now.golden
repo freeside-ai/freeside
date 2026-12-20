@@ -36,7 +36,6 @@
     "invocation_id": "inv-implement",
     "reason": "attended_mode_active",
     "detail": null,
-    "image_upkeep": null,
     "usage_pool": null,
     "quota_window": null,
     "machine_capacity": null,

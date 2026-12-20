@@ -39,7 +39,6 @@ extension Components.Schemas.InvocationTranscriptAvailability: UnknownTolerantEn
 extension Components.Schemas.InvocationTranscriptFormat: UnknownTolerantEnum {}
 extension Components.Schemas.RunMilestoneKind: UnknownTolerantEnum {}
 extension Components.Schemas.RunHoldReason: UnknownTolerantEnum {}
-extension Components.Schemas.ImageUpkeepPending: UnknownTolerantEnum {}
 extension Components.Schemas.AdmissionCheck: UnknownTolerantEnum {}
 extension Components.Schemas.AgentSelectionPart: UnknownTolerantEnum {}
 extension Components.Schemas.RunOutcome: UnknownTolerantEnum {}
@@ -166,7 +165,6 @@ public enum TolerantEnums {
         Components.Schemas.InvocationTranscriptFormat.self,
         Components.Schemas.RunMilestoneKind.self,
         Components.Schemas.RunHoldReason.self,
-        Components.Schemas.ImageUpkeepPending.self,
         Components.Schemas.AdmissionCheck.self,
         Components.Schemas.AgentSelectionPart.self,
         Components.Schemas.RunOutcome.self,

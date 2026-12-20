@@ -76,14 +76,9 @@ func TestEffectProposalArmsWithAMergeOrRevisionFailClosed(t *testing.T) {
 	repository := domain.FollowUpFilingRepository{Repo: "owner/repo", RepositoryID: 42}
 	project := domain.Project{ID: "proj-1", Repo: repository.Repo, RepositoryID: repository.RepositoryID}
 	merge := &domain.ProspectiveMerge{CandidateHeadSHA: "cafebabe", BaseRef: "main", BaseSHA: "deadbeef"}
-	adoption := domain.EffectProposal{Kind: domain.EffectImagePolicyAdoption, AdoptionProposal: &domain.ImagePolicyAdoptionParameters{RegistryAuthorities: []string{}}}
 	filing := domain.EffectProposal{Kind: domain.EffectFollowUpFiling, FilingProposal: &domain.FollowUpFilingParameters{Repository: repository}}
 	comment := domain.EffectProposal{Kind: domain.EffectIssueComment, CommentProposal: &domain.IssueCommentParameters{Repository: repository}}
 	arms := map[string]func(superseded *domain.EffectProposal, merge *domain.ProspectiveMerge) error{
-		"image_policy_adoption": func(s *domain.EffectProposal, m *domain.ProspectiveMerge) error {
-			_, err := imagePolicyAdoptionFacts(project, adoption, s, m)
-			return err
-		},
 		"follow_up_filing": func(s *domain.EffectProposal, m *domain.ProspectiveMerge) error {
 			_, err := followUpFilingFacts(project, filing, s, m)
 			return err

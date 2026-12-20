@@ -268,7 +268,7 @@ func TestSignetWireGoldens(t *testing.T) {
 			Projects:       configuredProjectsFixture(),
 		}},
 		{name: "run-timeline", value: runTimeline(observation, 23, acceptedAt, timelineFacts, runOutcomesFixture())},
-		{name: "task-timeline", value: taskTimelineFixture(t)},
+		{name: "task-timeline", value: clientTaskTimeline(taskTimelineFixture(t))},
 		{name: "pairing-facts", value: pairingFacts},
 		{
 			name: "pairing-grant",
@@ -354,10 +354,6 @@ func TestSignetWireGoldens(t *testing.T) {
 		{
 			name:  "effect-proposal-facts-filing",
 			value: followUpFilingFactsFixture(),
-		},
-		{
-			name:  "effect-proposal-facts-adoption",
-			value: imagePolicyAdoptionFactsFixture(),
 		},
 		{
 			name:  "effect-proposal-facts-comment",
@@ -574,26 +570,6 @@ func issueCommentFactsFixture() EffectProposalFactsSnapshot {
 				FindingID:          "finding-1",
 				AdjudicationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
 				SearchDigest:       domain.Digest("sha256:" + strings.Repeat("e", 64)),
-			},
-		},
-	}
-}
-
-func imagePolicyAdoptionFactsFixture() EffectProposalFactsSnapshot {
-	recipe := domain.Digest("sha256:" + strings.Repeat("d", 64))
-	return EffectProposalFactsSnapshot{
-		AsOfRevision: 27, EntityVersion: 5, ItemVersion: 1,
-		ProposalDigest: domain.Digest("sha256:" + strings.Repeat("7", 64)),
-		EffectKind:     domain.EffectImagePolicyAdoption,
-		ImagePolicyAdoption: &ImagePolicyAdoptionFacts{
-			Repository:          domain.FollowUpFilingRepository{Repo: "owner/repo", RepositoryID: 123},
-			RefusalRecordID:     domain.Digest("sha256:" + strings.Repeat("e", 64)),
-			RecipeDigest:        &recipe,
-			RegistryAuthorities: []string{"registry.example.com"},
-			SwiftManifests: &SwiftManifestAdoptionFacts{
-				PackageDir: "app", ChangedManifests: []string{"app/Package.swift"},
-				PackageSwiftSHA256:    strings.Repeat("a", 64),
-				PackageResolvedSHA256: strings.Repeat("b", 64),
 			},
 		},
 	}

@@ -72,6 +72,10 @@ daemon and the app beside the digest, and `GET /health` reports them as
   breaking change raises it to the new level, unless the daemon
   deliberately keeps serving the old shape. It never goes down and never
   exceeds the level.
+- **Level 9 keeps the floor at 8.** Run holds omit image upkeep details,
+  and effect proposals omit image-policy adoption facts. The generated
+  level 8 client decoded both responses without those keys. The daemon
+  never sends the retired adoption kind and returns 404 for its facts.
 - **Level 8 requires both peers to upgrade.** Launch limits now accept
   `-1` for Unlimited or a positive integer. The daemon rejects zero. Omitting
   a request field preserves it. Judgment call limits remain positive.

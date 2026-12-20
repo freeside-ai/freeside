@@ -1162,7 +1162,7 @@ public struct Client: APIProtocol {
     }
     /// Get authenticated effect-proposal facts
     ///
-    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes remain hidden as 404, as do a task_proposal item and an unknown id.
+    /// Returns the exact digest-bound source-issue-closure facts rendered by an effect_proposal item: the daemon-resolved target, the bounded closure parameters, and the prospective merge the approval binds to. The daemon rebuilds these from stored rows and re-gates the closure against current state; the opaque subject handle and policy identities stay server-side. The version tuple lets the client prove the facts and card were read from the same item state. Active snoozes, task_proposal items, stored image-policy adoption items, and unknown IDs return 404.
     ///
     ///
     /// - Remark: HTTP `GET /attention/items/{item_id}/effect-proposal`.

@@ -3,7 +3,6 @@ package signet_test
 import (
 	"context"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -201,70 +200,26 @@ func TestOpenImagePolicyAdoptionItemOpensTheCard(t *testing.T) {
 	}
 }
 
-func TestEffectProposalFactsServeTheAdoptionArm(t *testing.T) {
+func TestEffectProposalFactsHideStoredAdoption(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
-	facts, err := f.service.GetEffectProposalFacts(context.Background(), f.item.ID)
-	if err != nil {
-		t.Fatalf("GetEffectProposalFacts: %v", err)
-	}
-	adoption := facts.ImagePolicyAdoption
-	if facts.EffectKind != domain.EffectImagePolicyAdoption || adoption == nil ||
-		facts.SourceIssueClosure != nil || facts.FollowUpFiling != nil || facts.Supersedes != nil {
-		t.Fatalf("facts = %#v, want only the adoption arm", facts)
-	}
-	if adoption.RefusalRecordID != f.refusal.ID || adoption.RecipeDigest == nil ||
-		*adoption.RecipeDigest != adoptionRecipe || adoption.RegistryAuthorities == nil ||
-		len(adoption.RegistryAuthorities) != 0 {
-		t.Fatalf("adoption facts = %#v", adoption)
-	}
-	wantRepository := domain.FollowUpFilingRepository{Repo: "owner/repo", RepositoryID: adoptionRepositoryID}
-	if adoption.Repository != wantRepository {
-		t.Fatalf("adoption repository = %+v, want the project's %+v", adoption.Repository, wantRepository)
-	}
-	renamed, err := domain.NewProject(adoptionProject, "owner/renamed", adoptionRepositoryID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
-		return tx.RegisterProject(context.Background(), renamed)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	facts, err = f.service.GetEffectProposalFacts(context.Background(), f.item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRepository.Repo = renamed.Repo
-	if facts.ImagePolicyAdoption == nil || facts.ImagePolicyAdoption.Repository != wantRepository {
-		t.Fatalf("adoption facts after a rename = %+v, want repository %+v", facts.ImagePolicyAdoption, wantRepository)
+	if _, err := f.service.GetEffectProposalFacts(t.Context(), f.item.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetEffectProposalFacts = %v, want not found", err)
 	}
 }
 
-func TestEffectProposalFactsNameTheChangedSwiftManifests(t *testing.T) {
+func TestApprovingAnAdoptionCardRecordsSwiftManifests(t *testing.T) {
 	t.Parallel()
 	adopted := domain.SwiftManifestAdoption{
 		PackageDir: "app", PackageSwiftSHA256: strings.Repeat("4", 64), PackageResolvedSHA256: strings.Repeat("5", 64),
 	}
 	f := newAdoptionFixtureFor(t, &adopted)
-	facts, err := f.service.GetEffectProposalFacts(context.Background(), f.item.ID)
-	if err != nil {
-		t.Fatalf("GetEffectProposalFacts: %v", err)
-	}
-	want := signet.SwiftManifestAdoptionFacts{
-		PackageDir: "app", ChangedManifests: []string{"app/Package.swift"},
-		PackageSwiftSHA256: adopted.PackageSwiftSHA256, PackageResolvedSHA256: adopted.PackageResolvedSHA256,
-	}
-	adoption := facts.ImagePolicyAdoption
-	if adoption == nil || adoption.RecipeDigest != nil || adoption.SwiftManifests == nil ||
-		!reflect.DeepEqual(*adoption.SwiftManifests, want) {
-		t.Fatalf("adoption facts = %+v, want Swift manifests %+v", adoption, want)
-	}
 	if err := f.submit(domain.ActionApprove); err != nil {
 		t.Fatal(err)
 	}
 	var manifests []domain.SwiftManifestAdoption
 	if err := f.store.Read(context.Background(), func(tx *store.ReadTx) error {
+		var err error
 		manifests, err = tx.AdoptedSwiftManifests(context.Background(), adoptionRepositoryID)
 		return err
 	}); err != nil {

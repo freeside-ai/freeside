@@ -9,6 +9,26 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
+func TestRunTimelineKeepsRetiredHoldReasonWithoutUpkeepDetails(t *testing.T) {
+	t.Parallel()
+	observation := domain.RunObservation{Hold: &domain.RunHoldObservation{
+		Reason:      domain.HoldImageUpkeepPending,
+		ImageUpkeep: &domain.ImageUpkeepHold{Pending: domain.ImageUpkeepPendingRebuild},
+	}}
+	timeline := runTimeline(observation, 0, time.Time{}, runProjectionFacts{}, RunOutcomes{})
+	body, err := json.Marshal(timeline.Hold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["reason"]) != `"image_upkeep_pending"` || fields["image_upkeep"] != nil {
+		t.Fatalf("unexpected hold: %s", body)
+	}
+}
+
 func TestRunTimelineHoldAndClockGoldens(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)

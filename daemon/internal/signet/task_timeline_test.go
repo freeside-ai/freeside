@@ -84,7 +84,7 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("HTTP timeline = %d: %s", response.Code, response.Body.String())
 	}
-	var decoded signet.TaskTimeline
+	var decoded signet.ClientTaskTimeline
 	if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil || decoded.TaskID != task.ID || decoded.AsOfRevision != timeline.AsOfRevision {
 		t.Fatalf("HTTP timeline = %+v: %v", decoded, err)
 	}

@@ -606,9 +606,6 @@ package enum AttentionDisplay {
         case .follow_up_filing:
             guard let filing = facts.follow_up_filing?.value1 else { return [] }
             return followUpFilingRows(filing)
-        case .image_policy_adoption:
-            guard let adoption = facts.image_policy_adoption?.value1 else { return [] }
-            return imagePolicyAdoptionRows(adoption)
         case .issue_comment:
             guard let comment = facts.issue_comment?.value1 else { return [] }
             return issueCommentRows(comment)
@@ -617,38 +614,6 @@ package enum AttentionDisplay {
         case .unknown:
             return []
         }
-    }
-
-    private static func imagePolicyAdoptionRows(
-        _ adoption: Components.Schemas.ImagePolicyAdoptionFacts
-    ) -> [FactRow] {
-        var rows: [FactRow] = [
-            .init(effectFactLabel, effectKindLabel(.image_policy_adoption)),
-            .init("Repository", adoption.repository.repo, monospaced: true),
-            .init("Source", "Image upkeep refusal"),
-            .init(
-                "Recipe",
-                adoption.recipe_digest.map { shortDigest($0.value1) } ?? "Unchanged",
-                monospaced: adoption.recipe_digest != nil),
-            .init(
-                "Registry Hosts",
-                adoption.registry_authorities.isEmpty ? "None" : adoption.registry_authorities.joined(separator: ", "),
-                monospaced: !adoption.registry_authorities.isEmpty),
-        ]
-        if let swift = adoption.swift_manifests?.value1 {
-            rows.append(
-                .init(
-                    "Swift Manifests",
-                    swift.changed_manifests.isEmpty ? "Unchanged" : swift.changed_manifests.joined(separator: ", "),
-                    monospaced: !swift.changed_manifests.isEmpty))
-        }
-        return rows
-    }
-
-    static func shortDigest(_ digest: String) -> String {
-        let algorithm = "sha256:"
-        guard digest.hasPrefix(algorithm) else { return digest }
-        return algorithm + shortRevision(String(digest.dropFirst(algorithm.count)))
     }
 
     package static let effectFactLabel = "Effect"
@@ -670,9 +635,6 @@ package enum AttentionDisplay {
     package static func effectBinding(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> EffectBinding? {
-        if facts.effect_kind == .image_policy_adoption {
-            return facts.image_policy_adoption.flatMap { adoptionBinding($0.value1) }
-        }
         guard facts.effect_kind == .source_issue_closure,
             let closure = facts.source_issue_closure?.value1
         else { return nil }
@@ -697,10 +659,6 @@ package enum AttentionDisplay {
             return facts.follow_up_filing.map {
                 "Approve filing a new follow-up issue in \($0.value1.repository.repo)?"
             }
-        case .image_policy_adoption:
-            return facts.image_policy_adoption.map {
-                "Approve this image policy change for \($0.value1.repository.repo)?"
-            }
         case .source_issue_closure:
             return facts.source_issue_closure.map {
                 let closure = $0.value1
@@ -723,8 +681,6 @@ package enum AttentionDisplay {
             return facts.issue_comment.map { _ in "Approve Comment" }
         case .follow_up_filing:
             return facts.follow_up_filing.map { _ in "Approve Follow-Up Issue" }
-        case .image_policy_adoption:
-            return facts.image_policy_adoption.map { _ in "Approve Policy Change" }
         case .source_issue_closure:
             return facts.source_issue_closure.map {
                 $0.value1.resolves ? "Approve Closing Issue" : "Approve Leaving Issue Open"
@@ -733,27 +689,6 @@ package enum AttentionDisplay {
             return nil
         case .unknown:
             return nil
-        }
-    }
-
-    private static func adoptionBinding(_ adoption: Components.Schemas.ImagePolicyAdoptionFacts) -> EffectBinding? {
-        let hosts = adoption.registry_authorities
-        var additions: [String] = []
-        if adoption.recipe_digest != nil { additions.append("the tip's recipe") }
-        if adoption.swift_manifests != nil { additions.append("the tip's Swift manifests") }
-        if !hosts.isEmpty { additions.append(hosts.count == 1 ? "registry host" : "registry hosts") }
-        guard !additions.isEmpty else { return nil }
-        return .init(
-            lead: "Approving adds " + listedInProse(additions) + (hosts.isEmpty ? "" : " "),
-            head: hosts.joined(separator: ", "),
-            outcome: " to the repository's image policy, so upkeep can rebuild the image.")
-    }
-
-    private static func listedInProse(_ items: [String]) -> String {
-        switch items.count {
-        case 0, 1: return items.joined()
-        case 2: return items.joined(separator: " and ")
-        default: return items.dropLast().joined(separator: ", ") + ", and " + items[items.count - 1]
         }
     }
 
@@ -880,7 +815,7 @@ package enum AttentionDisplay {
         case .issue_comment:
             guard let comment = facts.issue_comment?.value1 else { return nil }
             return .init(title: nil, body: comment.body.text)
-        case .source_issue_closure, .image_policy_adoption, .run_proposal:
+        case .source_issue_closure, .run_proposal:
             return nil
         case .unknown:
             return nil
@@ -889,29 +824,6 @@ package enum AttentionDisplay {
 
     package static let screenedIssueTextExplanation =
         "Written by the agent. The daemon screened this text; it did not check that it is true."
-
-    package static func imagePolicyAdoptionDetailRows(
-        _ facts: Components.Schemas.EffectProposalFactsSnapshot
-    ) -> [BindingRow] {
-        guard facts.effect_kind == .image_policy_adoption,
-            let adoption = facts.image_policy_adoption?.value1
-        else { return [] }
-        var rows: [BindingRow] = [
-            .init(label: "Repository ID", value: String(adoption.repository.repository_id))
-        ]
-        if let digest = adoption.recipe_digest?.value1 {
-            rows.append(.init(label: "Recipe Digest", value: digest))
-        }
-        if let swift = adoption.swift_manifests?.value1 {
-            rows.append(contentsOf: [
-                .init(label: "Swift Package", value: swift.package_dir.isEmpty ? "Repository root" : swift.package_dir),
-                .init(label: "Package.swift SHA-256", value: swift.package_swift_sha256),
-                .init(label: "Package.resolved SHA-256", value: swift.package_resolved_sha256),
-            ])
-        }
-        rows.append(.init(label: "Upkeep Refusal", value: adoption.refusal_record_id))
-        return rows
-    }
 
     package static func followUpFilingDetailRows(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
@@ -945,7 +857,6 @@ package enum AttentionDisplay {
         case .run_proposal: return "Run proposal"
         case .source_issue_closure: return "Source issue closure"
         case .follow_up_filing: return "Follow-up issue filing"
-        case .image_policy_adoption: return "Image policy adoption"
         case .issue_comment: return "Issue comment"
         case .unknown: return "Unrecognized effect"
         }

@@ -25,7 +25,7 @@ info:
   # - Raise the floor with the level, unless the daemon deliberately keeps
   #   serving the old shape; an app below the floor refuses to sync.
   # Keep each on its own line in exactly this form; the scripts read them.
-  x-compatibility-level: 8
+  x-compatibility-level: 9
   x-compatibility-floor: 8
   description: |
     **Provisional.** This schema is provisional until exercised by real
@@ -529,8 +529,8 @@ paths:
         rebuilds these from stored rows and re-gates the closure against current
         state; the opaque subject handle and policy identities stay server-side.
         The version tuple lets the client prove the facts and card were read from
-        the same item state. Active snoozes remain hidden as 404, as do a
-        task_proposal item and an unknown id.
+        the same item state. Active snoozes, task_proposal items, stored
+        image-policy adoption items, and unknown IDs return 404.
       parameters:
         - $ref: "#/components/parameters/ItemID"
       responses:
@@ -2605,10 +2605,10 @@ components:
       description: >
         Store-authenticated, digest-bound effect-proposal facts matched to one
         exact attention-item snapshot before the client enables a decision.
-        Exactly one kind member (source_issue_closure, follow_up_filing,
-        image_policy_adoption, or issue_comment) is non-null, the one
-        effect_kind names. The opaque subject handle and
-        policy identities stay server-side, as they do for task_proposal.
+        Exactly one kind member (source_issue_closure, follow_up_filing, or
+        issue_comment) is non-null, the one effect_kind names. The opaque
+        subject handle and policy identities stay server-side, as they do
+        for task_proposal.
       required:
         - as_of_revision
         - entity_version
@@ -2618,7 +2618,6 @@ components:
         - supersedes
         - source_issue_closure
         - follow_up_filing
-        - image_policy_adoption
         - issue_comment
       properties:
         as_of_revision:
@@ -2654,13 +2653,6 @@ components:
           description: >
             The filing facts for a follow_up_filing effect; null for any other
             effect kind.
-        image_policy_adoption:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/ImagePolicyAdoptionFacts"
-          description: >
-            The adoption facts for an image_policy_adoption effect; null for
-            any other effect kind.
         issue_comment:
           nullable: true
           allOf:
@@ -2668,82 +2660,6 @@ components:
           description: >
             The comment facts for an issue_comment effect; null for any other
             effect kind.
-
-    ImagePolicyAdoptionFacts:
-      type: object
-      description: >
-        The change an adoption card proposes to answer one policy-class or
-        Swift-manifest-class project-image upkeep refusal (plan §5.7,
-        Project-image upkeep): the refusal record it answers; the recipe
-        digest to approve, the registry authorities to add, and the Swift
-        manifests to adopt, each present only when the refusal needs it; and
-        the repository the adoption widens, served from the card's project's
-        current record. Approving the card records the adoption in the
-        daemon's own image policy, for the card's repository only. Mirrors
-        domain.ImagePolicyAdoptionParameters plus the repository and the
-        manifests that changed.
-      required: [repository, refusal_record_id, recipe_digest, registry_authorities, swift_manifests]
-      properties:
-        repository:
-          $ref: "#/components/schemas/ProjectRepository"
-        refusal_record_id:
-          $ref: "#/components/schemas/Digest"
-        recipe_digest:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/Digest"
-          description: The recipe digest to approve; null when the recipe did not change.
-        registry_authorities:
-          type: array
-          maxItems: 32
-          description: >
-            Registry host names to add to the project's registry set, strictly
-            ascending; empty when only the recipe changed.
-          items:
-            type: string
-            minLength: 1
-            maxLength: 253
-        swift_manifests:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/SwiftManifestAdoptionFacts"
-          description: >
-            The Swift manifests to adopt; null when the refusal names no Swift
-            dependency change.
-
-    SwiftManifestAdoptionFacts:
-      type: object
-      description: >
-        The exact Swift package manifests an adoption card proposes to adopt
-        for its repository: the tip's Swift package directory and the SHA-256
-        digests of its Package.swift and Package.resolved. Once approved,
-        image upkeep rebuilds at any tip whose manifests equal this pair.
-      required: [package_dir, changed_manifests, package_swift_sha256, package_resolved_sha256]
-      properties:
-        package_dir:
-          type: string
-          maxLength: 255
-          description: >
-            The Swift package directory relative to the repository root;
-            empty for the root.
-        changed_manifests:
-          type: array
-          maxItems: 2
-          description: >
-            The repository-relative paths of the manifests whose digests
-            differ from the image the refusal was measured from.
-          items:
-            type: string
-            minLength: 1
-            maxLength: 272
-        package_swift_sha256:
-          type: string
-          pattern: '^[0-9a-f]{64}$'
-          description: The SHA-256 digest of the tip's Package.swift, lowercase hex.
-        package_resolved_sha256:
-          type: string
-          pattern: '^[0-9a-f]{64}$'
-          description: The SHA-256 digest of the tip's Package.resolved, lowercase hex.
 
     EffectProposalRevisionFacts:
       type: object
@@ -2878,7 +2794,7 @@ components:
       type: object
       description: >
         A project's repository, such as the one a follow-up issue is filed
-        in or an image-policy adoption widens. repository_id is the forge
+        in. repository_id is the forge
         identity; repo is the project's current name for it, so a rename
         after the proposal was made shows the new name.
       required: [repo, repository_id]
@@ -3322,11 +3238,10 @@ components:
         source issue a work unit's pull request resolves (plan §5.13);
         follow_up_filing proposes filing a follow-up issue for a deferred
         finding or a separate-work verdict (plan §5.17);
-        image_policy_adoption proposes adopting the recipe digest or registry
-        authorities a project-image upkeep refusal names (plan §5.7);
         issue_comment proposes commenting on the open issue a finding's
-        duplicate search named (plan §7). Matches domain.AllEffectKinds.
-      enum: [run_proposal, source_issue_closure, follow_up_filing, image_policy_adoption, issue_comment, unknown]
+        duplicate search named (plan §7). Matches domain.AllEffectKinds
+        except for the retired image-policy adoption kind.
+      enum: [run_proposal, source_issue_closure, follow_up_filing, issue_comment, unknown]
 
     IssueTextRuleset:
       type: string
@@ -4957,6 +4872,7 @@ components:
       description: >
         The closed, operator-safe hold vocabulary mirrored from
         domain.RunHoldReason. Values are typed daemon observations, never free text.
+        The image_upkeep_pending reason is retired and kept for stored hold history.
       enum:
         - scope_conflict
         - operation_stopped
@@ -4983,14 +4899,6 @@ components:
         - update_drain
         - cordoned_launch_cap
         - unknown
-
-    ImageUpkeepPending:
-      type: string
-      description: >
-        What an image_upkeep_pending hold waits on, mirrored from
-        domain.ImageUpkeepPending (plan §5.7, Project-image upkeep): the
-        upkeep job's rebuild, an adoption card, or a maintenance task.
-      enum: [rebuild, adoption_proposal, maintenance_task, unknown]
 
     QuotaWindowHold:
       type: object
@@ -5131,33 +5039,6 @@ components:
         limit:
           type: integer
           minimum: 0
-
-    ImageUpkeepHold:
-      type: object
-      description: >
-        The typed fact beside an image_upkeep_pending hold, mirrored from
-        domain.ImageUpkeepHold: what the run waits on and, past a rebuild,
-        the upkeep refusal record and the item or task that answers it, each
-        by reference.
-      required: [pending, refusal_record_id, proposal_item_id, maintenance_task_id]
-      properties:
-        pending:
-          $ref: "#/components/schemas/ImageUpkeepPending"
-        refusal_record_id:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/Digest"
-          description: The upkeep refusal record; null exactly for a rebuild.
-        proposal_item_id:
-          type: string
-          minLength: 1
-          nullable: true
-          description: The adoption card's item ID; set exactly for adoption_proposal.
-        maintenance_task_id:
-          type: string
-          minLength: 1
-          nullable: true
-          description: The maintenance task's ID; set exactly for maintenance_task.
 
     AdmissionCheck:
       type: string
@@ -5484,7 +5365,7 @@ components:
     RunHold:
       type: object
       description: The daemon's current typed hold observation for one run.
-      required: [run_id, invocation_id, reason, detail, image_upkeep, usage_pool, quota_window, machine_capacity, cordoned_launch, first_observed_at, last_observed_at]
+      required: [run_id, invocation_id, reason, detail, usage_pool, quota_window, machine_capacity, cordoned_launch, first_observed_at, last_observed_at]
       properties:
         run_id:
           type: string
@@ -5503,13 +5384,6 @@ components:
             What an admission_policy_refused hold refused; null beside every
             other reason, and on an admission hold recorded before the detail
             existed or raised outside admission.
-        image_upkeep:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/ImageUpkeepHold"
-          description: >
-            What an image_upkeep_pending hold waits on; present exactly beside
-            that reason and null beside every other.
         usage_pool:
           type: string
           minLength: 1

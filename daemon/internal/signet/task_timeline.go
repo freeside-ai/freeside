@@ -12,34 +12,41 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-type TaskTimeline struct {
-	AsOfRevision int64                 `json:"as_of_revision"`
-	AsOf         time.Time             `json:"as_of"`
-	TaskID       domain.TaskID         `json:"task_id"`
-	ProjectID    domain.ProjectID      `json:"project_id"`
-	Name         domain.DisplayName    `json:"name"`
-	Events       []domain.TaskEvent    `json:"events"`
-	Sections     []TaskTimelineSection `json:"sections"`
+type (
+	TaskTimeline        = taskTimelineData[domain.RunHoldObservation]
+	TaskTimelineSection = taskSection[domain.RunHoldObservation]
+	TaskTimelineRun     = taskRun[domain.RunHoldObservation]
+	ClientTaskTimeline  = taskTimelineData[RunHold]
+)
+
+type taskTimelineData[H any] struct {
+	AsOfRevision int64              `json:"as_of_revision"`
+	AsOf         time.Time          `json:"as_of"`
+	TaskID       domain.TaskID      `json:"task_id"`
+	ProjectID    domain.ProjectID   `json:"project_id"`
+	Name         domain.DisplayName `json:"name"`
+	Events       []domain.TaskEvent `json:"events"`
+	Sections     []taskSection[H]   `json:"sections"`
 }
 
-type TaskTimelineSection struct {
+type taskSection[H any] struct {
 	CampaignID *domain.CampaignID `json:"campaign_id"`
 	Events     []domain.TaskEvent `json:"events"`
-	Runs       []TaskTimelineRun  `json:"runs"`
+	Runs       []taskRun[H]       `json:"runs"`
 }
 
-type TaskTimelineRun struct {
-	RunID         domain.RunID               `json:"run_id"`
-	Role          *domain.TaskRunRole        `json:"role"`
-	AttemptNumber *int                       `json:"attempt_number"`
-	AttemptReason *string                    `json:"attempt_reason"`
-	ParentRunID   *domain.RunID              `json:"parent_run_id"`
-	SupersededBy  *domain.RunID              `json:"superseded_by"`
-	Milestones    []domain.RunMilestone      `json:"milestones"`
-	Hold          *domain.RunHoldObservation `json:"hold"`
-	Events        []domain.TaskEvent         `json:"events"`
-	HoldHistory   []domain.RunHoldSpan       `json:"hold_history"`
-	Clocks        *domain.RunClocks          `json:"clocks"`
+type taskRun[H any] struct {
+	RunID         domain.RunID          `json:"run_id"`
+	Role          *domain.TaskRunRole   `json:"role"`
+	AttemptNumber *int                  `json:"attempt_number"`
+	AttemptReason *string               `json:"attempt_reason"`
+	ParentRunID   *domain.RunID         `json:"parent_run_id"`
+	SupersededBy  *domain.RunID         `json:"superseded_by"`
+	Milestones    []domain.RunMilestone `json:"milestones"`
+	Hold          *H                    `json:"hold"`
+	Events        []domain.TaskEvent    `json:"events"`
+	HoldHistory   []domain.RunHoldSpan  `json:"hold_history"`
+	Clocks        *domain.RunClocks     `json:"clocks"`
 }
 
 type taskTimelineInput struct {
@@ -59,7 +66,28 @@ type taskTimelineExternalReentry struct {
 	finding     domain.Finding
 }
 
-func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (TaskTimeline, error) {
+func clientTaskTimeline(timeline TaskTimeline) ClientTaskTimeline {
+	out := ClientTaskTimeline{
+		AsOfRevision: timeline.AsOfRevision, AsOf: timeline.AsOf,
+		TaskID: timeline.TaskID, ProjectID: timeline.ProjectID, Name: timeline.Name,
+		Events: timeline.Events, Sections: make([]taskSection[RunHold], len(timeline.Sections)),
+	}
+	for i, section := range timeline.Sections {
+		runs := make([]taskRun[RunHold], len(section.Runs))
+		for j, run := range section.Runs {
+			runs[j] = taskRun[RunHold]{
+				RunID: run.RunID, Role: run.Role, AttemptNumber: run.AttemptNumber,
+				AttemptReason: run.AttemptReason, ParentRunID: run.ParentRunID, SupersededBy: run.SupersededBy,
+				Milestones: run.Milestones, Hold: runHold(run.Hold), Events: run.Events,
+				HoldHistory: run.HoldHistory, Clocks: run.Clocks,
+			}
+		}
+		out.Sections[i] = taskSection[RunHold]{CampaignID: section.CampaignID, Events: section.Events, Runs: runs}
+	}
+	return out
+}
+
+func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (ClientTaskTimeline, error) {
 	var out TaskTimeline
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		if err := requireVisibleTask(ctx, tx, id); err != nil {
@@ -70,14 +98,9 @@ func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (TaskTi
 		return err
 	})
 	if err != nil {
-		return TaskTimeline{}, fmt.Errorf("get task %q timeline: %w", id, err)
+		return ClientTaskTimeline{}, fmt.Errorf("get task %q timeline: %w", id, err)
 	}
-	for i := range out.Sections {
-		for j := range out.Sections[i].Runs {
-			out.Sections[i].Runs[j].Hold = renderHold(out.Sections[i].Runs[j].Hold)
-		}
-	}
-	return out, nil
+	return clientTaskTimeline(out), nil
 }
 
 func ReadTaskTimeline(
