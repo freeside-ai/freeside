@@ -160,37 +160,34 @@ func runDeputy(
 		return err
 	}
 	daemonConfig := deputyDaemonConfig(dbPath, canonicalStateRoot, prodRoot, *listen, memoryBudgetMiB, authority, logger)
-	h, serveCtx, serveStop, err := runWithDriverlessRetry(func() (context.Context, func()) {
-		return context.WithCancel(ctx)
-	}, daemonConfig)
+	daemonConfig.startedAt = time.Now()
+	watch := func(attempt servingAttempt) {
+		h := attempt.daemon
+		if h.Workflow != nil && h.ProjectReadinessGate != nil {
+			h.Go(func() {
+				watchDeputyReadiness(attempt.ctx, stderr, dbPath, deputyReadinessPoll, func(ctx context.Context) error {
+					return checkDeputyProjectsReady(ctx, h.Store, h.ProjectReadinessGate)
+				})
+			})
+		}
+	}
+	first, err := startServingAttempt(ctx, stop, daemonConfig)
 	if err != nil {
-		serveStop()
 		return err
 	}
-	if err := json.NewEncoder(stdout).Encode(h.Readiness()); err != nil {
+	if err := json.NewEncoder(stdout).Encode(first.daemon.Readiness()); err != nil {
 		stop()
-		serveStop()
-		return errors.Join(err, h.Close())
+		return errors.Join(err, first.daemon.Close())
 	}
-	reportDeputyPairing(stderr, canonicalStateRoot, h.Readiness())
-	watchCtx, cancelWatch := context.WithCancel(serveCtx)
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		if h.Workflow == nil || h.ProjectReadinessGate == nil {
-			return
+	reportDeputyPairing(stderr, canonicalStateRoot, first.daemon.Readiness())
+	watch(first)
+	return serveRecovering(ctx, first, installedContainerCLIRecheck, func() (servingAttempt, error) {
+		attempt, err := startServingAttempt(ctx, stop, daemonConfig)
+		if err == nil {
+			watch(attempt)
 		}
-		watchDeputyReadiness(watchCtx, stderr, dbPath, deputyReadinessPoll, func(ctx context.Context) error {
-			return checkDeputyProjectsReady(ctx, h.Store, h.ProjectReadinessGate)
-		})
-	}()
-	stopServing := func() {
-		stop()
-		serveStop()
-		cancelWatch()
-		<-watched
-	}
-	return daemonshell.Serve(serveCtx, stopServing, h.Shell)
+		return attempt, err
+	})
 }
 
 func deputyDaemonConfig(

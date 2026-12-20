@@ -691,7 +691,7 @@ func (w *productionPublicationWorkflow) rebuildUnderGate(
 	end, err := w.running.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerImageBuild, RunWork(task.RunID))
 	if store.NewWorkClosed(err) {
 		if w.logger != nil {
-			w.logger.Info("publication rebuild held while an update drain or an execution pause is in force", "verified_sha", verifiedSHA)
+			w.logger.Info("publication rebuild held", "reason", err, "verified_sha", verifiedSHA)
 		}
 		return domain.ProjectImage{}, nil, fmt.Errorf("rebuild project image at %s: %w",
 			verifiedSHA, productionPublicationRetryableError(err))

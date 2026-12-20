@@ -129,6 +129,76 @@ func requireStartChecksRefusal(t *testing.T, command string, err error) {
 	}
 }
 
+func TestCrashLoopRetriesFailedRecoveryAfterResumeInSameProcess(t *testing.T) {
+	t.Parallel()
+	f := newStoredProdFixture(t)
+	f.importRunSettings(t)
+	f.set(t, "", "execution", `{"enabled":true}`)
+	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
+	process, stop := context.WithCancel(t.Context())
+	defer stop()
+	third := time.Now().UTC()
+	cfg := config{
+		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
+		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
+		startedAt:       third,
+	}
+	failed := errors.New("failed during start checks")
+	checks := 0
+	cfg.seams.BeforeCompose = func(context.Context, *daemoncompose.Daemon) error {
+		checks++
+		return failed
+	}
+	for i := range 2 {
+		previous := cfg
+		previous.startedAt = third.Add(time.Duration(i-2) * time.Minute)
+		if _, err := run(process, nil, previous); !errors.Is(err, failed) {
+			t.Fatalf("previous start: %v", err)
+		}
+	}
+	held, err := startServingAttempt(process, stop, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDaemon(t, held.daemon)
+	if checks != 3 || held.daemon.CrashLoopResume == nil {
+		t.Fatalf("third start did not try recovery and wait for resume, checks = %d", checks)
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	defer client.CloseIdleConnections()
+	ready := held.daemon.Readiness()
+	grant := pairingTestRedeem(t, client, ready.APIURL, ready.PairingCode)
+	items, err := held.daemon.Attention.ListAttentionItems(process)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := false
+	for _, snapshot := range items {
+		item := snapshot.Item
+		if item.HealthDiagnostic == nil || item.HealthDiagnostic.Code != domain.CrashLoopCode {
+			continue
+		}
+		if _, err := held.daemon.Attention.Submit(process, signet.ClientCommand{
+			CommandID: "resume-launches", DeviceID: grant.Device.Device.ID, ExpectedEntityVersion: snapshot.EntityVersion,
+			Payload: signet.DecisionPayload{ItemID: item.ID, Action: domain.ActionResumeUnattended, ItemVersion: item.ItemVersion},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resumed = true
+	}
+	if !resumed {
+		t.Fatal("no crash-loop item")
+	}
+	err = serveRecovering(process, held, recheckBackoff{}, func() (servingAttempt, error) {
+		_, err := run(process, nil, cfg)
+		return servingAttempt{}, err
+	})
+	if !errors.Is(err, failed) || checks != 4 {
+		t.Fatalf("start checks after resume = %d, %v", checks, err)
+	}
+}
+
 func TestFailedStartChecksServeDriverlessInTheSameProcess(t *testing.T) {
 	t.Parallel()
 	f := newStoredProdFixture(t)

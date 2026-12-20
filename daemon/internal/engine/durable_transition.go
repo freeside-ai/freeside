@@ -23,6 +23,7 @@ const (
 	DurableTransitionUpdateDrainCancel     DurableTransition = "update_drain_cancel"
 	DurableTransitionUpdateDrainLift       DurableTransition = "update_drain_lift"
 	DurableTransitionUpdateDrainForce      DurableTransition = "update_drain_force"
+	DurableTransitionDaemonStart           DurableTransition = "daemon_start"
 	DurableTransitionDaemonRerun           DurableTransition = "daemon_rerun"
 )
 
@@ -42,6 +43,7 @@ var AllDurableTransitions = []DurableTransition{
 	DurableTransitionUpdateDrainCancel,
 	DurableTransitionUpdateDrainLift,
 	DurableTransitionUpdateDrainForce,
+	DurableTransitionDaemonStart,
 	DurableTransitionDaemonRerun,
 }
 
@@ -62,6 +64,7 @@ func (transition DurableTransition) valid() bool {
 		DurableTransitionUpdateDrainCancel,
 		DurableTransitionUpdateDrainLift,
 		DurableTransitionUpdateDrainForce,
+		DurableTransitionDaemonStart,
 		DurableTransitionDaemonRerun:
 		return true
 	default:

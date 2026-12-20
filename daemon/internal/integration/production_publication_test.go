@@ -4465,6 +4465,7 @@ func TestProductionTransitionMatrixRegistersEveryEngineBoundary(t *testing.T) {
 		engine.DurableTransitionUpdateDrainCancel:     true,
 		engine.DurableTransitionUpdateDrainLift:       true,
 		engine.DurableTransitionUpdateDrainForce:      true,
+		engine.DurableTransitionDaemonStart:           true,
 		engine.DurableTransitionDaemonRerun:           true,
 	}
 	for _, entry := range productionPublicationTransitionMatrix {

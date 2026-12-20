@@ -20,7 +20,8 @@ import (
 func Serve(ctx context.Context, stop func(), h *Shell) error {
 	waitErr := h.Wait(ctx)
 	stop()
-	closeErr := h.Close()
+	recovering := errors.Is(context.Cause(ctx), ErrStartRecovery)
+	closeErr := h.close(waitErr == nil || errors.Is(waitErr, ErrRestartRequested), recovering)
 	if errors.Is(waitErr, ErrRestartRequested) {
 		if closeErr != nil {
 			return closeErr
@@ -30,7 +31,10 @@ func Serve(ctx context.Context, stop func(), h *Shell) error {
 	return errors.Join(waitErr, closeErr)
 }
 
-var ErrRestartRequested = errors.New("restart requested")
+var (
+	ErrRestartRequested = errors.New("restart requested")
+	ErrStartRecovery    = errors.New("retrying the start once what stopped execution has cleared")
+)
 
 func (s *Shell) RequestRestart() {
 	select {
@@ -48,6 +52,7 @@ type Readiness struct {
 }
 
 type Shell struct {
+	startedAt     time.Time
 	lock          *daemonlock.Lock
 	store         *store.Store
 	listener      net.Listener
@@ -57,6 +62,7 @@ type Shell struct {
 	cancel        context.CancelFunc
 	sessionCloser SessionCloser
 	appAuthority  io.Closer
+	processLock   bool
 	errs          chan error
 	wg            sync.WaitGroup
 	closeOnce     sync.Once
@@ -79,6 +85,7 @@ type SessionCloser interface {
 }
 
 type Parts struct {
+	StartedAt     time.Time
 	Lock          *daemonlock.Lock
 	Store         *store.Store
 	Listener      net.Listener
@@ -87,6 +94,7 @@ type Parts struct {
 	Pairing       PairingControl
 	SessionCloser SessionCloser
 	AppAuthority  io.Closer
+	ProcessLock   bool
 	Cancel        context.CancelFunc
 	Logger        *slog.Logger
 	Now           func() time.Time
@@ -94,6 +102,7 @@ type Parts struct {
 
 func New(parts Parts) *Shell {
 	return &Shell{
+		startedAt:     parts.StartedAt,
 		lock:          parts.Lock,
 		store:         parts.Store,
 		listener:      parts.Listener,
@@ -102,6 +111,7 @@ func New(parts Parts) *Shell {
 		pairing:       parts.Pairing,
 		sessionCloser: parts.SessionCloser,
 		appAuthority:  parts.AppAuthority,
+		processLock:   parts.ProcessLock,
 		cancel:        parts.Cancel,
 		errs:          make(chan error, 1),
 		logger:        parts.Logger,
@@ -202,6 +212,10 @@ func (s *Shell) Wait(ctx context.Context) error {
 }
 
 func (s *Shell) Close() error {
+	return s.close(false, false)
+}
+
+func (s *Shell) close(clean, recovering bool) error {
 	s.closeOnce.Do(func() {
 		s.cancel()
 		var driverErr error
@@ -214,12 +228,23 @@ func (s *Shell) Close() error {
 		pairingErr := s.closePairing()
 		s.wg.Wait()
 		var authorityErr error
-		if s.appAuthority != nil {
+		if s.appAuthority != nil && (!recovering || !s.processLock) {
 			authorityErr = s.appAuthority.Close()
 		}
-		s.closeErr = errors.Join(driverErr, shutdownErr, pairingErr, authorityErr, s.store.Close(), s.lock.Close())
+		err := errors.Join(driverErr, shutdownErr, pairingErr, authorityErr)
+		if clean && !recovering && err == nil && !s.startedAt.IsZero() {
+			err = s.recordCleanStop()
+		}
+		s.closeErr = errors.Join(err, s.store.Close(), s.lock.Close())
 	})
 	return s.closeErr
+}
+
+func (s *Shell) recordCleanStop() error {
+	ctx := context.Background()
+	return s.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordCleanStop(ctx, s.startedAt, s.now())
+	})
 }
 
 func (s *Shell) closePairing() error {

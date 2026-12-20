@@ -172,6 +172,11 @@ func cordonedFirst(a, b domain.RunnerBackendClass) int {
 }
 
 func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass) error {
+	if held, err := p.crashLoopHeld(context.WithoutCancel(ctx)); err != nil {
+		return err
+	} else if held {
+		return store.ErrCrashLoopHoldInForce
+	}
 	at := hostClass{host, class}
 	h, err := p.proof(at)
 	if err != nil {
@@ -277,7 +282,17 @@ func (p *cordonProofs) full(ctx context.Context, at hostClass, h *hostProof) err
 	return err
 }
 
+func (p *cordonProofs) crashLoopHeld(ctx context.Context) (bool, error) {
+	if p.store == nil {
+		return false, nil
+	}
+	return p.store.CrashLoopHoldInForce(ctx)
+}
+
 func (p *cordonProofs) passIfFree(ctx context.Context, at hostClass, h *hostProof) (ran bool, err error) {
+	if held, err := p.crashLoopHeld(ctx); err != nil || held {
+		return false, err
+	}
 	if desktop := p.Desktop(at.host); mayBeUsedByPass(at.class) {
 		if err := desktop.take(ctx); err != nil {
 			return false, err

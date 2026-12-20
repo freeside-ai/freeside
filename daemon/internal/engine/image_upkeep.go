@@ -376,7 +376,7 @@ func (u *ImageUpkeep) rebuild(
 	defer u.Rebuild.gate.release()
 	end, err := u.Running.BeginUnlessDraining(ctx, u.Store, domain.RestartBlockerImageBuild, ReservationWork(reservation.ID()))
 	if store.NewWorkClosed(err) {
-		u.Logger.Info("image upkeep: skipped the rebuild while an update drain or an execution pause is in force", "tip", tipSHA)
+		u.Logger.Info("image upkeep: skipped the rebuild", "reason", err, "tip", tipSHA)
 		return nil, imageUpkeepOutcome{}, nil
 	}
 	if err != nil {

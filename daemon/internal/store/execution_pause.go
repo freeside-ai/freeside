@@ -23,6 +23,13 @@ func (tx *ReadTx) ExecutionPause(ctx context.Context) (*domain.ExecutionPauseSet
 var ErrExecutionPauseInForce = errors.New("an execution pause is in force")
 
 func (tx *ReadTx) RequireNewWorkOpen(ctx context.Context) error {
+	held, err := tx.CrashLoopHoldInForce(ctx)
+	if err != nil {
+		return err
+	}
+	if held {
+		return ErrCrashLoopHoldInForce
+	}
 	if err := tx.RequireNoUpdateDrain(ctx); err != nil {
 		return err
 	}

@@ -129,13 +129,27 @@ type Daemon struct {
 	Usage                *usagecollect.Coordinator
 	ProjectReadinessGate engine.ProjectReadinessGate
 	ContainerCLIRecheck  *ContainerCLIRecheck
+	CrashLoopResume      <-chan struct{}
 }
 
-func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, err error) {
-	startedAt := cfg.StartedAt
-	if startedAt.IsZero() {
-		startedAt = time.Now()
+var errCrashLoopRecovery = errors.New("cannot restore the driver for crash-loop recovery")
+
+func Start(parent context.Context, stop func(), cfg StartOptions) (*Daemon, error) {
+	if cfg.StartedAt.IsZero() {
+		cfg.StartedAt = time.Now()
 	}
+	d, err := startDaemon(parent, stop, cfg, false)
+	if !errors.Is(err, errCrashLoopRecovery) || parent.Err() != nil {
+		return d, err
+	}
+	if cfg.Logger != nil {
+		cfg.Logger.Error("serving the crash-loop hold without a driver", "error", err)
+	}
+	return startDaemon(parent, stop, cfg, true)
+}
+
+func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverless bool) (_ *Daemon, err error) {
+	startedAt := cfg.StartedAt
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -241,6 +255,13 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		return nil, err
 	}
 	storeOptions.BackupHealthSource = backupHealth
+	build := cfg.Build
+	if build == "" {
+		build, err = ExecutableBuild()
+		if err != nil {
+			return nil, err
+		}
+	}
 	st, topicKey, err := topicstore.Open(parent, cfg.DBPath, storeOptions)
 	if err != nil {
 		return nil, err
@@ -253,6 +274,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			_ = st.Close()
 		}
 	}()
+	start := engine.DaemonStart{Store: st, Build: build, StartedAt: startedAt, Now: nowOrWallClock(cfg.Now)}
+	if err := start.Record(parent); err != nil {
+		return nil, err
+	}
 	authorityLock := cfg.AppAuthority.Lock
 	var acquiredAuthorityLock *publish.AuthorityWriterLock
 	defer func() {
@@ -327,8 +352,27 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		cfg.ManualProjects, cfg.ManualInitiator = projects, ManualInitiatorLookup(projects)
 		cfg.Claude = &claude
 	}
+	crashLoop, err := st.CrashLoopHoldInForce(parent)
+	if err != nil {
+		return nil, err
+	}
+	retryOnResume := crashLoop && (cfg.Claude != nil || cfg.StoredExecution != nil || cfg.pausedCodexUsage != nil)
+	if driverless && crashLoop {
+		cfg.Claude = nil
+		gated = ""
+	}
+	if retryOnResume {
+		cfg.UsageCollectors = map[domain.HarnessClientKind]ward.UsageCollector{}
+	}
 	if cfg.Claude != nil {
 		claude := *cfg.Claude
+		if crashLoop {
+			stop = cancel
+			claude.RunConformance = false
+			composeErr = func(err error) error {
+				return fmt.Errorf("%w: %w", errCrashLoopRecovery, err)
+			}
+		}
 		claude.AuthorityLock = authorityLock
 		claude.Cordon.Database = cfg.DBPath
 		cfg.Claude = &claude
@@ -367,14 +411,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		late                  = &StartupBindings{}
 		claudeStartup         = cfg.claudeStartup(stored.leftOut)
 	)
-	build := cfg.Build
-	if build == "" {
-		build, err = ExecutableBuild()
-		if err != nil {
-			return nil, err
-		}
-	}
 	updateDrain := engine.UpdateDrain{Store: st, Build: build, Now: cfg.Now}
+	claudeStartup.recoveryOnly = crashLoop
 	claudeStartup.LiftUpdateDrain = func(ctx context.Context) error {
 		return liftUpdateDrainAtStart(ctx, updateDrain, logger)
 	}
@@ -405,7 +443,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		Shell: daemonshell.New(daemonshell.Parts{
 			Lock: lock, Store: st, Listener: listener, LoopbackTwin: loopbackTwin, Server: server,
 			Pairing: pairing, SessionCloser: sessionCloser, AppAuthority: authorityLock,
-			Cancel: cancel, Logger: logger, Now: cfg.Now,
+			ProcessLock: cfg.AppAuthority.Lock != nil,
+			Cancel:      cancel, Logger: logger, Now: start.Now, StartedAt: startedAt,
 		}),
 		Store: st, Attention: attention, Driver: driver, Usage: usage,
 		ProjectReadinessGate: late.ProjectReadinessGate,
@@ -529,8 +568,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	for _, project := range leftOut {
 		logger.Warn("an enabled project is left out of this start", "project", project.ProjectID, "cause", project.Cause)
 	}
-	if err := ConvergeStoredState(parent, st, execution, executionDetail, leftOut, cfg.Now, logger); err != nil {
-		return nil, err
+	if !driverless || !crashLoop {
+		if err := ConvergeStoredState(parent, st, execution, executionDetail, leftOut, cfg.Now, logger); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.ListenWait != nil {
 		if err := convergeListenerFallback(parent, st, cfg.ListenAddr, listener.Addr(), listenAbsent, cfg.Now); err != nil {
@@ -598,7 +639,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, err
 		}
 		fakeSched.SetLogger(cfg.Logger)
-	} else if claudeWiring != nil {
+	} else if claudeWiring != nil && !crashLoop {
 		loops, err = ComposeClaudeLoops(parent, st, attention, blobs, claudeStartup, claudeWiring, workflow, upkeeps,
 			runDoctor, d.Usage.CollectAll, late, &doctorConvergenceLock)
 		if err != nil {
@@ -622,7 +663,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		return nil, err
 	}
 	pairing.RegisterRoutes(routes)
-	d.startBackground(parent, ctx, cfg, st, attention, workflow, claudeWiring, settleDiscovery, localBackups, running, logger)
+	d.startBackground(parent, ctx, cfg, st, attention, workflow, claudeWiring, settleDiscovery, localBackups, running, logger, crashLoop)
 	if cfg.AfterBackgroundStart != nil {
 		if err := cfg.AfterBackgroundStart(); err != nil {
 			return nil, err
@@ -647,7 +688,17 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			d.ComponentExited(parent, ctx, daemonshell.ComponentExecutionPause, waiter.run(ctx))
 		})
 	}
-	if pausable && cfg.StoredExecution != nil {
+	if retryOnResume {
+		resumed := make(chan struct{})
+		d.CrashLoopResume = resumed
+		d.Go(func() {
+			if err := st.WaitForCrashLoopResume(ctx); err != nil {
+				d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, err)
+				return
+			}
+			close(resumed)
+		})
+	} else if pausable && cfg.StoredExecution != nil {
 		adoption := newCordonAdoptionWorker(
 			st, cfg.StateDir, build, started, claudeWiring, cfg.StoredExecution.CompositionFailure,
 			StoredCodexPinApproval(st, switches.enabled, cfg.StoredExecution.Launch, nowOrWallClock(cfg.Now)), logger)
@@ -936,13 +987,13 @@ func reserveIntegrityProbe(
 func (d *Daemon) startBackground(
 	parent, ctx context.Context, cfg StartOptions, st *store.Store, attention *signet.Service,
 	workflow *engine.Engine, claudeWiring *ClaudeComposition, settleDiscovery func(),
-	localBackups *store.LocalBackupProducer, running *engine.RunningWork, logger *slog.Logger,
+	localBackups *store.LocalBackupProducer, running *engine.RunningWork, logger *slog.Logger, crashLoop bool,
 ) {
 	d.Usage.Start(ctx)
 	d.Go(func() {
 		d.Usage.Wait()
 	})
-	if claudeWiring != nil {
+	if claudeWiring != nil && !crashLoop {
 		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.ContainerBin, claudeWiring.wardScratch,
 			claudeWiring.hostTokens, cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer,
 			func() map[domain.ExecutionHostID]*cordonGate { return claudeWiring.cordonGates }, logger)
@@ -957,8 +1008,12 @@ func (d *Daemon) startBackground(
 		d.Go(func() {
 			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.RunTaskCancellations(ctx, cfg.reconcileCadence()))
 		})
+		run := workflow.Run
+		if claudeWiring != nil && crashLoop {
+			run = workflow.RunCrashLoopRecovery
+		}
 		d.Go(func() {
-			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.Run(ctx, cfg.reconcileCadence()))
+			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, run(ctx, cfg.reconcileCadence()))
 		})
 	}
 	d.Go(func() {

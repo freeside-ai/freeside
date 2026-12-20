@@ -410,6 +410,8 @@ func (e *Engine) beginPublicationPass(ctx context.Context) (end func(), run bool
 		if err := tx.RequireNewWorkOpen(ctx); !store.NewWorkClosed(err) {
 			run = err == nil
 			return err
+		} else if errors.Is(err, store.ErrCrashLoopHoldInForce) {
+			return nil
 		}
 		held, err := tx.ReviewLaunchesHeld(ctx)
 		run = err == nil && held > 0

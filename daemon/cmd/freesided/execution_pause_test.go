@@ -90,7 +90,7 @@ func requireRestartRequested(t *testing.T, h *daemon) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if err := h.Wait(ctx); !errors.Is(err, daemonshell.ErrRestartRequested) {
+	if err := daemonshell.Serve(ctx, cancel, h.Shell); !errors.Is(err, daemonshell.ErrRestartRequested) {
 		t.Fatalf("daemon wait = %v, want a requested restart", err)
 	}
 }

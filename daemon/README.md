@@ -951,7 +951,9 @@ retry-only states an explicit reconcile-pass bound. It runs under ordinary
   `internal/integration/production_publication_test.go` owns verification,
   review request/result, publication, ready-item, and terminal rows plus the
   registry-completeness check; `internal/engine/update_drain_test.go` owns
-  the update drain's request, cancel, lift, and force rows; and
+  the update drain's request, cancel, lift, and force rows;
+  `internal/engine/crash_loop_test.go` owns the daemon start and its
+  crash-loop item as one atomic write; and
   `internal/engine/daemon_rerun_test.go` owns the daemon re-run row.
 - `internal/exec/stage/recovery_test.go` is the sibling registry for seed
   handoff and execution export. Its durable phases feed the deeper per-phase
@@ -3434,6 +3436,35 @@ blockers still running by kind. The `-status` forms also name each blocker
   for a closed workflow's attempt that provably never launched, the
   engine's reconciliation pass releases it (#4762); the status read never
   ends one. Rationale: `devlog/2026-12-16-0827-name-drain-blockers.md`.
+
+### Daemon Crash Loops
+
+On the third consecutive start without a clean stop, the daemon holds
+all new launches if the first start was at most ten minutes earlier.
+The limits are fixed (`CrashLoopStartCount` and `CrashLoopWindow`).
+This includes restart re-runs, reviews, verification, upkeep, host checks,
+and model discovery in both attended and unattended operation. Held runs
+report `blocking_system_health`.
+
+One blocking `system_health` item with code `daemon_crash_loop` shows the
+three start times and current build. It stays open through further crashes
+and clean restarts. Choose **Resume Unattended** on that item to let held
+work proceed without restarting. **Acknowledge** leaves the hold in place.
+Resume keeps the start history, so another crash within the window can
+raise a new item on the next start.
+
+While held, the daemon restores recorded proofs for recovery and
+cancellation of existing work. New conformance runs and model discovery
+wait. If the driver cannot be restored, the operator API still serves
+the item. Resume runs the normal startup checks in the same process.
+Clients may reconnect while it reopens the listener.
+
+Each process counts once when it opens the database, even if it retries
+startup with the same `/health` start time. Failures before the database
+opens leave no record. A completed shutdown after SIGTERM, SIGINT, or a
+daemon-requested restart (including an update) breaks the sequence.
+An interrupted shutdown, a serve fault, or a failed start after opening
+the database counts as unclean.
 
 ### Daemon Re-Runs
 

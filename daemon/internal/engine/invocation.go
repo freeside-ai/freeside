@@ -51,6 +51,10 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 	if e.dispatchHeld() {
 		return 0, nil
 	}
+	return e.dispatchOrHoldPending(ctx, false)
+}
+
+func (e *Engine) dispatchOrHoldPending(ctx context.Context, recoveryOnly bool) (int, error) {
 	var (
 		pending    pendingIntents
 		lost       pendingIntents
@@ -58,7 +62,9 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 		holdReason domain.RunHoldReason
 	)
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		if e.admission == nil || e.admission.environment.OperatingMode == domain.ModeUnattended {
+		if recoveryOnly {
+			held, holdReason = true, domain.HoldBlockingSystemHealth
+		} else if e.admission == nil || e.admission.environment.OperatingMode == domain.ModeUnattended {
 			if err := tx.RequireUnattendedOperationOpen(ctx); err != nil {
 				reason, ok := operatingGateHold(err)
 				if !ok {
@@ -66,6 +72,10 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 				}
 				held, holdReason = true, reason
 			}
+		} else if crashLoop, err := tx.CrashLoopHoldInForce(ctx); err != nil {
+			return err
+		} else if crashLoop {
+			held, holdReason = true, domain.HoldBlockingSystemHealth
 		}
 		var err error
 		pending.agent, err = tx.ListPendingOutbox(ctx, kindAgentInvocationRequested)

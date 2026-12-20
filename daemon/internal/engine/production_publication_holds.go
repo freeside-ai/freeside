@@ -82,7 +82,7 @@ func (w *productionPublicationWorkflow) clearReviewRetryDeadline(runID domain.Ru
 	delete(w.reviewRetryAfter, runID)
 }
 
-func (w *productionPublicationWorkflow) recordAttendedPublicationHolds(ctx context.Context) error {
+func (w *productionPublicationWorkflow) recordPendingPublicationHolds(ctx context.Context, reason domain.RunHoldReason) error {
 	var pending []store.QueueEntry
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -135,13 +135,13 @@ func (w *productionPublicationWorkflow) recordAttendedPublicationHolds(ctx conte
 	}
 	for _, runID := range runIDs {
 		now := w.now().UTC()
-		if !w.holdPace.due("hold:"+string(runID), string(domain.HoldAttendedModeActive), now) {
+		if !w.holdPace.due("hold:"+string(runID), string(reason), now) {
 			continue
 		}
 		if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return recordRunHold(ctx, tx, runID,
 				domain.ProductionPublicationInvocationID(runID),
-				domain.HoldAttendedModeActive, holdDetail{}, now)
+				reason, holdDetail{}, now)
 		}); err != nil {
 			w.holdPace.forget("hold:" + string(runID))
 			return err

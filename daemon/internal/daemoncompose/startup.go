@@ -247,6 +247,7 @@ func (b *StartupBindings) reviewConfiguration() domain.Digest {
 
 type ClaudeStartupConfig struct {
 	Claude           *ClaudeDriverConfig
+	recoveryOnly     bool
 	Logger           *slog.Logger
 	StateDir         string
 	DBPath           string
@@ -256,6 +257,13 @@ type ClaudeStartupConfig struct {
 	DoctorInterval   time.Duration
 	Now              func() time.Time
 	LiftUpdateDrain  func(context.Context) error
+}
+
+func (cfg ClaudeStartupConfig) judgmentRoles(roles JudgmentRoles) inference.RoleSource {
+	if cfg.recoveryOnly {
+		return nil
+	}
+	return roles
 }
 
 type ClaudeWorkflow struct {
@@ -374,12 +382,12 @@ func ComposeClaudeWorkflow(
 		Logger:     cfg.Logger,
 		StatePath:  filepath.Join(cfg.StateDir, "inference-budget.json"),
 		AnchorPath: cfg.DBPath + ".inference-budget-anchor",
-		Roles: JudgmentRoles{
+		Roles: cfg.judgmentRoles(JudgmentRoles{
 			Store: st, Tree: claudeWiring.env.Agents.Tree, Revision: claudeWiring.env.Agents.LineupRevision,
 			Runtime: judgmentRuntime,
 			Credentials: productionJudgmentCredentials(
 				st, *cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.work, wardScratch, claudeWiring.hostTokens, cfg.Logger),
-		},
+		}),
 		Health:   judgmentHealth,
 		Sites:    sites,
 		Advisory: advisoryWriter, Now: func() time.Time { return time.Now().UTC() },

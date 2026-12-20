@@ -85,6 +85,7 @@
 //   - project_readiness.go the per-project checks the daemon evaluates before
 //     unattended work, keyed by the settings revisions it ran under
 //   - unattended.go the unattended-operation state an operator moves
+//   - crash_loop.go the start threshold and clean-stop rule for a crash loop
 //   - update_drain.go the update drain that holds new launches for a restart
 //   - restart_readiness.go what a restart waits on, by blocker kind
 //   - execution_host.go the hosts that run cordoned launches: name, run
