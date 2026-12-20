@@ -597,9 +597,12 @@ func (r *Relay) observe(params json.RawMessage) error {
 	return nil
 }
 
-var stopReasons = []string{"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"}
+const (
+	stopReasonEndTurn = "end_turn"
+	otherStopReason   = "other"
+)
 
-const otherStopReason = "other"
+var stopReasons = []string{stopReasonEndTurn, "max_tokens", "max_turn_requests", "refusal", "cancelled"}
 
 func recordedStopReason(reason string) string {
 	if slices.Contains(stopReasons, reason) {
@@ -642,7 +645,7 @@ func (r *Relay) finishTurn(t *turn, in inbound) {
 		t.finish(OutcomeRefused, "")
 	case answer.StopReason == "cancelled":
 		t.finish(OutcomeFailed, DetailUnaskedCancel)
-	case answer.StopReason == "end_turn":
+	case answer.StopReason == stopReasonEndTurn:
 		t.finish(OutcomeCompleted, "")
 	default:
 		t.finish(OutcomeFailed, DetailStopReason)

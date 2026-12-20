@@ -83,4 +83,14 @@
 // any other is recorded as "other", so the agent can't write free text into
 // the result. Slash commands (text whose first non-space character is "/")
 // are never sent, since the agent hands them to the model.
+//
+// # A Carried Result
+//
+// result.go judges a Result that crossed a file or a host boundary. Validate
+// takes turns in order, at most MaxTurns of them, with known outcomes, stop
+// reasons, and details, and no negative usage. A completed turn must have ended
+// with end_turn, and a superseded one carries no stop reason, detail, or usage,
+// as a relay writes them. Succeeded is
+// the one rule for a whole conversation that did its work: no Failure, a
+// completed last turn, and before it only completed or superseded turns.
 package acp

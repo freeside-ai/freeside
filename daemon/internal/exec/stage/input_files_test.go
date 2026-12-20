@@ -28,7 +28,7 @@ func TestPromptInputsCarryAdmittedAttachments(t *testing.T) {
 	t.Parallel()
 	list := testAttachments()
 	spec := exec.StartSpec{StageInputs: &domain.StageInputSnapshot{Attachments: list}}
-	got := providerPromptInputsFrom(durableInputs{}, spec)
+	got := providerPromptInputsFrom(durableInputs{}, runnerio.VendorInstructions{}, spec)
 	if !slices.Equal(got.Attachments, list) {
 		t.Fatalf("prompt attachments = %+v, want %+v", got.Attachments, list)
 	}

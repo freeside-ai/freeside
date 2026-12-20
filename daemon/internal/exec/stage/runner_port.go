@@ -233,7 +233,11 @@ func (c cordonRunner) authenticateExport(ctx context.Context, in intent, dir str
 	if err != nil {
 		return err
 	}
-	err = gate.AuthenticateReleasedExport(ctx, in.RunID, dir)
+	writer, err := acpWriterLaunch(in)
+	if err != nil {
+		return err
+	}
+	err = gate.AuthenticateReleasedExport(ctx, in.RunID, dir, writer)
 	if err == nil {
 		return nil
 	}

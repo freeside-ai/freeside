@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -48,6 +49,7 @@ type RecoveryResult struct {
 	Reason                     string
 	Export                     ExportResult
 	TranscriptPath, StderrPath string
+	Writer                     *runnerio.ACPWriterEvidence
 }
 
 func (b *Backend) Detach() {
@@ -138,7 +140,7 @@ func (b *Backend) Recover(ctx context.Context, req RecoverRequest) (RecoveryResu
 		if err != nil {
 			return RecoveryResult{}, fmt.Errorf("cordon: inspect %s: %w", l.exportRecord, err)
 		}
-		return b.recoveredExport(ctx, l, req.RunID)
+		return b.recoveredExport(ctx, l, req.Export)
 	}
 	end, reason, err := b.awaitEnd(ctx, l, req.RunID)
 	if err != nil {
@@ -277,12 +279,10 @@ func (b *Backend) recoverEnded(ctx context.Context, l layout, req RecoverRequest
 		res.Outcome, res.Reason = RecoveryLost, lostReason(reason)
 		return res, nil
 	case EndedByStalled:
-		res.Outcome = RecoveryFailed
-		return res, nil
+		return failedWriter(l, req.Export.Writer, end, res)
 	case EndedByExited:
 		if end.ExitCode != 0 {
-			res.Outcome = RecoveryFailed
-			return res, nil
+			return failedWriter(l, req.Export.Writer, end, res)
 		}
 		if err := os.RemoveAll(l.export); err != nil {
 			return RecoveryResult{}, fmt.Errorf("cordon: remove the interrupted export: %w", err)
@@ -291,17 +291,27 @@ func (b *Backend) recoverEnded(ctx context.Context, l layout, req RecoverRequest
 		if err != nil {
 			return RecoveryResult{}, err
 		}
-		res.Outcome, res.Export = RecoveryExported, exp
+		res.Outcome, res.Export, res.Writer = RecoveryExported, exp, exp.Writer
 		return res, nil
 	}
 	return RecoveryResult{}, fmt.Errorf("cordon: end record for %s has an invalid ending %q", req.RunID, end.EndedBy)
 }
 
-func (b *Backend) recoveredExport(ctx context.Context, l layout, runID string) (RecoveryResult, error) {
-	if err := b.AuthenticateReleasedExport(ctx, runID, l.export); err != nil {
+func failedWriter(l layout, want *runnerio.ACPWriterLaunch, end endRecord, res RecoveryResult) (RecoveryResult, error) {
+	writer, err := provenWriter(l, want, end)
+	if err != nil {
 		return RecoveryResult{}, err
 	}
-	end, err := readEndRecord(l, runID)
+	res.Outcome, res.Writer = RecoveryFailed, writer
+	return res, nil
+}
+
+func (b *Backend) recoveredExport(ctx context.Context, l layout, req ExportRequest) (RecoveryResult, error) {
+	rec, err := b.authenticatedExport(ctx, req.RunID, l.export, req.Writer)
+	if err != nil {
+		return RecoveryResult{}, err
+	}
+	end, err := readEndRecord(l, req.RunID)
 	if err != nil {
 		return RecoveryResult{}, err
 	}
@@ -309,10 +319,10 @@ func (b *Backend) recoveredExport(ctx context.Context, l layout, runID string) (
 	if err != nil {
 		return RecoveryResult{}, err
 	}
-	exp.BaseSHA = end.BaseSHA
+	exp.BaseSHA, exp.Writer = end.BaseSHA, rec.Writer
 	return RecoveryResult{
 		Outcome: RecoveryExported, EndedBy: end.EndedBy, ExitCode: end.ExitCode,
-		TranscriptPath: l.transcript, StderrPath: l.stderr, Export: exp,
+		TranscriptPath: l.transcript, StderrPath: l.stderr, Export: exp, Writer: rec.Writer,
 	}, nil
 }
 

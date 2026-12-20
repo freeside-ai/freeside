@@ -40,6 +40,7 @@ type ExportRequest struct {
 	RunID      string
 	Transcript export.EvidenceSource
 	Sources    []export.EvidenceSource
+	Writer     *runnerio.ACPWriterLaunch
 }
 
 type ExportResult struct {
@@ -49,6 +50,7 @@ type ExportResult struct {
 	EvidencePresent   bool
 	CommitPlanPresent bool
 	BaseSHA           string
+	Writer            *runnerio.ACPWriterEvidence
 }
 
 func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, error) {
@@ -66,6 +68,10 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if end.EndedBy != EndedByExited || end.ExitCode != 0 {
 		return ExportResult{}, fmt.Errorf("%w: %s %s with exit code %d", ErrNotExportable, req.RunID, end.EndedBy, end.ExitCode)
 	}
+	writer, err := provenWriter(l, req.Writer, end)
+	if err != nil {
+		return ExportResult{}, err
+	}
 	kind, err := readRequestKind(l, req.RunID)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errMalformedRecord) {
 		return ExportResult{}, fmt.Errorf("%w: %s: %w", ErrNotExportable, req.RunID, err)
@@ -73,8 +79,8 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if err != nil {
 		return ExportResult{}, err
 	}
-	if !kind.writes() {
-		return ExportResult{}, fmt.Errorf("%w: %s is a %s launch, not a writer's", ErrNotExportable, req.RunID, kind)
+	if !kind.exportsFor(req.Writer) {
+		return ExportResult{}, fmt.Errorf("%w: %s is a %s launch, not the writer's this export is for", ErrNotExportable, req.RunID, kind)
 	}
 	if _, err := os.Lstat(l.exportRecord); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
@@ -102,7 +108,7 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if err != nil {
 		return ExportResult{}, fmt.Errorf("cordon: export %s: %w", req.RunID, err)
 	}
-	res := ExportResult{Dir: l.export, Manifest: manifest, BaseSHA: end.BaseSHA}
+	res := ExportResult{Dir: l.export, Manifest: manifest, BaseSHA: end.BaseSHA, Writer: writer}
 	digests, err := DigestExportDir(l.export)
 	if err != nil {
 		return ExportResult{}, err
@@ -126,7 +132,7 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	}
 	rec := exportRecord{
 		Version: exportRecordVersion, RunID: req.RunID,
-		Manifest: digests.Manifest, Evidence: digests.Evidence, CommitPlan: digests.CommitPlan,
+		Manifest: digests.Manifest, Evidence: digests.Evidence, CommitPlan: digests.CommitPlan, Writer: writer,
 	}
 	if err := writeRecord(l.exportRecord, rec); err != nil {
 		return ExportResult{}, err
@@ -158,6 +164,9 @@ func (r ExportRequest) validate() error {
 			return fmt.Errorf("cordon: evidence path %q is declared twice", s.Path)
 		}
 		paths[s.Path] = true
+	}
+	if err := validateExportWriter(r.Writer, r.RunID); err != nil {
+		return err
 	}
 	_, err := export.DecodeEvidenceSourceManifest(descriptorBytes(append([]export.EvidenceSource{r.Transcript}, r.Sources...)))
 	if err != nil {

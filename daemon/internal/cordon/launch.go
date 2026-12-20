@@ -71,6 +71,7 @@ type LaunchResult struct {
 	TranscriptPath string
 	StderrPath     string
 	Configuration  domain.Digest
+	Writer         *runnerio.ACPWriterEvidence
 }
 
 type BlockedError struct {
@@ -101,7 +102,7 @@ type layout struct {
 	ctl, rules, tag, control, transcript, stderr        string
 	ended, exportRecord, request, claim, cancel         string
 	prompt, supervisorStderr                            string
-	messages, inputClosed, acpResult                    string
+	messages, inputClosed, acpResult, acpWriterResult   string
 	dir, export, given, instructions, inputs, checkout  string
 	simulator, baseline, simulatorEnd, held, deviceHold string
 	codexHome, codexAuth, codexSchema, codexCatalog     string
@@ -123,8 +124,8 @@ func layoutFor(runsRoot, runID string) layout {
 		claim: filepath.Join(ctl, "supervisor.json"), cancel: filepath.Join(ctl, "cancel.json"),
 		prompt: filepath.Join(ctl, "prompt"), supervisorStderr: filepath.Join(ctl, "supervisor.stderr"),
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
-		acpResult: filepath.Join(ctl, "acp-result.json"),
-		dir:       dir, export: filepath.Join(dir, "export"),
+		acpResult: filepath.Join(ctl, "acp-result.json"), acpWriterResult: filepath.Join(ctl, "acp-writer-result.json"),
+		dir: dir, export: filepath.Join(dir, "export"),
 		given: filepath.Join(dir, "given"), instructions: filepath.Join(dir, "given", instructionsFile),
 		inputs: filepath.Join(dir, "given", "inputs"), checkout: filepath.Join(dir, "given", "checkout"),
 		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),

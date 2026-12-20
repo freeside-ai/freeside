@@ -177,7 +177,7 @@ func TestHostLaunchExports(t *testing.T) {
 	if want := []string{"go.mod", "main.go", "written.txt"}; !slices.Equal(paths, want) {
 		t.Fatalf("exported %q, want %q", paths, want)
 	}
-	if err := b.AuthenticateReleasedExport(t.Context(), "export", res.Dir); err != nil {
+	if err := b.AuthenticateReleasedExport(t.Context(), "export", res.Dir, nil); err != nil {
 		t.Fatalf("AuthenticateReleasedExport: %v", err)
 	}
 }

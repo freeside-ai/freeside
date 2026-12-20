@@ -712,7 +712,7 @@ func TestDurableInputsPreserveAndDetachPriorArtifacts(t *testing.T) {
 		},
 		PriorArtifactsPersisted: true,
 	}
-	provider := providerPromptInputsFrom(inputs, exec.StartSpec{})
+	provider := providerPromptInputsFrom(inputs, runnerio.VendorInstructions{}, exec.StartSpec{})
 	if got := string(provider.PriorArtifacts[0]) + "/" + string(provider.PriorArtifacts[1]); got != "first/second" {
 		t.Fatalf("provider prior artifacts = %q", got)
 	}
@@ -747,6 +747,15 @@ func stageInputsWithAttachments(
 	t *testing.T, spec *exec.StartSpec, specBody, promptBody, policyBody []byte, attachmentBodies ...[]byte,
 ) exec.StageInputs {
 	t.Helper()
+	return stageInputsForVendor(t, spec, domain.AgentVendorClaude, domain.VendorInstructionDeliveryAppendFile,
+		specBody, promptBody, policyBody, attachmentBodies...)
+}
+
+func stageInputsForVendor(
+	t *testing.T, spec *exec.StartSpec, vendor domain.AgentVendor, delivery domain.VendorInstructionDelivery,
+	specBody, promptBody, policyBody []byte, attachmentBodies ...[]byte,
+) exec.StageInputs {
+	t.Helper()
 	blobs := blobSource{}
 	var attachments []domain.StageInputAttachment
 	for i, body := range attachmentBodies {
@@ -761,8 +770,8 @@ func stageInputsWithAttachments(
 		PromptPackageDigest: digestOf(promptBody),
 		PolicyDigest:        digestOf(policyBody),
 		VendorInstructions: &domain.VendorInstructionSnapshot{
-			Vendor:   domain.AgentVendorClaude,
-			Delivery: domain.VendorInstructionDeliveryAppendFile,
+			Vendor:   vendor,
+			Delivery: delivery,
 			Digest:   &vendorDigest,
 		},
 		Attachments: attachments,

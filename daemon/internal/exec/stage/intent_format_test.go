@@ -16,6 +16,7 @@ var intentReaderChanges = []string{
 	"codex_cordon_v1 harness selection and transcript completion gate",
 	"a start may name no image",
 	"an intent that names no runner class is the ward's, and the ward launches nothing new",
+	"an Antigravity writer's harness, ACP prompt delivery, and ACP instruction delivery come together on the cordon or not at all",
 }
 
 func TestIntentFormatNamesTheDurableShape(t *testing.T) {

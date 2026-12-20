@@ -28,6 +28,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const (
@@ -42,7 +43,7 @@ type seam interface {
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
-	AuthenticateReleasedExport(ctx context.Context, runID, dir string) error
+	AuthenticateReleasedExport(ctx context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch) error
 	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
@@ -235,7 +236,7 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 				if res.BaseSHA != baseSHA {
 					t.Fatalf("exported from %s, want %s", res.BaseSHA, baseSHA)
 				}
-				if err := s.AuthenticateReleasedExport(t.Context(), "exported", res.Dir); err != nil {
+				if err := s.AuthenticateReleasedExport(t.Context(), "exported", res.Dir, nil); err != nil {
 					t.Fatalf("AuthenticateReleasedExport: %v", err)
 				}
 				want := importedTree(t, base, cordon.ExportDir(cfg, "exported"), baseSHA)
@@ -263,7 +264,7 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 				if got.Outcome != cordon.RecoveryExported || got.EndedBy != cordon.EndedByExited || got.Export.Dir == "" {
 					t.Fatalf("Recover = %+v, want an export", got)
 				}
-				if err := s.AuthenticateReleasedExport(t.Context(), "detached", got.Export.Dir); err != nil {
+				if err := s.AuthenticateReleasedExport(t.Context(), "detached", got.Export.Dir, nil); err != nil {
 					t.Fatalf("AuthenticateReleasedExport: %v", err)
 				}
 				requireSurvivorsDead(t, cfg, "detached")

@@ -24,15 +24,16 @@ type Provider interface {
 type PromptDelivery string
 
 const (
-	PromptFileV8        PromptDelivery = "file_v8"
-	PromptCodexCordonV1 PromptDelivery = "codex_cordon_v1"
+	PromptFileV8           PromptDelivery = "file_v8"
+	PromptCodexCordonV1    PromptDelivery = "codex_cordon_v1"
+	PromptAntigravityACPV1 PromptDelivery = runnerio.AntigravityACPPromptDelivery
 )
 
-var AllPromptDeliveries = []PromptDelivery{PromptFileV8, PromptCodexCordonV1}
+var AllPromptDeliveries = []PromptDelivery{PromptFileV8, PromptCodexCordonV1, PromptAntigravityACPV1}
 
 func (d PromptDelivery) valid() bool {
 	switch d {
-	case PromptFileV8, PromptCodexCordonV1:
+	case PromptFileV8, PromptCodexCordonV1, PromptAntigravityACPV1:
 		return true
 	default:
 		return false
@@ -93,6 +94,7 @@ type ProviderPromptInputs struct {
 	PriorArtifacts [][]byte
 	Attachments    []domain.StageInputAttachment
 	ProtectedPaths []string
+	Instructions   runnerio.VendorInstructions
 }
 
 func InputFilesFor(spec exec.StartSpec) []runnerio.InputFile {
@@ -126,7 +128,7 @@ type CordonGate interface {
 	Started(ctx context.Context, runID string) (bool, error)
 	RequestCancellation(ctx context.Context, runID string) error
 	Recover(ctx context.Context, req CordonExportRequest) (CordonRecovery, error)
-	AuthenticateReleasedExport(ctx context.Context, runID, dir string) error
+	AuthenticateReleasedExport(ctx context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch) error
 	ReleaseFinished(ctx context.Context, runIDs []string)
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
@@ -163,12 +165,14 @@ type CordonLaunch struct {
 	Args         []string
 	Inputs       []runnerio.InputFile
 	AskUsage     bool
+	Writer       *runnerio.ACPWriterLaunch
 }
 
 type CordonExportRequest struct {
 	RunID      string
 	Transcript export.EvidenceSource
 	Sources    []export.EvidenceSource
+	Writer     *runnerio.ACPWriterLaunch
 }
 
 type CordonExport struct {
@@ -206,6 +210,7 @@ type CordonEnd struct {
 	EndedBy  CordonEndedBy
 	ExitCode int
 	Failure  *runnerio.FailureEvidence
+	Writer   *runnerio.ACPWriterEvidence
 }
 
 type CordonRecoveryOutcome string

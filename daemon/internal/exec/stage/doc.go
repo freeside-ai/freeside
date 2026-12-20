@@ -57,6 +57,18 @@
 //     start spec rebuilt from the admission (exec.StartSpecFromAdmission). A
 //     test in internal/exec/claude pins the first three.
 //
+// # An ACP Writer's Launch and Result
+//
+// An Antigravity writer's harness, instruction vendor, instruction delivery,
+// and prompt delivery come together, on the cordon, or the intent is refused
+// (acp_writer.go). Its rendered prompt holds the trusted instructions, because
+// the CLI reads no instruction file. The driver derives a
+// runnerio.ACPWriterLaunch from the authenticated intent and puts it on the
+// launch, the export, and the recovery. A provider that names one itself is
+// refused. A run that exits or stalls with evidence that doesn't match that
+// launch ends failed, with no retry; a canceled run stays canceled. Nothing
+// admits such a writer, and the cordon refuses to launch one (#3959).
+//
 // # Cordon, Gate Release, and Base Fetches
 //
 // Releasing finished runs is best effort in both gates: a failed release

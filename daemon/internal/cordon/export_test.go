@@ -423,7 +423,7 @@ func TestAuthenticateReleasedExport(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Export: %v", err)
 		}
-		if err := b.AuthenticateReleasedExport(t.Context(), "run-auth", res.Dir); err != nil {
+		if err := b.AuthenticateReleasedExport(t.Context(), "run-auth", res.Dir, nil); err != nil {
 			t.Fatalf("AuthenticateReleasedExport of the released export: %v", err)
 		}
 		if _, err := b.Launch(t.Context(), request("run-other")); err != nil {
@@ -440,7 +440,7 @@ func TestAuthenticateReleasedExport(t *testing.T) {
 			"an unclean path":    {"run-auth", res.Dir + "/"},
 		}
 		for name, r := range refusals {
-			if err := b.AuthenticateReleasedExport(t.Context(), r.runID, r.dir); !errors.Is(err, ErrExportUnauthenticated) {
+			if err := b.AuthenticateReleasedExport(t.Context(), r.runID, r.dir, nil); !errors.Is(err, ErrExportUnauthenticated) {
 				t.Errorf("%s: AuthenticateReleasedExport = %v, want ErrExportUnauthenticated", name, err)
 			}
 		}
@@ -455,7 +455,7 @@ func TestAuthenticateReleasedExport(t *testing.T) {
 			if err := os.WriteFile(p, changed, 0o600); err != nil { //nolint:gosec // G703: a member of the test's own export
 				t.Fatal(err)
 			}
-			if err := b.AuthenticateReleasedExport(t.Context(), "run-auth", res.Dir); !errors.Is(err, ErrExportUnauthenticated) {
+			if err := b.AuthenticateReleasedExport(t.Context(), "run-auth", res.Dir, nil); !errors.Is(err, ErrExportUnauthenticated) {
 				t.Errorf("%s changed: AuthenticateReleasedExport = %v, want ErrExportUnauthenticated", name, err)
 			}
 			if err := os.WriteFile(p, body, 0o600); err != nil { //nolint:gosec // G703: a member of the test's own export

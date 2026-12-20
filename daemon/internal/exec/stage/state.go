@@ -79,7 +79,10 @@ func durableInputsFrom(inputs exec.StageInputs) durableInputs {
 	}
 }
 
-func providerPromptInputsFrom(inputs durableInputs, spec exec.StartSpec) ProviderPromptInputs {
+func providerPromptInputsFrom(
+	inputs durableInputs, instructions runnerio.VendorInstructions, spec exec.StartSpec,
+) ProviderPromptInputs {
+	instructions.Body = slices.Clone(instructions.Body)
 	prompt := ProviderPromptInputs{
 		RunnerClass:    spec.BackendClass,
 		Specification:  slices.Clone(inputs.Specification),
@@ -87,6 +90,7 @@ func providerPromptInputsFrom(inputs durableInputs, spec exec.StartSpec) Provide
 		Policy:         slices.Clone(inputs.Policy),
 		PriorArtifacts: cloneBodies(inputs.PriorArtifacts),
 		ProtectedPaths: slices.Clone(inputs.ProtectedPaths),
+		Instructions:   instructions,
 	}
 	if spec.StageInputs != nil {
 		prompt.Attachments = slices.Clone(spec.StageInputs.Attachments)
@@ -168,6 +172,9 @@ func (i intent) validate() error {
 		}
 	}
 	if err := i.validateContinuation(); err != nil {
+		return err
+	}
+	if err := i.validateACPPairing(); err != nil {
 		return err
 	}
 	if i.Result != nil {
@@ -633,7 +640,10 @@ func (d *Driver) regateWithCurrentPolicy(
 				ErrUnsupportedStart, i.InvocationID, got, *vendor.Digest)
 		}
 	}
-	promptInputs := providerPromptInputsFrom(i.Inputs, i.Spec)
+	if err := i.validateACPPairing(); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsupportedStart, err)
+	}
+	promptInputs := providerPromptInputsFrom(i.Inputs, i.Instructions, i.Spec)
 	promptInputs.Delivery = i.PromptDelivery
 	wantPrompt, promptErr := provider.RenderPrompt(promptInputs)
 	if promptErr != nil {

@@ -46,6 +46,10 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: a cordoned start records no workspace preparation", ErrUnsupportedStart)
 	}
+	writer, err := acpWriterLaunch(in)
+	if err != nil {
+		return CordonLaunch{}, CordonExportRequest{}, err
+	}
 	launch, req, err := provider.CordonLaunch(ctx, providerHandoffInputFrom(in))
 	if err != nil {
 		return CordonLaunch{}, CordonExportRequest{}, err
@@ -56,6 +60,12 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 	launch.Inputs = slices.Clone(launch.Inputs)
 	req.Sources = slices.Clone(req.Sources)
 	switch {
+	case launch.Writer != nil || req.Writer != nil:
+		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
+			"%w: the provider names the ACP writer launch the daemon derives", ErrUnsupportedStart)
+	case writer != nil && (len(launch.Args) != 0 || launch.AskUsage):
+		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
+			"%w: an ACP writer launch takes no CLI arguments or usage question", ErrUnsupportedStart)
 	case launch.InvocationID != in.InvocationID:
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: cordoned launch invocation differs from the durable input", ErrUnsupportedStart)
@@ -86,6 +96,7 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: cordoned evidence source names another producer", ErrUnsupportedStart)
 	}
+	launch.Writer, req.Writer = writer, writer
 	return launch, req, nil
 }
 
@@ -124,6 +135,9 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 	}
 	if !end.EndedBy.valid() {
 		return exec.StageResult{}, fmt.Errorf("%w: cordon reported an invalid end %q", ErrRecoveryRetryable, end.EndedBy)
+	}
+	if refusal := refuseUnprovenWriter(launch.Writer, end); refusal != nil {
+		return d.cordonExportRefusedResult(in, refusal), nil
 	}
 	switch end.EndedBy {
 	case CordonEndedByExited:
@@ -256,8 +270,15 @@ func (d *Driver) recoverCordoned(ctx context.Context, in intent) error {
 	}
 	switch recovered.Outcome {
 	case CordonRecoveryExported:
+		ended := CordonEnd{EndedBy: CordonEndedByExited, Writer: recovered.End.Writer}
+		if refusal := refuseUnprovenWriter(req.Writer, ended); refusal != nil {
+			return d.commitRecoveredTerminal(in.InvocationID, d.cordonExportRefusedResult(in, refusal))
+		}
 		return d.recoverReleased(ctx, in, cordonOutcome(recovered.Export))
 	case CordonRecoveryFailed:
+		if refusal := refuseUnprovenWriter(req.Writer, recovered.End); refusal != nil {
+			return d.commitRecoveredTerminal(in.InvocationID, d.cordonExportRefusedResult(in, refusal))
+		}
 		result, err := d.cordonFailedResult(ctx, in, recovered.End)
 		if err != nil {
 			return err

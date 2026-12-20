@@ -536,8 +536,8 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 			append(slices.Clone(antigravity), "-home", cordon.NewAntigravityHome().Locator()), "-home names a home signed in on another host",
 		},
 		"antigravity approval": {without(antigravity, "-approve-calls"), "-approve-calls is required"},
-		"antigravity writer kind": {
-			append(without(antigravity, "-approve-calls"), "-approve-calls", "review,writer"),
+		"antigravity unknown kind": {
+			append(without(antigravity, "-approve-calls"), "-approve-calls", "review,shell"),
 			"unknown Antigravity call kind",
 		},
 		"claude approval": {append(claude, "-approve-calls", "review"), "apply only to antigravity_cli"},
@@ -685,14 +685,18 @@ func TestParseAntigravityCallApproval(t *testing.T) {
 	for value, want := range map[string][]domain.AntigravityCallKind{
 		"none":                {},
 		"review,proof_launch": {domain.AntigravityCallReview, domain.AntigravityCallProofLaunch},
+		"writer":              {domain.AntigravityCallWriter},
+		"review,writer":       {domain.AntigravityCallReview, domain.AntigravityCallWriter},
 	} {
 		if got, err := parseAntigravityCallApproval(value); err != nil || !slices.Equal(got, want) {
 			t.Errorf("parse(%q) = %v, %v; want %v", value, got, err, want)
 		}
 	}
-	if _, err := parseAntigravityCallApproval("none,review"); err == nil ||
-		!strings.Contains(err.Error(), "none can't be listed with a kind") {
-		t.Errorf("parse(none,review) = %v, want the none-with-a-kind refusal", err)
+	for _, mixed := range []string{"none,review", "writer,none"} {
+		if _, err := parseAntigravityCallApproval(mixed); err == nil ||
+			!strings.Contains(err.Error(), "none can't be listed with a kind") {
+			t.Errorf("parse(%s) = %v, want the none-with-a-kind refusal", mixed, err)
+		}
 	}
 }
 

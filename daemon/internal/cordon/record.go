@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -98,6 +99,10 @@ var allLaunchKinds = []launchKind{
 
 func (k launchKind) writes() bool { return k == kindWriter || k == kindCodexWriter }
 
+func (k launchKind) exportsFor(writer *runnerio.ACPWriterLaunch) bool {
+	return k.writes() && writer == nil
+}
+
 func (k launchKind) isReview() bool {
 	return k == kindReview || k == kindCodexReview || k == kindAntigravityReview
 }
@@ -154,7 +159,7 @@ func (r supervisorRequest) check(runID string) error {
 		(r.Kind != kindWriter && r.Kind != kindCheck || s.Prefix != simulatorPrefix(runID) || len(s.Env) == 0) {
 		return errors.New("cordon: the supervisor request's Simulator part is not this launch's")
 	}
-	if (r.Kind == kindAntigravitySession) != (r.Model != "") || r.Model != "" && !antigravitySessionModel(r.Model) {
+	if (r.Kind == kindAntigravitySession) != (r.Model != "") || r.Model != "" && !runnerio.ACPModel(r.Model) {
 		return fmt.Errorf("cordon: a %s launch may not name the model %q", r.Kind, r.Model)
 	}
 	if codex := r.Kind == kindCodexReview || r.Kind == kindCodexWriter; codex != (r.CodexRelay != nil) ||
@@ -246,27 +251,41 @@ type exportRecord struct {
 	Manifest   string  `json:"manifest_sha256"`
 	Evidence   *string `json:"evidence_sha256"`
 	CommitPlan *string `json:"commit_plan_sha256"`
+
+	Writer *runnerio.ACPWriterEvidence `json:"acp_writer,omitempty"`
 }
 
-func (b *Backend) AuthenticateReleasedExport(ctx context.Context, runID, exportDir string) error {
+func (b *Backend) AuthenticateReleasedExport(
+	ctx context.Context, runID, exportDir string, writer *runnerio.ACPWriterLaunch,
+) error {
+	_, err := b.authenticatedExport(ctx, runID, exportDir, writer)
+	return err
+}
+
+func (b *Backend) authenticatedExport(
+	ctx context.Context, runID, exportDir string, writer *runnerio.ACPWriterLaunch,
+) (exportRecord, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return exportRecord{}, err
 	}
 	if !runIDPattern.MatchString(runID) || strings.Contains(runID, "..") {
-		return fmt.Errorf("%w: run id %q is not one plain path component", ErrExportUnauthenticated, runID)
+		return exportRecord{}, fmt.Errorf("%w: run id %q is not one plain path component", ErrExportUnauthenticated, runID)
 	}
 	l := layoutFor(b.cfg.RunsRoot, runID)
 	if exportDir != l.export {
-		return fmt.Errorf("%w: %s is not %s's export directory", ErrExportUnauthenticated, exportDir, runID)
+		return exportRecord{}, fmt.Errorf("%w: %s is not %s's export directory", ErrExportUnauthenticated, exportDir, runID)
 	}
 	var rec exportRecord
 	if err := readRecord(l.exportRecord, &rec); err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrExportUnauthenticated, runID, err)
+		return exportRecord{}, fmt.Errorf("%w: %s: %w", ErrExportUnauthenticated, runID, err)
 	}
 	if rec.Version != exportRecordVersion || rec.RunID != runID {
-		return fmt.Errorf("%w: the export record is not %s's", ErrExportUnauthenticated, runID)
+		return exportRecord{}, fmt.Errorf("%w: the export record is not %s's", ErrExportUnauthenticated, runID)
 	}
-	return VerifyExportDigests(exportDir, rec.digests())
+	if err := CheckExportedWriter(runID, writer, rec.Writer); err != nil {
+		return exportRecord{}, fmt.Errorf("%w: %s: %w", ErrExportUnauthenticated, runID, err)
+	}
+	return rec, VerifyExportDigests(exportDir, rec.digests())
 }
 
 type ExportDigests struct {

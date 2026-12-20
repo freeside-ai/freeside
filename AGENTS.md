@@ -741,6 +741,9 @@ lists only the names resolved against it. Entries are relative to
   source its admitted class names, hands a cordoned review the setup token
   of its admission's generation on the daemon host's cordon, and reads its
   transcript and outcome),
+  `internal/daemoncompose/cordon_antigravity_writer.go` (holds an
+  Antigravity writer's launch, export, and recovery to the admission it
+  names on this host),
   `internal/daemoncompose/cordon_codex_review.go` (hands a cordoned Codex
   review the access-only credential of the reviewer line's identity on the
   daemon host's cordon, and reads its transcript and outcome),
@@ -962,6 +965,9 @@ lists only the names resolved against it. Entries are relative to
   and the ward's on a stored intent), `internal/exec/stage/cordon.go`
   (holds a cordoned launch to its intent, and decides what a cordoned
   run's end or recovery commits),
+  `internal/exec/stage/acp_writer.go` (derives the one launch an
+  Antigravity writer's result may answer for, and refuses a result that
+  doesn't prove it),
   `internal/exec/stage/lost_host.go` and `internal/engine/lost_host.go` (end
   an attempt on a host declared lost without asking the host, and keep it
   from being placed again), `internal/engine/closed_workflow_launch.go`

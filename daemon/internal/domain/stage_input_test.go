@@ -149,11 +149,19 @@ func TestVendorInstructionBindingConformance(t *testing.T) {
 		}
 	}
 
+	if err := domain.ValidateVendorInstructionBinding(
+		domain.AgentVendorAntigravity, domain.VendorInstructionDeliveryACPPrompt,
+	); err != nil {
+		t.Errorf("ACP prompt binding for Antigravity = %v, want nil", err)
+	}
+
 	for _, tc := range []struct {
 		name     string
 		vendor   domain.AgentVendor
 		delivery domain.VendorInstructionDelivery
 	}{
+		{"claude over ACP", domain.AgentVendorClaude, domain.VendorInstructionDeliveryACPPrompt},
+		{"codex over ACP", domain.AgentVendorCodex, domain.VendorInstructionDeliveryACPPrompt},
 		{"unknown vendor", "unknown", domain.VendorInstructionDeliveryAppendFile},
 		{"missing delivery", domain.AgentVendorCodex, ""},
 		{"replace authority", domain.AgentVendorCodex, "instructions_key"},

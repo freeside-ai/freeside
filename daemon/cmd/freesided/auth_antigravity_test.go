@@ -51,7 +51,7 @@ func TestReportAntigravityResultPrintsTheTierOrThatItIsUnread(t *testing.T) {
 
 func TestParseAntigravityCallApprovalRefusesARepeatedOrUnknownKind(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"review,review", "review,writer"} {
+	for _, value := range []string{"review,review", "writer,writer", "review,shell"} {
 		if got, err := parseAntigravityCallApproval(value); err == nil {
 			t.Errorf("parse(%q) = %v, want a refusal", value, got)
 		}

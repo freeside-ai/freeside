@@ -662,7 +662,7 @@ func (d *Driver) StartWithInputs(
 	if !delivery.valid() {
 		return fmt.Errorf("%w: provider prompt delivery is invalid", ErrUnsupportedStart)
 	}
-	promptInputs := providerPromptInputsFrom(materialized, spec)
+	promptInputs := providerPromptInputsFrom(materialized, instructions, spec)
 	promptInputs.Delivery = delivery
 	prompt, err := provider.RenderPrompt(promptInputs)
 	promptErr := err

@@ -60,6 +60,7 @@ type fakeServed struct {
 	read         func(context.Context, string, int64, int) ([]byte, error)
 	facts        func() (cordon.HostFacts, error)
 	antigravity  func(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
+	writer       func(context.Context, cordon.AntigravityWriterRequest) (cordon.LaunchResult, error)
 
 	mu       sync.Mutex
 	launches int
@@ -96,6 +97,10 @@ func (f *fakeServed) ReadLiveTranscript(ctx context.Context, runID string, offse
 
 func (f *fakeServed) AntigravityCall(ctx context.Context, req cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error) {
 	return f.antigravity(ctx, req)
+}
+
+func (f *fakeServed) AntigravityWriter(ctx context.Context, req cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
+	return f.writer(ctx, req)
 }
 
 func (f *fakeServed) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
@@ -921,7 +926,7 @@ func TestRecoverCarriesAFailedEndOrAnExport(t *testing.T) {
 		t.Fatalf("a clean recovery = %+v", res)
 	}
 	assertSameTree(t, exp.Dir, res.Export.Dir)
-	if err := c.AuthenticateReleasedExport(t.Context(), "run-clean", res.Export.Dir); err != nil {
+	if err := c.AuthenticateReleasedExport(t.Context(), "run-clean", res.Export.Dir, nil); err != nil {
 		t.Fatalf("AuthenticateReleasedExport: %v", err)
 	}
 	var scan *cordon.ScanRefusalError

@@ -183,8 +183,8 @@ func reportAntigravityResult(
 }
 
 const approveCallsUsage = "antigravity_cli: the kinds of call the owner approves this sign-in for " +
-	"with no person behind them, comma-separated from review, model_list, usage_reading, and " +
-	"proof_launch, or none (required)"
+	"with no person behind them, comma-separated from review, model_list, usage_reading, " +
+	"proof_launch, and writer, or none (required)"
 
 func parseAntigravityCallApproval(value string) ([]domain.AntigravityCallKind, error) {
 	if value == "" {

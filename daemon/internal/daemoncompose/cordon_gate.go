@@ -30,7 +30,7 @@ type cordonLauncher interface {
 	Started(context.Context, string) (bool, error)
 	RequestCancellation(context.Context, string) error
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
-	AuthenticateReleasedExport(context.Context, string, string) error
+	AuthenticateReleasedExport(ctx context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch) error
 	ReleaseFinished(context.Context, []string) error
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
@@ -231,7 +231,9 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	if err != nil {
 		return stage.CordonEnd{}, cordonPortError(err)
 	}
-	return g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
+	end, err := g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
+	end.Writer = res.Writer
+	return end, err
 }
 
 func (g *cordonGate) prepareLaunch(
@@ -249,6 +251,10 @@ func (g *cordonGate) prepareLaunch(
 	binding := admission.AgentBinding
 	if binding == nil {
 		return "", false, nil, fmt.Errorf("admission %s binds no enrollment generation", launch.InvocationID)
+	}
+	if launch.Writer != nil && binding.HarnessClient != domain.HarnessClientAntigravityCLI {
+		return "", false, nil, fmt.Errorf("admission %s names harness %q, and its launch is an ACP writer's",
+			launch.InvocationID, binding.HarnessClient)
 	}
 	requireProof := g.requiresProof(admission)
 	switch binding.HarnessClient {
@@ -304,6 +310,9 @@ func (g *cordonGate) prepareLaunch(
 			return g.codexBackend.CodexWrite(launchCtx, req)
 		}, nil
 	case domain.HarnessClientAntigravityCLI:
+		if _, err := g.antigravityWriterRequest(admission, launch); err != nil {
+			return "", false, nil, err
+		}
 	}
 	return "", false, nil, fmt.Errorf("admission %s names harness %q, which this cordon gate does not launch",
 		launch.InvocationID, binding.HarnessClient)
@@ -337,9 +346,15 @@ func launchable(class domain.RunnerBackendClass, host domain.ExecutionHostID) bo
 }
 
 func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) (stage.CordonExport, error) {
+	if err := g.checkWriter(ctx, req.Writer); err != nil {
+		return stage.CordonExport{}, cordonPortError(err)
+	}
 	res, err := untilHostLost(ctx, g, func() (cordon.ExportResult, error) {
 		return g.backend.Export(ctx, cordonExportRequest(req))
 	})
+	if err == nil {
+		err = cordon.CheckExportedWriter(req.RunID, req.Writer, res.Writer)
+	}
 	if err != nil {
 		return stage.CordonExport{}, cordonPortError(err)
 	}
@@ -366,6 +381,9 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 	if err := g.refuseLost(ctx); err != nil {
 		return stage.CordonRecovery{}, err
 	}
+	if err := g.checkWriter(ctx, req.Writer); err != nil {
+		return stage.CordonRecovery{}, fmt.Errorf("recover before its end is proven: %w", err)
+	}
 	res, err := untilHostLost(ctx, g, func() (cordon.RecoveryResult, error) {
 		ended := func(error) {}
 		if g.host != domain.DaemonHostID {
@@ -382,13 +400,14 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 	switch res.Outcome {
 	case cordon.RecoveryExported:
 		out.Outcome, out.Export = stage.CordonRecoveryExported, cordonExportResult(res.Export)
-		out.End = stage.CordonEnd{EndedBy: stage.CordonEndedByExited}
+		out.End = stage.CordonEnd{EndedBy: stage.CordonEndedByExited, Writer: res.Export.Writer}
 		return out, nil
 	case cordon.RecoveryFailed:
 		end, err := g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
 		if err != nil {
 			return stage.CordonRecovery{}, err
 		}
+		end.Writer = res.Writer
 		out.Outcome, out.End = stage.CordonRecoveryFailed, end
 		return out, nil
 	case cordon.RecoveryCanceled:
@@ -417,9 +436,14 @@ func (g *cordonGate) ReadLiveTranscript(ctx context.Context, runID string, offse
 	return data, cordonPortError(err)
 }
 
-func (g *cordonGate) AuthenticateReleasedExport(ctx context.Context, runID, dir string) error {
-	err := g.backend.AuthenticateReleasedExport(ctx, runID, dir)
-	if errors.Is(err, cordon.ErrExportUnauthenticated) {
+func (g *cordonGate) AuthenticateReleasedExport(
+	ctx context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch,
+) error {
+	err := g.checkWriter(ctx, writer)
+	if err == nil {
+		err = g.backend.AuthenticateReleasedExport(ctx, runID, dir, writer)
+	}
+	if errors.Is(err, cordon.ErrExportUnauthenticated) || errors.Is(err, runnerio.ErrACPWriterUnproven) {
 		return fmt.Errorf("%w: %w", stage.ErrUnsupportedStart, err)
 	}
 	return err
@@ -542,7 +566,7 @@ func (g *cordonGate) scanRefuses(ctx context.Context, body []byte) (bool, error)
 }
 
 func cordonExportRequest(req stage.CordonExportRequest) cordon.ExportRequest {
-	return cordon.ExportRequest{RunID: req.RunID, Transcript: req.Transcript, Sources: req.Sources}
+	return cordon.ExportRequest{RunID: req.RunID, Transcript: req.Transcript, Sources: req.Sources, Writer: req.Writer}
 }
 
 func cordonExportResult(res cordon.ExportResult) stage.CordonExport {
@@ -581,6 +605,8 @@ func cordonPortError(err error) error {
 		return &stage.CordonExportRefusal{Reason: "the worktree holds a hard-linked file", Err: err}
 	case errors.Is(err, cordon.ErrCanceled):
 		return fmt.Errorf("%w: %w", stage.ErrCordonCanceled, err)
+	case errors.Is(err, runnerio.ErrACPWriterUnproven):
+		return &stage.CordonExportRefusal{Reason: "its ACP result does not prove the approved launch completed", Err: err}
 	case errors.Is(err, cordon.ErrNotExportable):
 		return &stage.CordonExportRefusal{Reason: "the writer did not exit cleanly", Err: err}
 	case errors.Is(err, cordonhost.ErrExportRefused):

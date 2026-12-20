@@ -37,12 +37,12 @@ func ValidateVendorInstructionBinding(
 	vendor AgentVendor, delivery VendorInstructionDelivery,
 ) error {
 	switch vendor {
-	case AgentVendorClaude:
+	case AgentVendorClaude, AgentVendorCodex:
 		if delivery == VendorInstructionDeliveryAppendFile {
 			return nil
 		}
-	case AgentVendorCodex, AgentVendorAntigravity:
-		if delivery == VendorInstructionDeliveryAppendFile {
+	case AgentVendorAntigravity:
+		if delivery == VendorInstructionDeliveryAppendFile || delivery == VendorInstructionDeliveryACPPrompt {
 			return nil
 		}
 	}
