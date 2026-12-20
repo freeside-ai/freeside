@@ -67,20 +67,21 @@ const (
 	kindMessage             kind = "message"
 	kindReadTranscript      kind = "read_transcript"
 	kindAntigravityCall     kind = "antigravity_call"
+	kindAntigravityWriter   kind = "antigravity_writer"
 	kindReply               kind = "reply"
 )
 
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindMessage,
-	kindReadTranscript, kindAntigravityCall, kindReply,
+	kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindReply,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers,
-		kindMessage, kindReadTranscript, kindAntigravityCall, kindReply:
+		kindMessage, kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindReply:
 		return true
 	default:
 		return false
@@ -97,6 +98,7 @@ type frame struct {
 	Export         *exportRequestBody        `json:"export,omitempty"`
 	ReadTranscript *transcriptReadBody       `json:"read_transcript,omitempty"`
 	Antigravity    *antigravityCallBody      `json:"antigravity,omitempty"`
+	Writer         *antigravityWriterBody    `json:"antigravity_writer,omitempty"`
 	RunID          string                    `json:"run_id,omitempty"`
 	RunIDs         []string                  `json:"run_ids,omitempty"`
 	RunnerClass    domain.RunnerBackendClass `json:"runner_class,omitempty"`
@@ -191,6 +193,14 @@ type antigravityCallBody struct {
 	RequireProof bool                        `json:"require_proof"`
 }
 
+type antigravityWriterBody struct {
+	Launch       runnerio.ACPWriterLaunch `json:"launch"`
+	Prompt       []byte                   `json:"prompt"`
+	Home         string                   `json:"home"`
+	RequireProof bool                     `json:"require_proof"`
+	Inputs       []inputBody              `json:"inputs,omitempty"`
+}
+
 type antigravityAnswerBody struct {
 	ExitCode  int    `json:"exit_code"`
 	Stdout    []byte `json:"stdout"`
@@ -214,6 +224,8 @@ type exportRequestBody struct {
 	RunID      string                  `json:"run_id"`
 	Transcript export.EvidenceSource   `json:"transcript"`
 	Sources    []export.EvidenceSource `json:"sources"`
+
+	Writer *runnerio.ACPWriterLaunch `json:"acp_writer,omitempty"`
 }
 
 type recordBody struct {
@@ -257,7 +269,8 @@ type leftoversBody struct {
 }
 
 type exportReplyBody struct {
-	BaseSHA string `json:"base_sha"`
+	BaseSHA string                      `json:"base_sha"`
+	Writer  *runnerio.ACPWriterEvidence `json:"acp_writer,omitempty"`
 }
 
 type endBody struct {
@@ -267,6 +280,8 @@ type endBody struct {
 	Reason     string                 `json:"reason,omitempty"`
 	Transcript *failureBody           `json:"transcript,omitempty"`
 	Stderr     *failureBody           `json:"stderr,omitempty"`
+
+	Writer *runnerio.ACPWriterEvidence `json:"acp_writer,omitempty"`
 }
 
 type checkEndBody struct {
@@ -299,6 +314,8 @@ func fieldsOf(k kind) []string {
 		return []string{"read_transcript"}
 	case kindAntigravityCall:
 		return []string{"antigravity", "runner_class"}
+	case kindAntigravityWriter:
+		return []string{"antigravity_writer"}
 	case kindStarted, kindRequestCancellation, kindDeviceHold:
 		return []string{"run_id"}
 	case kindReleaseFinished:
@@ -333,6 +350,7 @@ func (f frame) present() []string {
 		{"export", f.Export != nil},
 		{"read_transcript", f.ReadTranscript != nil},
 		{"antigravity", f.Antigravity != nil},
+		{"antigravity_writer", f.Writer != nil},
 		{"run_id", f.RunID != ""},
 		{"run_ids", f.RunIDs != nil},
 		{"runner_class", f.RunnerClass != ""},
@@ -432,6 +450,7 @@ const (
 	codeNotTaken         errorCode = "not_taken"
 	codeNotStarted       errorCode = "not_started"
 	codeSignedOut        errorCode = "antigravity_signed_out"
+	codeWriterUnproven   errorCode = "acp_writer_unproven"
 	codeInternal         errorCode = "internal"
 )
 
@@ -439,7 +458,7 @@ var allErrorCodes = []errorCode{
 	codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 	codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
 	codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
-	codeNotTaken, codeNotStarted, codeSignedOut, codeInternal,
+	codeNotTaken, codeNotStarted, codeSignedOut, codeWriterUnproven, codeInternal,
 }
 
 func (c errorCode) valid() bool {
@@ -447,7 +466,7 @@ func (c errorCode) valid() bool {
 	case codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 		codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
 		codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
-		codeNotTaken, codeNotStarted, codeSignedOut, codeInternal:
+		codeNotTaken, codeNotStarted, codeSignedOut, codeWriterUnproven, codeInternal:
 		return true
 	default:
 		return false
@@ -482,6 +501,8 @@ func encodeError(err error) *wireError {
 		w.Code, w.Check, w.Reason = codeConformance, boundText(failed.Check), boundText(failed.Reason)
 	case errors.As(err, &scan):
 		w.Code, w.Message = codeScanRefused, ""
+	case errors.Is(err, runnerio.ErrACPWriterUnproven):
+		w.Code = codeWriterUnproven
 	case errors.Is(err, cordon.ErrCanceled):
 		w.Code = codeCanceled
 	case errors.Is(err, cordon.ErrWorktreeReplaced):
@@ -571,6 +592,8 @@ func decodeError(w *wireError, runID string) error {
 		err = fmt.Errorf("%w: %w", cordon.ErrNotStarted, host)
 	case codeSignedOut:
 		err = fmt.Errorf("%w: %w", cordon.ErrAntigravitySignedOut, host)
+	case codeWriterUnproven:
+		err = fmt.Errorf("%w: %w", runnerio.ErrACPWriterUnproven, host)
 	case codeInternal:
 		err = host
 	}

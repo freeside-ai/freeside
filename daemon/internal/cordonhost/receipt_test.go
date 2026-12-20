@@ -376,13 +376,13 @@ func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 	if err != nil || rec.Outcome != cordon.RecoveryExported || rec.Export.Dir != res.Dir {
 		t.Fatalf("a fresh client's recovery = %+v, %v", rec, err)
 	}
-	if err := fresh.AuthenticateReleasedExport(t.Context(), "run-1", res.Dir); err != nil {
+	if err := fresh.AuthenticateReleasedExport(t.Context(), "run-1", res.Dir, nil); err != nil {
 		t.Fatalf("authenticate with no launcher: %v", err)
 	}
 	if l.dialed() != 2 {
 		t.Fatalf("the launcher was asked %d times, want 2", l.dialed())
 	}
-	if err := fresh.AuthenticateReleasedExport(t.Context(), "run-1", exp.Dir); !errors.Is(err, cordon.ErrExportUnauthenticated) {
+	if err := fresh.AuthenticateReleasedExport(t.Context(), "run-1", exp.Dir, nil); !errors.Is(err, cordon.ErrExportUnauthenticated) {
 		t.Fatalf("another directory = %v, want ErrExportUnauthenticated", err)
 	}
 
@@ -394,7 +394,7 @@ func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 	if err := os.WriteFile(manifest, append(body, ' '), 0o600); err != nil { //nolint:gosec // G703: the test's own receipt
 		t.Fatal(err)
 	}
-	if err := fresh.AuthenticateReleasedExport(t.Context(), "run-1", res.Dir); !errors.Is(err, cordon.ErrExportUnauthenticated) {
+	if err := fresh.AuthenticateReleasedExport(t.Context(), "run-1", res.Dir, nil); !errors.Is(err, cordon.ErrExportUnauthenticated) {
 		t.Fatalf("an edited manifest = %v, want ErrExportUnauthenticated", err)
 	}
 	if _, err := fresh.Export(t.Context(), cordon.ExportRequest{RunID: "run-1"}); !errors.Is(err, cordon.ErrExportUnauthenticated) {
@@ -407,7 +407,7 @@ func TestAReceiptIsKeptAndAuthenticatedOnTheClient(t *testing.T) {
 	if err := os.Remove(filepath.Join(p.root, "run-1", recordName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.AuthenticateReleasedExport(t.Context(), "run-1", res.Dir); !errors.Is(err, cordon.ErrExportUnauthenticated) {
+	if err := c.AuthenticateReleasedExport(t.Context(), "run-1", res.Dir, nil); !errors.Is(err, cordon.ErrExportUnauthenticated) {
 		t.Fatalf("a receipt with no record = %v, want ErrExportUnauthenticated", err)
 	}
 	if res, err = c.Export(t.Context(), cordon.ExportRequest{RunID: "run-1"}); err != nil {

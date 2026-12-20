@@ -241,6 +241,16 @@
 // Rationale: devlog/2026-12-17-1940-antigravity-acp-relay.md and
 // devlog/2026-12-18-2101-antigravity-feed-close-order.md.
 //
+// AntigravityWriter (acp_writer.go) is a contract with no launch behind it: it
+// validates a request and refuses it. A writer's result has its own file,
+// acp-writer-result.json, which names the launch it is for, so a session's
+// acp-result.json never passes for one. Export, recovery, and
+// AuthenticateReleasedExport check that result against the launch the caller
+// names, and refuse a run that holds one when the caller names none. No launch
+// kind exports for an ACP writer, so even a matching result releases nothing
+// until the writer unit adds that kind. Rationale:
+// devlog/2026-12-19-2032-antigravity-writer-contracts.md.
+//
 // SignInAntigravity (antigravity_signin.go) runs the sign-in at the host's own
 // terminal, creates a fresh home, and checks it with a confined model list.
 // The executable is pinned by digest in the source (antigravity_pin.go), so a

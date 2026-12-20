@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -51,10 +52,19 @@ type receiptRecord struct {
 	Manifest   string  `json:"manifest_sha256"`
 	Evidence   *string `json:"evidence_sha256"`
 	CommitPlan *string `json:"commit_plan_sha256"`
+
+	Writer *runnerio.ACPWriterEvidence `json:"acp_writer,omitempty"`
 }
 
 func (r receiptRecord) digests() cordon.ExportDigests {
 	return cordon.ExportDigests{Manifest: r.Manifest, Evidence: r.Evidence, CommitPlan: r.CommitPlan}
+}
+
+func (r receiptRecord) verify(dir string, writer *runnerio.ACPWriterLaunch) error {
+	if err := cordon.CheckExportedWriter(r.RunID, writer, r.Writer); err != nil {
+		return fmt.Errorf("%w: %w", cordon.ErrExportUnauthenticated, err)
+	}
+	return cordon.VerifyExportDigests(dir, r.digests())
 }
 
 func readReceiptRecord(path, runID string) (receiptRecord, error) {
@@ -78,7 +88,7 @@ func readReceiptRecord(path, runID string) (receiptRecord, error) {
 	return rec, nil
 }
 
-func (c *Client) received(runID string) (cordon.ExportResult, bool, error) {
+func (c *Client) received(runID string, writer *runnerio.ACPWriterLaunch) (cordon.ExportResult, bool, error) {
 	l := c.receipt(runID)
 	rec, err := readReceiptRecord(l.record, runID)
 	if errors.Is(err, os.ErrNotExist) {
@@ -87,14 +97,14 @@ func (c *Client) received(runID string) (cordon.ExportResult, bool, error) {
 	if err != nil {
 		return cordon.ExportResult{}, false, fmt.Errorf("%w: %w", cordon.ErrExportUnauthenticated, err)
 	}
-	if err := cordon.VerifyExportDigests(l.export, rec.digests()); err != nil {
+	if err := rec.verify(l.export, writer); err != nil {
 		return cordon.ExportResult{}, false, err
 	}
 	res, err := readReceived(l.export)
 	if err != nil {
 		return cordon.ExportResult{}, false, err
 	}
-	res.BaseSHA = rec.BaseSHA
+	res.BaseSHA, res.Writer = rec.BaseSHA, rec.Writer
 	return res, true, nil
 }
 
@@ -118,7 +128,7 @@ func (c *Client) fetch(ctx context.Context, req frame, runID string, check func(
 	if reply.Export == nil {
 		return reply, nil, nil
 	}
-	res, err := l.commit(ctx, runID, reply.Export.BaseSHA)
+	res, err := l.commit(ctx, runID, *reply.Export)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -138,7 +148,7 @@ func (l receiptLayout) take(r io.Reader) error {
 	return nil
 }
 
-func (l receiptLayout) commit(ctx context.Context, runID, baseSHA string) (cordon.ExportResult, error) {
+func (l receiptLayout) commit(ctx context.Context, runID string, from exportReplyBody) (cordon.ExportResult, error) {
 	res, digests, err := checkReceived(ctx, l.receiving)
 	if err == nil {
 		err = os.Rename(l.receiving, l.export)
@@ -148,14 +158,14 @@ func (l receiptLayout) commit(ctx context.Context, runID, baseSHA string) (cordo
 	}
 	if err == nil {
 		err = writeReceiptRecord(l.record, receiptRecord{
-			Version: receiptVersion, RunID: runID, BaseSHA: baseSHA,
+			Version: receiptVersion, RunID: runID, BaseSHA: from.BaseSHA, Writer: from.Writer,
 			Manifest: digests.Manifest, Evidence: digests.Evidence, CommitPlan: digests.CommitPlan,
 		})
 	}
 	if err != nil {
 		return cordon.ExportResult{}, errors.Join(err, l.discard())
 	}
-	res.Dir, res.BaseSHA = l.export, baseSHA
+	res.Dir, res.BaseSHA, res.Writer = l.export, from.BaseSHA, from.Writer
 	return res, nil
 }
 

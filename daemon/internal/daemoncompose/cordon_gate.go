@@ -30,7 +30,7 @@ type cordonLauncher interface {
 	Started(context.Context, string) (bool, error)
 	RequestCancellation(context.Context, string) error
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
-	AuthenticateReleasedExport(context.Context, string, string) error
+	AuthenticateReleasedExport(ctx context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch) error
 	ReleaseFinished(context.Context, []string) error
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
@@ -418,7 +418,7 @@ func (g *cordonGate) ReadLiveTranscript(ctx context.Context, runID string, offse
 }
 
 func (g *cordonGate) AuthenticateReleasedExport(ctx context.Context, runID, dir string) error {
-	err := g.backend.AuthenticateReleasedExport(ctx, runID, dir)
+	err := g.backend.AuthenticateReleasedExport(ctx, runID, dir, nil)
 	if errors.Is(err, cordon.ErrExportUnauthenticated) {
 		return fmt.Errorf("%w: %w", stage.ErrUnsupportedStart, err)
 	}

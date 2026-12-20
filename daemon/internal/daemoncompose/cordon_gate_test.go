@@ -80,7 +80,9 @@ func (f *fakeCordonLauncher) Recover(context.Context, cordon.RecoverRequest) (co
 	return f.recover, f.err
 }
 
-func (f *fakeCordonLauncher) AuthenticateReleasedExport(context.Context, string, string) error {
+func (f *fakeCordonLauncher) AuthenticateReleasedExport(
+	context.Context, string, string, *runnerio.ACPWriterLaunch,
+) error {
 	return f.err
 }
 

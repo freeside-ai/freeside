@@ -145,23 +145,13 @@ func (r AntigravitySessionRequest) validate() error {
 	if r.Home == (AntigravityHome{}) {
 		return errors.New("cordon: an Antigravity session needs its sign-in's home")
 	}
-	if !antigravitySessionModel(r.Model) {
+	if !runnerio.ACPModel(r.Model) {
 		return fmt.Errorf("cordon: an Antigravity session runs only a Google model, not %q", r.Model)
 	}
-	if !sendablePrompt(r.Prompt) {
+	if !runnerio.SendableACPPrompt(r.Prompt) {
 		return fmt.Errorf("cordon: an Antigravity session needs a UTF-8 prompt of at most %d bytes that is no slash command", acp.MaxPromptBytes)
 	}
 	return nil
-}
-
-func antigravitySessionModel(model string) bool {
-	return model != "" && runnerio.LaunchOptionValue(model) &&
-		domain.LineageGroupOf(domain.HarnessClientAntigravityCLI, model) == domain.LineageGroupGoogle
-}
-
-func sendablePrompt(prompt []byte) bool {
-	text := string(prompt)
-	return acp.Sendable(text) && !acp.IsSlashCommand(text)
 }
 
 func writeACPResult(l layout, rec acpResultRecord) error {
@@ -211,7 +201,7 @@ type acpFeed struct {
 }
 
 func newACPFeed(l layout, runID string, prompt []byte, model, workspace string, transcript io.Writer, endGrace time.Duration) (*acpFeed, error) {
-	if !antigravitySessionModel(model) || !sendablePrompt(prompt) {
+	if !runnerio.ACPModel(model) || !runnerio.SendableACPPrompt(prompt) {
 		return nil, errors.New("cordon: the session's model or prompt is not one it may send")
 	}
 	policy, err := acp.NewReadOnlyPolicy(workspace)

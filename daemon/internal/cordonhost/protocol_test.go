@@ -27,6 +27,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 			Kind: kindAntigravityCall, RunnerClass: domain.BackendCordonedHostProcess,
 			Antigravity: &antigravityCallBody{Home: "cordon/agy", Operation: cordon.AntigravityModels},
 		},
+		{Kind: kindAntigravityWriter, Writer: &antigravityWriterBody{Home: "cordon/agy"}},
 		{Kind: kindExport, Export: &exportRequestBody{RunID: "run-1"}},
 		{Kind: kindCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindRecoverCheck, RecoverCheck: &recoverCheckBody{RunID: "run-1"}},
@@ -168,10 +169,13 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 		"not streamed":      {fmt.Errorf("%w: run-1", cordon.ErrNotStreamed), onlyMessageRefusal(cordon.ErrNotStreamed)},
 		"message not taken": {fmt.Errorf("%w: run-1", cordon.ErrNotTaken), onlyMessageRefusal(cordon.ErrNotTaken)},
 		"signed out":        {fmt.Errorf("%w: no sign-in", cordon.ErrAntigravitySignedOut), func(e error) bool { return errors.Is(e, cordon.ErrAntigravitySignedOut) }},
-		"not started":       {fmt.Errorf("%w: run-1", cordon.ErrNotStarted), onlyMessageRefusal(cordon.ErrNotStarted)},
-		"build":             {ErrBuildMismatch, func(e error) bool { return errors.Is(e, ErrBuildMismatch) }},
-		"record":            {fmt.Errorf("%w: disk", cordon.ErrConformanceRecord), func(e error) bool { return errors.Is(e, cordon.ErrConformanceRecord) }},
-		"internal":          {errors.New("anything"), func(e error) bool { return strings.Contains(e.Error(), "anything") }},
+		"writer unproven": {fmt.Errorf("%w: signed out", runnerio.ErrACPWriterUnproven), func(e error) bool {
+			return errors.Is(e, runnerio.ErrACPWriterUnproven)
+		}},
+		"not started": {fmt.Errorf("%w: run-1", cordon.ErrNotStarted), onlyMessageRefusal(cordon.ErrNotStarted)},
+		"build":       {ErrBuildMismatch, func(e error) bool { return errors.Is(e, ErrBuildMismatch) }},
+		"record":      {fmt.Errorf("%w: disk", cordon.ErrConformanceRecord), func(e error) bool { return errors.Is(e, cordon.ErrConformanceRecord) }},
+		"internal":    {errors.New("anything"), func(e error) bool { return strings.Contains(e.Error(), "anything") }},
 		"blocked": {blocked, func(e error) bool {
 			var b *cordon.BlockedError
 			return errors.As(e, &b) && b.RunID == "run-1" && b.EndedBy == cordon.EndedByStalled && errors.Is(e, cordon.ErrRunEndUnproven)
@@ -272,7 +276,7 @@ func TestCheckEndRefusesAnImplausibleReport(t *testing.T) {
 		if tc.export {
 			reply.Export = &exportReplyBody{BaseSHA: strings.Repeat("a", 40)}
 		}
-		_, err := checkEnd(reply, tc.recovery)
+		_, err := checkEnd(reply, tc.recovery, nil)
 		if tc.ok && err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -314,7 +318,7 @@ func TestCheckResultRefusesAnImplausibleReport(t *testing.T) {
 		}
 	}
 	reply := replyBody{End: &endBody{EndedBy: cordon.EndedByExited}, CheckEnd: &checkEndBody{EndedBy: cordon.EndedByExited}}
-	if _, err := checkEnd(&reply, false); !errors.Is(err, ErrProtocol) {
+	if _, err := checkEnd(&reply, false, nil); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("a launch end with a check end = %v, want ErrProtocol", err)
 	}
 }

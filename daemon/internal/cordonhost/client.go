@@ -206,7 +206,7 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
 			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-			kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall:
+			kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindAntigravityWriter:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}
@@ -292,34 +292,42 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	}
 	c.starting.Add(1)
 	defer c.starting.Add(-1)
-	inputs, err := c.stageInputs(ctx, req)
+	inputs, err := c.stageInputs(ctx, req.RunID, req.Inputs, req.InputBlobs)
 	if err != nil {
 		return cordon.LaunchResult{}, err
 	}
 	defer func() { _ = os.RemoveAll(inputs) }()
-	listed := make([]inputBody, len(req.Inputs))
-	for i, f := range req.Inputs {
-		listed[i] = inputBody{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
-	}
 	reply, err := c.start(ctx, req.Class, req.Seeder, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		token := req.Token.Reveal()
 		defer clear(token)
 		return cc.send(frame{Kind: kindLaunch, Launch: &launchBody{
 			RunnerClass: wireClass(req.Class), RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
-			Prompt: req.Prompt, Instructions: req.HostInstructions, Args: req.Args, Token: token, RequireProof: req.RequireProof, Inputs: listed,
+			Prompt: req.Prompt, Instructions: req.HostInstructions, Args: req.Args, Token: token, RequireProof: req.RequireProof, Inputs: inputBodies(req.Inputs),
 			AskUsage: req.AskUsage,
 		}}, seed, inputs)
 	})
 	if err != nil {
 		return cordon.LaunchResult{}, err
 	}
-	end, err := checkEnd(reply, false)
+	return c.launchResult(reply, req.RunID, nil)
+}
+
+func (c *Client) launchResult(reply *replyBody, runID string, writer *runnerio.ACPWriterLaunch) (cordon.LaunchResult, error) {
+	end, err := checkEnd(reply, false, writer)
 	if err != nil {
 		return cordon.LaunchResult{}, err
 	}
-	res := cordon.LaunchResult{ExitCode: end.ExitCode, EndedBy: end.EndedBy}
-	res.TranscriptPath, res.StderrPath, err = c.keepFailure(req.RunID, end)
+	res := cordon.LaunchResult{ExitCode: end.ExitCode, EndedBy: end.EndedBy, Writer: end.Writer}
+	res.TranscriptPath, res.StderrPath, err = c.keepFailure(runID, end)
 	return res, err
+}
+
+func inputBodies(files []runnerio.InputFile) []inputBody {
+	listed := make([]inputBody, len(files))
+	for i, f := range files {
+		listed[i] = inputBody{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
+	}
+	return listed
 }
 
 func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.CheckResult, error) {
@@ -438,8 +446,10 @@ func (c *Client) stagedInputs(runID string) string {
 	return filepath.Join(c.cfg.ScratchRoot, "inputs", runID)
 }
 
-func (c *Client) stageInputs(ctx context.Context, req cordon.LaunchRequest) (string, error) {
-	dir := c.stagedInputs(req.RunID)
+func (c *Client) stageInputs(
+	ctx context.Context, runID string, files []runnerio.InputFile, blobs runnerio.InputBlobSource,
+) (string, error) {
+	dir := c.stagedInputs(runID)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return "", fmt.Errorf("cordonhost: input directory: %w", err)
 	}
@@ -449,14 +459,14 @@ func (c *Client) stageInputs(ctx context.Context, req cordon.LaunchRequest) (str
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", fmt.Errorf("cordonhost: input directory: %w", err)
 	}
-	if err := cordon.StageInputs(ctx, dir, req.Inputs, req.InputBlobs); err != nil {
+	if err := cordon.StageInputs(ctx, dir, files, blobs); err != nil {
 		_ = os.RemoveAll(dir)
-		return "", fmt.Errorf("cordonhost: stage %s's input files: %w", req.RunID, err)
+		return "", fmt.Errorf("cordonhost: stage %s's input files: %w", runID, err)
 	}
 	return dir, nil
 }
 
-func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
+func checkEnd(reply *replyBody, recovery bool, writer *runnerio.ACPWriterLaunch) (*endBody, error) {
 	end := reply.End
 	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return nil, fmt.Errorf("%w: a reply with no end", ErrProtocol)
@@ -487,7 +497,18 @@ func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 			return nil, fmt.Errorf("%w: a transcript over %d bytes", ErrProtocol, runnerio.MaxFailureTranscriptBytes)
 		}
 	}
-	return end, nil
+	return end, checkEndWriter(reply, writer)
+}
+
+func checkEndWriter(reply *replyBody, writer *runnerio.ACPWriterLaunch) error {
+	evidence := reply.End.Writer
+	if reply.Export != nil {
+		if evidence != nil {
+			return fmt.Errorf("%w: an ACP writer's evidence outside the export it is for", ErrProtocol)
+		}
+		evidence = reply.Export.Writer
+	}
+	return runnerio.CheckACPWriterEnd(writer, evidence, cordon.ACPWriterEnd(reply.End.EndedBy, reply.End.ExitCode))
 }
 
 func checkResult(reply *replyBody, recovery bool, maxBytes int64) (cordon.CheckResult, error) {
@@ -558,7 +579,7 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 	if !cordon.ValidRunID(req.RunID) {
 		return cordon.ExportResult{}, fmt.Errorf("cordonhost: run id %q is not one plain path component", req.RunID)
 	}
-	if res, ok, err := c.received(req.RunID); err != nil || ok {
+	if res, ok, err := c.received(req.RunID, req.Writer); err != nil || ok {
 		return res, err
 	}
 	_, res, err := c.fetch(ctx, frame{Kind: kindExport, Export: exportRequestOf(req)}, req.RunID, func(reply *replyBody) error {
@@ -568,7 +589,7 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil || reply.Export == nil {
 			return fmt.Errorf("%w: an export reply with no export", ErrProtocol)
 		}
-		return nil
+		return cordon.CheckExportedWriter(req.RunID, req.Writer, reply.Export.Writer)
 	})
 	if err != nil {
 		return cordon.ExportResult{}, err
@@ -577,10 +598,12 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 }
 
 func exportRequestOf(req cordon.ExportRequest) *exportRequestBody {
-	return &exportRequestBody{RunID: req.RunID, Transcript: req.Transcript, Sources: req.Sources}
+	return &exportRequestBody{RunID: req.RunID, Transcript: req.Transcript, Sources: req.Sources, Writer: req.Writer}
 }
 
-func (c *Client) AuthenticateReleasedExport(ctx context.Context, runID, dir string) error {
+func (c *Client) AuthenticateReleasedExport(
+	ctx context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -595,7 +618,7 @@ func (c *Client) AuthenticateReleasedExport(ctx context.Context, runID, dir stri
 	if err != nil {
 		return fmt.Errorf("%w: %w", cordon.ErrExportUnauthenticated, err)
 	}
-	return cordon.VerifyExportDigests(dir, rec.digests())
+	return rec.verify(dir, writer)
 }
 
 func (c *Client) Started(ctx context.Context, runID string) (bool, error) {
@@ -734,12 +757,12 @@ func (c *Client) Recover(ctx context.Context, req cordon.RecoverRequest) (cordon
 	if req.Export.RunID != req.RunID {
 		return cordon.RecoveryResult{}, fmt.Errorf("cordonhost: recovering %s with %s's export", req.RunID, req.Export.RunID)
 	}
-	kept, ok, err := c.received(req.RunID)
+	kept, ok, err := c.received(req.RunID, req.Export.Writer)
 	if err != nil {
 		return cordon.RecoveryResult{}, err
 	}
 	if ok {
-		return cordon.RecoveryResult{Outcome: cordon.RecoveryExported, EndedBy: cordon.EndedByExited, Export: kept}, nil
+		return cordon.RecoveryResult{Outcome: cordon.RecoveryExported, EndedBy: cordon.EndedByExited, Export: kept, Writer: kept.Writer}, nil
 	}
 	var end *endBody
 	_, exp, err := c.fetch(ctx, frame{Kind: kindRecover, Recover: exportRequestOf(req.Export)}, req.RunID, func(reply *replyBody) error {
@@ -747,15 +770,15 @@ func (c *Client) Recover(ctx context.Context, req cordon.RecoverRequest) (cordon
 			return decodeError(reply.Error, req.RunID)
 		}
 		var err error
-		end, err = checkEnd(reply, true)
+		end, err = checkEnd(reply, true, req.Export.Writer)
 		return err
 	})
 	if err != nil {
 		return cordon.RecoveryResult{}, err
 	}
-	res := cordon.RecoveryResult{Outcome: end.Outcome, EndedBy: end.EndedBy, ExitCode: end.ExitCode, Reason: end.Reason}
+	res := cordon.RecoveryResult{Outcome: end.Outcome, EndedBy: end.EndedBy, ExitCode: end.ExitCode, Reason: end.Reason, Writer: end.Writer}
 	if exp != nil {
-		res.Export = *exp
+		res.Export, res.Writer = *exp, exp.Writer
 	}
 	res.TranscriptPath, res.StderrPath, err = c.keepFailure(req.RunID, end)
 	return res, err

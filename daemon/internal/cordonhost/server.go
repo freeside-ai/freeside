@@ -29,6 +29,7 @@ type served interface {
 	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 	AntigravityCall(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
+	AntigravityWriter(context.Context, cordon.AntigravityWriterRequest) (cordon.LaunchResult, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
 	RequestCancellation(context.Context, string) error
 	SendMessage(context.Context, string, int64, string, string) error
@@ -333,10 +334,11 @@ func (s *Server) hello() *helloBody {
 func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), connKey{}, c))
 	defer cancel()
-	starts := req.Kind == kindLaunch || req.Kind == kindCheck
+	starts := req.Kind == kindLaunch || req.Kind == kindCheck || req.Kind == kindAntigravityWriter
 	var staged, runID string
 	var token runnerio.SetupToken
 	var inputs []runnerio.InputFile
+	var writer cordon.AntigravityWriterRequest
 	var refusal *replyBody
 	switch req.Kind {
 	case kindLaunch:
@@ -345,6 +347,9 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	case kindCheck:
 		runID = req.Check.RunID
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
+	case kindAntigravityWriter:
+		runID = req.Writer.Launch.RunID
+		staged, writer, refusal = s.receiveAntigravityWriter(c.conn, req.Writer)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
 		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
 		kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindReply:
@@ -365,6 +370,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		return s.launch(ctx, req.Launch, staged, token, inputs), ""
 	case kindCheck:
 		return s.check(ctx, req.Check, staged), ""
+	case kindAntigravityWriter:
+		return s.antigravityWriter(ctx, writer), ""
 	case kindRecover:
 		return s.recover(ctx, req.Recover)
 	case kindRecoverCheck:
@@ -565,24 +572,37 @@ func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, runnerio.S
 	if err != nil {
 		return "", runnerio.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: the launch's token: %w", err))
 	}
-	inputs := make([]runnerio.InputFile, len(req.Inputs))
-	for i, f := range req.Inputs {
-		inputs[i] = runnerio.InputFile{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
-	}
+	inputs := inputFiles(req.Inputs)
 	if err := cordon.ValidateInputs(inputs); err != nil {
 		return "", runnerio.SetupToken{}, nil, refuse(fmt.Errorf("%w: %w", ErrProtocol, err))
 	}
-	staged, refusal := s.stageSeed(r, req.RunID)
+	staged, refusal := s.stageSeedAndInputs(r, req.RunID, inputs)
 	if refusal != nil {
 		return "", runnerio.SetupToken{}, nil, refusal
 	}
+	return staged, token, inputs, nil
+}
+
+func inputFiles(listed []inputBody) []runnerio.InputFile {
+	files := make([]runnerio.InputFile, len(listed))
+	for i, f := range listed {
+		files[i] = runnerio.InputFile{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
+	}
+	return files
+}
+
+func (s *Server) stageSeedAndInputs(r io.Reader, runID string, inputs []runnerio.InputFile) (string, *replyBody) {
+	staged, refusal := s.stageSeed(r, runID)
+	if refusal != nil {
+		return "", refusal
+	}
 	if err := readTree(r, filepath.Join(staged, stagedInputsDir), inputRules(inputs)); err != nil {
 		if rmErr := os.RemoveAll(staged); rmErr != nil {
-			s.logger.Warn("cordon host: remove a staged seed", "run", req.RunID, "error", rmErr)
+			s.logger.Warn("cordon host: remove a staged seed", "run", runID, "error", rmErr)
 		}
-		return "", runnerio.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: receive %s's input files: %w", req.RunID, err))
+		return "", refuse(fmt.Errorf("cordonhost: receive %s's input files: %w", runID, err))
 	}
-	return staged, token, inputs, nil
+	return staged, nil
 }
 
 func (s *Server) receiveCheck(r io.Reader, req *checkBody) (string, *replyBody) {
@@ -641,7 +661,7 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 		return refuse(err)
 	}
 	s.logger.Info("cordon host: launch ended", "run", req.RunID, "ended_by", res.EndedBy, "exit_code", res.ExitCode)
-	return &replyBody{End: failedEnd(endBody{EndedBy: res.EndedBy, ExitCode: res.ExitCode}, res.TranscriptPath, res.StderrPath)}
+	return &replyBody{End: failedEnd(endBody{EndedBy: res.EndedBy, ExitCode: res.ExitCode, Writer: res.Writer}, res.TranscriptPath, res.StderrPath)}
 }
 
 func (s *Server) check(ctx context.Context, req *checkBody, staged string) *replyBody {
@@ -713,9 +733,9 @@ func (s *Server) recover(ctx context.Context, body *exportRequestBody) (*replyBo
 	s.logger.Info("cordon host: recovered", "run", req.RunID, "outcome", res.Outcome)
 	if res.Outcome == cordon.RecoveryExported {
 		end := &endBody{Outcome: res.Outcome, EndedBy: cordon.EndedByExited}
-		return &replyBody{End: end, Export: &exportReplyBody{BaseSHA: res.Export.BaseSHA}}, res.Export.Dir
+		return &replyBody{End: end, Export: &exportReplyBody{BaseSHA: res.Export.BaseSHA, Writer: res.Export.Writer}}, res.Export.Dir
 	}
-	end := endBody{Outcome: res.Outcome, EndedBy: res.EndedBy, ExitCode: res.ExitCode, Reason: boundText(res.Reason)}
+	end := endBody{Outcome: res.Outcome, EndedBy: res.EndedBy, ExitCode: res.ExitCode, Reason: boundText(res.Reason), Writer: res.Writer}
 	return &replyBody{End: failedEnd(end, res.TranscriptPath, res.StderrPath)}, ""
 }
 
@@ -745,11 +765,11 @@ func (s *Server) export(ctx context.Context, body *exportRequestBody) (*replyBod
 		return refuse(err), ""
 	}
 	s.logger.Info("cordon host: exported", "run", req.RunID)
-	return &replyBody{Export: &exportReplyBody{BaseSHA: res.BaseSHA}}, res.Dir
+	return &replyBody{Export: &exportReplyBody{BaseSHA: res.BaseSHA, Writer: res.Writer}}, res.Dir
 }
 
 func (b *exportRequestBody) request() cordon.ExportRequest {
-	return cordon.ExportRequest{RunID: b.RunID, Transcript: b.Transcript, Sources: b.Sources}
+	return cordon.ExportRequest{RunID: b.RunID, Transcript: b.Transcript, Sources: b.Sources, Writer: b.Writer}
 }
 
 type runLocks struct {

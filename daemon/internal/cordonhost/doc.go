@@ -62,6 +62,14 @@
 //     cordon.MaxAntigravityAnswer of output, and whether the CLI said it is
 //     signed out. No credential or home crosses, and no frame starts a sign-in:
 //     `freesided cordon antigravity-sign-in` runs it at the host's console.
+//   - antigravity_writer: crosses like a launch, with the seed and input files
+//     after it, and no token: it carries the ACP writer launch the daemon
+//     derived, the prompt, and the home's locator. The launcher checks the
+//     prompt and input list against that launch before it reads the seed, and
+//     its backend then refuses to start one. The client checks the evidence in
+//     a launch's end, an export, or a recovery against its own copy of the
+//     launch, never the reply's, and a receipt keeps that evidence so a replay
+//     with no launcher is checked the same way.
 //   - Refusals: cross as codes that the client maps back to backend errors
 //     (protocol.go, tested in protocol_test.go), so the gate classifies remote
 //     refusals like local ones. Typed errors carrying fields are
