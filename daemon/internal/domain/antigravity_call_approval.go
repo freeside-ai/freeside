@@ -13,15 +13,18 @@ const (
 	AntigravityCallModelList    AntigravityCallKind = "model_list"
 	AntigravityCallUsageReading AntigravityCallKind = "usage_reading"
 	AntigravityCallProofLaunch  AntigravityCallKind = "proof_launch"
+	AntigravityCallWriter       AntigravityCallKind = "writer"
 )
 
 var AllAntigravityCallKinds = []AntigravityCallKind{
 	AntigravityCallReview, AntigravityCallModelList, AntigravityCallUsageReading, AntigravityCallProofLaunch,
+	AntigravityCallWriter,
 }
 
 func (k AntigravityCallKind) valid() bool {
 	switch k {
-	case AntigravityCallReview, AntigravityCallModelList, AntigravityCallUsageReading, AntigravityCallProofLaunch:
+	case AntigravityCallReview, AntigravityCallModelList, AntigravityCallUsageReading, AntigravityCallProofLaunch,
+		AntigravityCallWriter:
 		return true
 	default:
 		return false

@@ -5971,15 +5971,18 @@ lists and usage readings; a review and its proof run only on the daemon's.
 account owner's own Google plan, so the daemon starts one that no person
 started only when a standing approval on a sign-in names its kind (#3946).
 `-approve-calls` gives that approval with the sign-in, and it is required: a
-comma-separated list of `review`, `model_list`, `usage_reading`, and
-`proof_launch`, or `none` for a sign-in with no approval. No kind implies another, and an unknown or repeated kind, or
-`none` beside a kind, refuses before the command opens the database. The
-approval is recorded in the transaction that records the sign-in's
-generation, and it covers that generation only, so it covers one execution
-host: the one that sign-in was made on (#4720). Each such call checks, before
-any process starts, that the sign-in is still its host's current one, that a
-live approval on it names the call's kind, and that neither an integrity mark
-nor a recorded lapse is on it. It refuses with a named error otherwise.
+comma-separated list of `review`, `model_list`, `usage_reading`,
+`proof_launch`, and `writer`, or `none` for a sign-in with no approval. No
+kind implies another, so an approval that names the other four doesn't cover
+a writer, and `writer` alone covers none of them. The daemon launches no
+Antigravity writer yet, whatever an approval names (#3959). An unknown or
+repeated kind, or `none` beside a kind, refuses before the command opens the
+database. The approval is recorded in the transaction that records the
+sign-in's generation, and it covers that generation only, so it covers one
+execution host: the one that sign-in was made on (#4720). Each such call
+checks, before any process starts, that the sign-in is still its host's
+current one, that a live approval on it names the call's kind, and that
+neither an integrity mark nor a recorded lapse is on it. It refuses with a named error otherwise.
 Signing in again ends that host's earlier approval when the re-sign-in
 starts, so a failed re-sign-in leaves none there; the re-sign-in takes its
 own `-approve-calls`. Another host's sign-in and approval don't change. To

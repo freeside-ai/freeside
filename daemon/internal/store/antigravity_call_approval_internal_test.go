@@ -113,6 +113,58 @@ func TestAntigravityCallApprovalRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAntigravityWriterNeedsItsOwnApproval(t *testing.T) {
+	t.Parallel()
+	older := []domain.AntigravityCallKind{"review", "model_list", "usage_reading", "proof_launch"}
+	s := approvedAntigravityStore(t, older...)
+	if _, err := gateCall(s, domain.AntigravityCallWriter); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+		t.Fatalf("gate(writer) over the four older kinds = %v, want ErrAntigravityCallNotApproved", err)
+	}
+
+	signInAntigravity(t, s, 2)
+	if err := recordApproval(s, 2, domain.AntigravityCallWriter); err != nil {
+		t.Fatalf("record a writer approval: %v", err)
+	}
+	if generation, err := gateCall(s, domain.AntigravityCallWriter); err != nil || generation.Ordinal != 2 {
+		t.Fatalf("gate(writer) = generation %d, %v; want 2, nil", generation.Ordinal, err)
+	}
+	for _, kind := range older {
+		if _, err := gateCall(s, kind); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			t.Fatalf("gate(%s) over a writer approval = %v, want ErrAntigravityCallNotApproved", kind, err)
+		}
+	}
+}
+
+func TestAntigravityWriterApprovalStaysOnItsHost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := approvedAntigravityStore(t, domain.AntigravityCallWriter)
+	gate := func(host domain.ExecutionHostID) (int, error) {
+		var generation domain.EnrollmentGeneration
+		err := s.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			generation, err = tx.AntigravityCallApproved(ctx, "enroll-1", host, domain.AntigravityCallWriter)
+			return err
+		})
+		return generation.Ordinal, err
+	}
+	addCapHost(t, s, "studio")
+	if _, err := gate("studio"); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+		t.Fatalf("gate on a host with no sign-in = %v, want ErrAntigravityCallNotApproved", err)
+	}
+	signInAntigravityOn(t, s, "studio", 2)
+	if err := recordApproval(s, 2, domain.AntigravityCallWriter); err != nil {
+		t.Fatalf("record studio's approval: %v", err)
+	}
+	signInAntigravityOn(t, s, "studio", 3)
+	if _, err := gate("studio"); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+		t.Fatalf("gate on studio after it signed in again = %v, want ErrAntigravityCallNotApproved", err)
+	}
+	if generation, err := gate(domain.DaemonHostID); err != nil || generation != 1 {
+		t.Fatalf("gate on the daemon's host = generation %d, %v; want 1, nil", generation, err)
+	}
+}
+
 func TestAntigravityCallApprovedStaleGeneration(t *testing.T) {
 	t.Parallel()
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
@@ -161,7 +213,7 @@ func TestAntigravityCallApprovedTamperedKind(t *testing.T) {
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
 	if _, err := s.db.ExecContext(context.Background(),
 		`INSERT INTO antigravity_call_approval_kinds (enrollment_id, generation_ordinal, kind)
-		 VALUES ('enroll-1', 1, 'writer')`); err != nil {
+		 VALUES ('enroll-1', 1, 'shell')`); err != nil {
 		t.Fatalf("tamper: %v", err)
 	}
 	for _, kind := range domain.AllAntigravityCallKinds {
@@ -177,8 +229,8 @@ func TestAntigravityCallApprovedRefusals(t *testing.T) {
 	t.Run("a kind outside the enum", func(t *testing.T) {
 		t.Parallel()
 		s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
-		if _, err := gateCall(s, "writer"); !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
-			t.Fatalf("gate(writer) = %v, want ErrAntigravityCallKindUnknown", err)
+		if _, err := gateCall(s, "shell"); !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
+			t.Fatalf("gate(shell) = %v, want ErrAntigravityCallKindUnknown", err)
 		}
 	})
 

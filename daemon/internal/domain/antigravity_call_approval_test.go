@@ -36,8 +36,8 @@ func TestAntigravityCallApprovalValidate(t *testing.T) {
 		"no kind": {
 			func(a *domain.AntigravityCallApproval) { a.Kinds = nil }, domain.ErrAntigravityCallApprovalInvalid,
 		},
-		"writer kind": {func(a *domain.AntigravityCallApproval) {
-			a.Kinds = append(a.Kinds, "writer")
+		"unknown kind": {func(a *domain.AntigravityCallApproval) {
+			a.Kinds = append(a.Kinds, "shell")
 		}, domain.ErrAntigravityCallKindUnknown},
 		"repeated kind": {func(a *domain.AntigravityCallApproval) {
 			a.Kinds = append(a.Kinds, domain.AntigravityCallReview)
@@ -70,13 +70,31 @@ func TestAntigravityCallApprovalCovers(t *testing.T) {
 			t.Fatalf("Covers(%q) = %v, want %v", kind, got, covered[kind])
 		}
 	}
-	if a.Covers("writer") {
+	if a.Covers("shell") {
 		t.Fatal("an approval covers a kind outside the enum")
 	}
 	at := a.ApprovedAt.Add(time.Hour)
 	a.WithdrawnAt = &at
 	if a.Covers(domain.AntigravityCallReview) {
 		t.Fatal("a withdrawn approval still covers a kind it names")
+	}
+}
+
+func TestAntigravityWriterApprovalIsSeparate(t *testing.T) {
+	older := []domain.AntigravityCallKind{"review", "model_list", "usage_reading", "proof_launch"}
+	a := callApproval()
+	a.Kinds = older
+	if a.Covers(domain.AntigravityCallWriter) {
+		t.Fatal("an approval of the four older kinds covers a writer")
+	}
+	a.Kinds = []domain.AntigravityCallKind{domain.AntigravityCallWriter}
+	if err := a.Validate(); err != nil || !a.Covers(domain.AntigravityCallWriter) {
+		t.Fatalf("a writer approval: Validate() = %v, Covers(writer) = %v", err, a.Covers(domain.AntigravityCallWriter))
+	}
+	for _, kind := range older {
+		if a.Covers(kind) {
+			t.Fatalf("a writer approval covers %q", kind)
+		}
 	}
 }
 
@@ -87,7 +105,7 @@ func TestParseAntigravityCallKind(t *testing.T) {
 			t.Fatalf("ParseAntigravityCallKind(%q) = %q, %v", kind, got, err)
 		}
 	}
-	for _, bad := range []string{"", "writer", "Review", " review"} {
+	for _, bad := range []string{"", "shell", "Writer", "Review", " review"} {
 		if _, err := domain.ParseAntigravityCallKind(bad); !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
 			t.Fatalf("ParseAntigravityCallKind(%q) = %v, want ErrAntigravityCallKindUnknown", bad, err)
 		}

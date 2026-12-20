@@ -63,7 +63,7 @@ func TestAuthReEnrollRefusesBeforeOpeningTheStore(t *testing.T) {
 		},
 		"positional args": {args: append(slices.Clone(args), "extra"), message: "unexpected positional"},
 		"no approval":     {args: without("-approve-calls"), message: "-approve-calls is required"},
-		"writer kind":     {args: replaced("-approve-calls", "writer"), want: domain.ErrAntigravityCallKindUnknown},
+		"unknown kind":    {args: replaced("-approve-calls", "shell"), want: domain.ErrAntigravityCallKindUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			terminal := tc.terminal
