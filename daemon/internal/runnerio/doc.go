@@ -21,6 +21,9 @@
 //     access-only Codex store and its inspection
 //   - credential.go the enrollment bootstrap, the setup-token read and
 //     integrity results, and the lease and store errors they share
+//   - acp_writer.go the ACP writer launch the daemon derives from its
+//     admission, the evidence a run returns for it, and CheckACPWriterEnd, the
+//     one rule for whether that evidence proves that launch
 //   - secret_run.go the check that text carries a run of a secret
 //   - claude_answer.go the pass or refusal a Claude CLI answer carries, and
 //     the bounds on the text quoted from one
