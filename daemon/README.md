@@ -11176,6 +11176,12 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
     is the first measure.
 
   Decision record: `devlog/2026-12-17-1940-antigravity-acp-relay.md`.
+- **An Antigravity writer has contracts and no launch** (#4949). The stage
+  can render its prompt, name its exact launch, and check a returned result
+  against that launch, locally and through an extra host. No provider is
+  registered for one, the gate refuses its launch, and no result releases a
+  candidate until #3959. Decision record:
+  `devlog/2026-12-19-2032-antigravity-writer-contracts.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under

@@ -990,7 +990,9 @@ func (g *stubCodexCordonGate) Recover(ctx context.Context, req stage.CordonExpor
 	return stage.CordonRecovery{Outcome: stage.CordonRecoveryLost, Reason: "unconfigured"}, nil
 }
 
-func (g *stubCodexCordonGate) AuthenticateReleasedExport(context.Context, string, string) error {
+func (g *stubCodexCordonGate) AuthenticateReleasedExport(
+	context.Context, string, string, *runnerio.ACPWriterLaunch,
+) error {
 	return nil
 }
 

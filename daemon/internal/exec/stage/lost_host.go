@@ -116,7 +116,7 @@ func (d *Driver) refuseLostHostStart(
 		intentHarness = harness
 	}
 	materialized := durableInputsFrom(inputs)
-	promptInputs := providerPromptInputsFrom(materialized, spec)
+	promptInputs := providerPromptInputsFrom(materialized, instructions, spec)
 	promptInputs.Delivery = delivery
 	now := d.now().UTC()
 	in := intent{

@@ -436,7 +436,7 @@ func promptByteLimit(delivery stage.PromptDelivery) (int, error) {
 	switch delivery {
 	case stage.PromptFileV8:
 		return runnerio.MaxPromptFileBytes, nil
-	case stage.PromptCodexCordonV1:
+	case stage.PromptCodexCordonV1, stage.PromptAntigravityACPV1:
 		return 0, fmt.Errorf("%w: Claude does not accept prompt delivery %q", ErrUnsupportedStart, delivery)
 	}
 	return 0, fmt.Errorf("%w: unknown prompt delivery %q", ErrUnsupportedStart, delivery)
@@ -555,7 +555,7 @@ func (p claudeProvider) HandoffSpec(
 			"< "+shellQuote(runnerio.PromptFilePath), sessionIDFor(id), id, in.Preparation,
 			spec.RouteModelID, spec.NativeEffort, outputSchema, attributionOffSettings, !specification, true)
 		return hs, nil
-	case stage.PromptCodexCordonV1:
+	case stage.PromptCodexCordonV1, stage.PromptAntigravityACPV1:
 		return runnerio.HandoffSpec{}, fmt.Errorf("%w: Claude does not accept prompt delivery %q", ErrUnsupportedStart, in.PromptDelivery)
 	}
 	return runnerio.HandoffSpec{}, fmt.Errorf("%w: unknown prompt delivery %q", ErrUnsupportedStart, in.PromptDelivery)

@@ -52,7 +52,7 @@ type fakeCordon struct {
 	cancelErr  error
 	startedFn  func(string) (bool, error)
 	recoverFn  func(CordonExportRequest) (CordonRecovery, error)
-	authFn     func(runID, dir string) error
+	authFn     func(runID, dir string, writer *runnerio.ACPWriterLaunch) error
 	sendFn     func(runID string, ordinal int64, commandID, text string) error
 	liveReadFn func(runID string, offset int64, maxBytes int) ([]byte, error)
 	preJobErr  error
@@ -116,10 +116,12 @@ func (c *fakeCordon) Recover(_ context.Context, req CordonExportRequest) (Cordon
 	return c.recoverFn(req)
 }
 
-func (c *fakeCordon) AuthenticateReleasedExport(_ context.Context, runID, dir string) error {
+func (c *fakeCordon) AuthenticateReleasedExport(
+	_ context.Context, runID, dir string, writer *runnerio.ACPWriterLaunch,
+) error {
 	c.called()
 	if c.authFn != nil {
-		return c.authFn(runID, dir)
+		return c.authFn(runID, dir, writer)
 	}
 	c.mu.Lock()
 	released := slices.Contains(c.releases, runID)
@@ -745,7 +747,7 @@ func TestCordonedUnauthenticatedExportIsRefusedForGood(t *testing.T) {
 	cordon.exportFn = func(CordonExportRequest) (CordonExport, error) {
 		return cordonExport(t, cordon.runsRoot, runID, base), nil
 	}
-	cordon.authFn = func(string, string) error {
+	cordon.authFn = func(string, string, *runnerio.ACPWriterLaunch) error {
 		return errors.Join(ErrUnsupportedStart, errors.New("the export does not match its record"))
 	}
 	if err := startCordoned(t, d, cordonSpec(base)); err != nil {

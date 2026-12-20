@@ -30,6 +30,8 @@ type fakeCordonLauncher struct {
 	checkFn  func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	checks   []cordon.CheckRequest
 	recover  cordon.RecoveryResult
+	export   cordon.ExportResult
+	writers  []*runnerio.ACPWriterLaunch
 	hold     *cordon.DeviceHold
 	holdErr  error
 	readFn   func(context.Context, string, int64, int) ([]byte, error)
@@ -56,8 +58,11 @@ func (f *fakeCordonLauncher) Launch(ctx context.Context, req cordon.LaunchReques
 	return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, f.err
 }
 
-func (f *fakeCordonLauncher) Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error) {
-	return cordon.ExportResult{}, f.err
+func (f *fakeCordonLauncher) Export(_ context.Context, req cordon.ExportRequest) (cordon.ExportResult, error) {
+	f.mu.Lock()
+	f.writers = append(f.writers, req.Writer)
+	f.mu.Unlock()
+	return f.export, f.err
 }
 
 func (f *fakeCordonLauncher) AntigravityCall(
@@ -76,13 +81,19 @@ func (f *fakeCordonLauncher) Started(context.Context, string) (bool, error) { re
 
 func (f *fakeCordonLauncher) RequestCancellation(context.Context, string) error { return f.err }
 
-func (f *fakeCordonLauncher) Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error) {
+func (f *fakeCordonLauncher) Recover(_ context.Context, req cordon.RecoverRequest) (cordon.RecoveryResult, error) {
+	f.mu.Lock()
+	f.writers = append(f.writers, req.Export.Writer)
+	f.mu.Unlock()
 	return f.recover, f.err
 }
 
 func (f *fakeCordonLauncher) AuthenticateReleasedExport(
-	context.Context, string, string, *runnerio.ACPWriterLaunch,
+	_ context.Context, _, _ string, writer *runnerio.ACPWriterLaunch,
 ) error {
+	f.mu.Lock()
+	f.writers = append(f.writers, writer)
+	f.mu.Unlock()
 	return f.err
 }
 
@@ -534,6 +545,7 @@ func TestCordonPortError(t *testing.T) {
 		{"scan", &cordon.ScanRefusalError{Reason: "github_token in candidate.txt"}, runnerio.ErrOutputScanRefused, true},
 		{"worktree replaced", cordon.ErrWorktreeReplaced, cordon.ErrWorktreeReplaced, true},
 		{"not exportable", fmt.Errorf("%w: r stalled", cordon.ErrNotExportable), cordon.ErrNotExportable, true},
+		{"writer unproven", fmt.Errorf("%w: signed out", runnerio.ErrACPWriterUnproven), runnerio.ErrACPWriterUnproven, true},
 		{"canceled", fmt.Errorf("%w: %w: r", cordon.ErrCanceled, cordon.ErrNotExportable), stage.ErrCordonCanceled, false},
 		{"already exported", cordon.ErrAlreadyExported, cordon.ErrAlreadyExported, false},
 		{"run ended", fmt.Errorf("%w: r", cordon.ErrRunEnded), stage.ErrCordonRunEnded, false},
@@ -556,7 +568,7 @@ func TestCordonPortError(t *testing.T) {
 	backend := newFakeCordonLauncher()
 	backend.err = fmt.Errorf("%w: dir", cordon.ErrExportUnauthenticated)
 	gate, _ := newTestCordonGate(t, backend, false)
-	if err := gate.AuthenticateReleasedExport(context.Background(), "r", "/x"); !errors.Is(err, stage.ErrUnsupportedStart) {
+	if err := gate.AuthenticateReleasedExport(context.Background(), "r", "/x", nil); !errors.Is(err, stage.ErrUnsupportedStart) {
 		t.Fatalf("AuthenticateReleasedExport = %v, want a refusal that never retries", err)
 	}
 }

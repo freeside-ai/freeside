@@ -771,15 +771,16 @@ type VendorInstructionDelivery string
 
 const (
 	VendorInstructionDeliveryAppendFile VendorInstructionDelivery = "append_file"
+	VendorInstructionDeliveryACPPrompt  VendorInstructionDelivery = "acp_prompt"
 )
 
 var AllVendorInstructionDeliveries = []VendorInstructionDelivery{
-	VendorInstructionDeliveryAppendFile,
+	VendorInstructionDeliveryAppendFile, VendorInstructionDeliveryACPPrompt,
 }
 
 func (d VendorInstructionDelivery) valid() bool {
 	switch d {
-	case VendorInstructionDeliveryAppendFile:
+	case VendorInstructionDeliveryAppendFile, VendorInstructionDeliveryACPPrompt:
 		return true
 	default:
 		return false
