@@ -316,7 +316,7 @@
   "TestPublicationAuthorTargetClassOpens": 0.37,
   "TestPublicationEnvironmentHoldCoversLockSetup": 0.08,
   "TestPublishGateRefusesAnotherProjectsRepository": 0.09,
-  "TestPublishedFeedbackRetryPreservesFailedAttemptAndInput": 31.27,
+  "TestPublishedFeedbackRetryPreservesFailedAttemptAndInput": 16.37,
   "TestPublishedRunHeldBeforeCheckpointCarriesPullRequest": 0.16,
   "TestQuarantinedHostExecutorRaisesANotice": 0.16,
   "TestQuarantinedMarkerHoldsAndReleasesThePublicationLane": 0.09,
