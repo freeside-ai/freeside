@@ -1419,11 +1419,9 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 		Stamp: ForgeStamp{NodeID: comment.ID, DatabaseID: comment.DatabaseID, UpdatedAt: comment.UpdatedAt, BodySHA256: bodyHash(body)},
 	}
 	evidence := markdownEvidence(body)
-	claimMarkers := claimMarkerPattern.FindAllStringIndex(evidence, -1)
 	workClaimMarkers := workClaimPattern.FindAllStringIndex(evidence, -1)
-	releaseMarkers := releaseMarkerPattern.FindAllStringIndex(evidence, -1)
 	reservationMarkers := reserveMarkerPattern.FindAllStringIndex(evidence, -1)
-	markerCount := len(claimMarkers) + len(workClaimMarkers) + len(releaseMarkers) + len(reservationMarkers)
+	markerCount := len(workClaimMarkers) + len(reservationMarkers)
 	if markerCount == 0 {
 		return MarkerComment{}, false
 	}
@@ -1435,7 +1433,6 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 	switch {
 	case len(workClaimMarkers) == 1:
 		marker.Kind = "claim"
-		marker.WorkClaim = true
 		holder, expires, problem := parseWorkClaim(evidence)
 		if problem != "" {
 			c.ambiguous("malformed-marker-comment", fmt.Sprintf("comment %d", comment.DatabaseID), problem)
@@ -1443,30 +1440,6 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 		}
 		marker.Branch, marker.Expires = holder, expires
 		marker.MatchedOpenPullRequests = c.openPullRequestsFrom(marker.Branch, openPRs)
-	case len(claimMarkers) == 1:
-		marker.Kind = "claim"
-		matches := claimPattern.FindAllStringSubmatch(evidence, -1)
-		if len(matches) != 1 {
-			c.ambiguous("malformed-marker-comment", fmt.Sprintf("comment %d", comment.DatabaseID), "claim marker must have exactly one canonical Claim line")
-			return marker, true
-		}
-		marker.Branch = matches[0][1]
-		marker.MatchedOpenPullRequests = c.openPullRequestsFrom(marker.Branch, openPRs)
-	case len(releaseMarkers) == 1:
-		marker.Kind = "release"
-		branches := releasePattern.FindAllStringSubmatch(evidence, -1)
-		claimIDs := releasesIDPattern.FindAllStringSubmatch(evidence, -1)
-		if len(branches) != 1 || len(claimIDs) != 1 {
-			c.ambiguous("malformed-marker-comment", fmt.Sprintf("comment %d", comment.DatabaseID), "release marker must have exactly one Release and Releases-claim line")
-			return marker, true
-		}
-		marker.Branch = branches[0][1]
-		claimID, err := strconv.ParseInt(claimIDs[0][1], 10, 64)
-		if err != nil || claimID <= 0 {
-			c.ambiguous("malformed-marker-comment", fmt.Sprintf("comment %d", comment.DatabaseID), "Releases-claim must be a positive 64-bit integer")
-			return marker, true
-		}
-		marker.ReleasesClaimID = claimID
 	case len(reservationMarkers) == 1:
 		marker.Kind = "planning-reservation"
 		plans := planPattern.FindAllStringSubmatch(evidence, -1)

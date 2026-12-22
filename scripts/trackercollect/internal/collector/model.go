@@ -163,14 +163,12 @@ type MarkerComment struct {
 	Kind                    string     `json:"kind"`
 	Body                    string     `json:"body"`
 	Branch                  string     `json:"branch,omitempty"`
-	ReleasesClaimID         int64      `json:"releases_claim_id,omitempty"`
 	PlanIssueNumber         int        `json:"plan_issue_number,omitempty"`
 	MatchedOpenPullRequests []int      `json:"matched_open_pull_requests"`
 	Stamp                   ForgeStamp `json:"stamp"`
 	CreatedAt               string     `json:"created_at"`
 	AuthorAssociation       string     `json:"-"`
 	AuthorBotID             int64      `json:"-"`
-	WorkClaim               bool       `json:"-"`
 	Expires                 time.Time  `json:"-"`
 }
 

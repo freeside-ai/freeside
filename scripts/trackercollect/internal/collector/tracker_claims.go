@@ -126,11 +126,9 @@ type claimsUnit struct {
 // claims are still read live before claiming (docs/coordination.md,
 // Claiming).
 //
-// Claim state comes from collectMember, so the claim, release, and
-// marker-author rules are the unit and contracts subcommands' rules. Only a
-// failed open-issue inventory ends the run. Every other read that fails or
-// stops at the page cap is an UNKNOWN entry, and nothing that rests on it
-// becomes a finding.
+// Only a failed open-issue inventory ends the run. Every other read that
+// fails or stops at the page cap is an UNKNOWN entry, and nothing that rests
+// on it becomes a finding.
 func CollectClaims(ctx context.Context, config ClaimsConfig, runner QueryRunner, clock func() time.Time) (ClaimsSnapshot, error) {
 	if config.PageSize <= 0 {
 		config.PageSize = defaultPageSize

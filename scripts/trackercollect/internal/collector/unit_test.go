@@ -233,7 +233,7 @@ func TestUnitAssignedLineCannotHideAnExclusivePartner(t *testing.T) {
 func TestUnitClaimStatesMatchTheContractsResolver(t *testing.T) {
 	fixture := newContractFixture()
 	fixture.issue(10, "", "kind:feature")
-	fixture.dependencies(10, "- `exclusive-with` #11, #12, #13, #14, #15, #16, #17, #18, #19")
+	fixture.dependencies(10, "- `exclusive-with` #11, #12, #13, #16, #17, #18, #19")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
 	// Lease at its 48th hour with no close-keyword PR.
 	fixture.issue(11, "1B", contractLabel)
@@ -245,14 +245,6 @@ func TestUnitClaimStatesMatchTheContractsResolver(t *testing.T) {
 	// Open PR closing the issue with no claim comment.
 	fixture.issue(13, "1B", contractLabel)
 	fixture.pullRequest(413, "feat/thirteen", canonicalRepository, 13)
-	// Claim released by a release naming its comment ID.
-	fixture.issue(14, "1B", contractLabel)
-	fixture.legacyClaim(14, 1400, 2*time.Hour, "feat/fourteen")
-	fixture.release(14, 1401, time.Hour, "feat/fourteen", 1400)
-	// A release naming another ID releases nothing.
-	fixture.issue(15, "1B", contractLabel)
-	fixture.legacyClaim(15, 1500, 2*time.Hour, "feat/fifteen")
-	fixture.release(15, 1501, time.Hour, "feat/fifteen", 9999)
 	// Planning reservations, active and at their 48th hour.
 	fixture.issue(16, "1B", contractLabel)
 	fixture.reservation(16, 1600, time.Hour)
@@ -266,8 +258,8 @@ func TestUnitClaimStatesMatchTheContractsResolver(t *testing.T) {
 	}
 
 	wantStates := map[int]string{
-		10: ContractActiveLease, 11: ContractExpired, 12: ContractActivePR, 13: ContractActivePRLegacy, 14: ContractIdle,
-		15: ContractActiveLease, 16: ContractReserved, 17: ContractIdle, 18: ContractDormant, 19: ContractIdle,
+		10: ContractActiveLease, 11: ContractExpired, 12: ContractActivePR, 13: ContractActivePRLegacy,
+		16: ContractReserved, 17: ContractIdle, 18: ContractDormant, 19: ContractIdle,
 	}
 	contracts := collectContracts(t, fixture)
 	for number, state := range wantStates {
@@ -300,12 +292,6 @@ func TestUnitClaimStatesMatchTheContractsResolver(t *testing.T) {
 	}
 	if legacy := unitMember(t, snapshot, 13); !reflect.DeepEqual(legacy.LegacyPullRequests, []int{413}) {
 		t.Errorf("legacy PRs = %#v", legacy.LegacyPullRequests)
-	}
-	if released := unitMember(t, snapshot, 14); released.Claims[0].Status != ClaimReleased || released.OrderingClaim != nil {
-		t.Errorf("released = %#v", released)
-	}
-	if unbound := unitMember(t, snapshot, 15); unbound.Claims[0].Status != ClaimLive || unbound.OrderingClaim.CommentID != 1500 {
-		t.Errorf("claim beside an unbound release = %#v", unbound)
 	}
 	wantReservation := []ContractReservation{{CommentID: 1600, CreatedAt: created(time.Hour), Active: true}}
 	if reserved := unitMember(t, snapshot, 16); !reflect.DeepEqual(reserved.Reservations, wantReservation) {
@@ -453,12 +439,12 @@ func TestUnitNeverShowsAnUnreadMemberAsUnclaimed(t *testing.T) {
 	})
 	t.Run("a malformed marker among a member's comments", func(t *testing.T) {
 		fixture := incompleteUnitFixture()
-		fixture.comment(11, 1101, time.Hour, releaseMarker+"\nRelease: feat/eleven")
+		fixture.comment(11, 1101, time.Hour, workClaimMarker+"\n\n**Claim:** s, branch `feat/eleven`")
 		runIncompleteUnit(t, fixture.runner(t), "malformed-marker-comment(comment 1101)", onlyPartner)
 	})
 	t.Run("a marker from an untrusted author", func(t *testing.T) {
 		fixture := incompleteUnitFixture()
-		fixture.release(11, 1101, time.Hour, "feat/eleven", 1100)
+		fixture.claim(11, 1101, time.Hour, "feat/eleven")
 		fixture.postedBy(11, "NONE")
 		runIncompleteUnit(t, fixture.runner(t), "untrusted-marker-author(comment 1101)", onlyPartner)
 	})

@@ -36,13 +36,11 @@ const (
 	ContractIdle           = "idle"
 )
 
-// Claim comment statuses.
 const (
 	ClaimDaemon   = "daemon"
 	ClaimPRBacked = "pr-backed"
 	ClaimLive     = "live"
 	ClaimExpired  = "expired"
-	ClaimReleased = "released"
 )
 
 const (
@@ -286,7 +284,7 @@ func (c *collector) countsMarker(marker MarkerComment) bool {
 		return false
 	}
 	if trustedMarkerAuthor(marker.AuthorAssociation) {
-		if marker.WorkClaim && strings.HasPrefix(marker.Branch, daemonTaskPrefix) {
+		if strings.HasPrefix(marker.Branch, daemonTaskPrefix) {
 			c.ambiguous("malformed-marker-comment", subject,
 				fmt.Sprintf("work claim on issue #%d names a %s task with **Expires:** none, which only the Freeside App's daemon claim may carry; it is not counted", marker.IssueNumber, daemonTaskPrefix))
 			return false
@@ -400,12 +398,6 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			unit.UntrustedPullRequests = append(unit.UntrustedPullRequests, pr)
 		}
 	}
-	released := make(map[int64]bool)
-	for _, marker := range markers {
-		if marker.Kind == "release" && marker.ReleasesClaimID > 0 {
-			released[marker.ReleasesClaimID] = true
-		}
-	}
 
 	backing := make(map[int]bool)
 	reserved := false
@@ -414,10 +406,6 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 		case "claim":
 			if marker.Branch == "" {
 				continue
-			}
-			live, err := claimLive(marker, now)
-			if err != nil {
-				return ContractUnit{}, err
 			}
 			claim := ContractClaim{
 				CommentID: marker.Stamp.DatabaseID, CreatedAt: marker.CreatedAt, Branch: marker.Branch,
@@ -433,14 +421,12 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			switch {
 			case daemonClaim(marker, appAccountID):
 				claim.Status = ClaimDaemon
-			case released[claim.CommentID] && !marker.WorkClaim:
-				claim.Status = ClaimReleased
 			case len(claim.ClosingPullRequests) > 0:
 				claim.Status = ClaimPRBacked
 				for _, number := range claim.ClosingPullRequests {
 					backing[number] = true
 				}
-			case live:
+			case now.Before(marker.Expires):
 				claim.Status = ClaimLive
 			default:
 				claim.Status = ClaimExpired
@@ -593,13 +579,6 @@ func closingBacktickRun(line string, start, length int) int {
 		index += run
 	}
 	return -1
-}
-
-func claimLive(marker MarkerComment, now time.Time) (bool, error) {
-	if marker.WorkClaim {
-		return now.Before(marker.Expires), nil
-	}
-	return withinLease(marker, now)
 }
 
 func withinLease(marker MarkerComment, now time.Time) (bool, error) {
