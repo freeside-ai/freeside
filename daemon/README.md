@@ -1027,9 +1027,11 @@ still right.
   it. `TestRoutingPolicyRefusals` in `internal/domain` owns the routing
   policy's refusals, and `TestAppendRoutingPolicyRefusesAnInvalidPolicy`
   checks with one case that the store applies them. Exception: a Tier A
-  gate keeps its tamper and refusal tests at the gate's own layer, even when
-  a lower layer tests the same rule, and adding, removing, or changing one
-  stays Tier A work (AGENTS.md, Assurance Tiers, Classification). The Tier B
+  gate keeps its refusal tests, and its tamper tests of untrusted input, at
+  the gate's own layer, even when a lower layer tests the same rule, and
+  adding, removing, or changing one stays Tier A work (AGENTS.md, Assurance
+  Tiers, Classification). The Tier A ratchet (AGENTS.md, Assurance Tiers,
+  Tiers) covers tests that edit the daemon's own tables. The Tier B
   tamper ratchet (`devlog/2026-11-07-1119-tier-b-tamper-ratchet.md`) is
   unchanged.
 - **Tests of test doubles and harnesses.** A fake's `StageDriver` or
@@ -1061,8 +1063,10 @@ still right.
 **Adding a test.** A new non-gate test must justify a realistic production
 failure mode that no existing test catches. Do not write a non-gate test only
 to carry a removed comment, prove a Tier B row rejects raw SQL tampering, or
-assert prompt prose substrings. Adding, removing, or changing a Tier A gate
-test stays Tier A work (AGENTS.md, Assurance Tiers, Classification).
+assert prompt prose substrings. A Tier A store test doesn't simulate tampering
+with the daemon's own tables either (AGENTS.md, Assurance Tiers, Tiers).
+Adding, removing, or changing a Tier A gate test stays Tier A work (AGENTS.md,
+Assurance Tiers, Classification).
 
 **Removing a test.** Only removing, disabling, or changing a Tier A gate test
 needs a stated reason, and that stays Tier A work (AGENTS.md, Assurance Tiers,
@@ -1146,8 +1150,8 @@ still takes a rebuild. Decision record:
 **Store each fact once in a new table.** A table a migration creates gives
 each fact one plain column and keeps no JSON body beside them:
 `0162_execution_mode.sql` (`task_execution_modes`) is the worked
-example. A field kept in both a body and a column needs a decode check
-that the two match, and Tier B units already remove those checks
+example. A field kept in both a body and a column invites a decode check
+that the two match, which Tier A and Tier B store code no longer adds
 (AGENTS.md, Assurance Tiers); `0142_settings_revisions.sql` and
 `0146_project_readiness.sql` show the shape to avoid, a body that repeats
 the project id and revisions its columns hold. A JSON column may still
