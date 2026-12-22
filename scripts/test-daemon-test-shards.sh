@@ -115,6 +115,8 @@ class Coverage(unittest.TestCase):
                                      (['TestA'], 1, {'TestA': float('inf')})]:
             with self.subTest(names=names, count=count, weights=weights), self.assertRaises(ValueError):
                 shards.partition(names, count, weights)
+        with self.assertRaisesRegex(ValueError, 'empty or duplicate families'):
+            shards.partition([], 1, {})
         with self.assertRaises(ValueError):
             shards.validate_partition(['TestA', 'TestB'], [['TestA'], ['TestA']])
 
@@ -250,6 +252,11 @@ class Coverage(unittest.TestCase):
         for attempt in bad:
             with self.subTest(attempt=attempt), self.assertRaises(ValueError):
                 shards.account(attempt, inventory)
+        test_a = {'Package': integration, 'Test': 'TestA'}
+        with self.assertRaisesRegex(ValueError, 'duplicate test outcome'):
+            shards.account(data + [dict(test_a, Action='pass')], inventory)
+        with self.assertRaisesRegex(ValueError, 'missing, duplicate, or incomplete'):
+            shards.account(data + [dict(test_a, Action='run')], inventory)
         with self.assertRaisesRegex(ValueError, 'test build failed'):
             shards.account([{'ImportPath': integration + '.test', 'Action': 'build-fail'}] + data, inventory)
 
@@ -1619,6 +1626,16 @@ sys.exit(entry.get('rc', 0))
             command = [sys.executable, str(path), 'compare', '--baseline', str(source)]
             self.assertEqual(subprocess.run(command + list(map(str, reports)), capture_output=True).returncode, 0)
             self.assertNotEqual(subprocess.run(command + list(map(str, reports[:-1])), capture_output=True).returncode, 0)
+            baseline_identity = directory / 'metadata.json'
+            saved_identity = baseline_identity.read_text()
+            for field, value in [('production_tree', 'other'), ('go', 'go version other'),
+                                 ('platform', ['linux', 'x86_64']), ('ImageOS', 'macos15')]:
+                with self.subTest(baseline=field):
+                    baseline_identity.write_text(json.dumps(dict(json.loads(saved_identity), **{field: value})))
+                    result = subprocess.run(command + list(map(str, reports)), capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('runner family differs', result.stderr)
+            baseline_identity.write_text(saved_identity)
             # Reports must agree with raw output; stale success cannot hide a
             # truncated stream, a malformed event, or an unexecuted family.
             raw = reports[-1].parent / 'tests.jsonl'
@@ -1655,6 +1672,11 @@ sys.exit(entry.get('rc', 0))
                 with self.assertRaisesRegex(ValueError, 'rest shard omitted'):
                     shards.verify_reports(reports)
                 saved_report = reports[0].read_text()
+                extra = {'module/rest': ['TestRest'], store: ['TestStore']}
+                rest_inventory.write_text(json.dumps(extra))
+                reports[0].write_text(json.dumps(dict(json.loads(saved_report), inventory=extra)))
+                with self.assertRaisesRegex(ValueError, 'rest shard omitted'):
+                    shards.verify_reports(reports)
                 rest_inventory.write_text(json.dumps({'module/rest': []}))
                 reports[0].write_text(json.dumps(dict(json.loads(saved_report), inventory={'module/rest': []})))
                 with self.assertRaisesRegex(ValueError, 'rest inventory differs from raw events'):
