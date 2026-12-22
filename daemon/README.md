@@ -1082,8 +1082,11 @@ every pull request (through `required`) and fails on growth in five patterns:
    Tier A gate.
 2. **Non-Tier-A store raw mutations (`store_raw_mutation_tests`):** any new
    `daemon/internal/store/*_test.go` file matching `UPDATE <table> SET` or
-   `DELETE FROM` unless its production sibling is Tier A. Test non-Tier-A
-   store behavior through the store API instead.
+   `DELETE FROM` unless the production file it covers is Tier A. That file is
+   the same-named one (`foo.go` for `foo_test.go` and `foo_internal_test.go`)
+   or, only when no same-named file exists, the one `store_test_subjects` in
+   the baseline declares for it. Test non-Tier-A store behavior through the
+   store API instead.
 3. **Non-Tier-A `errRowInconsistent` uses (`store_row_inconsistent`):** any
    new non-Tier-A `daemon/internal/store/*.go` file using
    `errRowInconsistent`, or a higher count in an existing one. Decode
@@ -1099,7 +1102,10 @@ every pull request (through `required`) and fails on growth in five patterns:
 
 A baseline entry that no longer matches (a deleted file or a lower count)
 passes with a stale notice, so parallel cleanup units do not all edit the
-baseline. Room a cleanup frees stays in the baseline until someone runs
+baseline. A `store_test_subjects` declaration goes stale the same way when its
+test is gone, no longer edits rows with raw SQL, or gains a same-named
+production file. When the declared file itself is gone, the declaration goes
+stale and the test is guarded again. Room a cleanup frees stays in the baseline until someone runs
 `--update`, so until then a later pull request can grow back up to the old
 baseline without failing. Run `python3 scripts/check-test-guards.py --update`
 to tighten the baseline after cleanups: it rewrites the file only when nothing
@@ -1110,6 +1116,13 @@ pull request that adds one explains why. Renaming a baselined file, or a
 Tier A list change that moves a file out of Tier A, shows as a new entry that
 `--update` refuses, so it needs a hand edit of the baseline through that
 exception path.
+
+Declaring a test's production file in `store_test_subjects` is the same kind
+of visible hand edit, and the pull request explains it. The check proves only
+that the declared file exists and is on the Tier A list, so the reviewer
+confirms that the test covers it. Declare a migration only when it rewrites
+data, because the list's `migrations/*.sql` pattern also matches add-only
+ones. Renaming a declared test needs its declaration renamed too.
 
 ## Adding a Migration
 

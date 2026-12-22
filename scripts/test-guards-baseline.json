@@ -174,5 +174,6 @@
     "daemon/internal/store/unattended.go": 7,
     "daemon/internal/store/usage_pool.go": 2,
     "daemon/internal/store/work_unit.go": 6
-  }
+  },
+  "store_test_subjects": {}
 }
