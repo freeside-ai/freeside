@@ -744,16 +744,6 @@ var AllInvocationLivenesses = []InvocationLiveness{
 	LivenessUnobserved,
 }
 
-func (l InvocationLiveness) valid() bool {
-	switch l {
-	case LivenessLive, LivenessIdle, LivenessGap, LivenessTerminal,
-		LivenessUnobserved:
-		return true
-	default:
-		return false
-	}
-}
-
 func DeriveInvocationLiveness(
 	obs *InvocationObservation, asOf time.Time, window time.Duration,
 ) InvocationLiveness {

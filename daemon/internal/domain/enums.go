@@ -93,15 +93,6 @@ const (
 
 var AllScreeningVerdicts = []ScreeningVerdict{ScreeningVerdictPassed, ScreeningVerdictRejected}
 
-func (v ScreeningVerdict) valid() bool {
-	switch v {
-	case ScreeningVerdictPassed, ScreeningVerdictRejected:
-		return true
-	default:
-		return false
-	}
-}
-
 type FollowUpSourceKind string
 
 const (
@@ -401,18 +392,6 @@ var AllCommandKinds = []CommandKind{
 	CommandKindSendWriterMessage,
 }
 
-func (k CommandKind) valid() bool {
-	switch k {
-	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindDeleteTask,
-		CommandKindRefreshUsage, CommandKindSetPoolLimit, CommandKindReassignCollector, CommandKindChangeTaskLine,
-		CommandKindSetRoutingPolicy,
-		CommandKindMoveParkedTask, CommandKindSetWorkflowPolicy, CommandKindSendWriterMessage:
-		return true
-	default:
-		return false
-	}
-}
-
 type BlockedWaitKind string
 
 const (
@@ -672,15 +651,6 @@ const (
 
 var AllLaunchShapes = []LaunchShape{LaunchShapeWard, LaunchShapeWardless}
 
-func (s LaunchShape) valid() bool {
-	switch s {
-	case LaunchShapeWard, LaunchShapeWardless:
-		return true
-	default:
-		return false
-	}
-}
-
 type ArtifactKind string
 
 const (
@@ -776,15 +746,6 @@ const (
 
 var AllVendorInstructionDeliveries = []VendorInstructionDelivery{
 	VendorInstructionDeliveryAppendFile, VendorInstructionDeliveryACPPrompt,
-}
-
-func (d VendorInstructionDelivery) valid() bool {
-	switch d {
-	case VendorInstructionDeliveryAppendFile, VendorInstructionDeliveryACPPrompt:
-		return true
-	default:
-		return false
-	}
 }
 
 type ClaimMediaType string
@@ -934,15 +895,6 @@ const (
 )
 
 var AllConnectionModes = []ConnectionMode{ConnectionLoopback, ConnectionTailscale}
-
-func (m ConnectionMode) valid() bool {
-	switch m {
-	case ConnectionLoopback, ConnectionTailscale:
-		return true
-	default:
-		return false
-	}
-}
 
 type DeviceScope string
 
@@ -1446,16 +1398,6 @@ const (
 var AllIssueCommentWorkflowChanges = []IssueCommentWorkflowChange{
 	IssueCommentWorkflowUnaccepted, IssueCommentWorkflowAdded,
 	IssueCommentWorkflowRemoved, IssueCommentWorkflowChanged,
-}
-
-func (c IssueCommentWorkflowChange) valid() bool {
-	switch c {
-	case IssueCommentWorkflowUnaccepted, IssueCommentWorkflowAdded,
-		IssueCommentWorkflowRemoved, IssueCommentWorkflowChanged:
-		return true
-	default:
-		return false
-	}
 }
 
 type ReviewOutcome string
@@ -2300,17 +2242,6 @@ var AllDaemonFeatures = []DaemonFeature{
 	DaemonFeatureTaskDelete,
 }
 
-func (f DaemonFeature) valid() bool {
-	switch f {
-	case DaemonFeatureParkedTaskMove, DaemonFeatureWorkHours, DaemonFeatureQuestionOptionAnswers,
-		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification, DaemonFeatureSettings,
-		DaemonFeatureTaskDelete:
-		return true
-	default:
-		return false
-	}
-}
-
 type CommandRequestRejectionReason string
 
 const (
@@ -2319,13 +2250,4 @@ const (
 
 var AllCommandRequestRejectionReasons = []CommandRequestRejectionReason{
 	CommandRequestRejectionUnknownCommandKind,
-}
-
-func (r CommandRequestRejectionReason) valid() bool {
-	switch r {
-	case CommandRequestRejectionUnknownCommandKind:
-		return true
-	default:
-		return false
-	}
 }

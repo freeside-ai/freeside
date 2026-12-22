@@ -12,12 +12,3 @@ const (
 )
 
 var AllTaskLifecycles = []TaskLifecycle{TaskActive, TaskCompleting, TaskFinished, TaskStopped, TaskAbandoned, TaskDeleting}
-
-func (v TaskLifecycle) valid() bool {
-	switch v {
-	case TaskActive, TaskCompleting, TaskFinished, TaskStopped, TaskAbandoned, TaskDeleting:
-		return true
-	default:
-		return false
-	}
-}

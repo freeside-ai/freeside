@@ -23,16 +23,6 @@ var AllProjectReadinessChecks = []ProjectReadinessCheck{
 	ProjectReadinessPublicationAuthority, ProjectReadinessWriterImage,
 }
 
-func (c ProjectReadinessCheck) valid() bool {
-	switch c {
-	case ProjectReadinessTrustProfile, ProjectReadinessReviewConfiguration, ProjectReadinessRepositoryBase,
-		ProjectReadinessPublicationAuthority, ProjectReadinessWriterImage:
-		return true
-	default:
-		return false
-	}
-}
-
 func (c ProjectReadinessCheck) StoreLocal() bool {
 	switch c {
 	case ProjectReadinessTrustProfile, ProjectReadinessReviewConfiguration:

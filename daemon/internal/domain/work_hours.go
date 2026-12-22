@@ -270,15 +270,6 @@ var AllRunTimeClasses = []RunTimeClass{
 	RunTimeOther,
 }
 
-func (c RunTimeClass) valid() bool {
-	switch c {
-	case RunTimeAgentWorking, RunTimeWaitingOnYou, RunTimeHeld, RunTimeOther:
-		return true
-	default:
-		return false
-	}
-}
-
 type RunTimeSegment struct {
 	StartedAt    time.Time
 	EndedAt      time.Time

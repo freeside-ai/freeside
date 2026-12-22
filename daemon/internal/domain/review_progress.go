@@ -41,29 +41,11 @@ const (
 
 var AllReviewProgressStates = []ReviewProgressState{ReviewPending, ReviewRunning, ReviewCompleted, ReviewFailed}
 
-func (s ReviewProgressState) valid() bool {
-	switch s {
-	case ReviewPending, ReviewRunning, ReviewCompleted, ReviewFailed:
-		return true
-	default:
-		return false
-	}
-}
-
 type ReviewSourceKind string
 
 const ReviewSourceFreesideInvoked ReviewSourceKind = "freeside_invoked"
 
 var AllReviewSourceKinds = []ReviewSourceKind{ReviewSourceFreesideInvoked}
-
-func (s ReviewSourceKind) valid() bool {
-	switch s {
-	case ReviewSourceFreesideInvoked:
-		return true
-	default:
-		return false
-	}
-}
 
 type ReviewEvidenceAvailability string
 
@@ -75,29 +57,11 @@ const (
 
 var AllReviewEvidenceAvailabilities = []ReviewEvidenceAvailability{ReviewEvidenceAvailable, ReviewEvidenceUnavailable, ReviewEvidenceUnknown}
 
-func (a ReviewEvidenceAvailability) valid() bool {
-	switch a {
-	case ReviewEvidenceAvailable, ReviewEvidenceUnavailable, ReviewEvidenceUnknown:
-		return true
-	default:
-		return false
-	}
-}
-
 type ReviewContentKind string
 
 const ReviewContentReviewerOutput ReviewContentKind = "reviewer_output"
 
 var AllReviewContentKinds = []ReviewContentKind{ReviewContentReviewerOutput}
-
-func (k ReviewContentKind) valid() bool {
-	switch k {
-	case ReviewContentReviewerOutput:
-		return true
-	default:
-		return false
-	}
-}
 
 type ReviewSubjectKind string
 
@@ -109,13 +73,4 @@ const (
 
 var AllReviewSubjectKinds = []ReviewSubjectKind{
 	ReviewSubjectImplementation, ReviewSubjectRemediation, ReviewSubjectOperatorFeedback,
-}
-
-func (k ReviewSubjectKind) valid() bool {
-	switch k {
-	case ReviewSubjectImplementation, ReviewSubjectRemediation, ReviewSubjectOperatorFeedback:
-		return true
-	default:
-		return false
-	}
 }

@@ -48,15 +48,6 @@ const (
 
 var AllSessionStates = []SessionState{SessionStateValid, SessionStateMissing, SessionStateCorrupt}
 
-func (s SessionState) valid() bool {
-	switch s {
-	case SessionStateValid, SessionStateMissing, SessionStateCorrupt:
-		return true
-	default:
-		return false
-	}
-}
-
 type SessionOutcome string
 
 const (
