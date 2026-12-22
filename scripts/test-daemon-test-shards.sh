@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # Hermetic tests of compiled and run-event discovery, coverage accounting,
-# and CI gates.
+# and CI gates. The workflow tests parse .github/workflows/ with ruby's
+# standard YAML library and run the live scripts against stand-ins, so they
+# need ruby and jq on PATH.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 python3 - "$ROOT" <<'PY'
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 import unittest
 from unittest.mock import patch
@@ -96,6 +100,378 @@ def darwin_fixture():
     for entry in shards.DARWIN_SELECTION:
         data['module/' + entry['package']] = (entry['families'] or ['TestWhole']) + ['TestUnlisted']
     return data
+
+
+READ_WORKFLOWS = ('puts JSON.generate(ARGV.to_h { |p| '
+                  '[File.basename(p), YAML.safe_load(File.read(p), aliases: true)] })')
+WORKFLOWS = json.loads(subprocess.run(
+    ['ruby', '-ryaml', '-rjson', '-e', READ_WORKFLOWS,
+     *map(str, sorted((root / '.github/workflows').glob('*.y*ml')))],
+    check=True, stdout=subprocess.PIPE, text=True).stdout)
+SELF_HOSTED = 'fleet-mini'
+REPOSITORY = 'freeside-ai/freeside'
+STATES = ('success', 'failure', 'cancelled')
+TOKEN = re.compile(r"\s*(?:(&&|\|\||==|!=|!|\(|\)|,)|'((?:[^']|'')*)'|([A-Za-z_][\w.*-]*)|(\d+))\s*")
+MAPFILE_FOR_BASH_3 = '''if (( BASH_VERSINFO[0] < 4 )); then
+mapfile() {
+  [[ $1 == -t && $2 == files ]] || return 1
+  files=()
+  while IFS= read -r line; do files[${#files[@]}]=$line; done
+}
+fi
+'''
+
+
+def evaluate(expression, context, state='success'):
+    if isinstance(expression, bool):
+        return expression, False
+    text = str(expression).strip()
+    if text.startswith('${{') and text.endswith('}}') and text.count('${{') == 1:
+        text = text[3:-2].strip()
+    tokens, position = [], 0
+    while position < len(text):
+        match = TOKEN.match(text, position)
+        if not match:
+            raise ValueError(f'unsupported expression: {text!r} at {position}')
+        position = match.end()
+        operator, string, name, number = match.groups()
+        tokens.append(('operator', operator) if operator else ('name', name) if name else
+                      ('value', int(number) if number else string.replace("''", "'")))
+    functions = {'always': lambda: True, 'contains': lambda text, part: part.lower() in text.lower(),
+                 'format': str.format, 'toJSON': json.dumps,
+                 **{function: lambda value=value: state == value for function, value in
+                    zip(('success', 'failure', 'cancelled'), STATES)}}
+    asks_status = any(token in [('name', f) for f in ('always', 'success', 'failure', 'cancelled')]
+                      for token in tokens)
+
+    def take(operator):
+        found = tokens[:1] == [('operator', operator)]
+        if found:
+            tokens.pop(0)
+        return found
+
+    def primary():
+        if take('!'):
+            return not primary()
+        if take('('):
+            value = either()
+        else:
+            kind, value = tokens.pop(0)
+            if kind == 'operator':
+                raise ValueError(f'unsupported expression: {text!r}')
+            if kind == 'value' or value in ('true', 'false'):
+                return value == 'true' if kind == 'name' else value
+            if not take('('):
+                return context[value]
+            arguments = []
+            while tokens[:1] != [('operator', ')')]:
+                arguments.append(either())
+                take(',')
+            value = functions[value](*arguments)
+        if not take(')'):
+            raise ValueError(f'unsupported expression: {text!r}')
+        return value
+
+    def comparison():
+        value = primary()
+        while tokens and tokens[0] in (('operator', '=='), ('operator', '!=')):
+            _, operator = tokens.pop(0)
+            value = (value == primary()) == (operator == '==')
+        return value
+
+    def both():
+        value = comparison()
+        while take('&&'):
+            right = comparison()
+            value = value and right
+        return value
+
+    def either():
+        value = both()
+        while take('||'):
+            right = both()
+            value = value or right
+        return value
+
+    value = either()
+    if tokens:
+        raise ValueError(f'unsupported expression: {text!r}')
+    return value, asks_status
+
+
+def runs(condition, context, state='success'):
+    if condition is None:
+        return state == 'success'
+    value, asks_status = evaluate(condition, context, state)
+    return bool(value) and (asks_status or state == 'success')
+
+
+def render(template, context):
+    if not isinstance(template, str):
+        return template
+    if re.fullmatch(r'\s*\$\{\{((?!\$\{\{).)*\}\}\s*', template, re.S):
+        return evaluate(template, context)[0]
+    return re.sub(r'\$\{\{.*?\}\}', lambda m: shell_text(evaluate(m.group(), context)[0]), template, flags=re.S)
+
+
+def shell_text(value):
+    if value is None:
+        return ''
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def triggers(workflow):
+    declared = workflow.get('true', workflow.get('on'))
+    if isinstance(declared, str):
+        declared = [declared]
+    return declared if isinstance(declared, dict) else dict.fromkeys(declared)
+
+
+def event_context(event):
+    return {'github.event_name': event, 'github.workspace': '/workspace', 'github.sha': 'a' * 40,
+            'github.ref': 'refs/heads/main' if event == 'push' else 'refs/pull/1/merge',
+            'github.repository': REPOSITORY, 'github.run_id': 1, 'github.run_attempt': 1,
+            'runner.os': 'macOS', 'runner.arch': 'ARM64', 'runner.temp': '/runner-temp',
+            'runner.environment': 'github-hosted'}
+
+
+def called_context(file, event, given=None):
+    declared = ((triggers(WORKFLOWS[file]).get('workflow_call') or {}).get('inputs') or {})
+    return event_context(event) | {
+        f'inputs.{name}': None if given is None else given.get(name, spec.get('default'))
+        for name, spec in declared.items()}
+
+
+def runner_label(job, context):
+    label, = job['runs-on'] if isinstance(job['runs-on'], list) else [job['runs-on']]
+    return str(render(label, context))
+
+
+def names_self_hosted_runner(job):
+    return SELF_HOSTED in json.dumps([job.get('runs-on'), job.get('strategy')]).lower()
+
+
+def on_its_runner(job, context):
+    environment = 'self-hosted' if runner_label(job, context) == SELF_HOSTED else 'github-hosted'
+    return context | {'runner.environment': environment}
+
+
+def matrix_rows(job):
+    matrix = dict((job.get('strategy') or {}).get('matrix') or {})
+    include = matrix.pop('include', [])
+    if 'exclude' in matrix or (matrix and include):
+        raise ValueError(f'unsupported matrix: {matrix}')
+    axes = [dict(zip(matrix, values)) for values in itertools.product(*matrix.values())] if matrix else []
+    return [{f'matrix.{key}': value for key, value in row.items()} for row in axes + include or [{}]]
+
+
+def shell_commands(text):
+    text = re.sub(r'(?m)(?:^|[ \t])#.*$|^[ \t]*echo\b[^&;|\n]*$', '', text)
+    return re.sub(r'\s*\\\n\s*', ' ', text)
+
+
+def steps_running(job, command):
+    return [step for step in job.get('steps', []) if command in shell_commands(step.get('run', ''))]
+
+
+def step_running(job, command):
+    found = steps_running(job, command)
+    if len(found) != 1:
+        raise ValueError(f'{len(found)} steps run {command!r}, want 1')
+    return found[0]
+
+
+def step_with_id(job, name):
+    return next(step for step in job['steps'] if step.get('id') == name)
+
+
+def environments(file, job):
+    return [env for env in (WORKFLOWS[file].get('env'), job.get('env'),
+                            *(step.get('env') for step in job['steps'])) if env]
+
+
+def clean_environment():
+    return {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+
+
+def stand_in(directory, name, text):
+    file = directory / name
+    file.write_text(text)
+    file.chmod(0o755)
+    return file
+
+
+def run_step(step, context, cwd, env, prefix=''):
+    options = {None: ['-e'], 'bash': ['--noprofile', '--norc', '-eo', 'pipefail']}[step.get('shell')]
+    with tempfile.TemporaryDirectory() as temporary:
+        output = Path(temporary) / 'output'
+        output.touch()
+        given = {name: shell_text(render(value, context)) for name, value in (step.get('env') or {}).items()}
+        result = subprocess.run(['bash', *options, '-c', prefix + render(step['run'], context)],
+                                cwd=cwd / step.get('working-directory', '.'), stdin=subprocess.DEVNULL,
+                                env=env | given | {'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': os.devnull},
+                                capture_output=True, text=True)
+        return result, dict(line.split('=', 1) for line in output.read_text().splitlines())
+
+
+def run_job(job, context, cwd, env):
+    env = env | {name: shell_text(render(value, context)) for name, value in (job.get('env') or {}).items()}
+    state = 'success'
+    for step in job['steps']:
+        if 'run' in step and runs(step.get('if'), context, state):
+            result, _ = run_step(step, context, cwd, env)
+            if result.returncode and not step.get('continue-on-error'):
+                state = 'failure'
+    return state
+
+
+def select_components(paths, labels=(), head_repo=REPOSITORY, **override):
+    job = WORKFLOWS['pull-request.yml']['jobs']['select']
+    name, = set(re.findall(r'steps\.([\w-]+)\.outputs', json.dumps(job['outputs'])))
+    step = step_with_id(job, name)
+    context = event_context('pull_request') | {
+        'github.token': 'test-token', 'github.event.pull_request.number': 1,
+        'github.event.pull_request.changed_files': len(paths),
+        'github.event.pull_request.head.repo.full_name': head_repo,
+        'github.event.pull_request.labels.*.name': list(labels)}
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        stand_in(directory, 'gh', '#!/bin/sh\nprintf "%s\\n" "$CHANGED_PATHS"\n')
+        env = dict(clean_environment(), PATH=str(directory) + os.pathsep + os.environ['PATH'],
+                   CHANGED_PATHS='\n'.join(paths), GITHUB_REPOSITORY=REPOSITORY)
+        result, outputs = run_step(dict(step, env=step['env'] | override), context, directory, env,
+                                   MAPFILE_FOR_BASH_3)
+    if result.returncode:
+        raise ValueError(result.stderr)
+    context = {f'steps.{step["id"]}.outputs.{name}': value for name, value in outputs.items()}
+    return {name: render(value, context) for name, value in job['outputs'].items()}
+
+
+def scheduled(jobs, context):
+    def ancestors(name):
+        needs = jobs[name].get('needs') or []
+        direct = {needs} if isinstance(needs, str) else set(needs)
+        return direct.union(*map(ancestors, direct))
+
+    def starts(name):
+        state = 'success' if all(map(starts, ancestors(name))) else 'skipped'
+        return runs(jobs[name].get('if'), context, state)
+
+    return {name: job for name, job in jobs.items() if starts(name)}
+
+
+def pull_request_jobs(paths, **pull_request):
+    outputs = select_components(paths, **pull_request)
+    context = event_context('pull_request') | {f'needs.select.outputs.{k}': v for k, v in outputs.items()}
+    for name, job in scheduled(WORKFLOWS['pull-request.yml']['jobs'], context).items():
+        if 'uses' not in job:
+            yield 'pull-request.yml', name, job, context
+            continue
+        file = Path(job['uses']).name
+        called = called_context(file, 'pull_request',
+                                {k: render(v, context) for k, v in (job.get('with') or {}).items()})
+        for child, child_job in scheduled(WORKFLOWS[file]['jobs'], called).items():
+            yield file, child, child_job, called
+
+
+def push_jobs(file):
+    context = called_context(file, 'push')
+    for name, job in scheduled(WORKFLOWS[file]['jobs'], context).items():
+        yield file, name, job, context
+
+
+def with_step_outcomes(job, context, output):
+    outputs = set(re.findall(r'steps\.[\w-]+\.outputs\.[\w-]+', json.dumps(job)))
+    context = on_its_runner(job, context) | dict.fromkeys(outputs, output)
+    for step in job.get('steps', []):
+        if 'id' in step:
+            context[f'steps.{step["id"]}.outcome'] = 'success' if runs(step.get('if'), context) else 'skipped'
+    return context
+
+
+def shards_run_by(jobs):
+    jobs = list(jobs)
+    cached, uncached = (shards_run_with(jobs, output) for output in ('true', ''))
+    if cached != uncached:
+        raise ValueError(f'cache hits change the shards: {cached} != {uncached}')
+    return cached
+
+
+def shards_run_with(jobs, output):
+    found = []
+    for file, _, job, context in jobs:
+        for row in matrix_rows(job):
+            scope = with_step_outcomes(job, context | row, output)
+            platform = 'linux' if runner_label(job, scope).startswith('ubuntu') else 'macos'
+            for step in steps_running(job, 'scripts/check.sh daemon test'):
+                if runs(step.get('if'), scope):
+                    env = {name: value for source in (WORKFLOWS[file], job, step)
+                           for name, value in (source.get('env') or {}).items()}
+                    found.append((platform, *(str(render(env['DAEMON_TEST_' + name], scope)) for name in
+                                              ('SHARD_KIND', 'SHARD_INDEX', 'SHARD_COUNT', 'INTEGRATION_SHARDS'))))
+    return sorted(found)
+
+
+def full_shard_set(platform, integration_count):
+    single = [(platform, kind, '1', '1', str(integration_count)) for kind in ('rest', *shards.SINGLE_PACKAGE_SHARDS)]
+    return sorted(single + [(platform, 'integration', str(index), str(integration_count), str(integration_count))
+                            for index in range(1, integration_count + 1)])
+
+
+def broken_results(good):
+    for child in good:
+        opposite = 'success' if good[child]['result'] == 'skipped' else 'skipped'
+        for result in ('failure', 'cancelled', opposite):
+            yield f'{child} {result}', good | {child: dict(good[child], result=result)}
+        yield f'{child} missing', {name: value for name, value in good.items() if name != child}
+    yield 'unexpected child', good | {'unexpected': {'result': 'success', 'outputs': {}}}
+
+
+def commit_tree(directory, files):
+    env = clean_environment() | {'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+
+    def git(*arguments):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *arguments],
+                              cwd=directory, env=env, check=True, capture_output=True, text=True).stdout.strip()
+    git('init', '-q')
+    for change in files:
+        for name, text in change.items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_text(text)
+        git('add', '-A')
+        git('commit', '-q', '-m', 'fixture')
+    return lambda path: git('rev-parse', f'HEAD:{path}')
+
+
+def cache_steps(job, path):
+    return [step for step in job.get('steps', []) if step.get('uses', '').startswith('actions/cache')
+            and os.path.normpath(step['with']['path'].strip()) == path]
+
+
+def cache_writers(path, prefix):
+    return [job for workflow in WORKFLOWS.values() for job in workflow['jobs'].values()
+            if any(step['with']['key'].startswith(prefix) for step in cache_steps(job, path))
+            and any('/restore@' not in step['uses'] for step in cache_steps(job, path))]
+
+
+def convergence_bundle_flags(no_debug_info):
+    script = (root / 'scripts/run-convergence.sh').read_text()
+    option, = re.findall(r'--no-debug-info\) (debug_info_args=\(.*?\))', script)
+    build, = re.findall(r'^ *(build_args=\(.*\))$', script, re.M)
+    commands = [option] * no_debug_info + [build, 'printf "%s\\n" "${build_args[@]}"']
+    printed = subprocess.run(['bash', '-c', '\n'.join(commands)],
+                             capture_output=True, text=True, check=True, env=clean_environment())
+    return sorted(printed.stdout.split())
+
+
+def go_builds(text):
+    builds = {}
+    for arguments in re.findall(r'\bgo build ([^\n)]*)', shell_commands(text)):
+        words = shlex.split(arguments)
+        output = words.index('-o')
+        builds[words[-1]] = sorted(words[:output] + words[output + 2:-1])
+    return builds
+
 
 class Coverage(unittest.TestCase):
     def test_partition_exact_union_and_stable_new_removed_names(self):
@@ -283,854 +659,343 @@ class Coverage(unittest.TestCase):
         with self.assertRaises(ValueError):
             shards.gate({'tests': {'result': 'success'}}, ['tests'], ['tests'])
 
-    def test_workflow_wires_complete_matrices_and_tested_gate_predicate(self):
-        workflow = (root / '.github/workflows/daemon-ci.yml').read_text()
-        jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', workflow, re.M | re.S))
-        rows = r'- \{kind: (\w+), index: (\d+), count: (\d+)\}'
-        for platform in ['linux', 'macos']:
-            gate = jobs[platform]
-            needs = re.search(r'^    needs: \[(.*?)\]', gate, re.M).group(1).split(', ')
-            self.assertEqual(set(needs), ({'linux-build', 'linux-lint', 'linux-tests'} if platform == 'linux'
-                                         else {'macos-tests', 'macos-main'}))
-            if platform == 'linux':
-                self.assertIn('    if: always()\n', gate)
-            else:
-                self.assertIn("    if: always() && (github.event_name == 'push' || !inputs.darwin_in_convergence)\n",
-                              gate)
-            self.assertIn('toJSON(needs)', gate)
-            self.assertIn('daemon-test-shards.py gate', gate)
-            self.assertIn('runs-on: ubuntu-latest', gate)
-            tests = jobs[platform + '-tests']
-            self.assertIn('fail-fast: false', tests)
-            self.assertIn('fetch-depth: 2', tests)
-            self.assertIn('bash scripts/check.sh daemon test', tests)
-            # A PR's macOS job runs the declared darwin selection; the full
-            # rest shard runs there only after the merge, in macos-main.
-            single = ([('rest', '1', '1'), ('freesided', '1', '1'), ('store', '1', '1'),
-                       ('engine', '1', '1'), ('publish', '1', '1')] if platform == 'linux'
-                      else [('darwin', '1', '1')])
-            self.assertEqual([r for r in re.findall(rows, tests) if r[0] != 'integration'], single)
-            self.assertIn('DAEMON_TEST_INTEGRATION_SHARDS: 3', tests)
-            # Evidence from any attempt is safe to read only after the gate
-            # has required every child's current result to succeed, and only
-            # because a successful shard always uploads its own attempt.
-            self.assertIn('          pattern: daemon-' + platform + '-*-${{ github.run_id }}-*\n', gate)
-            self.assertLess(gate.index('daemon-test-shards.py gate'), gate.index('actions/download-artifact'))
-            upload = re.search(r'^      - name: Upload test evidence\n(.*?)(?=^      - |\Z)', tests, re.M | re.S).group(1)
-            self.assertIn('        if: always()\n', upload)
-            self.assertIn('          if-no-files-found: error\n', upload)
-            self.assertIn('          name: daemon-' + platform + '-${{ matrix.kind }}-${{ matrix.index }}-'
-                          '${{ github.run_id }}-${{ github.run_attempt }}\n', upload)
-            self.assertNotIn('go-build-${{ runner.os }}-${{ matrix.index }}', tests)
-        # Linux runs the rest shard and every integration shard on both events.
-        linux = jobs['linux-tests']
-        integration_rows = [(int(i), int(n)) for kind, i, n in re.findall(rows, linux) if kind == 'integration']
-        self.assertEqual(integration_rows, [(i, 3) for i in range(1, 4)])
-        self.assertIn('--expected linux-build linux-lint linux-tests\n', jobs['linux'])
-        # Lint runs beside build and vet. Its cache key never falls back across
-        # salts (#2127), only a main push saves it, and it writes no build cache.
-        lint, build = jobs['linux-lint'], jobs['linux-build']
-        self.assertIn('golangci/golangci-lint-action@v8', lint)
-        self.assertRegex(lint, r'key: daemon-lint-v1-.*-\$\{\{ github.sha \}\}\n')
-        self.assertEqual(lint.count('-${{ env.GOFLAGS }}-'), 2)
-        self.assertIn('      GOFLAGS: -trimpath\n', lint)
-        self.assertIn("      - name: Save golangci-lint cache\n        if: github.event_name == 'push'\n", lint)
-        self.assertEqual(lint.count('actions/cache/save'), 1)
-        self.assertNotIn('golangci-lint', build)
-        self.assertNotIn('GOLANGCI_LINT_VERSION', build)
-        self.assertIn('run: bash scripts/check.sh daemon build vet\n', build)
-        build_step_list = re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', build, re.M | re.S)
-        build_titles = [title for title, _ in build_step_list]
-        build_steps = dict(build_step_list)
-        warm_lint = 'Warm test-package export data for lint'
-        self.assertEqual(build_titles.count(warm_lint), 1)
-        self.assertEqual(build_steps[warm_lint],
-                         "        if: github.event_name == 'push'\n"
-                         '        working-directory: daemon\n'
-                         '        run: go list -trimpath -pgo=off -buildvcs=false -export -compiled -test -deps ./... >/dev/null\n')
-        self.assertLess(build_titles.index('build, vet (scripts/check.sh)'), build_titles.index(warm_lint))
-        self.assertLess(build_titles.index(warm_lint), build_titles.index('Record static-job cache size'))
-        self.assertIn('daemon-test-shards.py verify evidence/*/execution.json', jobs['linux'])
-        self.assertNotIn("github.event_name != 'push'", linux)
-        namespace = "${{ matrix.kind == 'integration' && 'integration' || 'rest' }}-${{ hashFiles('daemon/go.sum') }}-"
-        self.assertEqual(linux.count(namespace), 2)
-        self.assertNotIn('${{ matrix.kind }}-${{ hashFiles', linux)
-        linux_steps = dict(re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', linux, re.M | re.S))
-        compile_own = 'Compile the freesided, store, engine, and publish test binaries for the saved cache'
-        self.assertEqual(linux_steps[compile_own],
-                         "        if: github.event_name == 'push' && matrix.kind == 'rest'\n"
-                         '        working-directory: daemon\n'
-                         "        run: go test -trimpath -count=1 -run '^$' "
-                         './cmd/freesided ./internal/store ./internal/engine ./internal/publish\n')
-        titles = list(linux_steps)
-        self.assertLess(titles.index('test (scripts/check.sh)'), titles.index(compile_own))
-        self.assertLess(titles.index(compile_own), titles.index("Trim the build cache to this job's outputs"))
-        # macOS: a PR runs the darwin selection alone, restores the rest
-        # namespace, and saves no cache; a push to main runs the full rest
-        # shard and the three integration shards in one job, warms the cache
-        # with every test binary, and is the only macOS cache writer.
-        macos_tests = jobs['macos-tests']
-        self.assertEqual(re.findall(rows, macos_tests), [('darwin', '1', '1')])
-        self.assertRegex(macos_tests, r'key: daemon-build-v2-.*-rest-.*\$\{\{ github.sha \}\}\n')
-        self.assertNotIn('${{ matrix.kind }}-${{ hashFiles', macos_tests)
-        self.assertIn("    if: github.event_name != 'push' && !inputs.darwin_in_convergence\n", macos_tests)
-        self.assertIn('bash scripts/check.sh daemon build', macos_tests)
-        self.assertIn("    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}\n", macos_tests)
-        self.assertNotIn('actions/cache/save', macos_tests)
-        daemon_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', workflow, re.M | re.S).group(1)
-        daemon_darwin_input = re.search(r'^      darwin_in_convergence:\n(.*?)(?=^      \S|\Z)',
-                                        daemon_call, re.M | re.S).group(1)
-        self.assertIn('        type: boolean\n', daemon_darwin_input)
-        self.assertIn('        default: false\n', daemon_darwin_input)
-        wait = jobs['macos-main-wait']
-        self.assertIn('    name: macos-main queue wait\n', wait)
-        wait_name = re.search(r'^    name: (.+)$', wait, re.M).group(1)
-        self.assertIsNone(re.match(r'^(linux|macos) \(', wait_name))
-        self.assertIn('    runs-on: ubuntu-latest\n', wait)
-        self.assertIn("    if: github.event_name == 'push'\n", wait)
-        self.assertIn('    timeout-minutes: 35\n', wait)
-        self.assertIn('    permissions:\n      contents: read\n      actions: read\n', wait)
-        self.assertNotIn('actions: read', workflow.split('\njobs:\n', 1)[0])
-        self.assertNotIn('actions/checkout', wait)
-        self.assertNotIn('actions/cache/save', wait)
-        for env_default in (
-            'SETTLE_SECONDS: "180"',
-            'POLL_SECONDS: "60"',
-            'QUIET_POLLS: "2"',
-            'MAX_WAIT_SECONDS: "1500"',
-            'ACTIVE_WINDOW_SECONDS: "3600"',
-        ):
-            self.assertIn('          ' + env_default + '\n', wait)
-        for linux_job in ('linux-build', 'linux-lint', 'linux-tests', 'linux'):
-            self.assertNotIn('macos-main-wait', jobs[linux_job], linux_job)
-        main = jobs['macos-main']
-        self.assertIn("    if: github.event_name == 'push'\n", main)
-        self.assertIn('    needs: [macos-main-wait]\n', main)
-        self.assertIn('    runs-on: fleet-mini\n', main)
-        self.assertIn('fetch-depth: 2', main)
-        self.assertLess(main.index("go test -trimpath -count=1 -run '^$' ./..."), main.index('bash scripts/check.sh daemon test'))
-        # The cache this job saves is the one the PR darwin shard and the
-        # convergence job restore, so it runs their build too.
-        self.assertLess(main.index('run: bash scripts/check.sh daemon build\n'),
-                        main.index("go test -trimpath -count=1 -run '^$' ./..."))
-        shard_steps = re.findall(r'DAEMON_TEST_SHARD_KIND: (\w+)\n *DAEMON_TEST_SHARD_INDEX: (\d+)\n'
-                                 r' *DAEMON_TEST_SHARD_COUNT: (\d+)\n *DAEMON_TEST_INTEGRATION_SHARDS: (\d+)\n'
-                                 r' *DAEMON_TEST_EVIDENCE_DIR: \$\{\{ github.workspace \}\}/evidence/([\w-]+)\n'
-                                 r' *run: bash scripts/check.sh daemon test\n', main)
-        self.assertEqual(shard_steps, [('rest', '1', '1', '3', 'rest'), ('freesided', '1', '1', '3', 'freesided'),
-                                       ('store', '1', '1', '3', 'store'), ('engine', '1', '1', '3', 'engine'),
-                                       ('publish', '1', '1', '3', 'publish')] +
-                         [('integration', str(i), '3', '3', f'integration-{i}') for i in range(1, 4)])
-        self.assertEqual(main.count('bash scripts/check.sh daemon test'), 8)
-        main_steps = dict(re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', main, re.M | re.S))
-        self.assertIn('        id: compile\n', main_steps['Compile every test binary'])
-        keep_going = "        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}\n"
-        shard_titles = [title for title in main_steps if title.startswith('test, ')]
-        self.assertEqual(len(shard_titles), 8)
-        self.assertNotIn('        if:', main_steps[shard_titles[0]])
-        for title in shard_titles[1:]:
-            self.assertIn(keep_going, main_steps[title])
-        self.assertIn('for shard in rest freesided store engine publish integration-1 integration-2 integration-3; do\n', main)
-        self.assertIn('metadata --evidence-dir "evidence/$shard"', main)
-        upload = re.search(r'^      - name: Upload test evidence\n(.*?)(?=^      - )', main, re.M | re.S).group(1)
-        self.assertIn('        if: always()\n', upload)
-        self.assertIn('          if-no-files-found: error\n', upload)
-        self.assertIn('          name: daemon-macos-main-${{ github.run_id }}-${{ github.run_attempt }}\n', upload)
-        self.assertIn("        if: github.event_name == 'push'\n        uses: actions/cache/save@v4", main)
-        self.assertRegex(main, r'key: daemon-build-v2-.*-rest-.*\$\{\{ github.sha \}\}\n')
-        # Each main-push cache writer trims the restored cache to the entries
-        # its own run used before saving, so a saved entry holds the tree's
-        # outputs rather than a rolling history. Jobs that save nothing trim
-        # nothing: there it would only cost time.
-        backdate = 'Back-date restored build cache mtimes'
-        backdate_run = (
-            '        env:\n'
-            '          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}\n'
-            '          JOB_START: ${{ steps.go-cache.outputs.start }}\n'
-            '        run: |\n'
-            "          python3 -I - <<'PY'\n"
-            '          import os\n'
-            '\n'
-            '          cache_dir = os.environ["GOCACHE_DIR"]\n'
-            '          target = int(os.environ["JOB_START"]) - 7200\n'
-            '          if os.path.isdir(cache_dir):\n'
-            '              with os.scandir(cache_dir) as buckets:\n'
-            '                  for bucket in buckets:\n'
-            '                      if not bucket.is_dir(follow_symlinks=False):\n'
-            '                          continue\n'
-            '                      try:\n'
-            '                          with os.scandir(bucket.path) as entries:\n'
-            '                              for entry in entries:\n'
-            '                                  try:\n'
-            '                                      os.utime(entry.path, (target, target), follow_symlinks=False)\n'
-            '                                  except FileNotFoundError:\n'
-            '                                      pass\n'
-            '                      except FileNotFoundError:\n'
-            '                          pass\n'
-            '          PY\n')
-        trim = "Trim the build cache to this job's outputs"
-        trim_run = (
-            '        env:\n'
-            '          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}\n'
-            '          JOB_START: ${{ steps.go-cache.outputs.start }}\n'
-            '        run: |\n'
-            '          # Go bumps an entry\'s mtime when it uses one at least an hour old,\n'
-            '          # so everything this job compiled or read is newer than an hour\n'
-            '          # before it started; the rest is history from earlier pushes.\n'
-            '          age=$(( ($(date +%s) - JOB_START) / 60 + 61 ))\n'
-            '          find "$GOCACHE_DIR" -mindepth 2 -maxdepth 2 -mmin +"$age" -exec rm -rf {} +\n'
-            '          du -sk "$GOCACHE_DIR" >evidence/cache-trimmed.txt\n')
-        push = "github.event_name == 'push'"
-        for name, first_go, record, upload, if_push in [
-                ('linux-build', 'build, vet (scripts/check.sh)', 'Record static-job cache size',
-                 'Upload static-job evidence', push),
-                ('linux-tests', 'test (scripts/check.sh)', 'Record cache size after tests',
-                 'Upload test evidence',
-                 push + " && matrix.index == 1 && (matrix.kind == 'rest' || matrix.kind == 'integration')"),
-                ('macos-main', 'build (scripts/check.sh)', 'Record cache size after tests',
-                 'Upload test evidence', push)]:
-            steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      - |\Z)', jobs[name], re.M | re.S)
-            titles = [title.removeprefix('name: ') for title, _ in steps]
-            bodies = dict(zip(titles, (body for _, body in steps)))
-            self.assertEqual(titles.count(backdate), 1, name)
-            self.assertEqual(titles.index('Cache Go build output') + 1, titles.index(backdate), name)
-            self.assertLess(titles.index(backdate), titles.index(first_go), name)
-            self.assertEqual(bodies[backdate], '        if: ' + if_push + '\n' + backdate_run, name)
-            self.assertEqual(titles.count(trim), 1, name)
-            self.assertLess(titles.index(record), titles.index(trim), name)
-            self.assertLess(titles.index(trim), titles.index(upload), name)
-            self.assertLess(titles.index(upload), titles.index('Save Go build output'), name)
-            self.assertEqual(bodies[trim], '        if: ' + if_push + '\n' + trim_run, name)
-            self.assertIn('        if: ' + if_push + '\n', bodies['Save Go build output'], name)
-            self.assertIn('echo "start=$(date +%s)" >>"$GITHUB_OUTPUT"', bodies['Resolve Go cache paths'], name)
-        self.assertNotIn(backdate, macos_tests)
-        self.assertNotIn(backdate, lint)
-        self.assertNotIn(trim, macos_tests)
-        gate = jobs['macos']
-        self.assertIn("EXPECTED: ${{ github.event_name == 'push' && 'macos-main' || 'macos-tests' }}", gate)
-        self.assertIn("SKIPPED: ${{ github.event_name == 'push' && 'macos-tests' || 'macos-main' }}", gate)
-        self.assertIn('gate --needs "$NEEDS" --expected "$EXPECTED" --skipped "$SKIPPED"', gate)
-        self.assertIn("SHARDS: ${{ github.event_name == 'push' && 'all' || 'darwin' }}", gate)
-        self.assertIn('find evidence -name execution.json -print0 | xargs -0 python3 scripts/daemon-test-shards.py '
-                      'verify --shards "$SHARDS"', gate)
-        self.assertIn('  workflow_call:', workflow)
-        self.assertNotIn('race', workflow)
-        caller = (root / '.github/workflows/pull-request.yml').read_text()
-        caller_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
-                                      caller.split('\njobs:\n', 1)[1], re.M | re.S))
-        self.assertNotIn('actions: read', caller.split('\njobs:\n', 1)[0])
-        self.assertIn('    permissions:\n      contents: read\n      actions: read\n', caller_jobs['daemon'])
-        selector = re.search(r'          select_component daemon (.*?)(?=\n          select_component)',
-                             caller, re.S).group(1)
-        for helper in ('scripts/daemon-test-shards.py', 'scripts/daemon-test-shards.json'):
-            self.assertIn(helper, selector)
-            self.assertIn('      - "' + helper + '"', workflow)
-        app_selector = re.search(r'          select_component app (.*?)(?=\n          select_component)',
-                                 caller, re.S).group(1)
-        convergence_selector = re.search(
-            r'          select_component convergence (.*?)(?=\n          select_component)', caller, re.S).group(1)
-        app_push = (root / '.github/workflows/app-ci.yml').read_text()
-        for helper in ('scripts/swift-build-warm.sh', 'scripts/swift-build-times.py',
-                       'scripts/swift-fixed-env.sh'):
-            self.assertIn(helper, app_selector)
-            self.assertIn(helper, convergence_selector)
-            self.assertIn('      - "' + helper + '"', app_push)
-        self.assertIn('scripts/run-ephemeral-client.sh', convergence_selector)
-        # The PR's macOS Swift tests run in the convergence job when app is
-        # selected; app-ci.yml itself requests no macOS job on push and no
-        # macOS test job at all, so a PR asks for three macOS jobs, not five.
-        self.assertIn("    with:\n      app_tests: ${{ needs.select.outputs.app == 'true' }}\n"
-                      "      daemon_darwin: ${{ needs.select.outputs.darwin_in_convergence == 'true' }}\n", caller)
-        self.assertIn("    uses: ./.github/workflows/daemon-ci.yml\n"
-                      "    with:\n      darwin_in_convergence: ${{ needs.select.outputs.darwin_in_convergence == 'true' }}\n",
-                      caller)
-        self.assertIn("      darwin_in_convergence: ${{ steps.select.outputs.darwin_in_convergence }}\n", caller)
-        convergence = (root / '.github/workflows/convergence-ci.yml').read_text()
-        no_debug_info = '-debug-info-format none'
-        swift_build_cache = ("          path: app/.build\n"
-                             "          key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-"
-                             "${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-"
-                             "${{ steps.swift-key.outputs.toolchain }}-"
-                             "${{ steps.swift-key.outputs.tree }}\n")
-        self.assertIn('    inputs:\n      app_tests:\n', convergence)
-        conv_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', convergence, re.M | re.S).group(1)
-        conv_darwin_input = re.search(r'^      daemon_darwin:\n(.*?)(?=^      \S|\Z)',
-                                      conv_call, re.M | re.S).group(1)
-        self.assertIn('        type: boolean\n', conv_darwin_input)
-        self.assertIn('        default: false\n', conv_darwin_input)
-        self.assertNotIn('\n  push:', convergence)
-        self.assertNotIn('actions/cache/save', convergence)
-        self.assertNotIn(trim, convergence)
-        self.assertIn("CONVERGENCE_ALL_TESTS: ${{ inputs.app_tests && '1' || '' }}", convergence)
-        self.assertIn('-rest-${{ hashFiles', convergence)
-        # The swift-format gate (#3292) starts in the background before the
-        # pass and is collected after it, even when the pass failed, and
-        # its drift check never formats a file under app/: it formats a
-        # copy under $RUNNER_TEMP, so the build's sources keep their times.
-        def step(name):
-            return re.search(r'^      - name: ' + re.escape(name) + r'\n(.*?)(?=^      (?:- |#)|\Z)',
-                             convergence, re.M | re.S).group(1)
-        start, collect = step('Start the swift-format gate'), step('Collect the swift-format gate')
-        self.assertIn('        id: format-gate\n        if: inputs.app_tests\n', start)
-        self.assertIn(") >\"$gate/log\" 2>&1 </dev/null &\n", start)
-        self.assertIn('bash scripts/check.sh app format || status=1\n', start)
-        self.assertIn('-C "$gate/$copy"', start)
-        self.assertIn('(cd "$gate/formatted" && xcrun swift-format format --in-place', start)
-        self.assertIn('git -C "$gate" diff --no-index --exit-code source formatted\n', start)
-        self.assertEqual(convergence.count('format --in-place'), 1)
-        self.assertIn("        if: ${{ !cancelled() && steps.format-gate.outcome == 'success' }}\n", collect)
-        self.assertIn('exit "$(cat "$gate/status")"\n', collect)
-        self.assertNotIn('continue-on-error', collect)
-        self.assertLess(convergence.index('- name: Verify pinned swift-format version\n'),
-                        convergence.index('- name: Start the swift-format gate\n'))
-        self.assertLess(convergence.index('- name: Start the swift-format gate\n'),
-                        convergence.index('- name: Run the convergence pass'))
-        self.assertLess(convergence.index('- name: Run the convergence pass'),
-                        convergence.index('- name: Collect the swift-format gate\n'))
-        swift_build = re.search(r'^      - name: Restore the Swift build\n(.*?)(?=^      (?:- |#))',
-                                convergence, re.M | re.S).group(1)
-        self.assertIn('        id: swift-build\n        uses: actions/cache/restore@v4\n', swift_build)
-        self.assertIn(swift_build_cache, swift_build)
-        exact_key = re.search(r'^          key: (.*)\n', swift_build, re.M).group(1)
-        self.assertTrue(exact_key.endswith('-${{ steps.swift-key.outputs.tree }}'))
-        self.assertIn('          restore-keys: ' + exact_key[:-len('${{ steps.swift-key.outputs.tree }}')] + '\n',
-                      swift_build)
-        prepare = re.search(r'^      - name: Prepare the restored Swift build\n(.*?)(?=^      (?:- |#))',
-                            convergence, re.M | re.S).group(1)
-        self.assertIn("        if: steps.swift-build.outputs.cache-matched-key != '' && "
-                      "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)\n", prepare)
-        self.assertIn('bash scripts/swift-build-warm.sh restore app || status=$?\n', prepare)
-        self.assertIn('if [ "$status" -eq 3 ]; then rm -rf app/.build; '
-                      'elif [ "$status" -ne 0 ]; then exit "$status"; fi\n', prepare)
-        self.assertLess(convergence.index('- name: Restore the Swift build\n'),
-                        convergence.index('- name: Prepare the restored Swift build\n'))
-        self.assertLess(convergence.index('- name: Prepare the restored Swift build\n'),
-                        convergence.index('- name: Run the convergence pass'))
-        self.assertIn("          CONVERGENCE_FIXED_SWIFT_ENV: '1'\n", convergence)
-        self.assertIn("CONVERGENCE_SKIP_BUILD: ${{ steps.swift-build.outputs.cache-hit == 'true' && "
-                      "!inputs.app_tests && '1' || '' }}", convergence)
-        skip = re.search(r"CONVERGENCE_SKIP_BUILD: \$\{\{ (.*?) && '1' \|\| '' \}\}",
-                         step('Run the convergence pass (scripts/check.sh)')).group(1)
-        prepare_if = re.search(r'^        if: (.+)$', prepare, re.M).group(1)
-        for hit, matched, app_tests, should_skip, should_prepare in (
-            ('true', 'exact', False, True, False),
-            ('true', 'exact', True, False, True),
-            ('false', 'prefix', False, False, True),
-            ('false', 'prefix', True, False, True),
-            ('', '', False, False, False),
-            ('', '', True, False, False),
-        ):
-            conditions = {
-                "steps.swift-build.outputs.cache-hit == 'true'": hit == 'true',
-                "steps.swift-build.outputs.cache-hit != 'true'": hit != 'true',
-                "steps.swift-build.outputs.cache-matched-key != ''": bool(matched),
-                "!inputs.app_tests": not app_tests,
-                "inputs.app_tests": app_tests,
-            }
-            def decision(expression):
-                return all(any(conditions[part] for part in term.strip('()').split(' || '))
-                           for term in expression.split(' && '))
-            self.assertEqual(decision(skip), should_skip)
-            self.assertEqual(decision(prepare_if), should_prepare)
-        self.assertLess(convergence.index('- name: Restore the Swift build\n'),
-                        convergence.index('- name: Run the convergence pass'))
-        app = (root / '.github/workflows/app-ci.yml').read_text()
-        app_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', app, re.M | re.S))
-        self.assertEqual({name for name, body in app_jobs.items()
-                          if re.search(r'runs-on: (?:macos|xcode|fleet-mini|\$\{\{ inputs\.macos_runner)', body)},
-                         {'apps', 'apps-mac', 'swift-build-cache'})
-        for job in (app_jobs['apps'], app_jobs['apps-mac']):
-            self.assertIn("    if: github.event_name != 'push'\n", job)
-            self.assertNotIn('swift test', job)
-        mini = app_jobs['swift-build-cache']
-        self.assertIn("    if: github.event_name == 'push'\n", mini)
-        scheduled = (root / '.github/workflows/swift-build-cache.yml').read_text()
-        header, hosted = scheduled.split('\njobs:\n')
-        self.assertEqual(header.split('\non:\n')[1],
-                         "  schedule:\n    - cron: '17 */4 * * *'\n\n"
-                         "permissions:\n  contents: read\n\n"
-                         "concurrency:\n  group: hosted-swift-build-cache\n  cancel-in-progress: false\n")
-        self.assertNotIn('hosted-swift-build-cache', app)
-        self.assertEqual(re.findall(r'^  (\S+):', hosted, re.M), ['swift-build-cache'])
-        self.assertIn("    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'\n", hosted)
-        self.assertIn('    timeout-minutes: 45\n', hosted)
-        self.assertEqual(hosted.count('actions/cache/save'), 1)
-        self.assertNotIn('actions/cache@', hosted)
-        for writer in (mini, hosted):
-            titles = ['actions/checkout@v4', 'Turn Spotlight off', 'Resolve the Swift build key',
-                      'Look up the Swift build', 'Build app/ with its tests']
-            positions = [writer.index(title) for title in titles]
-            self.assertEqual(positions, sorted(positions))
-            lookup = re.search(r'^      - name: Look up the Swift build\n(.*?)(?=^      (?:- |#))',
-                               writer, re.M | re.S).group(1)
-            self.assertIn('        id: swift-build\n        uses: actions/cache/restore@v4\n', lookup)
-            self.assertIn(swift_build_cache + '          lookup-only: true\n', lookup)
-            self.assertNotIn('restore-keys', lookup)
-            self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                          "        working-directory: app\n"
-                          "        run: bash ../scripts/swift-fixed-env.sh swift build "
-                          "--only-use-versions-from-resolved-file --build-tests " + no_debug_info + "\n", writer)
-            self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                          "        uses: actions/cache/save@v4\n        with:\n          path: app/.build\n"
-                          "          key: ${{ steps.swift-build.outputs.cache-primary-key }}\n", writer)
-            record_times = ("      - name: Record the source file times\n"
-                            "        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                            "        run: bash scripts/swift-build-warm.sh save app\n")
-            self.assertIn(record_times, writer)
-            self.assertLess(writer.index('- name: Build app/ with its tests\n'), writer.index(record_times))
-            self.assertLess(writer.index(record_times), writer.index('- name: Save the Swift build\n'))
-        key_steps = [re.search(r'^      - name: Resolve the Swift build key\n(.*?)(?=^      (?:- |#))',
-                               job, re.M | re.S).group(0) for job in (convergence, mini, hosted)]
-        self.assertEqual(key_steps, [key_steps[0]] * 3)
-        self.assertIn('        id: swift-key\n', key_steps[0])
-        pr_runner = "${{ inputs.macos_runner || 'xcode-27' }}"
-        pr_dev_dir = "${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}"
-        self.assertEqual([re.search(r'^    runs-on: (.+)$', job, re.M).group(1)
-                          for job in (convergence, mini, hosted, app_jobs['apps'], app_jobs['apps-mac'])],
-                         [pr_runner, 'fleet-mini', 'xcode-27', pr_runner, pr_runner])
-        self.assertEqual([re.search(r'^      DEVELOPER_DIR: (.+)$', job, re.M).group(1)
-                          for job in (convergence, mini, hosted, app_jobs['apps'], app_jobs['apps-mac'])],
-                         [pr_dev_dir, '/Applications/Xcode.app', '/Applications/Xcode_27.2.app', pr_dev_dir, pr_dev_dir])
-        for job in (convergence, mini, hosted):
-            spotlight = re.search(r'^      - name: Turn Spotlight off\n(.*?)(?=^      (?:- |#))',
-                                  job, re.M | re.S).group(1)
-            self.assertIn("        if: runner.environment != 'self-hosted'\n", spotlight)
-            self.assertIn('        run: sudo mdutil -a -i off\n', spotlight)
-        hosted_guard = "runner.environment != 'self-hosted' && steps.swift-build.outputs.cache-hit != 'true'"
-        hosted_steps = ['Look up the Swift build', 'Restore the SwiftPM mirror',
-                        "Link the SwiftPM mirror into SwiftPM's cache", 'Build app/ with its tests']
-        positions = [hosted.index('- name: ' + title) for title in hosted_steps]
-        self.assertEqual(positions, sorted(positions))
-        self.assertIn('        if: ' + hosted_guard + '\n', hosted[positions[1]:positions[2]])
-        self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n',
-                      hosted[positions[2]:positions[3]])
-        convergence_mirror_if = ("runner.environment != 'self-hosted' && "
-                                 "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)")
-        for job, mirror_if in ((convergence, convergence_mirror_if),
-                               (hosted, hosted_guard),
-                               (app_jobs['apps'], "runner.environment != 'self-hosted'"),
-                               (app_jobs['apps-mac'], "runner.environment != 'self-hosted'")):
-            link = re.search(r'^      - name: Link the SwiftPM mirror into SwiftPM\'s cache\n(.*?)(?=^      (?:- |#))',
-                             job, re.M | re.S).group(1)
-            self.assertIn(f"        if: {mirror_if}\n", link)
-        self.assertIn("          FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions\n",
-                      step('Run the convergence pass (scripts/check.sh)'))
-        self.assertIn("          path: ${{ runner.temp }}/freeside-screenshot-regressions\n",
-                      step('Upload screenshot mismatch renders'))
-        # The writer's build is the bundle run-convergence.sh runs with
-        # --skip-build, so the script's `swift test` arguments stay pinned:
-        # a build flag added there needs the same flag in the writer's
-        # build and a swift-build-vN prefix bump, or a hit would run a
-        # bundle built without it. CI builds without debug info (#3292):
-        # the convergence pass sets CONVERGENCE_NO_DEBUG_INFO, check.sh maps
-        # it to --no-debug-info, and the script adds the writer's flag to
-        # every swift command.
-        # A verification slot adds --disable-sandbox under APP_MACVERIFY,
-        # which no workflow sets, so CI's arguments stay the pinned flag.
-        runner = (root / 'scripts/run-convergence.sh').read_text()
-        self.assertIn('swift_args=(--only-use-versions-from-resolved-file '
-                      '${sandbox_args[@]+"${sandbox_args[@]}"} '
-                      '${debug_info_args[@]+"${debug_info_args[@]}"})\n', runner)
-        self.assertIn('  build_args=(--build-tests --only-use-versions-from-resolved-file '
-                      '${sandbox_args[@]+"${sandbox_args[@]}"} '
-                      '${debug_info_args[@]+"${debug_info_args[@]}"})\n', runner)
-        self.assertIn('  library_args=(--target FreesideCore --only-use-versions-from-resolved-file '
-                      '${sandbox_args[@]+"${sandbox_args[@]}"} '
-                      '${debug_info_args[@]+"${debug_info_args[@]}"})\n', runner)
-        self.assertEqual(re.findall(r'^ *swift_build (.*)$', runner, re.M),
-                         ['"${library_args[@]}"', '"${build_args[@]}"'])
-        self.assertEqual(re.findall(r'debug_info_args=\(([^)]*)\)', runner), ['', no_debug_info])
-        self.assertIn('    --no-debug-info) debug_info_args=(' + no_debug_info + ') ;;\n', runner)
-        self.assertIn("          CONVERGENCE_NO_DEBUG_INFO: '1'\n", step('Run the convergence pass (scripts/check.sh)'))
-        check = (root / 'scripts/check.sh').read_text()
-        self.assertIn('${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info} \\\n'
-                      '    ${CONVERGENCE_FIXED_SWIFT_ENV:+--fixed-swift-env}\n', check)
-        self.assertEqual(re.findall(r'^ *sandbox_args=\((.*)\)$', runner, re.M),
-                         ['', '--disable-sandbox'])
-        self.assertIn('if [[ -n "${APP_MACVERIFY:-}" ]]; then\n'
-                      '  sandbox_args=(--disable-sandbox)\nfi\n', runner)
-        scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
-        scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', scripts_ci, re.M | re.S))
-        self.assertIn("    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}\n", scripts_jobs['mac-installer'])
-        for workflow in sorted((root / '.github/workflows').glob('*.y*ml')):
-            workflow_text = workflow.read_text()
-            self.assertNotIn('APP_MACVERIFY', workflow_text, workflow.name)
-            self.assertIsNone(
-                re.search(
-                    r'(?im)^[ \t]*runs-on:[ \t]*(?:[^\n#]*(?<![\w-])macos-26(?![\w-])|'
-                    r'(?:(?:#[^\n]*)?\n(?:[ \t]+-[ \t]+[^\n]*\n)*?[ \t]+-[ \t]+["\']?macos-26(?![\w-])))',
-                    workflow_text,
-                ),
-                workflow.name,
-            )
-        self.assertEqual(re.findall(r'^ *swift_args\+=\((.*)\)$', runner, re.M),
-                         ['--filter FreesideConvergenceTests', '--skip-build'])
-        build_line = '        ${build_env[@]+"${build_env[@]}"} swift build "$@"\n'
-        self.assertEqual(re.findall(r'^[^#\n]*\bswift build\b.*$', runner, re.M),
-                         ['    echo "running: swift build $*" >&2', build_line.rstrip('\n')])
-        self.assertIn('  if [[ -n "$fixed_swift_env" ]]; then\n'
-                      '    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")\n  fi\n', runner)
-        convergence_only = runner.index('if [[ -z "$all_tests" ]]; then\n  echo "running: swift test')
-        self.assertLess(runner.index(build_line), runner.index('  swift_build "${library_args[@]}"\n'))
-        self.assertLess(runner.index('  swift_build "${build_args[@]}"\n'),
-                        runner.index('\nswift_args+=(--skip-build)\n'))
-        self.assertLess(runner.index('\nswift_args+=(--skip-build)\n'), convergence_only)
-        swift_tests = re.findall(r'^.*\bswift test "\$\{.*$', runner, re.M)
-        self.assertEqual(len(swift_tests), 3)
-        for line in swift_tests:
-            self.assertNotIn('build_env', line)
-        self.assertEqual(re.findall(r'^[^#\n]*swift-fixed-env\.sh.*$', runner, re.M),
-                         ['    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")'])
-        harness_cache = ("          path: .convergence-harness\n"
-                         "          key: convergence-harness-v2-${{ runner.os }}-${{ runner.arch }}-"
-                         "${{ steps.harness-key.outputs.tree }}\n")
-        harness_miss = "        if: steps.harness.outputs.cache-hit != 'true'\n"
-        harness_keys = [re.search(r'^      - name: Resolve the convergence harness key\n(.*?)(?=^      (?:- |#))',
-                                  job, re.M | re.S).group(0) for job in (convergence, main)]
-        self.assertEqual(harness_keys[0], harness_keys[1])
-        self.assertIn('        id: harness-key\n', harness_keys[0])
-        self.assertIn('tree="$(git rev-parse HEAD:daemon)"\n', harness_keys[0])
-        restore = re.search(r'^      - name: Restore the convergence harness\n(.*?)(?=^      (?:- |#))',
-                            convergence, re.M | re.S).group(1)
-        self.assertIn('        id: harness\n        uses: actions/cache/restore@v4\n', restore)
-        self.assertIn(harness_cache, restore)
-        self.assertNotIn('restore-keys', restore)
-        self.assertNotIn('lookup-only', restore)
-        reader_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|\Z)', convergence, re.M | re.S)
-        reader = {title.removeprefix('name: '): body for title, body in reader_steps}
-        go_needed = "        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin\n"
-        for title in ('uses: actions/setup-go@v5', 'Resolve Go cache paths',
-                      'Restore Go build output'):
-            self.assertIn(go_needed, reader[title], title)
-        self.assertIn(
-            "        if: runner.environment != 'self-hosted' && "
-            "(steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin)\n",
-            reader['Cache Go modules'],
-        )
-        for job in (macos_tests, main):
-            mod_cache = re.search(r'^      - name: Cache Go modules\n(.*?)(?=^      (?:- |#)|\Z)',
-                                  job, re.M | re.S).group(1)
-            self.assertIn("        if: runner.environment != 'self-hosted'\n", mod_cache)
-        build_prefix = ("daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-"
-                        "${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-")
-        for job, title in ((macos_tests, 'Cache Go build output'), (main, 'Cache Go build output'),
-                           (convergence, 'Restore Go build output')):
-            self.assertIn('    env:\n      GOCACHE: ${{ github.workspace }}/.go-build-cache\n', job)
-            self.assertIn('echo "build=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"\n', job)
-            build_restore = re.search(r'^      - name: ' + title + r'\n(.*?)(?=^      - )',
-                                      job, re.M | re.S).group(1)
-            self.assertIn('        id: go-build-cache\n', build_restore)
-            self.assertEqual(build_restore.split('        with:\n')[1],
-                             '          path: .go-build-cache\n'
-                             '          key: ' + build_prefix + '${{ github.sha }}\n'
-                             '          restore-keys: |\n'
-                             '            ' + build_prefix + '\n')
-            self.assertIn('        uses: actions/cache/restore@v4\n', build_restore)
-        self.assertIn("        if: github.event_name == 'push'\n"
-                      "        uses: actions/cache/save@v4\n"
-                      "        with:\n"
-                      "          path: .go-build-cache\n"
-                      "          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}\n",
-                      main_steps['Save Go build output'])
-        self.assertIn('          fetch-depth: 2\n', reader['uses: actions/checkout@v4'])
-        reader_titles = [title.removeprefix('name: ') for title, _ in reader_steps]
-        self.assertLess(reader_titles.index('Restore the convergence harness'),
-                        reader_titles.index('uses: actions/setup-go@v5'))
-        self.assertIn('        if: inputs.daemon_darwin\n',
-                      reader['Record daemon darwin test identity and cache conditions'])
-        self.assertIn('python3 scripts/daemon-test-shards.py metadata --evidence-dir evidence\n',
-                      reader['Record daemon darwin test identity and cache conditions'])
-        self.assertIn('        id: daemon-build\n        if: inputs.daemon_darwin\n'
-                      '        run: bash scripts/check.sh daemon build\n',
-                      reader['Build daemon (scripts/check.sh)'])
-        self.assertLess(reader_titles.index('Build daemon (scripts/check.sh)'),
-                        reader_titles.index('Run the convergence pass (scripts/check.sh)'))
-        darwin_test = reader['Test daemon darwin 1/1 (scripts/check.sh)']
-        self.assertIn("        id: daemon-darwin-test\n"
-                      "        if: ${{ !cancelled() && inputs.daemon_darwin && steps.daemon-build.outcome == 'success' }}\n",
-                      darwin_test)
-        for line in ('          DAEMON_TEST_SHARD_KIND: darwin\n',
-                     '          DAEMON_TEST_SHARD_INDEX: 1\n',
-                     '          DAEMON_TEST_SHARD_COUNT: 1\n',
-                     '          DAEMON_TEST_INTEGRATION_SHARDS: 3\n',
-                     '          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence\n',
-                     '        run: bash scripts/check.sh daemon test\n'):
-            self.assertIn(line, darwin_test)
-        self.assertLess(reader_titles.index('Run the convergence pass (scripts/check.sh)'),
-                        reader_titles.index('Test daemon darwin 1/1 (scripts/check.sh)'))
-        darwin_verify = reader['Verify daemon darwin shard coverage']
-        self.assertEqual(darwin_verify,
-                         '        if: ${{ !cancelled() && inputs.daemon_darwin }}\n'
-                         '        run: python3 scripts/daemon-test-shards.py verify --shards darwin evidence/execution.json\n')
-        self.assertEqual(reader_titles.index('Verify daemon darwin shard coverage'),
-                         reader_titles.index('Test daemon darwin 1/1 (scripts/check.sh)') + 1)
-        self.assertIn('        if: always() && inputs.daemon_darwin\n',
-                      reader['Record daemon cache size after tests'])
-        darwin_upload = reader['Upload daemon darwin test evidence']
-        self.assertIn('        if: always() && inputs.daemon_darwin\n', darwin_upload)
-        self.assertIn('          name: convergence-daemon-darwin-1-${{ github.run_id }}-${{ github.run_attempt }}\n',
-                      darwin_upload)
-        self.assertIn('          if-no-files-found: error\n', darwin_upload)
-        self.assertIn("          CONVERGENCE_HARNESS: ${{ steps.harness.outputs.cache-hit == 'true' && "
-                      "format('{0}/.convergence-harness/freeside-signet-dev', github.workspace) || '' }}\n",
-                      reader['Run the convergence pass (scripts/check.sh)'])
-        self.assertEqual(len(re.findall(r'^          CONVERGENCE_HARNESS:', convergence, re.M)), 1)
-        ephemeral_step = reader['Run the ephemeral client suite (scripts/check.sh)']
-        self.assertNotIn('        if:', ephemeral_step)
-        self.assertIn("          EPHEMERAL_FREESIDED: ${{ steps.harness.outputs.cache-hit == 'true' && "
-                      "format('{0}/.convergence-harness/freesided', github.workspace) || '' }}\n",
-                      ephemeral_step)
-        self.assertEqual(len(re.findall(r'^          EPHEMERAL_FREESIDED:', convergence, re.M)), 1)
-        self.assertIn("          EPHEMERAL_SKIP_BUILD: '1'\n", ephemeral_step)
-        self.assertIn('        run: bash scripts/check.sh app ephemeral\n', ephemeral_step)
-        self.assertLess(reader_titles.index('Run the convergence pass (scripts/check.sh)'),
-                        reader_titles.index('Run the ephemeral client suite (scripts/check.sh)'))
-        self.assertLess(reader_titles.index('Run the ephemeral client suite (scripts/check.sh)'),
-                        reader_titles.index('Test daemon darwin 1/1 (scripts/check.sh)'))
-        # The writer looks the key up, and builds and saves only on a miss,
-        # right after the daemon build: a later test failure must not skip
-        # the save.
-        writer_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|\Z)', main, re.M | re.S)
-        writer_titles = [title.removeprefix('name: ') for title, _ in writer_steps]
-        harness_writer = {title.removeprefix('name: '): body for title, body in writer_steps}
-        self.assertEqual(writer_titles[writer_titles.index('build (scripts/check.sh)') + 1:][:4],
-                         ['Resolve the convergence harness key', 'Look up the convergence harness',
-                          'Build the convergence harness', 'Save the convergence harness'])
-        self.assertLess(writer_titles.index('Save the convergence harness'),
-                        writer_titles.index('Compile every test binary'))
-        lookup = harness_writer['Look up the convergence harness']
-        self.assertIn('        id: harness\n        uses: actions/cache/restore@v4\n', lookup)
-        self.assertIn(harness_cache + '          lookup-only: true\n', lookup)
-        self.assertNotIn('restore-keys', lookup)
-        self.assertEqual(harness_writer['Build the convergence harness'],
-                         harness_miss + '        working-directory: daemon\n        run: |\n'
-                         '          mkdir -p ../.convergence-harness\n'
-                         '          go build -trimpath -o ../.convergence-harness/freeside-signet-dev '
-                         './cmd/freeside-signet-dev\n'
-                         '          go build -trimpath -o ../.convergence-harness/freesided '
-                         './cmd/freesided\n')
-        daemon_ci = (root / '.github/workflows/daemon-ci.yml').read_text()
-        workflows_outside_lint = (convergence, daemon_ci.replace(jobs['linux-lint'], ''))
-        for job in workflows_outside_lint:
-            self.assertIsNone(re.search(r'^\s*(?:GOFLAGS|CGO_ENABLED|GOEXPERIMENT|GOTOOLCHAIN|GOARCH|GOOS|GOAMD64|GOARM64)\s*:',
-                                        job, re.M))
-        self.assertEqual(harness_writer['Save the convergence harness'],
-                         harness_miss + '        uses: actions/cache/save@v4\n        with:\n'
-                         '          path: .convergence-harness\n'
-                         '          key: ${{ steps.harness.outputs.cache-primary-key }}\n')
-        build = r'go build (.*?) -o (\S+) (\./cmd/freeside-signet-dev)\)?$'
-        script_build = re.findall(r'^ *\(cd "\$repo_root/daemon" && ' + build, runner, re.M)
-        writer_build = re.findall(r'^          ' + build, harness_writer['Build the convergence harness'], re.M)
-        self.assertEqual(len(script_build), 1)
-        self.assertEqual(writer_build, [('-trimpath', '../.convergence-harness/freeside-signet-dev',
-                                         './cmd/freeside-signet-dev')])
-        self.assertEqual(script_build[0][0], writer_build[0][0])
-        self.assertEqual(script_build[0][2], writer_build[0][2])
-        self.assertIn('-trimpath', script_build[0][0].split())
-        self.assertEqual(runner.count('go build'), 1)
-        ephemeral_runner = (root / 'scripts/run-ephemeral-client.sh').read_text()
-        ephemeral_build = r'go build (.*?) -o (\S+) (\./cmd/freesided)\)?$'
-        ephemeral_script_build = re.findall(r'^ *\(cd "\$repo_root/daemon" && ' + ephemeral_build,
-                                            ephemeral_runner, re.M)
-        ephemeral_writer_build = re.findall(r'^          ' + ephemeral_build,
-                                            harness_writer['Build the convergence harness'], re.M)
-        self.assertEqual(len(ephemeral_script_build), 1)
-        self.assertEqual(ephemeral_writer_build, [('-trimpath', '../.convergence-harness/freesided',
-                                                   './cmd/freesided')])
-        self.assertEqual(ephemeral_script_build[0][0], ephemeral_writer_build[0][0])
-        self.assertEqual(ephemeral_script_build[0][2], ephemeral_writer_build[0][2])
-        self.assertIn('-trimpath', ephemeral_script_build[0][0].split())
-        self.assertEqual(ephemeral_runner.count('go build'), 1)
-        mirror = ("          path: .swiftpm-mirror\n"
-                  "          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}\n"
-                  "          restore-keys: swiftpm-mirror-v1-\n")
-        generate = app_jobs['generate']
-        for job in (convergence, hosted, generate, app_jobs['apps'], app_jobs['apps-mac']):
-            restore = re.search(r'^      - name: Restore the SwiftPM mirror\n(.*?)(?=^      - )', job, re.M | re.S).group(1)
-            self.assertIn('        uses: actions/cache/restore@v4\n', restore)
-            self.assertIn(mirror, restore)
-        self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', convergence)
-        mirror_guard = f"        if: {convergence_mirror_if}\n"
-        self.assertLess(reader_titles.index('Restore the Swift build'),
-                        reader_titles.index('Restore the SwiftPM mirror'))
-        self.assertLess(reader_titles.index('Restore the SwiftPM mirror'),
-                        reader_titles.index("Link the SwiftPM mirror into SwiftPM's cache"))
-        self.assertLess(reader_titles.index("Link the SwiftPM mirror into SwiftPM's cache"),
-                        reader_titles.index('Run the convergence pass (scripts/check.sh)'))
-        for title in ('Restore the SwiftPM mirror', "Link the SwiftPM mirror into SwiftPM's cache"):
-            self.assertIn(mirror_guard, reader[title], title)
-        self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/.cache/org.swift.swiftpm/repositories\n', generate)
-        for job in (app_jobs['apps'], app_jobs['apps-mac']):
-            self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', job)
-            self.assertNotIn('actions/cache@v4', job)
-            self.assertNotIn('actions/cache/save', job)
-        # The save reads the restore step's primary key by id; a renamed id
-        # leaves the key empty, and cache/save then only warns.
-        self.assertIn('        id: swiftpm-mirror\n        uses: actions/cache/restore@v4\n', generate)
-        self.assertIn("        if: github.event_name == 'push' && steps.swiftpm-mirror.outputs.cache-hit != 'true'\n"
-                      "        uses: actions/cache/save@v4\n        with:\n          path: .swiftpm-mirror\n"
-                      "          key: ${{ steps.swiftpm-mirror.outputs.cache-primary-key }}\n", generate)
-        generate_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|^  #|\Z)', generate, re.M | re.S)
-        generate_titles = [title.removeprefix('name: ') for title, _ in generate_steps]
-        generate_body = {title.removeprefix('name: '): body for title, body in generate_steps}
-        gen_key_step = generate_body['Resolve the generator cache key']
-        self.assertIn('        id: generator-key\n', gen_key_step)
-        self.assertIn('raw="$(swift --version 2>&1)"\n', gen_key_step)
-        self.assertIn('if [ -z "${ImageOS:-}" ] || [ -z "${raw}" ]; then\n', gen_key_step)
-        self.assertIn('echo "image=${ImageOS}" >>"$GITHUB_OUTPUT"\n', gen_key_step)
-        self.assertIn('echo "toolchain=${tag:-swift}-${hash}" >>"$GITHUB_OUTPUT"\n', gen_key_step)
-        gen_cache = (
-            "          path: |\n"
-            "            app/.build\n"
-            "            ~/.cache/org.swift.swiftpm/manifests\n"
-            "          key: app-generate-v1-${{ runner.os }}-${{ runner.arch }}-"
-            "${{ steps.generator-key.outputs.image }}-${{ steps.generator-key.outputs.toolchain }}-"
-            "${{ hashFiles('app/Package.resolved') }}\n"
-        )
-        gen_restore = generate_body['Restore the generator build']
-        self.assertIn('        id: generator-build\n', gen_restore)
-        self.assertIn("        if: github.event_name != 'push' || steps.swiftpm-mirror.outputs.cache-hit == 'true'\n",
-                      gen_restore)
-        self.assertIn('        uses: actions/cache/restore@v4\n', gen_restore)
-        self.assertIn(gen_cache, gen_restore)
-        self.assertNotIn('restore-keys', gen_restore)
-        gen_verify = generate_body['Verify generated API client (scripts/check.sh)']
-        self.assertNotIn('        if:', gen_verify)
-        self.assertIn('env -i ', gen_verify)
-        self.assertIn('bash scripts/check.sh app generate\n', gen_verify)
-        gen_save = generate_body['Save the generator build']
-        self.assertIn("        if: github.event_name == 'push' && steps.generator-build.outputs.cache-hit != 'true'\n",
-                      gen_save)
-        self.assertIn('        uses: actions/cache/save@v4\n', gen_save)
-        self.assertIn(gen_cache, gen_save)
-        self.assertEqual(gen_restore.split('        with:\n', 1)[1].strip(),
-                         gen_save.split('        with:\n', 1)[1].strip())
-        self.assertLess(generate_titles.index('Restore the SwiftPM mirror'),
-                        generate_titles.index("Link the SwiftPM mirror into SwiftPM's cache"))
-        self.assertLess(generate_titles.index("Link the SwiftPM mirror into SwiftPM's cache"),
-                        generate_titles.index('Resolve the generator cache key'))
-        self.assertLess(generate_titles.index('Resolve the generator cache key'),
-                        generate_titles.index('Restore the generator build'))
-        self.assertLess(generate_titles.index('Restore the generator build'),
-                        generate_titles.index('Verify generated API client (scripts/check.sh)'))
-        self.assertLess(generate_titles.index('Verify generated API client (scripts/check.sh)'),
-                        generate_titles.index('Save the SwiftPM mirror'))
-        self.assertLess(generate_titles.index('Verify generated API client (scripts/check.sh)'),
-                        generate_titles.index('Save the generator build'))
-        self.assertIn('comment-tools', app_jobs)
-        self.assertNotIn('app comment-tools', app_jobs['linux'])
-        linux_specs = (
-            ('linux', 'app', 'app/Package.resolved', 'swift-linux-build-v1',
-             'Build and test the Linux targets (scripts/check.sh)', 'bash scripts/check.sh app linux'),
-            ('comment-tools', 'app/CommentTools', 'app/CommentTools/Package.resolved',
-             'swift-comment-tools-build-v1',
-             'Test the Swift comment tools (scripts/check.sh)', 'bash scripts/check.sh app comment-tools'),
-        )
-        for job_name, tree_path, resolved_path, prefix, check_title, check_cmd in linux_specs:
-            job = app_jobs[job_name]
-            self.assertIn('    runs-on: ubuntu-latest\n', job, job_name)
-            self.assertIn('    container: swift:6.3\n', job, job_name)
-            self.assertNotIn('actions/cache@v4', job, job_name)
-            job_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|\Z)', job, re.M | re.S)
-            step_map = {title.removeprefix('name: '): body for title, body in job_steps}
-            step_titles = [title.removeprefix('name: ') for title, _ in job_steps]
-            self.assertIn('        id: swift-key\n', step_map['Resolve the Linux Swift build key'], job_name)
-            self.assertIn('safe.directory "$GITHUB_WORKSPACE"', step_map['Resolve the Linux Swift build key'], job_name)
-            self.assertIn(f'tree="$(git rev-parse HEAD:{tree_path})"',
-                          step_map['Resolve the Linux Swift build key'], job_name)
-            swiftpm_restore = step_map['Restore SwiftPM dependencies']
-            self.assertIn('        id: swiftpm\n        uses: actions/cache/restore@v4\n', swiftpm_restore, job_name)
-            self.assertIn(f"          key: swiftpm-${{{{ runner.os }}}}-${{{{ github.job }}}}-${{{{ hashFiles('{resolved_path}') }}}}\n",
-                          swiftpm_restore, job_name)
-            self.assertIn('          restore-keys: swiftpm-${{ runner.os }}-${{ github.job }}-\n',
-                          swiftpm_restore, job_name)
-            build_key = (f'{prefix}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-'
-                         '${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-'
-                         '${{ steps.swift-key.outputs.tree }}')
-            build_prefix = (f'{prefix}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-'
-                            '${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-')
-            pr_restore = step_map['Restore the Linux Swift build']
-            self.assertIn('        id: swift-build-pr\n'
-                          "        if: github.event_name != 'push'\n"
-                          '        uses: actions/cache/restore@v4\n', pr_restore, job_name)
-            self.assertIn(f'          path: {tree_path}/.build\n'
-                          f'          key: {build_key}\n'
-                          f'          restore-keys: {build_prefix}\n', pr_restore, job_name)
-            prepare = step_map['Prepare the restored Linux Swift build']
-            self.assertIn("        if: github.event_name != 'push' && steps.swift-build-pr.outputs.cache-matched-key != ''\n",
-                          prepare, job_name)
-            self.assertIn(f'bash scripts/swift-build-warm.sh restore {tree_path} || status=$?', prepare, job_name)
-            self.assertIn(f'if [ "$status" -eq 3 ]; then rm -rf {tree_path}/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi',
-                          prepare, job_name)
-            main_lookup = step_map['Look up the Linux Swift build']
-            self.assertIn('        id: swift-build-main\n'
-                          "        if: github.event_name == 'push'\n"
-                          '        uses: actions/cache/restore@v4\n', main_lookup, job_name)
-            self.assertIn(f'          path: {tree_path}/.build\n'
-                          f'          key: {build_key}\n'
-                          '          lookup-only: true\n', main_lookup, job_name)
-            self.assertNotIn('restore-keys', main_lookup, job_name)
-            self.assertIn(f'        run: {check_cmd}\n', step_map[check_title], job_name)
-            record_times = step_map['Record the Linux source file times']
-            self.assertIn("        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'\n",
-                          record_times, job_name)
-            self.assertIn(f'bash scripts/swift-build-warm.sh save {tree_path}', record_times, job_name)
-            save_steps = [(title.removeprefix('name: '), body) for title, body in job_steps
-                          if 'actions/cache/save' in body]
-            self.assertEqual([title for title, _ in save_steps],
-                             ['Save SwiftPM dependencies', 'Save the Linux Swift build'], job_name)
-            self.assertIn("        if: github.event_name == 'push' && steps.swiftpm.outputs.cache-hit != 'true'\n"
-                          '        uses: actions/cache/save@v4\n'
-                          '        with:\n'
-                          '          path: ~/.cache/org.swift.swiftpm\n'
-                          '          key: ${{ steps.swiftpm.outputs.cache-primary-key }}\n',
-                          save_steps[0][1], job_name)
-            self.assertIn("        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'\n"
-                          '        uses: actions/cache/save@v4\n'
-                          '        with:\n'
-                          f'          path: {tree_path}/.build\n'
-                          '          key: ${{ steps.swift-build-main.outputs.cache-primary-key }}\n',
-                          save_steps[1][1], job_name)
-            self.assertLess(step_titles.index('Prepare the restored Linux Swift build'),
-                            step_titles.index(check_title), job_name)
-            self.assertLess(step_titles.index(check_title),
-                            step_titles.index('Save SwiftPM dependencies'), job_name)
-            self.assertLess(step_titles.index(check_title),
-                            step_titles.index('Record the Linux source file times'), job_name)
-            self.assertLess(step_titles.index('Record the Linux source file times'),
-                            step_titles.index('Save the Linux Swift build'), job_name)
-            result_step = step_map['Record the Linux Swift build cache result']
-            self.assertIn('        if: always()\n', result_step, job_name)
-            self.assertIn('pr-cache-hit=${{ steps.swift-build-pr.outputs.cache-hit }}', result_step, job_name)
-            self.assertIn('pr-cache-matched-key=${{ steps.swift-build-pr.outputs.cache-matched-key }}',
-                          result_step, job_name)
-            self.assertIn('main-cache-hit=${{ steps.swift-build-main.outputs.cache-hit }}', result_step, job_name)
-            self.assertIn(f'du -sh {tree_path}/.build', result_step, job_name)
-        scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
-        self.assertIn('  workflow_call:\n', scripts_ci)
-        scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
-                                       scripts_ci.split('\njobs:\n', 1)[1], re.M | re.S))
-        self.assertEqual({name for name, body in scripts_jobs.items()
-                          if re.search(r'runs-on: (?:macos|xcode|fleet-mini|\$\{\{ inputs\.macos_runner)', body)},
-                         {'mac-installer'})
-        self.assertIn("    if: github.event_name != 'push' && inputs.mac_installer\n", scripts_jobs['mac-installer'])
-        self.assertNotIn('actions/cache/save', scripts_jobs['mac-installer'])
+    def test_every_shard_runs_once_per_platform_and_event(self):
+        pushed = shards_run_by(push_jobs('daemon-ci.yml'))
+        counts = {shard[4] for shard in pushed}
+        self.assertEqual(len(counts), 1, counts)
+        full = {platform: full_shard_set(platform, int(*counts)) for platform in ('linux', 'macos')}
+        self.assertEqual(pushed, sorted(full['linux'] + full['macos']))
+        darwin = [('macos', 'darwin', '1', '1', *counts)]
+        homes = ((['daemon/main.go'], 'convergence-ci.yml'),
+                 (['daemon/main.go', 'app/Package.swift'], 'daemon-ci.yml'),
+                 (['scripts/daemon-test-shards.py'], 'daemon-ci.yml'))
+        for (paths, runner), labels in itertools.product(homes, ((), ('approved',))):
+            with self.subTest(paths=paths, labels=labels):
+                jobs = list(pull_request_jobs(paths, labels=labels))
+                self.assertEqual(shards_run_by(jobs), sorted(full['linux'] + darwin))
+                self.assertEqual(shards_run_by(job for job in jobs if job[0] == runner and job[1] != 'linux-tests'),
+                                 darwin)
+        for name, job in WORKFLOWS['daemon-ci.yml']['jobs'].items():
+            if len(matrix_rows(job)) > 1 and steps_running(job, 'scripts/check.sh daemon test'):
+                self.assertIs(job['strategy'].get('fail-fast'), False, name)
+        main = WORKFLOWS['daemon-ci.yml']['jobs']['macos-main']
+        context = with_step_outcomes(main, event_context('push'), '')
+        tests = steps_running(main, 'scripts/check.sh daemon test')
+        for step in tests[1:]:
+            with self.subTest(after_a_failed_shard=step.get('env')):
+                self.assertTrue(runs(step.get('if'), context, 'failure'))
+        push = triggers(WORKFLOWS['daemon-ci.yml'])['push']
+        self.assertIn('main', push['branches'])
+        self.assertLessEqual({'daemon/**', 'scripts/daemon-test-shards.py', 'scripts/daemon-test-shards.json'},
+                             set(push['paths']))
+        self.assertFalse([path for path in push['paths'] if path.startswith('!') and not path.endswith('.md')])
+
+    def test_required_gate_passes_only_when_every_child_did_what_select_asked(self):
+        jobs = WORKFLOWS['pull-request.yml']['jobs']
+        gate_id, = (name for name, job in jobs.items() if job.get('name', name) == 'required')
+        gate = jobs[gate_id]
+        for state in STATES:
+            self.assertTrue(runs(gate.get('if'), event_context('pull_request'), state), state)
+        self.assertEqual(set(gate['needs']), set(jobs) - {gate_id})
+        for file, workflow in WORKFLOWS.items():
+            for name, job in workflow['jobs'].items():
+                with self.subTest(file=file, job=name):
+                    self.assertFalse([part for part in (job, *job.get('steps', [])) if part.get('continue-on-error')])
+        outputs = select_components(['README.md'])
+        components = [name for name, job in jobs.items() if name != gate_id and 'if' in job]
+        cases = []
+        self.assertEqual(len(set(jobs['select']['outputs'].values())), len(outputs))
+        for selected in (components, [], *([name] for name in components)):
+            chosen = outputs | {name: str(name in selected).lower() for name in components}
+            context = {f'needs.select.outputs.{name}': value for name, value in chosen.items()}
+            good = {name: {'result': 'success' if runs(jobs[name].get('if'), context) else 'skipped', 'outputs': {}}
+                    for name in gate['needs']}
+            self.assertEqual([name for name in components if good[name]['result'] == 'success'], selected)
+            good['select']['outputs'] = chosen
+            cases += [(f'selected={selected}: {label}', needs, expected) for label, needs, expected in
+                      [('good', good, 'success')] + [(*bad, 'failure') for bad in broken_results(good)]]
+            cases.append((f'selected={selected}: no selection', good | {
+                'select': {'result': 'success', 'outputs': {}}}, 'failure'))
+        self.check_gate(gate, event_context('pull_request'), cases, root)
+
+    def check_gate(self, gate, context, cases, cwd, **env):
+        def outcome(needs):
+            return run_job(gate, context | {'needs': needs}, cwd, clean_environment() | env)
+        with ThreadPoolExecutor(4) as pool:
+            outcomes = list(pool.map(outcome, [needs for _, needs, _ in cases]))
+        for (label, _, expected), actual in zip(cases, outcomes):
+            with self.subTest(needs=label):
+                self.assertEqual(actual, expected)
+
+    def test_platform_gates_need_every_child_and_verify_all_evidence(self):
+        jobs = WORKFLOWS['daemon-ci.yml']['jobs']
+        children = {'linux': {name for name in jobs if name.startswith('linux-')},
+                    'macos': {'macos-tests', 'macos-main'}}
+        contexts = {'push': called_context('daemon-ci.yml', 'push')} | {
+            event: called_context('daemon-ci.yml', 'pull_request', {'darwin_in_convergence': elsewhere})
+            for event, elsewhere in (('pull_request', False), ('pull_request, darwin in convergence', True))}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / 'scripts').symlink_to(root / 'scripts')
+            path_with_python = str(directory / 'bin') + os.pathsep + os.environ['PATH']
+            (directory / 'bin').mkdir()
+            stand_in(directory / 'bin', 'python3', f'''#!/bin/sh
+case " $* " in
+  *" verify "*) printf '%s\\n' "$*" >>"$VERIFIED"; exit "$VERIFY_STATUS" ;;
+esac
+exec {shlex.quote(sys.executable)} "$@"
+''')
+            for platform, needed in children.items():
+                gate = jobs[platform]
+                self.assertEqual(set(gate['needs']), needed)
+                for event, context in contexts.items():
+                    if platform == 'macos' and context['inputs.darwin_in_convergence']:
+                        continue
+                    with self.subTest(platform=platform, event=event):
+                        for state in STATES:
+                            self.assertTrue(runs(gate.get('if'), context, state), state)
+                        good = {name: {'result': 'success' if runs(jobs[name].get('if'), context) else 'skipped',
+                                       'outputs': {}} for name in needed}
+                        workspace = directory / f'{platform}-{event}'
+                        nested = ('rest', 'store') if (platform, event) == ('macos', 'push') else ('',)
+                        evidence = {f'evidence/{artifact}/{shard}/execution.json'.replace('//', '/')
+                                    for artifact in ('first', 'second') for shard in nested}
+                        for file in evidence:
+                            (workspace / file).parent.mkdir(parents=True)
+                            (workspace / file).touch()
+                        (workspace / 'scripts').symlink_to(root / 'scripts')
+                        log = workspace / 'verified'
+                        env = {'PATH': path_with_python, 'VERIFIED': str(log), 'VERIFY_STATUS': '0'}
+                        self.check_gate(gate, context, [(label, needs, 'failure') for label, needs in
+                                                        broken_results(good)], workspace, **env)
+                        self.assertFalse(log.exists())
+                        self.check_gate(gate, context, [('good', good, 'success')], workspace, **env)
+                        words = log.read_text().split()
+                        self.assertEqual({word for word in words if word.endswith('execution.json')}, evidence)
+                        self.assertEqual(self.verified_shards(words),
+                                         'darwin' if (platform, event) == ('macos', 'pull_request') else 'all')
+                        self.check_gate(gate, context, [('failed verify', good, 'failure')], workspace,
+                                        **dict(env, VERIFY_STATUS='1'))
+            _, _, job, contexts = self.convergence_job(['daemon/main.go'])
+            verify = step_running(job, 'daemon-test-shards.py verify')
+            for context, state in itertools.product(contexts, ('success', 'failure')):
+                self.assertTrue(runs(verify.get('if'), context, state), state)
+            for status in ('0', '1'):
+                log = directory / f'convergence-{status}'
+                result, _ = run_step(verify, context, directory, clean_environment() | {
+                    'PATH': path_with_python, 'VERIFIED': str(log), 'VERIFY_STATUS': status})
+                self.assertEqual(result.returncode, int(status))
+                self.assertEqual(self.verified_shards(log.read_text().split()), 'darwin')
+                self.assertIn('evidence/execution.json', log.read_text().split())
+
+    def verified_shards(self, words):
+        return words[words.index('--shards') + 1] if '--shards' in words else 'all'
+
+    def convergence_job(self, paths):
+        found = [job for labels in ((), ('approved',)) for job in pull_request_jobs(paths, labels=labels)
+                 if job[0] == 'convergence-ci.yml']
+        (file, name, job, _), _ = found
+        contexts = [on_its_runner(job, context) for _, _, _, context in found]
+        self.assertEqual([context['runner.environment'] for context in contexts], ['github-hosted', 'self-hosted'])
+        return file, name, job, contexts
+
+    def test_no_pull_request_job_names_the_self_hosted_runner(self):
+        self.assertIn('pull_request', triggers(WORKFLOWS['pull-request.yml']))
+        for file, workflow in WORKFLOWS.items():
+            reachable = set(triggers(workflow)) - {'push', 'schedule'}
+            with self.subTest(file=file):
+                self.assertNotIn('pull_request_target', reachable)
+                if 'push' in triggers(workflow) and any(map(names_self_hosted_runner, workflow['jobs'].values())):
+                    self.assertIn(triggers(workflow)['push']['branches'], ('main', ['main']))
+            inputs = (triggers(workflow).get('workflow_call') or {}).get('inputs') or {}
+            switches = [name for name, spec in inputs.items() if spec['type'] == 'boolean']
+            for name, spec in inputs.items():
+                with self.subTest(file=file, input=name):
+                    self.assertNotIn(SELF_HOSTED, str(spec.get('default')).lower())
+            for name, job in workflow['jobs'].items():
+                with self.subTest(file=file, job=name):
+                    self.assertNotIn(SELF_HOSTED, json.dumps(job.get('with')).lower())
+                    if reachable and names_self_hosted_runner(job):
+                        events = reachable - {'workflow_call', 'workflow_dispatch'} | {'pull_request'}
+                        for event, state, values in itertools.product(events, STATES, itertools.product(
+                                (True, False), repeat=len(switches))):
+                            given = dict(zip(switches, values))
+                            self.assertFalse(runs(job.get('if'), called_context(file, event, given), state),
+                                             (event, state, given))
+
+    def test_convergence_never_tests_a_cached_build_of_another_tree(self):
+        file, _, job, contexts = self.convergence_job(['daemon/main.go', 'app/Package.swift'])
+        context = contexts[0]
+        macos_main = WORKFLOWS['daemon-ci.yml']['jobs']['macos-main']
+        swift_writers = [WORKFLOWS['app-ci.yml']['jobs']['swift-build-cache'],
+                         WORKFLOWS['swift-build-cache.yml']['jobs']['swift-build-cache']]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            bin_directory = directory / 'bin'
+            bin_directory.mkdir()
+            stand_in(bin_directory, 'swift', '#!/bin/sh\necho "Apple Swift (swiftlang-6.4.2.1.9 clang-1)"\n')
+            stand_in(bin_directory, 'xcodebuild', '#!/bin/sh\nprintf "Xcode 27.2\\nBuild version 27B52\\n"\n')
+            stand_in(bin_directory, 'sw_vers', '#!/bin/sh\necho 27.2.1\n')
+            repository = directory / 'repository'
+            repository.mkdir()
+            tree = commit_tree(repository, [{'daemon/go.mod': 'one', 'app/Package.swift': 'one'},
+                                            {'daemon/go.mod': 'two', 'app/Package.swift': 'two'}])
+            env = clean_environment() | {'PATH': str(bin_directory) + os.pathsep + os.environ['PATH']}
+            images = {'github-hosted': 'macos27', 'self-hosted': 'self-hosted-macos-27.2.1'}
+
+            def keys(reader_or_writer, path, context):
+                image = {'ImageOS': images['github-hosted'] if context['runner.environment'] == 'github-hosted' else ''}
+                outputs = {}
+                for step in cache_steps(reader_or_writer, path):
+                    key = step['with']['key']
+                    for name in set(re.findall(r'steps\.([\w-]+)\.outputs', key)):
+                        source = step_with_id(reader_or_writer, name)
+                        if 'run' in source:
+                            result, found = run_step(source, context, repository, env | image)
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            outputs |= {f'steps.{name}.outputs.{k}': v for k, v in found.items()}
+                    key = render(key, context | outputs)
+                    if 'id' in step:
+                        outputs[f'steps.{step["id"]}.outputs.cache-primary-key'] = key
+                    yield key
+
+            harness, = cache_steps(job, '.convergence-harness')
+            self.assertNotIn('restore-keys', harness['with'])
+            read, = keys(job, '.convergence-harness', context)
+            written = set(keys(macos_main, '.convergence-harness', context))
+            self.assertEqual(written, {read})
+            self.assertTrue(read.endswith('-' + tree('daemon')), read)
+            bundle, = cache_steps(job, 'app/.build')
+            users = [(job, each) for each in contexts] + [
+                (writer, on_its_runner(writer, event_context('push'))) for writer in swift_writers]
+            for user, each in users:
+                for key in keys(user, 'app/.build', each):
+                    self.assertTrue(key.endswith('-' + tree('app')), key)
+                    for part in (images[each['runner.environment']], '27B52', 'swiftlang-6.4.2.1.9'):
+                        self.assertIn(f'-{part}-', key)
+
+        def exact_hit(step):
+            return f'steps.{step["id"]}.outputs.cache-hit'
+
+        def values(name, scope):
+            found = [env[name] for env in environments(file, job) if name in env]
+            self.assertTrue(found, name)
+            return {bool(render(value, scope)) for value in found}
+
+        self.assertEqual(cache_writers('.convergence-harness', ''), [macos_main])
+        self.assertCountEqual(cache_writers('app/.build', re.match(r'[\w-]+', bundle['with']['key'])[0]), swift_writers)
+        for writer, path, command in ((macos_main, '.convergence-harness', 'go build'),
+                                      *((each, 'app/.build', 'swift build') for each in swift_writers)):
+            build = step_running(writer, command)
+            steps = cache_steps(writer, path)
+            self.assertFalse([step for step in steps if 'restore-keys' in step['with']])
+            lookup, save = steps
+            self.assertTrue(save['uses'].startswith('actions/cache/save@'))
+            self.assertLess(writer['steps'].index(build), writer['steps'].index(save))
+            for hit in ('true', 'false', ''):
+                scope = on_its_runner(writer, event_context('push')) | {exact_hit(lookup): hit}
+                with self.subTest(writer=writer.get('name'), hit=hit):
+                    self.assertLessEqual(runs(save.get('if'), scope), runs(build.get('if'), scope))
+                    self.assertFalse(runs(save.get('if'), scope, 'failure'))
+        for each, harness_hit, bundle_hit, app_tests in itertools.product(
+                contexts, ('true', 'false', ''), ('true', 'false', ''), (True, False)):
+            scope = each | {exact_hit(harness): harness_hit, exact_hit(bundle): bundle_hit,
+                            'inputs.app_tests': app_tests}
+            with self.subTest(runner=each['runner.environment'], harness=harness_hit, bundle=bundle_hit,
+                              app_tests=app_tests):
+                self.assertEqual(values('CONVERGENCE_HARNESS', scope), {harness_hit == 'true'})
+                self.assertEqual(values('EPHEMERAL_FREESIDED', scope), {harness_hit == 'true'})
+                self.assertEqual(values('CONVERGENCE_SKIP_BUILD', scope), {bundle_hit == 'true' and not app_tests})
+                self.assertEqual(values('CONVERGENCE_ALL_TESTS', scope), {app_tests})
+        convergence, ephemeral = (step_running(job, 'scripts/check.sh ' + suite)
+                                  for suite in ('convergence', 'app ephemeral'))
+        for step, each in itertools.product((convergence, ephemeral), contexts):
+            self.assertTrue(runs(step.get('if'), each))
+        order = [job['steps'].index(step) for step in (bundle, convergence, ephemeral)]
+        self.assertEqual(order, sorted(order))
+        build_variables = {'GOFLAGS', 'CGO_ENABLED', 'GOEXPERIMENT', 'GOTOOLCHAIN', 'GOARCH', 'GOOS', 'GOAMD64',
+                           'GOARM64'}
+        build_choices = {'CONVERGENCE_HARNESS', 'CONVERGENCE_SKIP_BUILD', 'EPHEMERAL_FREESIDED'}
+        for workflow in ('daemon-ci.yml', 'convergence-ci.yml'):
+            for name, each in WORKFLOWS[workflow]['jobs'].items():
+                if name != 'linux-lint':
+                    with self.subTest(file=workflow, job=name):
+                        self.assertFalse([build_variables & set(env) for env in environments(workflow, each)
+                                          if build_variables & set(env)])
+                        assigned = {name for step in each.get('steps', []) for name in
+                                    re.findall(r'\b([A-Z_0-9]+)=', step.get('run', ''))}
+                        self.assertFalse((build_variables | build_choices) & assigned)
+        no_debug_info, = {bool(render(env['CONVERGENCE_NO_DEBUG_INFO'], context)) for env in environments(file, job)
+                          if 'CONVERGENCE_NO_DEBUG_INFO' in env} or {False}
+        for each in swift_writers:
+            command, = re.findall(r'(?m)^ *bash \S*/swift-fixed-env\.sh swift build (.*)$',
+                                  shell_commands(step_running(each, 'swift build')['run']))
+            self.assertEqual(sorted(shlex.split(command)), convergence_bundle_flags(no_debug_info))
+        writer = go_builds('\n'.join(step.get('run', '') for step in macos_main['steps']))
+        fallback = [go_builds((root / 'scripts' / name).read_text())
+                    for name in ('run-convergence.sh', 'run-ephemeral-client.sh')]
+        self.assertEqual([set(builds) for builds in fallback], [{'./cmd/freeside-signet-dev'}, {'./cmd/freesided'}])
+        self.assertEqual(writer, fallback[0] | fallback[1])
+
+    def test_failed_swift_format_gate_fails_the_app_pull_request(self):
+        _, _, job, contexts = self.convergence_job(['app/Package.swift'])
+        context = contexts[0]
+        start = step_running(job, 'scripts/check.sh app format')
+        outcome = f'steps.{start["id"]}.outcome'
+        collect, = (step for step in job['steps'] if outcome in str(step.get('if')))
+        self.assertLess(job['steps'].index(start), job['steps'].index(collect))
+        for each in contexts:
+            self.assertTrue(runs(start.get('if'), each))
+            for state in ('success', 'failure'):
+                self.assertTrue(runs(collect.get('if'), each | {outcome: 'success'}, state), state)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            sources = [directory / 'app' / name for name in
+                       ('.swift-format', 'Package.swift', 'Sources/A.swift', 'Tests/B.swift', 'Apps/C.swift')]
+            for name in ('bin', 'scripts', 'app/Sources', 'app/Tests', 'app/Apps'):
+                (directory / name).mkdir(parents=True)
+            stand_in(directory / 'bin', 'xcrun', '''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+for name in sys.argv[1:]:
+    if Path(name).name == os.environ['DRIFT']:
+        Path(name).write_text('formatted\\n')
+''')
+            stand_in(directory / 'bin', 'sleep', '#!/bin/sh\nexec /bin/sleep 0.05\n')
+            stand_in(directory / 'scripts', 'check.sh', 'exit "$LINT_STATUS"\n')
+            for source in sources:
+                source.write_text('source\n')
+            env = clean_environment() | {'PATH': str(directory / 'bin') + os.pathsep + os.environ['PATH']}
+            drifts = [(f'drift-{source.name}', '0', source.name, 1) for source in sources[1:]]
+            for label, lint, drift, expected in (('clean', '0', '', 0), ('lint', '1', '', 1), *drifts):
+                with self.subTest(gate=label):
+                    (directory / label).mkdir()
+                    given = env | {'RUNNER_TEMP': str(directory / label), 'LINT_STATUS': lint, 'DRIFT': drift}
+                    result, _ = run_step(start, context, directory, given)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    result, _ = run_step(collect, context, directory, given)
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    self.assertEqual({source.read_text() for source in sources}, {'source\n'})
+            log, = (directory / 'clean').glob('*/log')
+            unfinished = directory / 'unfinished' / log.parent.name
+            unfinished.mkdir(parents=True)
+            (unfinished / 'log').touch()
+            result, _ = run_step(collect, context, directory, env | {'RUNNER_TEMP': str(unfinished.parent)},
+                                 'seq() { echo 1; }\n')
+            self.assertNotEqual(result.returncode, 0)
 
     def test_gocache_backdate_and_trim_removes_unused_entries_and_keeps_warm_hits(self):
         go = shutil.which('go')
         if go is None:
             self.skipTest('go not on PATH')
-        workflow = (root / '.github/workflows/daemon-ci.yml').read_text()
-        jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', workflow, re.M | re.S))
-        build_steps = {
-            title.removeprefix('name: '): body
-            for title, body in re.findall(r'^      - (.*?)\n(.*?)(?=^      - |\Z)', jobs['linux-build'], re.M | re.S)
-        }
-        def step_run(step_name):
-            self.assertIn(step_name, build_steps, f'missing step {step_name!r}')
-            match = re.search(r'^        run: \|\n(.*)', build_steps[step_name], re.M | re.S)
-            self.assertIsNotNone(match, step_name)
-            return textwrap.dedent(match.group(1))
+        jobs = WORKFLOWS['daemon-ci.yml']['jobs']
+        pairs = {tuple(step['run'] for step in jobs[name]['steps'] if 'JOB_START' in (step.get('env') or {}))
+                 for name in ('linux-build', 'linux-tests', 'macos-main')}
+        for backdate_script, trim_script in pairs:
+            with self.subTest(trim=trim_script):
+                self.check_backdate_and_trim(go, backdate_script, trim_script)
+
+    def check_backdate_and_trim(self, go, backdate_script, trim_script):
         def depth2_entries(cache_dir):
             found = set()
             for bucket in cache_dir.iterdir():
@@ -1138,8 +1003,6 @@ class Coverage(unittest.TestCase):
                     for item in bucket.iterdir():
                         found.add(f'{bucket.name}/{item.name}')
             return found
-
-        trim_script = step_run("Trim the build cache to this job's outputs")
 
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -1187,7 +1050,6 @@ class Coverage(unittest.TestCase):
             self.assertTrue(entries_b_only.issubset(depth2_entries(cache_no_backdate)),
                             'expected stale <61m entries to survive trim without back-dating')
 
-            backdate_script = step_run('Back-date restored build cache mtimes')
             cache_with_backdate = base / 'cache-with-backdate'
             shutil.copytree(seed_cache, cache_with_backdate)
             job_start_bd = int(time.time())
@@ -1227,126 +1089,36 @@ class Coverage(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertNotIn('/compile', res.stderr)
 
-    def test_required_gate_rejects_selected_skips_and_missing_children(self):
-        caller = (root / '.github/workflows/pull-request.yml').read_text()
-        command = caller[caller.index('          jq -e \'keys == '):].split('<<<"$NEEDS"')[0]
-        command = '\n'.join(line[10:] for line in command.splitlines()) + '<<<"$NEEDS" >/dev/null'
-        components = ['daemon', 'app', 'api', 'docs', 'scripts', 'convergence', 'vocabulary']
-        needs = {c: {'result': 'skipped'} for c in components}
-        needs['select'] = {'result': 'success', 'outputs': {c: 'false' for c in components}}
-        needs['select']['outputs']['daemon'] = 'true'
-        needs['daemon']['result'] = 'success'
-        needs['commit-messages'] = {'result': 'success'}
-        needs['migration-history'] = {'result': 'success'}
-        needs['blame-ignore-revs'] = {'result': 'success'}
-        needs['tier-a-paths'] = {'result': 'success'}
-        needs['credential-literals'] = {'result': 'success'}
-        needs['recipe-selectors'] = {'result': 'success'}
-        needs['test-guards'] = {'result': 'success'}
-        def result(value):
-            return subprocess.run(['bash', '-c', command], env=dict(os.environ, NEEDS=json.dumps(value)),
-                                  capture_output=True).returncode
-        self.assertEqual(result(needs), 0)
-        for bad in ('skipped', 'failure'):
-            self.assertNotEqual(result(dict(needs, daemon={'result': bad})), 0)
-            self.assertNotEqual(result(dict(needs, **{'migration-history': {'result': bad}})), 0)
-            self.assertNotEqual(result(dict(needs, **{'blame-ignore-revs': {'result': bad}})), 0)
-            self.assertNotEqual(result(dict(needs, **{'tier-a-paths': {'result': bad}})), 0)
-            self.assertNotEqual(result(dict(needs, **{'credential-literals': {'result': bad}})), 0)
-            self.assertNotEqual(result(dict(needs, **{'recipe-selectors': {'result': bad}})), 0)
-            self.assertNotEqual(result(dict(needs, **{'test-guards': {'result': bad}})), 0)
-        self.assertNotEqual(result({k: v for k, v in needs.items() if k != 'daemon'}), 0)
-        self.assertNotEqual(result(dict(needs, unexpected={'result': 'success'})), 0)
-
     def test_helper_and_weight_only_changes_select_daemon(self):
-        caller = (root / '.github/workflows/pull-request.yml').read_text()
-        body = caller.split('        run: |\n', 1)[1].split('\n  daemon:', 1)[0]
-        script = '\n'.join(line[10:] for line in body.splitlines())
-        # macOS ships Bash 3.2. Supply only the selector's mapfile call in
-        # this fixture; hosted execution uses the native Ubuntu builtin.
-        script = '''if (( BASH_VERSINFO[0] < 4 )); then
-mapfile() {
-  [[ $1 == -t && $2 == files ]] || return 1
-  files=()
-  while IFS= read -r line; do files[${#files[@]}]=$line; done
-}
-fi
-''' + script
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            fake = directory / 'gh'
-            fake.write_text('#!/bin/sh\nprintf "%s\\n" "$CHANGED_PATH"\n')
-            fake.chmod(0o755)
-            for path, expected in [('scripts/daemon-test-shards.py', 'true'),
-                                   ('scripts/daemon-test-shards.json', 'true'),
-                                   ('scripts/ci-run-durations.sh', 'false')]:
-                output = directory / 'outputs'
-                output.write_text('')
-                env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
-                           CHANGED_PATH=path, CHANGED_FILES='1', GITHUB_OUTPUT=str(output),
-                           GITHUB_REPOSITORY='freeside-ai/freeside', PR='1')
-                result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('daemon=' + expected + '\n', output.read_text())
+        for changed, expected in [('scripts/daemon-test-shards.py', 'true'),
+                                  ('scripts/daemon-test-shards.json', 'true'),
+                                  ('scripts/ci-run-durations.sh', 'false')]:
+            with self.subTest(changed=changed):
+                self.assertEqual(select_components([changed])['daemon'], expected)
 
     def test_select_routes_in_repo_approved_and_rework_prs_to_fleet_mini(self):
-        caller = (root / '.github/workflows/pull-request.yml').read_text()
-        caller_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
-        self.assertIn('      macos_runner: ${{ steps.select.outputs.macos_runner }}\n', caller_jobs['select'])
-        for component in ('daemon', 'app', 'scripts', 'convergence'):
-            self.assertIn('      macos_runner: ${{ needs.select.outputs.macos_runner }}\n',
-                          caller_jobs[component], component)
-            wf = (root / '.github/workflows' / f'{component}-ci.yml').read_text()
-            self.assertRegex(
-                wf,
-                r'(?m)^      macos_runner:\n'
-                r'        description: .*\n'
-                r'        type: string\n'
-                r'        default: xcode-27\n',
-            )
-        body = caller.split('        run: |\n', 1)[1].split('\n  daemon:', 1)[0]
-        script = '\n'.join(line[10:] for line in body.splitlines())
-        script = '''if (( BASH_VERSINFO[0] < 4 )); then
-mapfile() {
-  [[ $1 == -t && $2 == files ]] || return 1
-  files=()
-  while IFS= read -r line; do files[${#files[@]}]=$line; done
-}
-fi
-''' + script
-        cases = [
-            ('freeside-ai/freeside', '["approved"]', 'fleet-mini'),
-            ('freeside-ai/freeside', '["needs-rework"]', 'fleet-mini'),
-            ('freeside-ai/freeside', '["bug","approved"]', 'fleet-mini'),
-            ('freeside-ai/freeside', '[]', 'xcode-27'),
-            ('freeside-ai/freeside', '["bug"]', 'xcode-27'),
-            ('attacker/freeside', '["approved"]', 'xcode-27'),
-            ('attacker/freeside', '["needs-rework"]', 'xcode-27'),
-            ('', '["approved"]', 'xcode-27'),
-            ('freeside-ai/freeside', 'not-json', 'xcode-27'),
-        ]
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            fake = directory / 'gh'
-            fake.write_text('#!/bin/sh\nprintf "daemon/main.go\\n"\n')
-            fake.chmod(0o755)
-            for head_repo, labels, expected in cases:
-                output = directory / 'outputs'
-                output.write_text('')
-                env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
-                           CHANGED_FILES='1', GITHUB_OUTPUT=str(output),
-                           GITHUB_REPOSITORY='freeside-ai/freeside', PR='1',
-                           PR_HEAD_REPO=head_repo, PR_LABELS=labels)
-                result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(f'macos_runner={expected}\n', output.read_text(), (head_repo, labels))
+        for head_repo, labels, expected in [
+            (REPOSITORY, ['approved'], SELF_HOSTED),
+            (REPOSITORY, ['needs-rework'], SELF_HOSTED),
+            (REPOSITORY, ['bug', 'approved'], SELF_HOSTED),
+            (REPOSITORY, [], 'xcode-27'),
+            (REPOSITORY, ['bug'], 'xcode-27'),
+            ('attacker/freeside', ['approved'], 'xcode-27'),
+            ('attacker/freeside', ['needs-rework'], 'xcode-27'),
+            ('', ['approved'], 'xcode-27'),
+        ]:
+            with self.subTest(head_repo=head_repo, labels=labels):
+                jobs = pull_request_jobs(['daemon/main.go', 'app/Package.swift', 'scripts/check.sh'],
+                                         head_repo=head_repo, labels=labels)
+                runners = {(file, name): runner_label(job, context) for file, name, job, context in jobs}
+                self.assertEqual({runner for runner in runners.values() if not runner.startswith('ubuntu')}, {expected})
+                self.assertLessEqual({'daemon-ci.yml', 'app-ci.yml', 'scripts-ci.yml', 'convergence-ci.yml'},
+                                     {file for (file, _), runner in runners.items() if runner == expected})
+        self.assertEqual(select_components(['daemon/main.go'], PR_LABELS='not-json')['macos_runner'], 'xcode-27')
 
     def test_macos_main_wait_yields_and_fails_open(self):
-        workflow = (root / '.github/workflows/daemon-ci.yml').read_text()
-        jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
-                               workflow.split('\njobs:\n', 1)[1], re.M | re.S))
-        body = jobs['macos-main-wait'].split('        run: |\n', 1)[1]
-        script = '\n'.join(line[10:] if line.startswith('          ') else line for line in body.splitlines()) + '\n'
+        step, = WORKFLOWS['daemon-ci.yml']['jobs']['macos-main-wait']['steps']
+        script = step['run']
         syntax = subprocess.run(['bash', '-n'], input=script, capture_output=True, text=True)
         self.assertEqual(syntax.returncode, 0, syntax.stderr)
         base_time = datetime(2026, 12, 10, 2, 0, 0, tzinfo=timezone.utc)
