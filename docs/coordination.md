@@ -214,20 +214,9 @@ any other author's marker, and any other App marker, and reports it.
 Adversarial comment editing by a counted author is outside this protocol's
 threat model.
 
-The work claim replaced Freeside's own `freeside-work-claim:v1` comment on
-2026-12-04 (`devlog/2026-12-04-1235-agent-setup-work-claim.md`). Three
-choices came with it: a claimant deletes its comment on release and at PR
-open, so the `freeside-work-release:v1` release comment is retired; the
-daemon claim states `**Expires:** none` instead of omitting the line; and
-the template's `in-progress` label is not adopted, so an unexpired claim
-comment alone marks occupancy. During the transition, a
-`freeside-work-claim:v1` comment posted before the switch still counts as a
-claim, with its `Claim: <branch>` line, an expiry 48 hours after its
-`created_at`, and its PR handoff, and a `freeside-work-release:v1` comment
-by a counted author still releases the legacy claim whose numeric ID its
-`Releases-claim:` line names. Release such a claim by deleting it. The
-legacy reading ends once 48 hours have passed since the switch merged and a
-`trackercollect contracts` run counts no legacy claim as live (#4046).
+Freeside doesn't use the agent-setup template's `in-progress` label, because
+claim comments and open PRs alone mark occupancy
+(`devlog/2026-12-04-1235-agent-setup-work-claim.md`).
 
 `scripts/trackercollect unit` (its README) may collect the evidence these
 reads use: the issue's typed Dependencies, its claim and reservation state
