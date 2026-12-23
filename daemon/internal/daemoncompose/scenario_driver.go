@@ -267,6 +267,8 @@ type scenarioReviewSource struct {
 	*fake.ReviewSource
 }
 
+var _ exec.ReviewSource = scenarioReviewSource{}
+
 func (s scenarioReviewSource) RequestReview(ctx context.Context, id domain.InvocationID, req exec.ReviewRequest) error {
 	s.Script(id, fake.ReviewScript{
 		Outcome: fake.OutcomeComplete,
