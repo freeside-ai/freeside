@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -70,7 +69,7 @@ type fakeCodexDiscovery struct {
 	err    error
 }
 
-func (f *fakeCodexDiscovery) discoverer(ward.Runtime) daemoncompose.CodexModelDiscoverer {
+func (f *fakeCodexDiscovery) discoverer(ward.Runtime) codexModelDiscoverer {
 	return func(_ context.Context, image string, _ ward.LineupProbeCredential) (ward.ModelReport, error) {
 		f.calls++
 		if image != codexModelDiscoveryTestImage {

@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -85,12 +86,6 @@ func enrollIntegrityFixture(
 	return enrollmentID
 }
 
-type absentVolumeRuntime struct{ ward.Runtime }
-
-func (absentVolumeRuntime) ListVolumes(context.Context) ([]ward.VolumeSummary, error) {
-	return nil, nil
-}
-
 func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -149,15 +144,14 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 	codexExposed := enrollIntegrityFixture(t, adapters, "codex-exposed", domain.HarnessClientCodexCLI, exposed, recorded)
 
 	observers := daemoncompose.ProductionCredentialIntegrityObservers(daemoncompose.ClaudeDriverConfig{
-		ExporterImage:   "registry.test/exporter@sha256:" + strings.Repeat("0", 64),
 		ReviewInputRoot: root,
-	}, absentVolumeRuntime{})
+	}, nil)
 	production := observers.SetupToken
-	observers.SetupToken = func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error) {
+	observers.SetupToken = func(ctx context.Context, volume string) (runnerio.SetupTokenIntegrity, error) {
 		if volume != "claude-damaged-auth" {
 			return production(ctx, volume)
 		}
-		return ward.SetupTokenIntegrity{
+		return runnerio.SetupTokenIntegrity{
 			TokenDigest: domain.Digest(contentaddr.Sum([]byte("other bytes"))),
 			TreeDigest:  domain.Digest(contentaddr.Sum([]byte("other tree"))),
 			Truncated:   true,

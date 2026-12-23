@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
-	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -48,16 +47,6 @@ func testClaimTextEvidenceMetadata(text domain.ClaimText) domain.EvidenceMetadat
 	m := testClaimEvidenceMetadata(domain.EvidenceMediaType(text.MediaType))
 	m.SizeBytes = int64(len(text.Content))
 	return m
-}
-
-func TestEnabledShadowReviewRate(t *testing.T) {
-	t.Parallel()
-	if got := enabledShadowReviewRate(nil, 0.2); got != 0 {
-		t.Fatalf("disabled shadow rate = %v, want 0", got)
-	}
-	if got := enabledShadowReviewRate(fake.NewReviewSource(), 0.2); got != 0.2 {
-		t.Fatalf("enabled shadow rate = %v, want 0.2", got)
-	}
 }
 
 func TestCrashLoopPreservesJudgmentFailuresUntilRolesCanBeChecked(t *testing.T) {

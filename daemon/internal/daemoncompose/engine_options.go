@@ -11,9 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 type ProductionEngine struct {
@@ -35,7 +33,6 @@ type ProductionEngine struct {
 	HealthRefresh     func(context.Context) error
 	Logger            *slog.Logger
 	UsageSink         engine.ClaudeUsageSink
-	HostVerification  *macverify.Backend
 	Cordon            *cordon.Backend
 	HostConfiguration engine.HostConfiguration
 	NamedHosts        []domain.ExecutionHostID
@@ -87,16 +84,6 @@ func (p ProductionEngine) Options() []engine.Option {
 	}
 	if p.UsageSink != nil {
 		options = append(options, engine.WithClaudeUsageSink(p.UsageSink))
-	}
-	if backend := p.HostVerification; backend != nil {
-		options = append(options, engine.WithHostVerificationAdmission(backend,
-			func() (verify.Room, error) {
-				room, err := macverify.NewRoom(backend, macverify.RoomOptions{})
-				if err != nil {
-					return nil, err
-				}
-				return room, nil
-			}))
 	}
 	if p.Running != nil {
 		options = append(options, engine.WithRunningWork(p.Running))

@@ -108,7 +108,7 @@ type deputySettings struct {
 		BaseBuildRef string   `json:"base_build_ref"`
 		DNS          []string `json:"dns"`
 	} `json:"build"`
-	MacosVerification     *deputyMacverify                      `json:"macos_verification,omitempty"`
+	MacosVerification     *domain.MacosVerificationSettings     `json:"macos_verification,omitempty"`
 	Cordon                *domain.CordonSettings                `json:"cordon,omitempty"`
 	ExecutionHostLauncher *domain.ExecutionHostLauncherSettings `json:"execution_host_launcher,omitempty"`
 }
@@ -389,8 +389,10 @@ func (s *loadedDeputySettings) validate() error {
 	if s.stallFor, err = nonNegativeDuration(s.Timeouts.WriterStall); err != nil {
 		return fmt.Errorf("timeouts.writer_stall: %w", err)
 	}
-	if err := validateDeputyMacverify(s.MacosVerification); err != nil {
-		return err
+	if s.MacosVerification != nil {
+		if err := s.MacosVerification.Validate(); err != nil {
+			return err
+		}
 	}
 	if s.Cordon != nil {
 		if err := s.Cordon.Validate(); err != nil {

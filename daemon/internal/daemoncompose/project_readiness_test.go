@@ -39,6 +39,13 @@ func (f *fakeBotIdentity) Resolve(context.Context, string) (publish.AppBotIdenti
 	return publish.AppBotIdentity{}, f.err
 }
 
+const (
+	selectorRepo         = "owner/repo"
+	selectorRepositoryID = int64(42)
+)
+
+var selectorBase = strings.Repeat("b", 40)
+
 type readinessFixture struct {
 	t           *testing.T
 	store       *store.Store

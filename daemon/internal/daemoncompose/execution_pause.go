@@ -383,7 +383,6 @@ type ExecutionPauseStatus struct {
 	StartedAt  time.Time                       `json:"started_at"`
 	Cordon     *CordonPinStatus                `json:"cordon,omitempty"`
 	CLIUpdates *CordonAdoptionStatus           `json:"cli_updates,omitempty"`
-	Recheck    *ContainerCLIRecheckStatus      `json:"recheck,omitempty"`
 }
 
 type CordonPinStatus struct {
@@ -402,7 +401,6 @@ type ExecutionPauseControl struct {
 	checks    *startChecks
 	started   time.Time
 	cordon    func() *ComposedCordon
-	recheck   *ContainerCLIRecheck
 }
 
 func (c *ExecutionPauseControl) Pause(ctx context.Context, setBy string) (ExecutionPauseStatus, error) {
@@ -459,7 +457,7 @@ func (c *ExecutionPauseControl) Status(ctx context.Context) (ExecutionPauseStatu
 	checking := c.checks.running.Load()
 	status := ExecutionPauseStatus{
 		Pause: pause, Readiness: readiness, Executes: c.composes && !checking, Checking: checking,
-		StartedAt: c.started, Recheck: c.recheck.status(),
+		StartedAt: c.started,
 	}
 	if status.CLIUpdates, err = readCordonAdoptionStatus(ctx, c.store); err != nil {
 		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)

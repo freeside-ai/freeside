@@ -31,7 +31,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const defaultFollowUpFilingInterval = time.Minute
@@ -40,9 +39,8 @@ type StartSeams struct {
 	BeforeCompose         func(context.Context, *Daemon) error
 	AfterBackgroundStart  func() error
 	BeforeStoreClose      func()
-	UsageCollectors       map[domain.HarnessClientKind]ward.UsageCollector
+	UsageCollectors       map[domain.HarnessClientKind]runnerio.UsageCollector
 	ClaudeModelDiscoverer ClaudeModelDiscoverer
-	CodexModelDiscoverer  CodexModelDiscoverer
 	Now                   func() time.Time
 	Build                 domain.Digest
 }
@@ -97,17 +95,16 @@ type StartRouteInputs struct {
 }
 
 type ControlRouteInputs struct {
-	Store                     *store.Store
-	Blobs                     *signet.BlobStore
-	LocalBackupFiles          *store.LocalBackupFiles
-	ApprovedRecipes           map[domain.Digest]bool
-	IntegrityProbe            CredentialIntegrityProbe
-	Usage                     *usagecollect.Coordinator
-	Attention                 *signet.Service
-	CommitWorkflowClosure     func(context.Context, domain.TaskID, func() error) error
-	CommitTaskStop            func(context.Context, domain.TaskID, func() error) error
-	ReleaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error)
-	ReleaseDaemonMemory       func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
+	Store                 *store.Store
+	Blobs                 *signet.BlobStore
+	LocalBackupFiles      *store.LocalBackupFiles
+	ApprovedRecipes       map[domain.Digest]bool
+	IntegrityProbe        CredentialIntegrityProbe
+	Usage                 *usagecollect.Coordinator
+	Attention             *signet.Service
+	CommitWorkflowClosure func(context.Context, domain.TaskID, func() error) error
+	CommitTaskStop        func(context.Context, domain.TaskID, func() error) error
+
 	UpdateDrain               engine.UpdateDrain
 	CancelRootImplementations func(context.Context) error
 	Running                   *engine.RunningWork
@@ -128,7 +125,6 @@ type Daemon struct {
 	Driver               *fake.StageDriver
 	Usage                *usagecollect.Coordinator
 	ProjectReadinessGate engine.ProjectReadinessGate
-	ContainerCLIRecheck  *ContainerCLIRecheck
 	CrashLoopResume      <-chan struct{}
 }
 
@@ -362,7 +358,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		gated = ""
 	}
 	if retryOnResume {
-		cfg.UsageCollectors = map[domain.HarnessClientKind]ward.UsageCollector{}
+		cfg.UsageCollectors = map[domain.HarnessClientKind]runnerio.UsageCollector{}
 	}
 	if cfg.Claude != nil {
 		claude := *cfg.Claude
@@ -402,7 +398,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		claudeWiring          *ClaudeComposition
 		scenarioWiring        *ScenarioComposition
 		settleDiscovery       func()
-		releaseDaemon         func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
 		doctorConvergenceLock sync.Mutex
 		doctorAvailable       atomic.Bool
 		late                  = &StartupBindings{}
@@ -446,9 +441,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		Store: st, Attention: attention, Driver: driver, Usage: usage,
 		ProjectReadinessGate: late.ProjectReadinessGate,
 	}
-	if gated == ExecutionContainerCLIMissing {
-		d.ContainerCLIRecheck = newContainerCLIRecheck(cfg.StoredExecution.MissingContainerCLI)
-	}
 	var executionPause *ExecutionPauseControl
 	started := nowOrWallClock(cfg.Now)().UTC()
 	if pausable {
@@ -456,7 +448,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
 			now: nowOrWallClock(cfg.Now), composes: gated.Runs(), checks: &late.checks,
 			started: started, cordon: late.composedCordon,
-			recheck: d.ContainerCLIRecheck,
 		}
 	}
 	composesDriver := cfg.FakeDriverEnabled || cfg.Claude != nil || cfg.Scenario != nil
@@ -485,8 +476,12 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			return nil, composeErr(err)
 		}
 	}
+	if cfg.Claude != nil {
+		if err := requireNoWardWorkLeft(parent, st, cfg.Claude.StateDir, nowOrWallClock(cfg.Now)()); err != nil {
+			return nil, composeErr(err)
+		}
+	}
 	if storedProceeds && cfg.Claude != nil {
-		decideContainersOff(parent, st, cfg.Claude, nowOrWallClock(cfg.Now)(), logger)
 		if err := checkHost(parent, *cfg.Claude, productionHostProbes()); err != nil {
 			return nil, composeErr(err)
 		}
@@ -519,7 +514,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		served := claudeWiring.served
 		cfg.Claude, claudeStartup.Claude = &served, &served
 		settleDiscovery = claude.SettleDiscovery
-		releaseDaemon = claude.ReleaseDaemonMemory
 	} else if cfg.Scenario != nil {
 		var parts ScenarioParts
 		parts, err = newScenarioParts(st, attention, blobs, lock, bound, running, cfg)
@@ -538,8 +532,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	var integrityProbe CredentialIntegrityProbe
 	if cfg.Claude != nil {
 		integrityProbe = NewCredentialIntegrityProbe(st,
-			productionCredentialIntegrityObservers(
-				*cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.wardScratch, claudeWiring.hostTokens),
+			ProductionCredentialIntegrityObservers(*cfg.Claude, claudeWiring.hostTokens),
 			cfg.Now, cfg.Logger)
 	}
 	if err := (operations.Doctor{Attention: attention, Now: cfg.Now}).ConcludeImageUpkeep(parent); err != nil {
@@ -623,10 +616,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			return workflow.CancelRootImplementations(ctx)
 		},
 	}
-	if workflow != nil {
-		routes.ReleaseVerificationMemory = workflow.ReleaseVerificationMemory
-	}
-	routes.ReleaseDaemonMemory = releaseDaemon
 	var fakeSched *scheduler.Scheduler
 	var loops *ClaudeLoops
 	if cfg.FakeDriverEnabled {
@@ -897,15 +886,6 @@ func newScenarioParts(
 	}, nil
 }
 
-func trackedConfigurations(backend *ward.Backend) []domain.Digest {
-	images := backend.TrackedImages()
-	digests := make([]domain.Digest, len(images))
-	for i, image := range images {
-		digests[i] = backend.ConfigurationDigestFor(image)
-	}
-	return digests
-}
-
 func newDoctorPass(
 	cfg StartOptions, st *store.Store, attention *signet.Service, claudeWiring *ClaudeComposition,
 	doctorConvergenceLock *sync.Mutex, running *engine.RunningWork, probe CredentialIntegrityProbe,
@@ -918,7 +898,7 @@ func newDoctorPass(
 		if err != nil {
 			return err
 		}
-		replay := reserveIntegrityProbe(runCtx, claudeWiring.work, passProbe, cfg.Logger)
+		replay := passProbe.runOnce(runCtx)
 		endProbe()
 		readiness := claudeWiring.readiness
 		doctorConvergenceLock.Lock()
@@ -927,8 +907,7 @@ func newDoctorPass(
 			Store: st, Attention: attention,
 			ProjectID:                 domain.ProjectID("project-system"),
 			Backend:                   domain.BackendFreshVMReadOnlyVolumeHandoff,
-			ConfigurationDigests:      trackedConfigurations(claudeWiring.Backend),
-			BackendNotInUse:           claudeWiring.ward.isOff(),
+			BackendNotInUse:           true,
 			ReviewConfigurationDigest: claudeWiring.ReviewConfigurationDigest,
 			Mode:                      cfg.Claude.OperatingMode,
 			Now:                       cfg.Now,
@@ -949,36 +928,6 @@ func newDoctorPass(
 	}
 }
 
-func reserveIntegrityProbe(
-	ctx context.Context, work daemonWorkRunner, probe CredentialIntegrityProbe, logger *slog.Logger,
-) CredentialIntegrityProbe {
-	if probe == nil {
-		return nil
-	}
-	var replay CredentialIntegrityProbe
-	err := func() error {
-		id, err := engine.NewDaemonWorkID("integrity-probe")
-		if err != nil {
-			return err
-		}
-		return work.reserved(ctx, engine.DaemonWork{
-			Kind: domain.ReservationProbe, ID: id, Size: probeSize, VMs: 1,
-		}, true, func(ctx context.Context) error {
-			replay = probe.runOnce(ctx)
-			return nil
-		})
-	}()
-	if replay == nil {
-		return func(context.Context) ([]operations.CredentialIntegrityOutcome, error) {
-			return nil, fmt.Errorf("reserve memory for the credential-integrity probe: %w", err)
-		}
-	}
-	if err != nil && logger != nil {
-		logger.Error("credential-integrity probe: release its memory reservation", "error", err)
-	}
-	return replay
-}
-
 func (d *Daemon) startBackground(
 	parent, ctx context.Context, cfg StartOptions, st *store.Store, attention *signet.Service,
 	workflow *engine.Engine, claudeWiring *ClaudeComposition, settleDiscovery func(),
@@ -989,11 +938,9 @@ func (d *Daemon) startBackground(
 		d.Usage.Wait()
 	})
 	if claudeWiring != nil && !crashLoop {
-		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.ContainerBin, claudeWiring.wardScratch,
-			claudeWiring.hostTokens, cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer,
+		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.hostTokens, cfg.ClaudeModelDiscoverer,
 			func() map[domain.ExecutionHostID]*cordonGate { return claudeWiring.cordonGates }, logger)
 		refresh.running = running
-		refresh.work = claudeWiring.work
 		refresh.settled = settleDiscovery
 		d.Go(func() {
 			refresh.run(ctx)

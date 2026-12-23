@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 func testObservedClaudeCapabilities() domain.LaunchCapabilitySet {
@@ -55,37 +54,6 @@ func TestObservedAdapterCoverageHoldsWriterAdmission(t *testing.T) {
 			if !errors.As(err, &refusal) || refusal.Refusal.Check != domain.AdmissionCheckAgentLaunchCoverage {
 				t.Fatalf("admission refusal = %v", err)
 			}
-		}
-		adapters, err := wardstore.New(st)
-		if err != nil {
-			t.Fatal(err)
-		}
-		leaser := &daemoncompose.AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
-		const holder domain.InvocationID = "conformance-fixture-holder"
-		release := leaser.Bind(holder, agent)
-		defer release()
-		volume, err := leaser.AuthStoreVolume(t.Context(), agent.Identity.ID, holder)
-		if err != nil || volume != agent.Generation.AuthStoreVolume {
-			t.Fatalf("generation binding = %q, %v", volume, err)
-		}
-		if _, err := leaser.AuthStoreVolume(t.Context(), "another-identity", holder); err == nil {
-			t.Fatal("cross-identity binding accepted")
-		}
-		other, err := engine.ResolveRole(t.Context(), st, selection.Tree, domain.RoleReviewer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tampered := agent
-		tampered.Enrollment.ID = other.Enrollment.ID
-		undo := leaser.Bind("tampered-conformance-holder", tampered)
-		defer undo()
-		if _, err := leaser.AuthStoreVolume(t.Context(), agent.Identity.ID, "tampered-conformance-holder"); err == nil {
-			t.Fatal("reconstructed enrollment from another identity accepted")
-		}
-		if _, ok := any(leaser).(interface {
-			AcquireRead(context.Context, domain.AuthIdentityID, domain.InvocationID, time.Time, time.Time) (domain.AuthStoreReadHold, error)
-		}); !ok {
-			t.Fatal("generation binding lost shared read holds")
 		}
 	})
 }
@@ -380,21 +348,7 @@ func TestMarkedImplementerProvesOnAnotherSubscription(t *testing.T) {
 				scripted, launched := scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 					second.ID: {observed: testObservedClaudeCapabilities()},
 				})
-				adapters, err := wardstore.New(st)
-				if err != nil {
-					t.Fatal(err)
-				}
-				leaser := &daemoncompose.AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
-				observe := func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
-					const holder domain.InvocationID = "adapter-conformance-substitute"
-					release := leaser.Bind(holder, agent)
-					defer release()
-					if volume, err := leaser.AuthStoreVolume(ctx, agent.Identity.ID, holder); err != nil || volume != "second-auth" {
-						t.Errorf("substitute proof mounts %q, %v; want the second subscription's volume", volume, err)
-					}
-					return scripted(agent)
-				}
-				if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, scripted); err != nil {
 					t.Fatal(err)
 				}
 				got, found := latestAdapterRecord(t, st)

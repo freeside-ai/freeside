@@ -8,8 +8,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type CredentialIntegrityProbe func(context.Context) ([]operations.CredentialIntegrityOutcome, error)
@@ -25,27 +25,17 @@ func (p CredentialIntegrityProbe) runOnce(ctx context.Context) CredentialIntegri
 }
 
 type credentialIntegrityObservers struct {
-	SetupToken func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error)
+	SetupToken func(ctx context.Context, volume string) (runnerio.SetupTokenIntegrity, error)
 	codexStore func(path string) (credential.CodexStoreIntegrity, error)
 	hostTokens *claudetoken.Store
 }
 
 func ProductionCredentialIntegrityObservers(
-	cfg ClaudeDriverConfig, runtime ward.Runtime,
+	cfg ClaudeDriverConfig, hostTokens *claudetoken.Store,
 ) credentialIntegrityObservers {
-	return productionCredentialIntegrityObservers(cfg, runtime, "", nil)
-}
-
-func productionCredentialIntegrityObservers(
-	cfg ClaudeDriverConfig, runtime ward.Runtime, scratchParent string, hostTokens *claudetoken.Store,
-) credentialIntegrityObservers {
-	authorize := ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)
 	return credentialIntegrityObservers{
-		SetupToken: func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error) {
-			if cfg.containersOff {
-				return ward.SetupTokenIntegrity{}, errNoVolumeToObserve
-			}
-			return ward.ObserveSetupTokenIntegrityIn(ctx, runtime, cfg.ExporterImage, volume, authorize, scratchParent)
+		SetupToken: func(context.Context, string) (runnerio.SetupTokenIntegrity, error) {
+			return runnerio.SetupTokenIntegrity{}, errHostTokenUnusable
 		},
 		codexStore: func(path string) (credential.CodexStoreIntegrity, error) {
 			return credential.ObserveCodexStoreIntegrity(cfg.ReviewInputRoot, path)

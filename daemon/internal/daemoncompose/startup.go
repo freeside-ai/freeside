@@ -23,7 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -42,13 +41,6 @@ func LogEffectiveReviewConfiguration(logger *slog.Logger, digest domain.Digest) 
 		return
 	}
 	logger.Info("effective reviewer configuration", "digest", digest)
-}
-
-func enabledShadowReviewRate(source exec.ReviewSource, configured float64) float64 {
-	if source == nil {
-		return 0
-	}
-	return configured
 }
 
 func runScheduledDoctorPass(
@@ -259,11 +251,9 @@ func (cfg ClaudeStartupConfig) judgmentRoles(roles JudgmentRoles) inference.Role
 }
 
 type ClaudeWorkflow struct {
-	ClaudeWiring        *ClaudeComposition
-	Workflow            *engine.Engine
-	Memory              *engine.DaemonMemory
-	SettleDiscovery     func()
-	ReleaseDaemonMemory func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
+	ClaudeWiring    *ClaudeComposition
+	Workflow        *engine.Engine
+	SettleDiscovery func()
 }
 
 func ComposeClaudeWorkflow(
@@ -277,20 +267,8 @@ func ComposeClaudeWorkflow(
 		claudeWiring *ClaudeComposition
 		workflow     *engine.Engine
 	)
-	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: cfg.Now, Logger: cfg.Logger}
-	if err := recoverDaemonReservations(ctx, memory, cfg.Claude.ContainerBin); err != nil {
-		return nil, err
-	}
-	wardScratch, err := prepareWardScratch(cfg.Claude.StateDir, cfg.Logger)
-	if err != nil {
-		return nil, err
-	}
-	work := daemonWorkRunner{
-		store: st, running: running, memory: memory,
-		containerPath: cfg.Claude.ContainerBin, containersOff: cfg.Claude.containersOff,
-	}
 	claudeWiring, err = composeClaudeDriver(
-		ctx, st, blobs, *cfg.Claude, wardScratch, work, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
+		ctx, st, blobs, *cfg.Claude, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
 	if err != nil {
 		var roleFailure *RoleAdmissionError
 		if errors.As(err, &roleFailure) {
@@ -314,11 +292,10 @@ func ComposeClaudeWorkflow(
 	}
 	production := ProductionEngine{
 		Lock: lock, Bound: bound,
-		Backend: claudeWiring.Backend, AdmissionFloor: AdmissionFloor(cfg.Claude.OperatingMode),
-		Admission: claudeWiring.env, AdmissionNow: func() time.Time { return time.Now().UTC() },
+		AdmissionFloor: AdmissionFloor(cfg.Claude.OperatingMode),
+		Admission:      claudeWiring.env, AdmissionNow: func() time.Time { return time.Now().UTC() },
 		Derive:            claudeWiring.derive,
 		ProjectAuthority:  claudeWiring.projectAuthority,
-		HostVerification:  claudeWiring.hostVerification,
 		Cordon:            claudeWiring.cordonWriters(),
 		HostConfiguration: claudeWiring.hostConfiguration,
 		NamedHosts:        claudeWiring.namedHosts,
@@ -364,9 +341,8 @@ func ComposeClaudeWorkflow(
 		AnchorPath: cfg.DBPath + ".inference-budget-anchor",
 		Roles: cfg.judgmentRoles(JudgmentRoles{
 			Store: st, Tree: claudeWiring.env.Agents.Tree, Revision: claudeWiring.env.Agents.LineupRevision,
-			Runtime: judgmentRuntime,
-			Credentials: productionJudgmentCredentials(
-				st, *cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.work, wardScratch, claudeWiring.hostTokens, cfg.Logger),
+			Runtime:     judgmentRuntime,
+			Credentials: productionJudgmentCredentials(st, claudeWiring.hostTokens, cfg.Logger),
 		}),
 		Health:   judgmentHealth,
 		Sites:    sites,
@@ -389,20 +365,6 @@ func ComposeClaudeWorkflow(
 		Fetcher: researchFetcher, Blobs: blobs, Now: func() time.Time { return time.Now().UTC() },
 		PromptPackageDigest: claudeWiring.specificationPromptPackage,
 		ValidateDelivery:    ProductionSpecificationDeliveryValidator(deliveryMaterializer),
-	}
-	var shadowReviewFailure func(domain.RunID, int, domain.ReviewFailureClass, error)
-	if claudeWiring.shadowReviewSource != nil {
-		shadowReviewFailure = func(runID domain.RunID, round int, class domain.ReviewFailureClass, err error) {
-			if cfg.Logger != nil {
-				cfg.Logger.Warn("shadow review abandoned", "run_id", runID, "round", round,
-					"failure_class", class, "error", err)
-			}
-		}
-	}
-	verificationOwnership, err := ward.NewVerificationOwnership(
-		filepath.Join(cfg.StateDir, taskVerificationDir), ward.NewCLIRuntime(claudeWiring.ContainerBin))
-	if err != nil {
-		return nil, err
 	}
 	coverage, err := OpenTaskRuntimeCoverage(ctx, st, cfg.StateDir)
 	if err != nil {
@@ -445,10 +407,10 @@ func ComposeClaudeWorkflow(
 			}
 			for _, review := range reviews {
 				stop("review "+string(review.InvocationID), func() error {
-					return engine.StopTaskReviews(stopCtx, st, review, claudeWiring.reviewSource, claudeWiring.shadowReviewSource)
+					return engine.StopTaskReviews(stopCtx, st, review, claudeWiring.reviewSource, newEndedShadowReviews(st))
 				})
 			}
-			stop("verification", func() error { return verificationOwnership.StopRun(stopCtx, run.TaskID, run.ID) })
+			stop("verification", func() error { return refuseStopOfContainerVerification(cfg.StateDir, run.ID) })
 			stop("judgments", func() error { return ownedJudgments.ConfirmRun(stopCtx, run.TaskID, run.ID) })
 			stop("publication", func() error { return claudeWiring.publisher.ReconcileCancelledRun(stopCtx, run.ID) })
 			children.Wait()
@@ -469,42 +431,14 @@ func ComposeClaudeWorkflow(
 		VerificationProgress: verificationProgress,
 		Transport:            claudeWiring.publicationTransport,
 		Publisher:            claudeWiring.publisher, Artifacts: blobs,
-		ApprovedRecipes:                 cfg.ApprovedRecipes,
-		RemediationPromptPackageDigest:  claudeWiring.remediationPromptPackage,
-		ReviewSource:                    claudeWiring.reviewSource,
-		ShadowReviewSource:              claudeWiring.shadowReviewSource,
-		ReviewAdmission:                 claudeWiring.reviewAdmission,
-		ReviewRecovery:                  claudeWiring.reviewRecovery,
-		ReviewConfigurationDigest:       claudeWiring.ReviewConfigurationDigest,
-		ShadowReviewConfigurationDigest: claudeWiring.shadowReviewConfigurationDigest,
-		ShadowReviewDefaultRate: enabledShadowReviewRate(
-			claudeWiring.shadowReviewSource, claudeWiring.shadowReviewRate),
-		ShadowReviewFailure:    shadowReviewFailure,
-		ReviewHostInstructions: claudeWiring.reviewHostInstructions,
-		HoldOnly:               cfg.Claude.OperatingMode != domain.ModeUnattended,
-		OpenIssues:             claudeWiring.openIssues,
-		NewRoom: func(image domain.ProjectImage, size runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
-			return ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
-		},
-		NewBoundRoom: func(image domain.ProjectImage, size runnerio.ContainerSize, run domain.Run, invocation domain.InvocationID) (engine.ProductionVerificationRoom, error) {
-			room, err := ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
-			if err != nil {
-				return nil, err
-			}
-			if err := verificationOwnership.Bind(room, run.TaskID, run.ID, invocation); err != nil {
-				return nil, err
-			}
-			return room, nil
-		},
-		ProveVerificationAbsent: func(ctx context.Context, run domain.Run, invocation domain.InvocationID) error {
-			return verificationOwnership.ProveInvocationAbsent(ctx, run.TaskID, run.ID, invocation)
-		},
-		ProveVerificationContainersAbsent: func(ctx context.Context, run domain.Run, invocation domain.InvocationID) error {
-			return verificationOwnership.ProveInvocationContainersAbsent(ctx, run.TaskID, run.ID, invocation)
-		},
-		ProveReservationAbsent: func(ctx context.Context, invocation domain.InvocationID) error {
-			return proveHoldsNoMemory(ctx, claudeWiring.ContainerBin, domain.ReservationVerification, invocation)
-		},
+		ApprovedRecipes:                cfg.ApprovedRecipes,
+		RemediationPromptPackageDigest: claudeWiring.remediationPromptPackage,
+		ReviewSource:                   claudeWiring.reviewSource,
+		ReviewAdmission:                claudeWiring.reviewAdmission,
+		ReviewConfigurationDigest:      claudeWiring.ReviewConfigurationDigest,
+		ReviewHostInstructions:         claudeWiring.reviewHostInstructions,
+		HoldOnly:                       cfg.Claude.OperatingMode != domain.ModeUnattended,
+		OpenIssues:                     claudeWiring.openIssues,
 	}
 	if claudeWiring.reviewLive != nil {
 		production.Publication.ReviewLiveTranscripts = claudeWiring.reviewLive
@@ -555,12 +489,10 @@ func ComposeClaudeWorkflow(
 	}
 	claudeWiring.driver.SetRecoveryLauncher(workflow.ResumeTaskInvocation)
 	claudeWiring.driver.SetRecoveryObserver(workflow.RecoverTaskInvocation)
-	for _, source := range []exec.ReviewSource{claudeWiring.reviewSource, claudeWiring.shadowReviewSource} {
-		if guarded, ok := source.(interface {
-			SetTaskWorkGuard(func(context.Context, domain.RunID) (context.Context, func(), error))
-		}); ok {
-			guarded.SetTaskWorkGuard(workflow.BeginRunWork)
-		}
+	if guarded, ok := claudeWiring.reviewSource.(interface {
+		SetTaskWorkGuard(func(context.Context, domain.RunID) (context.Context, func(), error))
+	}); ok {
+		guarded.SetTaskWorkGuard(workflow.BeginRunWork)
 	}
 	recovery, reconcileErr := claudeWiring.driver.Reconcile(ctx, heldClaudeRecovery)
 	if reconcileErr != nil {
@@ -569,18 +501,12 @@ func ComposeClaudeWorkflow(
 	if err := convergeStageIntentItems(ctx, st, recovery.Quarantined, startupNow(cfg.Now)); err != nil {
 		return nil, fmt.Errorf("report quarantined stage intents: %w", err)
 	}
-	if _, err := claudeWiring.Backend.SweepUnnamedExports(ctx); err != nil && cfg.Logger != nil {
-		cfg.Logger.Warn("sweep unnamed ward exports", "error", err)
-	}
 	if err := settleOperatorMessages(ctx, st, claudeWiring.driver, cfg.Now, cfg.Logger); err != nil {
 		return nil, fmt.Errorf("settle operator messages: %w", err)
 	}
 	return &ClaudeWorkflow{
-		ClaudeWiring: claudeWiring, Workflow: workflow, Memory: memory,
+		ClaudeWiring: claudeWiring, Workflow: workflow,
 		SettleDiscovery: settleDiscovery,
-		ReleaseDaemonMemory: func(ctx context.Context, id domain.InvocationID) (DaemonMemoryRelease, error) {
-			return releaseDaemonMemory(ctx, memory, claudeWiring.ContainerBin, id)
-		},
 	}, nil
 }
 
@@ -648,7 +574,7 @@ func ComposeClaudeLoops(
 	tipWatches := func() []repositoryTipWatch { return startWatches }
 	if claudeWiring.readiness != nil && claudeWiring.served.SettingsRevisions != nil {
 		live = newLiveServedProjects(st, claudeWiring.served, claudeWiring.readiness, moves,
-			claudeWiring.ward, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
+			claudeWiring.observeRepositoryTip, doctorConvergenceLock,
 			func() time.Time { return time.Now().UTC() }, logger.With("subsystem", "served_projects"))
 		tipWatches = live.watches
 	}

@@ -436,7 +436,7 @@ func newProductionLineupProber(
 		settings:  settings,
 		stateRoot: stateRoot,
 		runtime:   ward.NewCLIRuntime(resolved),
-		authorize: daemoncompose.ProductionRigRuntimeAuthorizer(stateRoot, rigTokenFile),
+		authorize: rigRuntimeAuthorizer(stateRoot, rigTokenFile),
 		now:       time.Now,
 	}, nil
 }

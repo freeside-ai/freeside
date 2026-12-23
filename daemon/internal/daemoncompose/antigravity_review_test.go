@@ -1,17 +1,12 @@
 package daemoncompose
 
 import (
-	"context"
-	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func antigravityReviewProvider(t *testing.T) reviewjournal.RoutedReviewProvider {
@@ -36,88 +31,9 @@ func TestAntigravityReviewEndpointsAreTheCLIHeldHostsWithoutTelemetry(t *testing
 
 func TestAntigravityReviewConfigSetsNoCredentialFloor(t *testing.T) {
 	t.Parallel()
-	got := RoutedReviewConfig(antigravityReviewProvider(t), ward.CodexReviewConfig{Model: "gemini-3-pro"})
+	got := RoutedReviewConfig(antigravityReviewProvider(t), reviewjournal.ReviewConfiguration{Model: "gemini-3-pro"})
 	if got.AccessTokenLifetimeFloor != 0 || got.AccessTokenRefreshThreshold != 0 || got.Model != "gemini-3-pro" {
 		t.Fatalf("config = %+v, want no floor", got)
-	}
-}
-
-func TestAReviewerWithNoContainerRefusesAWardedReview(t *testing.T) {
-	t.Parallel()
-	for client, cfg := range map[domain.HarnessClientKind]ClaudeDriverConfig{
-		domain.HarnessClientAntigravityCLI: {ReviewProvider: antigravityReviewProvider(t)},
-		domain.HarnessClientCodexCLI:       nativeCodexConfig(),
-	} {
-		source, err := newWardedReviewSource(cfg, ward.CodexReviewSourceConfig{
-			Journal: wardReviewIntentStub{err: ward.ErrCodexReviewIntentNotFound},
-		}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := source.(noWardedReview); !ok {
-			t.Fatalf("%s source = %T, want the refusal", client, source)
-		}
-		id := domain.InvocationID("review-warded")
-		requestErr := source.RequestReview(t.Context(), id, exec.ReviewRequest{})
-		_, inspectErr := source.Inspect(t.Context(), id)
-		authorityErr := source.(noWardedReview).VerifyRequestAuthority(t.Context(), id, "")
-		for _, err := range []error{requestErr, inspectErr, authorityErr} {
-			if exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration ||
-				!errors.Is(err, domain.ErrWardRetired) ||
-				!strings.Contains(err.Error(), string(client)) {
-				t.Fatalf("a warded %s review = %v, want a configuration refusal naming the client and the retirement", client, err)
-			}
-		}
-	}
-}
-
-type wardReviewIntentStub struct {
-	ward.CodexReviewJournal
-	state ward.CodexReviewIntentState
-	err   error
-}
-
-func (s wardReviewIntentStub) GetCodexReviewIntent(
-	context.Context, string,
-) (ward.CodexReviewLaunchIntent, error) {
-	return ward.CodexReviewLaunchIntent{State: s.state}, s.err
-}
-
-func TestAnOpenWardAntigravityReviewIsNeverReportedEnded(t *testing.T) {
-	t.Parallel()
-	for name, test := range map[string]struct {
-		journal wardReviewIntentStub
-		ended   bool
-	}{
-		"never launched": {wardReviewIntentStub{err: ward.ErrCodexReviewIntentNotFound}, true},
-		"closed":         {wardReviewIntentStub{state: ward.CodexReviewIntentClosed}, true},
-		"started":        {wardReviewIntentStub{state: ward.CodexReviewIntentStarted}, false},
-		"unreadable":     {wardReviewIntentStub{err: errors.New("read failed")}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			source, err := newWardedReviewSource(
-				ClaudeDriverConfig{ReviewProvider: antigravityReviewProvider(t)}, ward.CodexReviewSourceConfig{Journal: test.journal}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			refusal := source.(noWardedReview)
-			neverLaunched := errors.Is(test.journal.err, ward.ErrCodexReviewIntentNotFound)
-			if _, err := refusal.Inspect(t.Context(), "review-warded"); errors.Is(err, domain.ErrWardRetired) != neverLaunched {
-				t.Fatalf("inspect = %v, want ErrWardRetired only for a review that never launched", err)
-			}
-			for _, err := range []error{
-				refusal.CancelReview(t.Context(), "review-warded"),
-				refusal.AbortRecoveredReview(t.Context(), "review-warded"),
-			} {
-				if test.ended && err != nil {
-					t.Fatalf("a review with nothing running = %v, want ended", err)
-				}
-				if !test.ended && exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureTransient {
-					t.Fatalf("a review that may still run = %v, want a transient refusal", err)
-				}
-			}
-		})
 	}
 }
 

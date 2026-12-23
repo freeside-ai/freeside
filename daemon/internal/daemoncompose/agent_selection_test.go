@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -26,43 +24,19 @@ func testObservedClaudeCapabilities() domain.LaunchCapabilitySet {
 		domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract)
 }
 
-type conformanceGateFunc func(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
-
-func (f conformanceGateFunc) Handoff(ctx context.Context, spec runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
-	return f(ctx, spec)
-}
-
-type conformanceVolumes string
-
-func (v conformanceVolumes) AuthStoreVolume(context.Context, domain.AuthIdentityID, domain.InvocationID) (string, error) {
-	return string(v), nil
-}
-
 func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 	t.Parallel()
-	input := claude.ConformanceInput{
-		Task: claude.ConformanceTask{
-			ReadNonce: "read-nonce", InstructionNonce: "instruction-nonce", Seed: "/unused",
-			Base: domain.BaseRevision{Repo: "freeside-ai/conformance", RepositoryID: 1, BaseRef: "refs/heads/main", BaseSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		},
-		InvocationID: "adapter-fixture", Identity: "claude-fixture", Volumes: conformanceVolumes("fixture-volume"),
-	}
-	errKilled := errors.New("container start: signal: killed")
+	errKilled := errors.New("launch: signal: killed")
 	t.Run("budget ended", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			var cause error
-			gate := conformanceGateFunc(func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
-				<-ctx.Done()
-				cause = context.Cause(ctx)
-				return nil, errKilled
-			})
-			_, err := runAdapterConformance(t.Context(), gate, input, []string{"api.anthropic.com:443"})
-			if !errors.Is(cause, errAdapterProofBudget) {
-				t.Fatalf("runtime calls see cause %v, want the adapter proof budget", cause)
-			}
+			started := time.Now()
+			ctx, cancel := context.WithTimeoutCause(t.Context(), adapterProofBudget, errAdapterProofBudget)
+			defer cancel()
+			<-ctx.Done()
+			err := adapterProofBudgetError(ctx, started, errKilled)
 			if !errors.Is(err, errKilled) {
-				t.Fatalf("error %v lost the gate's error", err)
+				t.Fatalf("error %v lost the launch's error", err)
 			}
 			if !strings.HasPrefix(fmt.Sprint(err), "adapter proof ran 3m0s and passed its 3m0s budget; ") ||
 				!strings.Contains(fmt.Sprint(err), "the daemon retries the proof after a backoff") {
@@ -78,12 +52,11 @@ func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 	})
 	t.Run("failed in time", func(t *testing.T) {
 		t.Parallel()
-		gate := conformanceGateFunc(func(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
-			return nil, errKilled
-		})
-		_, err := runAdapterConformance(t.Context(), gate, input, nil)
+		ctx, cancel := context.WithTimeoutCause(t.Context(), adapterProofBudget, errAdapterProofBudget)
+		defer cancel()
+		err := adapterProofBudgetError(ctx, time.Now(), errKilled)
 		if !errors.Is(err, errKilled) || err.Error() != errKilled.Error() || adapterProofRetryable(err) {
-			t.Fatalf("error %v, want the gate's error unchanged", err)
+			t.Fatalf("error %v, want the launch's error unchanged", err)
 		}
 	})
 }
@@ -95,39 +68,17 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := claude.ConformanceInput{
-		Task: claude.ConformanceTask{
-			ReadNonce: "read-nonce", InstructionNonce: "instruction-nonce", Seed: "/unused",
-			Base: domain.BaseRevision{Repo: "freeside-ai/conformance", RepositoryID: 1, BaseRef: "refs/heads/main", BaseSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		},
-		InvocationID: "adapter-fixture", Identity: "claude-fixture", Volumes: conformanceVolumes("fixture-volume"),
-	}
-	for _, kind := range []string{"handoff error", "timeout", "no transcript"} {
+	for kind, runErr := range map[string]error{
+		"launch error": errors.New("launch failed"),
+		"timeout":      &adapterProofOverranError{elapsed: adapterProofBudget, err: errors.New("signal: killed")},
+	} {
 		t.Run(kind, func(t *testing.T) {
 			if err := recordTestClaudeAdapterConformance(t.Context(), st, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			exportDir := t.TempDir()
-			gate := conformanceGateFunc(func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
-				switch kind {
-				case "timeout":
-					<-ctx.Done()
-					return nil, ctx.Err()
-				case "no transcript":
-					return &runnerio.HandoffResult{ExportDir: exportDir}, nil
-				default:
-					return nil, errors.New("handoff failed")
-				}
+			err := proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+				return testObservedClaudeCapabilities(), runErr
 			})
-			var observed domain.LaunchCapabilitySet
-			var runErr error
-			synctest.Test(t, func(t *testing.T) {
-				observed, runErr = runAdapterConformance(t.Context(), gate, input, []string{"api.anthropic.com:443"})
-			})
-			if runErr == nil {
-				t.Fatal("incomplete run passed")
-			}
-			err := proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
 			if overran := kind == "timeout"; adapterProofRetryable(err) != overran || (!overran && err != nil) {
 				t.Fatalf("proof = %v, want an overrun only for a timeout", err)
 			}
@@ -440,31 +391,6 @@ func TestAdapterProofLaunchesNothingOnceCanceled(t *testing.T) {
 			t.Fatal("launched a candidate after cancellation")
 			return nil, nil
 		}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestUnloadableSelectionRecordsAFailedAdapterProof(t *testing.T) {
-	t.Parallel()
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	if err := recordTestClaudeAdapterConformance(t.Context(), st, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	cfg := ClaudeDriverConfig{AgentTreeCheckout: filepath.Join(t.TempDir(), "missing"), AgentTreeCommit: strings.Repeat("a", 40)}
-	if err := proveClaudeAdapter(t.Context(), st, slog.New(slog.DiscardHandler), nil, cfg, "", domain.BaseRevision{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	adapter, err := agentbaseline.ClaudeWardAdapter()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
-		if err == nil && record.Outcome != domain.ConformanceFailed {
-			t.Fatalf("record = %+v, want an unloadable selection to revoke the earlier pass", record)
-		}
-		return err
-	}); err != nil {
 		t.Fatal(err)
 	}
 }

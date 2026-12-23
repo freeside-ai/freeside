@@ -695,6 +695,9 @@ func (w *productionPublicationWorkflow) roomAndRecipe(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	image domain.ProjectImage,
 ) (ProductionVerificationRoom, []byte, error) {
+	if w.newRoom == nil {
+		return nil, nil, fmt.Errorf("verification in project image %s: %w", image.ImageRef, domain.ErrWardRetired)
+	}
 	sizes, err := runnerio.ResolveLaunchSizes(binding.resolvedPolicy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve verification size: %w", err)

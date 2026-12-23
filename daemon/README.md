@@ -3137,9 +3137,9 @@ control-socket and direct reads follow the stopped-root rules in
   that came back. Otherwise it is `operator_repair`, `operator_decision`,
   `restarted`, `cleared_unverified`, `unresolved`, or `unknown`. `restarted`
   covers any recorded start during the incident, `prod`'s own retry after a
-  missing container CLI or a mint hold included, because the records don't
-  say who started it. An execution-configuration incident, such as a failed
-  host check, always reads `restarted` once the daemon clears it, because
+  mint hold included, because the records don't say who started it. An
+  execution-configuration incident, such as a failed host check, always
+  reads `restarted` once the daemon clears it, because
   only a start closes one. In `recoveries_by_cause`, recovery time is the part
   inside the window, less excluded time. Every incident, a host's too, gives
   that as `in_window_seconds_after_exclusions` and its whole length as
@@ -3181,13 +3181,12 @@ Baseline, run on 2026-12-16 on this section's commit (based on `main` at
 |---|---|---|
 | `package_removal` | `keeps_serving` | The cordon still accepts the approved Claude and Codex builds, from retained copies, after their vendor removes them; an unapproved replacement is refused. |
 | `failed_candidate` | `needs_intervention` | An agent CLI that is missing or changed, with no approved bytes left, fails the cordon's proof but not the start; `freesided settings refresh-cordon` saves the installed build. |
-| `restored_tool` | `retries_unaided` | A daemon refused for a missing container CLI starts again by itself once the CLI answers; the fixture then fails the next start check. |
 | `restored_host` | `recovers_unaided` | A held attempt starts on its own host once the condition clears, or moves to a healthy host; one notice per host condition. |
 | `stop_control` | `holds` | Nothing dispatches while stopped, including a held admission whose fault cleared; the held work starts after resume. |
 
 One scenario still needs an operator: `failed_candidate`. Outside the
-scenarios, any other failed host check, such as a container CLI that is
-there but not executable, waits for `freesided execution resume`.
+scenarios, any other failed host check, such as a dirty seed checkout,
+waits for `freesided execution resume`.
 
 Gaps in the exercise:
 
@@ -3197,11 +3196,6 @@ Gaps in the exercise:
 - **No live return of a host.** `restored_host` sets and clears the host's
   condition in the store, so it shows held work starting once the condition
   clears, but not the daemon noticing that the host is back.
-- **No queued task after a restart.** The installed-daemon fixture has no
-  real container system, so `restored_tool` ends refused by the start check
-  after the container CLI's. It shows the daemon's own restart, but neither
-  execution coming back on nor a queued task being admitted, so it isn't a
-  full pass.
 - **No launch from a retained build.** `package_removal` checks that the
   approved bytes are still there, approved, and executable. It launches no
   agent, so it doesn't show a task finishing on them.
@@ -5124,85 +5118,54 @@ schedules no retry, and a hold beside any other janitor fault retries nothing.
 Stopping the daemon while it waits cancels the retry. A deputy run never
 retries.
 
-**A container CLI that comes back clears itself too.** When the only start
-failure is that no file exists at the configured `host_tools.container`
-path, `prod` serves driverless under `host_check_failed`, and the card says
-it checks again until an executable CLI there answers. The same process
-probes the path after 15 seconds, doubling the wait to at most 10 minutes;
-the wait keeps growing across starts, so a CLI that comes and goes can't
-make it restart often. Each probe reads the current stored settings, and
-`execution status` shows the path and the time of the last probe under
-`recheck`. Once the file is executable and `container image inspect` of the
-exporter image answers, with the image or with image not found, or once the
-setting names another path, the process stops serving and runs the whole
-start again, as for a mint hold; a container system that is still stopped,
-as between a CLI update and `container system start`, keeps it waiting. A
-command that holds the database lock at that moment, such as `inspect`,
-delays the start up to 5 seconds before it fails the process. The same wait
-applies when a failed start moves on to serving without execution; the
-checks run again only if a restart's wait runs out. The restart reruns
-every gate, so a pause, a stop, a drain, a held lease, or another blocker
-it finds still wins, and a blocker other than the missing file schedules no
-retry. A file that is there but not executable, a path that can't be read,
-settings that won't load, or a missing CLI beside any other fault is not
-retried: fix it and run `freesided execution resume`, which also skips the
-wait. A deputy run never retries.
-
 **A failed cordon proof doesn't stop `prod`.** It closes only the host whose
 pass failed (`proof_not_current` on that host, not a `host_check_failed`
-card): the driver, the ward, and other hosts keep running, and that host's
-cordoned work waits, with no ward fallback, until a full pass for the host's
-current configuration is recorded. The doctor schedule reruns the pass, and
-a pass whose record failed to write admits nothing.
+card): the driver and other hosts keep running, and that host's cordoned
+work waits until a full pass for the host's current configuration is
+recorded. The doctor schedule reruns the pass, and a pass whose record
+failed to write admits nothing.
 
 The host checks run before composition and stop at the first failure, which
 the card names with what it found and its fix. They use the preflight's names:
-`host_tools.container` (an executable file at the stored path),
-`host_tools.git` (`git` resolves on the daemon's `PATH`), `exporter_image`,
-`reviewer_image` unless the reviewer runs only as a host process,
-`shadow_reviewer_image` when configured, and
-`agent_base_image` (each in the local
-image store), `seed_root` (a clean seed checkout), `prompt_packages`,
-and `review_instructions`. An entirely cordoned installation skips the
-container CLI and image checks (Start Without Containers, below).
-Composition names `judgment_configuration`,
-`agent_selection` (a role whose lineup line does not resolve, or a reviewer
-whose auth mode the review section does not accept),
-`host_verification_conformance` (the macOS verification executor's
-conformance pass), and `manual_submission_config` (the client-task policy
-file the instance section names, which the daemon reads in place of
-`-manual-submission-config`) the same way. The preflight's rig checks have no rig to
-check here, and the per-project checks are the readiness record's
+`host_tools.git` (`git` resolves on the daemon's `PATH`), `seed_root` (a
+clean seed checkout), `prompt_packages`, and `review_instructions`. Before
+them, `ward_work_left` refuses a start that finds unfinished ward work
+(Leftover Ward Work Stops Execution, below). Composition names
+`judgment_configuration`, `agent_selection` (a role whose lineup line does
+not resolve, or a reviewer whose auth mode the review section does not
+accept), and `manual_submission_config` (the client-task policy file the
+instance section names, which the daemon reads in place of
+`-manual-submission-config`) the same way. The preflight's rig checks have
+no rig to check here, and the per-project checks are the readiness record's
 (`project_readiness`).
 
-**Start without containers.** An installation whose work is all cordoned
-starts with no container CLI, service, or image. The start decides once, from
-the stored settings and the database, and skips `host_tools.container` and the
-image checks only when all of these hold:
+**Leftover ward work stops execution.** The daemon starts no containers, so
+it can't finish, recover, or stop work an earlier build ran in one. Every
+start that would run agents first reads the database and the state
+directory. If anything below is left, the start runs no agents, keeps
+serving, and names the first leftover on its card (`ward_work_left`):
 
-- The reviewer is a Codex subscription and the `cordon` section pins a Codex
-  CLI (A Cordoned Codex Review).
-- No shadow reviewer image is set.
-- Every served project has moved to cordoned mode.
-- No ward work is left: no ward launch or review without a proven end, no
-  memory reservation for container work, no ward review's workspace, and no
-  interrupted ward proof.
-- No task that can still be stopped ran or was verified in a container, since
-  proving that stop lists containers. Finish, abandon, or delete such a task
-  first.
-- Each enabled Claude setup-token enrollment's current token is in the host
-  token store.
+- A ward launch or review without a proven end.
+- An open memory reservation for container work, a verification's included.
+- A ward review intent that isn't closed, or a ward review's workspace.
+- A task that can still be stopped and that ran or was verified in a
+  container, since proving that stop lists containers.
+- An interrupted ward proof under `adapter-conformance/`.
 
-If one doesn't hold, or can't be read, the container checks run as before and
-the log names the reason. A project that hasn't moved still needs them, since
-the move itself is recorded by a running daemon. The other host checks, the
-review approval, and the launch proofs always apply. A start without containers
-reads no credential volume, so a damaged Claude
-token on the host counts as damaged whatever its old volume holds. Stopping an
-already finished task that once ran in a container waits for the next start,
-which needs the containers again. The `images` section
-still names its images, `images.agent_base` included, because the settings and
-each launch's admission record require a reference. None of them has to exist.
+A record that can't be read counts as a leftover. To clear one, finish or stop
+that work with the previous Freeside build, then start this one again. A task
+that already finished can reopen this way: a Stop on it stays unproved, so the
+next start refuses.
+
+Nothing else about containers holds a start. It reads no container CLI,
+service, or image, whichever vendor reviews. A project that hasn't moved to
+cordoned mode is served, and moves while the daemon runs. A Claude enrollment
+whose token isn't in the host token store can't launch until it's enrolled
+again; the log names it, and other enrollments keep working. A configured
+shadow reviewer image starts no shadow reviewer, which the log also says. The
+`images` section still names its images, `images.agent_base` included, because
+the settings require a reference and the review configuration digest covers
+it. None of them has to exist.
 
 The store opens under the unattended admission floor and approves the
 current `approved_recipe` and each `retained_recipes` digest of every
@@ -8364,9 +8327,9 @@ Hand over in this order:
    `{"state":"released"}`), `readiness` (restart readiness, whose
    `blockers` list the running work a requested pause waits on),
    `executes` (whether this `prod` has composed a driver), `checking`
-   (whether its start-up checks still run), `restarting`, while a missing
-   container CLI is rechecked, `recheck`, and, with automatic CLI updates
-   on, `cli_updates` (Cordoned Launches, Automatic CLI Updates). While
+   (whether its start-up checks still run), `restarting`, and, with
+   automatic CLI updates on, `cli_updates` (Cordoned Launches, Automatic
+   CLI Updates). While
    `checking` is true, `prod` may hold the writer lock and refuses a pause,
    so read the status again until it is false. An `executes` of true means
    `prod` may hold the writer lock. With `"executes":false`,

@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func seedAntigravityEnrollment(
@@ -47,8 +46,8 @@ func seedAntigravityEnrollment(
 	return home
 }
 
-func antigravityDiscoveredReport(ids ...string) ward.ModelReport {
-	report := ward.ModelReport{CLIBuild: "agy 1.24.3"}
+func antigravityDiscoveredReport(ids ...string) runnerio.ModelReport {
+	report := runnerio.ModelReport{CLIBuild: "agy 1.24.3"}
 	for _, id := range ids {
 		efforts := []string{}
 		if effort, ok := domain.AntigravityModelEffort(id); ok {
@@ -70,7 +69,7 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 		t.Fatal(err)
 	}
 	var order []string
-	answer := func() (ward.ModelReport, error) { return antigravityDiscoveredReport("gemini-4-neon-high"), nil }
+	answer := func() (runnerio.ModelReport, error) { return antigravityDiscoveredReport("gemini-4-neon-high"), nil }
 	var logs bytes.Buffer
 	observedAt := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	refresh := modelCatalogRefresh{
@@ -79,7 +78,7 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 			order = append(order, string(id))
 			return token, nil
 		},
-		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
 		discoverAntigravity: func(
@@ -121,7 +120,7 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 		"no Google model": {domain.ErrNoDiscoveredModels, []string{"level=WARN", "model discovery failed"}},
 	} {
 		logs.Reset()
-		answer = func() (ward.ModelReport, error) { return ward.ModelReport{}, tc.err }
+		answer = func() (runnerio.ModelReport, error) { return runnerio.ModelReport{}, tc.err }
 		refresh.now = func() time.Time { return observedAt.Add(time.Hour) }
 		refresh.run(t.Context())
 		kept, err := readModelCatalog(t, st, "enroll-agy")
@@ -140,7 +139,7 @@ func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReview
 	t.Parallel()
 	reviewer := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: runnerio.CodexAuthCLIHeld}
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	if newModelCatalogRefresh(st, reviewer, "container", "", nil, nil, nil, nil, slog.New(slog.DiscardHandler)).discoverAntigravity == nil {
+	if newModelCatalogRefresh(st, reviewer, nil, nil, nil, slog.New(slog.DiscardHandler)).discoverAntigravity == nil {
 		t.Fatal("an Antigravity reviewer's refresh has no Antigravity discoverer")
 	}
 	subscription := reviewer
@@ -155,7 +154,7 @@ func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReview
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			seedAntigravityEnrollment(t, st, "auth-agy", "enroll-agy", time.Now().UTC().Add(-time.Hour))
 			var logs bytes.Buffer
-			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+			refresh := newModelCatalogRefresh(st, cfg, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 			if refresh.discoverAntigravity != nil {
 				t.Error("Antigravity discovery would run")
 			}

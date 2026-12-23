@@ -412,7 +412,7 @@ func composePreflight(
 				rolesCfg := cfg
 				rolesCfg.DBPath = manifest.Rig.Resources.DatabasePath
 				checks, err := environment.CheckJudgmentRoles(ctx, rolesCfg, runtime, manifest.Rig.Resources.StateRoot,
-					daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile), now)
+					rigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile), now)
 				evaluateJudgmentRoles(&manifest, checks, err)
 			}
 		}
@@ -906,7 +906,7 @@ func evaluateComposition(
 		notRunCheck(manifest, "claude_credentials", "database inspection did not complete")
 	} else if database.CredentialError != nil || environment.CheckWriterCredential(
 		ctx, cfg.ContainerBin, cfg.AuthVolume, cfg.ExporterImage, manifest.Rig.Resources.StateRoot,
-		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
+		rigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
 	) != nil {
 		failCheck(manifest, "claude_credentials", "Claude auth identity or setup-token credential manifest is absent or invalid", "record a lease-enabled Claude identity and restore its setup token with freesided auth add -client claude_code before production submission; see daemon/README.md, Enroll An Agent Credential")
 	} else {
@@ -1041,7 +1041,7 @@ func evaluateSecondClaudeCredentials(
 			cfg.SecondAuthIdentityID, cfg.SecondAuthVolume), adopt)
 	case environment.CheckWriterCredential(
 		ctx, cfg.ContainerBin, cfg.SecondAuthVolume, cfg.ExporterImage, manifest.Rig.Resources.StateRoot,
-		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
+		rigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
 	) != nil:
 		failCheck(manifest, secondClaudeCredentialCheck, fmt.Sprintf(
 			"second writer setup token %s is in neither the host token store nor a valid credential volume", cfg.SecondAuthVolume),
@@ -1725,7 +1725,7 @@ func preflightCredentialReader(
 	return credential.CredentialReader{
 		Store:          st,
 		HostTokens:     hostTokens,
-		ReadSetupToken: daemoncompose.ProductionSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
+		ReadSetupToken: volumeSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
 	}, nil
 }
 

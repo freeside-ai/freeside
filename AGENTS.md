@@ -626,14 +626,6 @@ lists only the names resolved against it. Entries are relative to
   `internal/engine/daemon_memory.go` (its `ListLeft` and `held` set
   decide which reservation ids reach the start sweep and the operator
   release),
-  `internal/daemoncompose/daemon_memory.go` (sweeps left daemon
-  reservations, and releases one only when no running container belongs to
-  it),
-  `internal/daemoncompose/daemon_memory_release.go` (admits only open
-  left daemon reservations to the operator release, under that same
-  proof), `cmd/freesided/release_daemon_memory.go` (parses
-  the operator release flags without a force flag and forwards only to
-  the running daemon's release hook),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
   setup token it hands the CLI on its own descriptor, the Codex launch's
   rule file that keeps the access snapshot from every process, the relay
@@ -684,9 +676,6 @@ lists only the names resolved against it. Entries are relative to
   patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
   and lineup probe networks a stale or held rig left, and decides which
   remaining names reach a review journal).
-- **Ward scratch cleanup:** `internal/daemoncompose/ward_scratch.go`
-  (chooses the ward scratch parent under the state directory whose leftover
-  entries the ward's start-up sweep deletes, and runs that sweep).
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
   `internal/acp/` (decides which of an Antigravity session's calls run, and
@@ -774,9 +763,6 @@ lists only the names resolved against it. Entries are relative to
   `internal/daemoncompose/cordon_check.go` (copies the tree a check runs
   on without following a symlink, and runs an unattended check under the
   class's proof),
-  `cmd/freesided/macverify_executor.go` (parses the host executor's
-  flags), `internal/daemoncompose/macverify_executor.go` (builds the host
-  executor and chooses the durable proof it declares from),
   `internal/domain/wardless_admission.go`,
   `internal/domain/agent_selection.go` (the served-tuple rule admission
   enforces when it resolves a selection),
@@ -807,8 +793,7 @@ lists only the names resolved against it. Entries are relative to
   daemon's GitHub wiring: the keystore, minter, janitor, and the publish,
   follow-up-filing, and issue-read token sources),
   `internal/daemoncompose/agent_selection.go` (writes the adapter
-  conformance record that admission's launch-coverage step reads, and
-  binds the proof's launch to a generation's credential volume),
+  conformance record that admission's launch-coverage step reads),
   `internal/domain/agent_conformance.go` (the rule for which runner class
   and launch a conformance row covers, which that step enforces),
   `internal/store/agent_conformance.go` (reads the newest row for a
@@ -823,14 +808,19 @@ lists only the names resolved against it. Entries are relative to
   reviewers', on a host's cordon without letting one vendor's broken line
   withdraw another's coverage, and ends, releases, and deletes what an
   interrupted proof left),
-  `internal/daemoncompose/agent_cutover.go` (`reviewCredential` reads the
-  setup token a review admission runs with, and `ReviewAdmission`
-  re-checks a cordoned admission's launch coverage before it starts),
+  `internal/daemoncompose/agent_cutover.go` (`ReviewAdmission` re-checks a
+  cordoned admission's launch coverage before it starts),
   `internal/daemoncompose/auth_adopt.go` (`ValidReviewLaunchModel`, the
   model shape a review admission accepts),
-  `internal/daemoncompose/model_discovery.go` (reads setup tokens and
-  Codex probe credentials and hands them to the host CLI or the probe
-  containers that discover each enrollment's models),
+  `internal/daemoncompose/model_discovery.go` (reads setup tokens from the
+  host store and Codex access snapshots, and hands them to the host CLIs
+  that discover each enrollment's models),
+  `internal/daemoncompose/retired_ward_gate.go` (authenticates a finished
+  ward run's export against its journal record, and refuses to cancel or
+  recover a ward run),
+  `cmd/freesided/container_probes.go` (reads a setup token from its
+  credential volume and starts the Codex model probe's container for the
+  operator commands that still run one, and binds their names to the rig),
   `internal/exec/claude/spec.go` (the credential mount and a cordoned
   launch's arguments), `internal/exec/claude/conformance.go` (the proof
   launch for each cordoned launch and the judge whose verdict decides
@@ -1161,10 +1151,10 @@ lists only the names resolved against it. Entries are relative to
   recipes and admission floor its store opens under),
   `internal/daemoncompose/served_projects.go` (chooses each served
   project's repository, branch, and recipe source, leaves out a project that
-  runs on a project image or whose own checks fail, and decides when no
-  project uses the ward, after which the daemon runs no ward proof), `internal/daemoncompose/containers_off.go` (decides from the
-  settings and the database that no ward work is left, after which a start
-  skips the container checks), and
+  runs on a project image or whose own checks fail),
+  `internal/daemoncompose/containers_off.go` (refuses to compose a driver
+  while the database or the state directory shows ward work that hasn't
+  ended), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).
@@ -1218,7 +1208,7 @@ lists only the names resolved against it. Entries are relative to
   `internal/daemoncompose/start.go` (retains the configured Codex usage
   reader when execution is gated),
   `internal/daemoncompose/credential_integrity.go` (the live probe that
-  reads host Claude token entries, setup-token volumes, and Codex stores),
+  reads host Claude token entries and Codex stores),
   `internal/daemoncompose/judgment_credential.go`, and in
   `cmd/freesided/` the files `auth*.go`, `credential_*.go`,
   `enroll_codex.go`, and `renew_codex.go`.

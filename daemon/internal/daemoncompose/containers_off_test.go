@@ -2,8 +2,6 @@ package daemoncompose
 
 import (
 	"errors"
-	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,107 +11,187 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-func TestContainersStayOnUntilNoWardWorkIsLeft(t *testing.T) {
+func TestLeftoverWardWorkStopsTheStart(t *testing.T) {
 	t.Parallel()
 	const project = domain.ProjectID("project-gadgets")
-	review := func(class domain.RunnerBackendClass) func(*testing.T, *store.Store, *ClaudeDriverConfig) {
-		return func(t *testing.T, st *store.Store, _ *ClaudeDriverConfig) {
-			admission := fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-1")
+	seedRun := func(t *testing.T, tx *store.WriteTx) error {
+		return tx.PutRun(t.Context(), domain.Run{
+			ID: "run-1", ProjectID: project, SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+		})
+	}
+	write := func(records func(*testing.T, *store.WriteTx) error) func(*testing.T, string) *store.Store {
+		return func(t *testing.T, _ string) *store.Store {
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			if err := st.Write(t.Context(), func(tx *store.WriteTx) error { return records(t, tx) }); err != nil {
+				t.Fatal(err)
+			}
+			return st
+		}
+	}
+	review := func(role domain.RoleName, class domain.RunnerBackendClass) func(*testing.T, string) *store.Store {
+		return write(func(t *testing.T, tx *store.WriteTx) error {
+			admission := fake.ReviewAdmission(role, "run-1", "review-left")
 			if class != "" {
 				admission.RunnerClass, admission.ExecutionHostID = class, domain.DaemonHostID
 			}
-			if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-				if err := tx.PutRun(t.Context(), domain.Run{
-					ID: "run-1", ProjectID: project, SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
-				}); err != nil {
-					return err
-				}
-				return tx.PutReviewAdmission(t.Context(), admission)
-			}); err != nil {
-				t.Fatal(err)
+			if err := seedRun(t, tx); err != nil {
+				return err
 			}
-		}
+			return tx.PutReviewAdmission(t.Context(), admission)
+		})
 	}
-	journal := func(record func(*testing.T, *store.InternalTx) error) func(*testing.T, *store.Store, *ClaudeDriverConfig) {
-		return func(t *testing.T, st *store.Store, _ *ClaudeDriverConfig) {
+	reserve := func(reservation domain.LaunchReservation) func(*testing.T, string) *store.Store {
+		reservation.MemoryMiB = 1024
+		return write(func(t *testing.T, tx *store.WriteTx) error {
+			if err := seedRun(t, tx); err != nil {
+				return err
+			}
+			return tx.RequireMachineCapacity(t.Context(), 4096, reservation, activeResourceTestTime)
+		})
+	}
+	journal := func(record func(*testing.T, *store.InternalTx) error) func(*testing.T, string) *store.Store {
+		return func(t *testing.T, _ string) *store.Store {
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error { return record(t, tx) }); err != nil {
 				t.Fatal(err)
 			}
+			return st
 		}
 	}
 	intent, closed := []byte(`{"state":"preparing"}`), []byte(`{"state":"closed"}`)
 	for name, tc := range map[string]struct {
-		seed   func(*testing.T, *store.Store, *ClaudeDriverConfig)
-		moved  []domain.ProjectID
-		unused bool
+		seed func(*testing.T, string) *store.Store
+		left string
 	}{
-		"nothing left": {unused: true},
-		"a cordoned review still running": {
-			seed: review(domain.BackendCordonedHostProcess), unused: true,
+		"nothing left":                    {seed: write(func(*testing.T, *store.WriteTx) error { return nil })},
+		"a cordoned review still running": {seed: review(domain.RoleReviewer, domain.BackendCordonedHostProcess)},
+		"a cordoned shadow review not ended": {
+			left: "shadow review review-left", seed: review(domain.RoleShadowReviewer, domain.BackendCordonedHostProcess),
 		},
-		"a ward review admitted and not ended": {seed: review("")},
-		"an open ward review": {seed: journal(func(t *testing.T, tx *store.InternalTx) error {
+		"a ward execution not ended": {left: string(stopTestInvocation), seed: func(t *testing.T, _ string) *store.Store {
+			return stopStore(t, true)
+		}},
+		"a ward review not ended": {left: "review-left", seed: review(domain.RoleReviewer, "")},
+		"an open ward review intent": {left: "review-left", seed: journal(func(t *testing.T, tx *store.InternalTx) error {
 			return tx.BeginCodexReviewIntent(t.Context(), "review-left", "preparing", intent)
 		})},
-		"a closed ward review": {unused: true, seed: journal(func(t *testing.T, tx *store.InternalTx) error {
+		"a closed ward review intent": {seed: journal(func(t *testing.T, tx *store.InternalTx) error {
 			if err := tx.BeginCodexReviewIntent(t.Context(), "review-left", "preparing", intent); err != nil {
 				return err
 			}
 			return tx.UpdateCodexReviewIntent(t.Context(), "review-left", "preparing", "closed", intent, closed)
 		})},
-		"a ward review's workspace": {seed: journal(func(t *testing.T, tx *store.InternalTx) error {
+		"a ward review's workspace": {left: "run-1", seed: journal(func(t *testing.T, tx *store.InternalTx) error {
 			return tx.RecordCodexReviewWorkspace(t.Context(), "run-1", "volume-left", []byte(`{}`))
 		})},
-		"reserved container memory": {seed: func(t *testing.T, st *store.Store, _ *ClaudeDriverConfig) {
-			memory := engine.DaemonMemory{
-				Store: st, Now: time.Now, Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone},
-			}
-			if _, err := memory.TryReserve(t.Context(), passWork("pass-left")); err != nil {
+		"memory reserved for daemon work": {
+			left: "pass-left", seed: reserve(domain.LaunchReservation{InvocationID: "pass-left", Kind: domain.ReservationProofPass}),
+		},
+		"memory reserved for a verification": {left: "verify-left", seed: reserve(domain.LaunchReservation{
+			InvocationID: "verify-left", RunID: "run-1", Kind: domain.ReservationVerification,
+		})},
+		"an interrupted ward proof": {left: "proof-left", seed: func(t *testing.T, stateDir string) *store.Store {
+			if err := os.MkdirAll(filepath.Join(stateDir, adapterConformanceDir, "proof-left"), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			return storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 		}},
-		"an interrupted ward proof": {seed: func(t *testing.T, _ *store.Store, cfg *ClaudeDriverConfig) {
-			if err := os.MkdirAll(filepath.Join(cfg.StateDir, adapterConformanceDir, "proof-left"), 0o700); err != nil {
-				t.Fatal(err)
+		"an open task verified in a container": {left: "was verified in a container", seed: func(t *testing.T, stateDir string) *store.Store {
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			writeVerificationRecord(t, stateDir, string(startedTask(t, st, project)), "run-started")
+			return st
+		}},
+		"a verification record that can't be read": {left: "names no task", seed: func(t *testing.T, stateDir string) *store.Store {
+			writeVerificationRecord(t, stateDir, "", "run-started")
+			return storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stateDir := t.TempDir()
+			err := requireNoWardWorkLeft(t.Context(), tc.seed(t, stateDir), stateDir, time.Now())
+			if tc.left == "" {
+				if err != nil {
+					t.Fatalf("a start with no ward work left = %v, want it to go on", err)
+				}
+				return
 			}
+			var refused *HostCheckError
+			if !errors.As(err, &refused) || refused.Check != "ward_work_left" || !strings.Contains(refused.Evidence, tc.left) {
+				t.Fatalf("start = %v, want it refused naming %q", err, tc.left)
+			}
+		})
+	}
+}
+
+func TestAStopNeverClaimsAContainerVerificationEnded(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	if err := refuseStopOfContainerVerification(stateDir, "run-verified"); err != nil {
+		t.Fatalf("no records = %v, want nothing to stop", err)
+	}
+	writeVerificationRecord(t, stateDir, "task-1", "run-verified")
+	if err := refuseStopOfContainerVerification(stateDir, "run-other"); err != nil {
+		t.Fatalf("another run's record = %v, want nothing to stop", err)
+	}
+	if err := refuseStopOfContainerVerification(stateDir, "run-verified"); !errors.Is(err, domain.ErrWardRetired) {
+		t.Fatalf("a container verification = %v, want ErrWardRetired", err)
+	}
+}
+
+func TestAStopConfirmsOnlyAnEndedShadowReview(t *testing.T) {
+	t.Parallel()
+	review := domain.ReviewRequestRecord{InvocationID: "review-routed", RunID: "run-1", Round: 1}
+	shadow := string(engine.ProductionShadowReviewInvocationID(review.RunID, review.Round))
+	request := func(t *testing.T, tx *store.InternalTx) error {
+		return tx.RecordCodexReviewRequest(t.Context(), shadow, []byte(`{"retained":"request"}`))
+	}
+	outcome := func(t *testing.T, tx *store.InternalTx) error {
+		return errors.Join(request(t, tx), tx.RecordCodexReviewOutcome(t.Context(), shadow, []byte(`{"retained":"outcome"}`)))
+	}
+	for name, tc := range map[string]struct {
+		cordoned bool
+		journal  func(*testing.T, *store.InternalTx) error
+		ended    bool
+	}{
+		"never admitted":          {ended: true},
+		"admitted, not requested": {cordoned: true, ended: true},
+		"requested":               {cordoned: true, journal: request},
+		"collected, not released": {cordoned: true, journal: outcome},
+		"released": {cordoned: true, ended: true, journal: func(t *testing.T, tx *store.InternalTx) error {
+			return errors.Join(outcome(t, tx), tx.MarkCodexReviewOutcomeReady(t.Context(), shadow))
 		}},
-		"an open task verified in a container": {seed: func(t *testing.T, st *store.Store, cfg *ClaudeDriverConfig) {
-			writeVerificationRecord(t, cfg.StateDir, string(startedTask(t, st, project)))
-		}},
-		"a verification record that can't be read": {seed: func(t *testing.T, _ *store.Store, cfg *ClaudeDriverConfig) {
-			writeVerificationRecord(t, cfg.StateDir, "")
-		}},
-		"a shadow reviewer's image": {seed: func(_ *testing.T, _ *store.Store, cfg *ClaudeDriverConfig) {
-			cfg.ShadowReviewImage = cfg.ReviewImage
-		}},
-		"a project not moved": {moved: []domain.ProjectID{"project-tools"}},
-		"a reviewer with no pinned CLI": {seed: func(_ *testing.T, _ *store.Store, cfg *ClaudeDriverConfig) {
-			cfg.Cordon.CodexCLI, cfg.Cordon.CodexCLISHA256 = "", ""
+		"an open ward intent": {journal: func(t *testing.T, tx *store.InternalTx) error {
+			return errors.Join(request(t, tx),
+				tx.BeginCodexReviewIntent(t.Context(), shadow, "preparing", []byte(`{"state":"preparing"}`)))
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-			cfg := nativeCodexConfig()
-			cfg.StateDir = t.TempDir()
-			moved := tc.moved
-			if moved == nil {
-				moved = []domain.ProjectID{project}
+			if tc.cordoned {
+				admission := fake.ReviewAdmission(domain.RoleShadowReviewer, review.RunID, domain.InvocationID(shadow))
+				admission.RunnerClass, admission.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+				if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+					return errors.Join(tx.PutRun(t.Context(), domain.Run{
+						ID: review.RunID, ProjectID: "project-gadgets", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+					}), tx.PutReviewAdmission(t.Context(), admission))
+				}); err != nil {
+					t.Fatal(err)
+				}
 			}
-			cfg.Served = []ServedProject{{ProjectID: project, RecipeBinding: &domain.RecipeBinding{}}}
-			if tc.seed != nil {
-				tc.seed(t, st, &cfg)
+			if tc.journal != nil {
+				if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error { return tc.journal(t, tx) }); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := containersUnused(t.Context(), st, movedAuthorities(moved...), cfg, time.Now()); (err == nil) != tc.unused {
-				t.Fatalf("containersUnused = %v, want unused %t", err, tc.unused)
+			routed := noWardedReview{harness: domain.HarnessClientCodexCLI, intents: storedReviewIntents{store: st}}
+			if err := engine.StopTaskReviews(t.Context(), st, review, routed, newEndedShadowReviews(st)); (err == nil) != tc.ended {
+				t.Fatalf("stop = %v, want confirmed %v", err, tc.ended)
 			}
 		})
 	}
@@ -144,18 +222,18 @@ func startTaskOf(t *testing.T, st *store.Store, runID domain.RunID) domain.TaskI
 	return task
 }
 
-func writeVerificationRecord(t *testing.T, stateDir, task string) {
+func writeVerificationRecord(t *testing.T, stateDir, task, run string) {
 	t.Helper()
 	dir := filepath.Join(stateDir, taskVerificationDir, "run-key")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "owner.json"), []byte(`{"version":1,"task_id":"`+task+`"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "owner.json"), []byte(`{"version":1,"task_id":"`+task+`","run_id":"`+run+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestAWardTaskKeepsContainersOnWhileItCanBeStopped(t *testing.T) {
+func TestAWardTaskStopsTheStartWhileItCanBeStopped(t *testing.T) {
 	t.Parallel()
 	abandon := func(t *testing.T, tx *store.WriteTx, task domain.Task) error {
 		_, err := tx.AbandonTask(t.Context(), task.ID, activeResourceTestTime.Add(time.Minute))
@@ -213,53 +291,5 @@ func TestAWardTaskKeepsContainersOnWhileItCanBeStopped(t *testing.T) {
 				t.Fatalf("noStopNeedsContainers = %v, want the ward invocation named", err)
 			}
 		})
-	}
-}
-
-func TestTheWardBackendComposesWithoutAContainerCLIOnlyWhenContainersAreOff(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	st := storetest.Open(t, filepath.Join(root, "freeside.db"), store.Options{})
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobs, err := signet.NewBlobStore(filepath.Join(root, "blobs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := noImageClaudeConfig(ClaudeDriverConfig{
-		StateDir: root, SeedRoot: filepath.Join(root, "seed"), ContainerBin: filepath.Join(root, "absent", "container"),
-		ExporterImage:     "ghcr.io/x/exporter@sha256:" + strings.Repeat("b", 64),
-		ProviderEndpoints: []string{"api.anthropic.com:443"},
-	})
-	compose := func(cfg ClaudeDriverConfig) (ward.Runtime, ward.Config, *ward.Backend, error) {
-		return composeWardBackend(cfg, adapters, adapters.Leaser, blobs, filepath.Join(root, "scratch"), slog.New(slog.DiscardHandler))
-	}
-	if _, _, _, err := compose(cfg); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("a start that needs containers = %v, want %v", err, fs.ErrNotExist)
-	}
-	cfg.containersOff = true
-	runtime, config, backend, err := compose(cfg)
-	if err != nil {
-		t.Fatalf("a start without containers = %v", err)
-	}
-	if proved := backend.ProvenImages(); len(proved) != 0 {
-		t.Fatalf("a start without containers proved %v", proved)
-	}
-	lifecycle, err := ward.NewCodexReviewLifecycle(runtime, config, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leaser, err := ward.NewRuntimeCodexReviewVolumeLeaser(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recovery, err := ward.NewCodexReviewRecovery(lifecycle, adapters.Journal, leaser, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := recovery.Reconcile(t.Context()); err != nil {
-		t.Fatalf("review recovery without containers = %v", err)
 	}
 }

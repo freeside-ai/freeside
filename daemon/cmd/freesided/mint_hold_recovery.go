@@ -12,12 +12,11 @@ import (
 const mintHoldClockRecheck = time.Minute
 
 type servingAttempt struct {
-	ctx              context.Context
-	daemon           *daemon
-	serve            func() error
-	retry            func()
-	retryAt          time.Time
-	containerCLIBack func(context.Context) bool
+	ctx     context.Context
+	daemon  *daemon
+	serve   func() error
+	retry   func()
+	retryAt time.Time
 }
 
 func startServingAttempt(process context.Context, stopProcess func(), cfg config) (servingAttempt, error) {
@@ -43,14 +42,13 @@ func startServingAttempt(process context.Context, stopProcess func(), cfg config
 				}
 			}, h.Shell)
 		},
-		retry:            func() { cancelAttempt(daemonshell.ErrStartRecovery) },
-		retryAt:          h.mintHoldRetryAt,
-		containerCLIBack: containerCLIProbe(h, cfg.Logger),
+		retry:   func() { cancelAttempt(daemonshell.ErrStartRecovery) },
+		retryAt: h.mintHoldRetryAt,
 	}, nil
 }
 
 func serveRecovering(
-	process context.Context, attempt servingAttempt, backoff recheckBackoff, next func() (servingAttempt, error),
+	process context.Context, attempt servingAttempt, next func() (servingAttempt, error),
 ) error {
 	var waited time.Time
 	for {
@@ -68,8 +66,6 @@ func serveRecovering(
 				return err
 			case <-attempt.daemon.CrashLoopResume:
 			}
-		case attempt.containerCLIBack != nil:
-			err, ended = awaitContainerCLI(process, attempt.containerCLIBack, &backoff, served)
 		case attempt.retryAt.After(waited):
 			waited = attempt.retryAt
 			err, ended = awaitMintHoldEnd(attempt.retryAt, served)

@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestUsageCollectorsForProduction(t *testing.T) {
@@ -23,14 +22,14 @@ func TestUsageCollectorsForProduction(t *testing.T) {
 	collectors, claude := usageCollectorsFor(st, StartOptions{}, nil)
 	if claude == nil || len(collectors) != 2 ||
 		collectors[domain.HarnessClientCodexCLI] == nil ||
-		collectors[domain.HarnessClientClaudeCode] != ward.UsageCollector(claude) {
+		collectors[domain.HarnessClientClaudeCode] != runnerio.UsageCollector(claude) {
 		t.Fatalf("usageCollectorsFor = %v, %v; want Claude and Codex", collectors, claude)
 	}
 	answer, err := collectors[domain.HarnessClientCodexCLI].CollectUsage(t.Context(), runnerio.UsageCollectionRequest{})
 	if err != nil || answer.Availability != domain.AvailabilityUnsupported || !strings.Contains(answer.Detail, "pinned") {
 		t.Fatalf("unconfigured Codex = %+v, %v", answer, err)
 	}
-	injected := map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientCodexCLI: &blockingUsageCollector{}}
+	injected := map[domain.HarnessClientKind]runnerio.UsageCollector{domain.HarnessClientCodexCLI: &blockingUsageCollector{}}
 	collectors, claude = usageCollectorsFor(st, StartOptions{UsageCollectors: injected}, nil)
 	if claude != nil || !reflect.DeepEqual(collectors, injected) {
 		t.Fatalf("usageCollectorsFor(injected) = %v, %v; want the injected collectors and no Claude collector",
@@ -58,7 +57,7 @@ func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			collectors, claude := usageCollectorsFor(st, StartOptions{Claude: tc.claude}, nil)
-			if claude == nil || collectors[domain.HarnessClientClaudeCode] != ward.UsageCollector(claude) {
+			if claude == nil || collectors[domain.HarnessClientClaudeCode] != runnerio.UsageCollector(claude) {
 				t.Fatalf("usageCollectorsFor = %v, %v; want the Claude collector", collectors, claude)
 			}
 			_, ok := collectors[domain.HarnessClientAntigravityCLI].(antigravityUsageCollector)

@@ -2,80 +2,19 @@ package daemoncompose
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
-	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
-
-type AdapterConformanceLeaser struct {
-	*wardstore.Leaser
-	Store    *store.Store
-	mu       sync.RWMutex
-	bindings map[domain.InvocationID]engine.RoleAgent
-}
-
-func (l *AdapterConformanceLeaser) AuthStoreVolume(ctx context.Context, identity domain.AuthIdentityID, holder domain.InvocationID) (string, error) {
-	l.mu.RLock()
-	agent, bound := l.bindings[holder]
-	l.mu.RUnlock()
-	if !bound {
-		return l.Leaser.AuthStoreVolume(ctx, identity, holder)
-	}
-	if agent.Identity.ID != identity {
-		return "", fmt.Errorf("adapter conformance holder belongs to another identity")
-	}
-	var volume string
-	err := l.Store.Read(ctx, func(tx *store.ReadTx) error {
-		enrollment, err := tx.GetClientEnrollment(ctx, agent.Enrollment.ID)
-		if err != nil {
-			return err
-		}
-		if enrollment.AuthIdentityID != identity {
-			return fmt.Errorf("adapter conformance enrollment belongs to another identity")
-		}
-		generation, err := tx.GetEnrollmentGeneration(ctx, agent.Enrollment.ID, agent.Generation.Ordinal)
-		if err != nil {
-			return err
-		}
-		volume = generation.AuthStoreVolume
-		return nil
-	})
-	return volume, err
-}
-
-func (l *AdapterConformanceLeaser) Bind(id domain.InvocationID, agent engine.RoleAgent) func() {
-	l.mu.Lock()
-	if l.bindings == nil {
-		l.bindings = make(map[domain.InvocationID]engine.RoleAgent)
-	}
-	l.bindings[id] = agent
-	l.mu.Unlock()
-	return func() {
-		l.mu.Lock()
-		delete(l.bindings, id)
-		l.mu.Unlock()
-	}
-}
 
 type AdapterProof struct {
 	Class   domain.RunnerBackendClass
@@ -265,35 +204,10 @@ func (p AdapterProof) logRecorded(
 	return nil
 }
 
-type adapterConformanceGate interface {
-	Handoff(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
-}
-
 const adapterProofBudget = 3 * time.Minute
 
 var errAdapterProofBudget = fmt.Errorf("adapter proof passed its adapterProofBudget of %s: %w",
 	adapterProofBudget, context.DeadlineExceeded)
-
-func runAdapterConformance(ctx context.Context, gate adapterConformanceGate, input claude.ConformanceInput, authorities []string) (domain.LaunchCapabilitySet, error) {
-	started := time.Now()
-	ctx, cancel := context.WithTimeoutCause(ctx, adapterProofBudget, errAdapterProofBudget)
-	defer cancel()
-	spec, err := claude.ConformanceHandoff(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	result, err := gate.Handoff(ctx, spec)
-	if result != nil && result.ExportDir != "" {
-		defer func() { _ = os.RemoveAll(result.ExportDir) }()
-	}
-	if err != nil {
-		return nil, adapterProofBudgetError(ctx, started, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, adapterProofBudgetError(ctx, started, err)
-	}
-	return claude.JudgeConformance(result, input.Task, input.InvocationID, authorities)
-}
 
 func adapterProofBudgetError(ctx context.Context, started time.Time, err error) error {
 	if !errors.Is(context.Cause(ctx), errAdapterProofBudget) {
@@ -333,19 +247,6 @@ func adapterProofRetryable(err error) bool {
 		return adapterProofRetryable(e.Unwrap())
 	}
 	return false
-}
-
-func proveClaudeAdapter(
-	ctx context.Context, st *store.Store, logger *slog.Logger, backend *ward.Backend, cfg ClaudeDriverConfig,
-	image domain.ImageRef, base domain.BaseRevision, leaser *AdapterConformanceLeaser,
-) error {
-	selection, err := LoadAgentSelection(ctx, cfg)
-	if err != nil {
-		return RecordObservedAdapterConformance(ctx, st, WardAdapterProof, nil, err, time.Now().UTC())
-	}
-	return ProveSelectedAdapter(ctx, st, logger, WardAdapterProof, domain.RoleImplementer, *selection, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
-		return observeClaudeAdapter(ctx, backend, cfg, image, base, leaser, agent)
-	})
 }
 
 func ProveSelectedAdapter(
@@ -718,142 +619,6 @@ func proveAdapterOnCandidates(
 		"enrollment", firstAgent, "error", firstErr)
 }
 
-func observeClaudeAdapter(
-	ctx context.Context, backend *ward.Backend, cfg ClaudeDriverConfig, image domain.ImageRef,
-	base domain.BaseRevision, leaser *AdapterConformanceLeaser, agent engine.RoleAgent,
-) (domain.LaunchCapabilitySet, error) {
-	model, nativeEffort := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
-	}
-	id := domain.InvocationID("adapter-conformance-" + hex.EncodeToString(nonce[:]))
-	release := leaser.Bind(id, agent)
-	defer release()
-	if err := bindRigInvocationResources(cfg.StateDir, cfg.RigTokenFile, id); err != nil {
-		return nil, err
-	}
-	seed, err := os.MkdirTemp(cfg.SeedRoot, ".adapter-conformance-")
-	if err != nil {
-		return nil, err
-	}
-	retained := false
-	defer func() {
-		if !retained {
-			_ = os.RemoveAll(seed)
-		}
-	}()
-	task, err := claude.NewConformanceTask(ctx, seed, base)
-	if err != nil {
-		return nil, err
-	}
-	input := claude.ConformanceInput{
-		Task: task, InvocationID: id, Image: image, Identity: agent.Identity.ID,
-		RouteModelID: model, NativeEffort: nativeEffort, Volumes: leaser,
-	}
-	spec, err := claude.ConformanceHandoff(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	intent := adapterConformanceIntent{Version: 1, InvocationID: id, Agent: agent, Spec: spec}
-	path := filepath.Join(cfg.StateDir, adapterConformanceDir, string(id)+".json")
-	body, err := json.Marshal(intent)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	if err := atomicfile.WriteFile(path, body, 0o600); err != nil {
-		return nil, err
-	}
-	retained = true
-	observed, runErr := runAdapterConformance(ctx, backend, input, agent.Route.InferenceAuthorities)
-	if err := retireAdapterConformance(ctx, backend, intent, path); err != nil {
-		return nil, &adapterRecoveryPending{errors.Join(runErr, err)}
-	}
-	return observed, runErr
-}
-
-type adapterConformanceIntent struct {
-	Version      int
-	InvocationID domain.InvocationID
-	Agent        engine.RoleAgent
-	Spec         runnerio.HandoffSpec
-}
-
 type adapterRecoveryPending struct{ error }
 
-type adapterRecoveryGate interface {
-	HandoffStarted(context.Context, string) (bool, error)
-	HandoffQuiescent(context.Context, string) error
-	Recover(context.Context, string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)
-}
-
-func retireAdapterConformance(ctx context.Context, backend adapterRecoveryGate, intent adapterConformanceIntent, path string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
-	defer cancel()
-	started, err := backend.HandoffStarted(ctx, intent.Spec.RunID)
-	if err != nil {
-		return err
-	}
-	if started {
-		if err := backend.HandoffQuiescent(ctx, intent.Spec.RunID); err != nil {
-			recovered, err := backend.Recover(ctx, intent.Spec.RunID, intent.Spec)
-			if err != nil {
-				return err
-			}
-			if recovered != nil && recovered.ExportDir != "" {
-				_ = os.RemoveAll(recovered.ExportDir)
-			}
-			if err := backend.HandoffQuiescent(ctx, intent.Spec.RunID); err != nil {
-				return err
-			}
-		}
-	}
-	if err := os.RemoveAll(intent.Spec.Seed.SourceDir); err != nil {
-		return err
-	}
-	return os.Remove(path)
-}
-
 const adapterConformanceDir = "adapter-conformance"
-
-func recoverAdapterConformance(ctx context.Context, st *store.Store, backend adapterRecoveryGate, cfg ClaudeDriverConfig, leaser *AdapterConformanceLeaser) error {
-	root := filepath.Join(cfg.StateDir, adapterConformanceDir)
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		path := filepath.Join(root, entry.Name())
-		body, err := os.ReadFile(path) //nolint:gosec // daemon-owned recovery directory
-		if err != nil {
-			return err
-		}
-		var intent adapterConformanceIntent
-		if err := json.Unmarshal(body, &intent); err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(cfg.SeedRoot, intent.Spec.Seed.SourceDir)
-		if err != nil || !filepath.IsAbs(intent.Spec.Seed.SourceDir) || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) ||
-			intent.Version != 1 || !strings.HasPrefix(string(intent.InvocationID), "adapter-conformance-") ||
-			filepath.Base(string(intent.InvocationID)) != string(intent.InvocationID) || entry.Name() != string(intent.InvocationID)+".json" ||
-			intent.Spec.RunID != claude.RunIDFor(intent.InvocationID) {
-			return fmt.Errorf("invalid adapter conformance recovery record %s", path)
-		}
-		if err := RecordObservedAdapterConformance(ctx, st, WardAdapterProof, nil, errors.New("interrupted adapter proof"), time.Now().UTC()); err != nil {
-			return err
-		}
-		release := leaser.Bind(intent.InvocationID, intent.Agent)
-		err = retireAdapterConformance(ctx, backend, intent, path)
-		release()
-		if err != nil {
-			return fmt.Errorf("recover adapter conformance: %w", err)
-		}
-	}
-	return nil
-}

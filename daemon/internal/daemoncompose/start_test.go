@@ -180,7 +180,6 @@ func TestStartServesWhileStartChecksRun(t *testing.T) {
 	defer func() { _ = lock.Close() }()
 	instance := storedInstance()
 	instance[domain.InstanceSectionExecution] = `{"enabled":true}`
-	instance[domain.InstanceSectionHostTools] = `{"container":"/nonexistent/freeside-test/container"}`
 	project := storedProject("acme/widgets", 42, "main")
 	project[domain.ProjectSectionEnabled] = `{"enabled":true}`
 	dbPath := openStoredStartDB(t, instance, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{

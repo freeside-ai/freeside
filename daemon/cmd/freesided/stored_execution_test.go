@@ -189,7 +189,7 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 	}{
 		{name: "a deputy holds the lock", lockHeld: true, wantCode: "app_authority_in_use"},
 		{name: "a lease is present", lease: true, wantCode: "rig_lease_present"},
-		{name: "the container tool is missing", wantCode: "host_check_failed"},
+		{name: "the seed root is missing", wantCode: "host_check_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -197,7 +197,6 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 			f.importRunSettings(t)
 			f.set(t, "", "execution", `{"enabled":true}`)
 			f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
-			f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
 			if tc.lease {
 				_, f.leaseRoot, _ = acquireTestRig(t)
 			}
@@ -213,11 +212,11 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 				t.Fatal("the installed daemon composed a driver")
 			}
 			reason := executionCard(t, h, tc.wantCode)
-			if checked := strings.Contains(reason, "host_tools.container"); checked != (tc.wantCode == "host_check_failed") {
-				t.Errorf("card %q: names the container check %t, want only when the order let the start through", reason, checked)
+			if checked := strings.Contains(reason, "seed_root:"); checked != (tc.wantCode == "host_check_failed") {
+				t.Errorf("card %q: names the seed-root check %t, want only when the order let the start through", reason, checked)
 			}
-			if tc.wantCode == "host_check_failed" && (!strings.Contains(reason, "/nonexistent/freeside-test/container") ||
-				!strings.Contains(reason, "freesided settings set -section host_tools")) {
+			if tc.wantCode == "host_check_failed" && (!strings.Contains(reason, "/rig/seed") ||
+				!strings.Contains(reason, "freesided settings set -section seed_root")) {
 				t.Errorf("card %q does not name the path and the fix", reason)
 			}
 			if !tc.lockHeld {
@@ -237,7 +236,7 @@ func TestInstalledDaemonReadsItsClientPolicyFromItsSettings(t *testing.T) {
 		name, body, wantCheck string
 	}{
 		{name: "the file is missing", wantCheck: "manual_submission_config"},
-		{name: "the file reads", body: `{"version":1,"projects":[]}`, wantCheck: "host_tools.container"},
+		{name: "the file reads", body: `{"version":1,"projects":[]}`, wantCheck: "seed_root:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -245,7 +244,6 @@ func TestInstalledDaemonReadsItsClientPolicyFromItsSettings(t *testing.T) {
 			f.importRunSettings(t)
 			f.set(t, "", "execution", `{"enabled":true}`)
 			f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
-			f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
 			path := filepath.Join(t.TempDir(), "manual.json")
 			if tc.body != "" {
 				if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
@@ -275,7 +273,6 @@ func TestInstalledDaemonPausesAndResumesThroughItsControlSocket(t *testing.T) {
 	f.importRunSettings(t)
 	f.set(t, "", "execution", `{"enabled":true}`)
 	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
-	f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
 	lease, leaseRoot, _ := acquireTestRig(t)
 	f.leaseRoot = leaseRoot
 
@@ -298,7 +295,7 @@ func TestInstalledDaemonPausesAndResumesThroughItsControlSocket(t *testing.T) {
 	closeDaemon(t, h)
 
 	h = f.start(t)
-	if reason := executionCard(t, h, "host_check_failed"); !strings.Contains(reason, "host_tools.container") {
+	if reason := executionCard(t, h, "host_check_failed"); !strings.Contains(reason, "seed_root:") {
 		t.Errorf("card %q does not name the failed check", reason)
 	}
 	requireLockFree(t, f.appState)

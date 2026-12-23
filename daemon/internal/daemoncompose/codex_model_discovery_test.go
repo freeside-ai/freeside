@@ -16,14 +16,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const codexModelDiscoveryTestImage = "example.test/agent-codex@sha256:" +
 	"2222222222222222222222222222222222222222222222222222222222222222"
 
-func codexDiscoveredReport(ids ...string) ward.ModelReport {
-	report := ward.ModelReport{CLIBuild: "codex-cli 0.162.1"}
+func codexDiscoveredReport(ids ...string) runnerio.ModelReport {
+	report := runnerio.ModelReport{CLIBuild: "codex-cli 0.162.1"}
 	for _, id := range ids {
 		report.Models = append(report.Models,
 			domain.DiscoveredModel{ID: id, DisplayName: id, EffortLevels: []string{"low", "max"}})
@@ -51,19 +50,12 @@ func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testin
 			order = append(order, string(id))
 			return token, nil
 		},
-		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
-		codexImage: codexModelDiscoveryTestImage,
-		readCodex: func(_ context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error) {
+		discoverCodexOnHost: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.ModelReport, error) {
 			order = append(order, string(id))
-			return ward.LineupProbeCredential{}, readErr
-		},
-		discoverCodex: func(_ context.Context, image string, _ ward.LineupProbeCredential) (ward.ModelReport, error) {
-			if image != codexModelDiscoveryTestImage {
-				t.Errorf("Codex discovery ran in %q, want the review image", image)
-			}
-			return codexDiscoveredReport("gpt-6.1-sol", "gpt-6-astra"), nil
+			return codexDiscoveredReport("gpt-6.1-sol", "gpt-6-astra"), readErr
 		},
 		now: func() time.Time { return observedAt }, logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}
@@ -98,32 +90,26 @@ func TestModelCatalogRefreshSkipsCodexEnrollmentsNotOnOAuth(t *testing.T) {
 	seedUsageEnrollment(t, st, "auth-codex", "enroll-codex", "pool-codex", domain.HarnessClientCodexCLI, at)
 	seedUsageEnrollmentWithMethod(t, st, "auth-codex-token", "enroll-codex-token", "pool-codex-token",
 		domain.HarnessClientCodexCLI, domain.AuthMethodSetupToken, at)
-	var read []string
-	discovered := 0
+	var discovered []string
 	refresh := modelCatalogRefresh{
 		store: st,
 		readHostToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			t.Errorf("read setup token for %s; no enrollment is a Claude target", id)
 			return runnerio.SetupToken{}, errors.New("unexpected setup-token read")
 		},
-		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
 			t.Error("Claude discovery ran; no enrollment is a Claude target")
-			return ward.ModelReport{}, errors.New("unexpected Claude discovery")
+			return runnerio.ModelReport{}, errors.New("unexpected Claude discovery")
 		},
-		codexImage: codexModelDiscoveryTestImage,
-		readCodex: func(_ context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error) {
-			read = append(read, string(id))
-			return ward.LineupProbeCredential{}, nil
-		},
-		discoverCodex: func(context.Context, string, ward.LineupProbeCredential) (ward.ModelReport, error) {
-			discovered++
+		discoverCodexOnHost: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.ModelReport, error) {
+			discovered = append(discovered, string(id))
 			return codexDiscoveredReport("gpt-6.1-sol"), nil
 		},
 		now: time.Now, logger: slog.New(slog.DiscardHandler),
 	}
 	refresh.run(t.Context())
-	if !slices.Equal(read, []string{"enroll-codex"}) || discovered != 1 {
-		t.Fatalf("Codex credential reads = %v with %d discoveries, want only enroll-codex, once", read, discovered)
+	if !slices.Equal(discovered, []string{"enroll-codex"}) {
+		t.Fatalf("Codex discoveries = %v, want only enroll-codex, once", discovered)
 	}
 	if _, err := readModelCatalog(t, st, "enroll-codex"); err != nil {
 		t.Fatalf("OAuth enrollment catalog: %v", err)
@@ -145,26 +131,19 @@ func TestModelCatalogRefreshSkipsCodexWithoutACodexReviewer(t *testing.T) {
 	apiKeyReviewer.ReviewAuthMode = runnerio.CodexAuthAPIKey
 	attended := codexReviewer
 	attended.OperatingMode = domain.ModeAttendedDev
-	if !codexReviewerConfigured(codexReviewer) {
-		t.Fatal("a Codex reviewer is not recognised")
-	}
 	for name, cfg := range map[string]ClaudeDriverConfig{
 		"Claude reviewer": claudeReviewer, "API-key Codex reviewer": apiKeyReviewer, "attended": attended,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if codexReviewerConfigured(cfg) {
-				t.Fatal("Codex discovery would run")
-			}
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			seedUsageEnrollment(t, st, "auth-codex", "enroll-codex", "pool-codex", domain.HarnessClientCodexCLI,
 				time.Now().UTC().Add(-time.Hour))
 			var logs bytes.Buffer
-			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil, nil,
-				func(context.Context, string, ward.LineupProbeCredential) (ward.ModelReport, error) {
-					t.Error("Codex discovery ran")
-					return ward.ModelReport{}, nil
-				}, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+			refresh := newModelCatalogRefresh(st, cfg, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+			if refresh.discoverCodexOnHost != nil {
+				t.Fatal("Codex discovery would run")
+			}
 			refresh.run(t.Context())
 			if strings.Count(logs.String(), "Codex model discovery skipped") != 1 {
 				t.Fatalf("logs = %s", logs.String())

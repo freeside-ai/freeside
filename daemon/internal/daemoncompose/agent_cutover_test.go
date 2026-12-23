@@ -3,7 +3,6 @@ package daemoncompose
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,75 +10,13 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
-	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
-
-func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	admission := fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-1")
-	admission.AgentBinding.EnrollmentID, admission.AgentBinding.EnrollmentGeneration = "claude-second/claude_code", 3
-	token := judgmentTestToken(t, judgmentSecondToken)
-	var reads []string
-	read := func(_ context.Context, id domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
-		reads = append(reads, fmt.Sprintf("%s@%d", id, ordinal))
-		return token, nil
-	}
-	claude := mustRoutedReviewProvider(domain.HarnessClientClaudeCode)
-
-	admitted, err := reviewCredential(claude, read)(ctx, admission)
-	if err != nil {
-		t.Fatalf("read the admitted generation: %v", err)
-	}
-	if !slices.Equal(reads, []string{"claude-second/claude_code@3"}) {
-		t.Fatalf("reads = %v, want the admitted generation", reads)
-	}
-	if printed := fmt.Sprintf("%v %+v %#v %s", admitted, admitted, admitted, admitted); strings.Contains(printed, judgmentSecondToken) {
-		t.Fatalf("a formatted credential prints the token: %s", printed)
-	}
-
-	for cause, want := range map[error]domain.ReviewFailureClass{
-		credential.ErrCredentialReadDigestMismatch:    domain.ReviewFailureConfiguration,
-		credential.ErrCredentialReadGenerationChanged: domain.ReviewFailureConfiguration,
-		credential.ErrCredentialReadUnsupported:       domain.ReviewFailureConfiguration,
-		credential.ErrCredentialReadMutationLeaseLive: domain.ReviewFailureTransient,
-		credential.ErrCredentialReadHoldEnded:         domain.ReviewFailureTransient,
-		errors.New("exporter container exited"):       domain.ReviewFailureTransient,
-	} {
-		refusing := func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
-			return runnerio.SetupToken{}, cause
-		}
-		_, err := reviewCredential(claude, refusing)(ctx, admission)
-		if !errors.Is(err, cause) {
-			t.Fatalf("a failed read = %v, want it to wrap %v", err, cause)
-		}
-		var failure *exec.ReviewSourceFailure
-		switch want {
-		case domain.ReviewFailureConfiguration:
-			if !errors.Is(err, engine.ErrAgentNotAdmissible) || errors.As(err, &failure) {
-				t.Errorf("read failing with %v = %v, want a refusal", cause, err)
-			}
-		default:
-			if exec.ClassifyReviewSourceFailure(err) != want || errors.Is(err, engine.ErrAgentNotAdmissible) {
-				t.Errorf("read failing with %v = %v, want a %s failure", cause, err, want)
-			}
-		}
-	}
-
-	reads = nil
-	codex := mustRoutedReviewProvider(domain.HarnessClientCodexCLI)
-	if _, err := reviewCredential(codex, read)(ctx, admission); !errors.Is(err, engine.ErrAgentNotAdmissible) || reads != nil {
-		t.Fatalf("a Codex source = %v after reads %v, want a refusal that reads nothing", err, reads)
-	}
-}
 
 func TestWriterRoleItemSaysWhatClosesIt(t *testing.T) {
 	t.Parallel()
@@ -231,11 +168,11 @@ func TestRoutedReviewEndpointsFollowTheVendorAndAuthMode(t *testing.T) {
 
 func TestRoutedReviewConfigGivesOnlyCodexATokenFloor(t *testing.T) {
 	t.Parallel()
-	codex := RoutedReviewConfig(mustRoutedReviewProvider(domain.HarnessClientCodexCLI), ward.CodexReviewConfig{})
+	codex := RoutedReviewConfig(mustRoutedReviewProvider(domain.HarnessClientCodexCLI), reviewjournal.ReviewConfiguration{})
 	if codex.AccessTokenLifetimeFloor != time.Hour || codex.AccessTokenRefreshThreshold != 2*time.Hour {
 		t.Fatalf("Codex config = %+v, want an hour floor and a two-hour refresh threshold", codex)
 	}
-	claude := RoutedReviewConfig(mustRoutedReviewProvider(domain.HarnessClientClaudeCode), ward.CodexReviewConfig{})
+	claude := RoutedReviewConfig(mustRoutedReviewProvider(domain.HarnessClientClaudeCode), reviewjournal.ReviewConfiguration{})
 	if claude.AccessTokenLifetimeFloor != 0 || claude.AccessTokenRefreshThreshold != 0 {
 		t.Fatalf("Claude config = %+v, want no floor", claude)
 	}
@@ -288,7 +225,7 @@ func TestConvergeHealthItemsKeepsAnOpenItemsFirstReason(t *testing.T) {
 	}
 }
 
-func TestTheWriterRoleCheckReadsTheProofOfTheClassInUse(t *testing.T) {
+func TestTheWriterRoleCheckReadsOnlyCordonedProofs(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	prompt := domain.Digest("sha256:" + strings.Repeat("1", 64))
@@ -306,20 +243,16 @@ func TestTheWriterRoleCheckReadsTheProofOfTheClassInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project := ServedProject{ProjectID: "project-gadgets", RecipeBinding: &domain.RecipeBinding{}}
 	wardProof := []AdapterProof{WardAdapterProof}
 	cordonedProofs := []AdapterProof{
 		CordonedAdapterProof(domain.StageNameSpecification), CordonedAdapterProof(domain.StageNameImplementation),
 	}
 	for name, tc := range map[string]struct {
-		off      bool
 		proofs   []AdapterProof
 		wantHold bool
 	}{
-		"ward off with only cordoned proofs":    {off: true, proofs: cordonedProofs},
-		"ward off with only the ward's proof":   {off: true, proofs: wardProof, wantHold: true},
-		"ward in use with only the ward's":      {proofs: wardProof},
-		"ward in use with only cordoned proofs": {proofs: cordonedProofs, wantHold: true},
+		"only cordoned proofs":  {proofs: cordonedProofs},
+		"only the ward's proof": {proofs: wardProof, wantHold: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -336,13 +269,7 @@ func TestTheWriterRoleCheckReadsTheProofOfTheClassInUse(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var moved []domain.ProjectID
-			if tc.off {
-				moved = append(moved, project.ProjectID)
-			}
-			use := testWardUse(t, st, movedAuthorities(moved...), project)
-			use.decideOff(ctx)
-			failure := checkWriterRolesOn(ctx, st, agents, use.writerClass(), prompts, now)
+			failure := checkWriterRolesOn(ctx, st, agents, domain.BackendCordonedHostProcess, prompts, now)
 			if tc.wantHold != (failure != nil) || failure != nil && !launchCoverageRefusal(failure) {
 				t.Fatalf("writer-role check = %v, want a launch-coverage hold %t", failure, tc.wantHold)
 			}

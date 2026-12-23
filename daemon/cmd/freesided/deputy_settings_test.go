@@ -15,9 +15,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -417,22 +415,20 @@ func macosVerificationWith(key string, value any) map[string]any {
 	return section
 }
 
-func TestLoadDeputySettingsMapsTheMacOSVerificationExecutor(t *testing.T) {
+func TestLoadDeputySettingsKeepsTheMacOSVerificationSection(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		section map[string]any
-		want    daemoncompose.MacverifyExecutorConfig
+		want    *domain.MacosVerificationSettings
 	}{
-		"absent": {nil, daemoncompose.MacverifyExecutorConfig{}},
-		"present": {macosVerificationFixture(), daemoncompose.MacverifyExecutorConfig{
+		"absent": {nil, nil},
+		"present": {macosVerificationFixture(), &domain.MacosVerificationSettings{
 			Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
 			XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
-			PortBase: macverify.DefaultPortBase, ListenPort: 7340,
 		}},
-		"port base": {macosVerificationWith("port_base", 46000), daemoncompose.MacverifyExecutorConfig{
+		"port base": {macosVerificationWith("port_base", 46000), &domain.MacosVerificationSettings{
 			Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
-			XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
-			PortBase: 46000, ListenPort: 7340,
+			XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2", PortBase: 46000,
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -449,12 +445,8 @@ func TestLoadDeputySettingsMapsTheMacOSVerificationExecutor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (loaded.MacosVerification == nil) != (tc.section == nil) {
-				t.Fatalf("macos_verification = %+v", loaded.MacosVerification)
-			}
-			got := deputyClaudeDriverConfig(loaded, newDeputyPaths(t.TempDir()), "").HostVerification
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("HostVerification = %+v, want %+v", got, tc.want)
+			if !reflect.DeepEqual(loaded.MacosVerification, tc.want) {
+				t.Fatalf("macos_verification = %+v, want %+v", loaded.MacosVerification, tc.want)
 			}
 		})
 	}
@@ -505,15 +497,5 @@ func TestDeputyStoreReadsEvidenceUnderARetainedRecipe(t *testing.T) {
 	}
 	if err := listItems([]domain.Digest{earlier}); err != nil {
 		t.Fatalf("a store retaining the evidence's recipe refused it: %v", err)
-	}
-}
-
-func TestDeputyMacverifyExecutorConfigCopiesTheSlots(t *testing.T) {
-	t.Parallel()
-	section := &deputyMacverify{Root: "/r", Slots: []string{"fvslot1"}, XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2"}
-	cfg := daemoncompose.NewMacverifyExecutorConfig(section, listenPort("127.0.0.1:0"))
-	section.Slots[0] = "changed"
-	if cfg.Slots[0] != "fvslot1" {
-		t.Fatalf("slots alias the settings: %v", cfg.Slots)
 	}
 }

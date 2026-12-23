@@ -220,12 +220,12 @@ func (f cordonedInstallation) approveRepository(
 
 func TestInstalledDaemonStartsACordonedCodexReviewerWithoutContainers(t *testing.T) {
 	t.Parallel()
-	const pastTheContainerChecks = "no GitHub App credentials"
+	const pastTheHostChecks = "no GitHub App credentials"
 	for _, tc := range []struct {
 		name, code, want string
 		change           func(*testing.T, cordonedInstallation)
 	}{
-		{name: "entirely cordoned", code: "composition_failed", want: pastTheContainerChecks},
+		{name: "entirely cordoned", code: "composition_failed", want: pastTheHostChecks},
 		{
 			name: "only the container reviewer is approved", code: "composition_failed",
 			want: domain.ErrReviewConfigurationUnapproved.Error(),
@@ -245,7 +245,7 @@ func TestInstalledDaemonStartsACordonedCodexReviewerWithoutContainers(t *testing
 			},
 		},
 		{
-			name: "no host token", code: "host_check_failed", want: "host_tools.container",
+			name: "no host token", code: "composition_failed", want: pastTheHostChecks,
 			change: func(t *testing.T, f cordonedInstallation) {
 				if err := os.RemoveAll(daemoncompose.ClaudeTokenStoreDir(f.prod.appState)); err != nil {
 					t.Fatal(err)
@@ -253,12 +253,23 @@ func TestInstalledDaemonStartsACordonedCodexReviewerWithoutContainers(t *testing
 			},
 		},
 		{
-			name: "no pinned Codex CLI", code: "host_check_failed", want: "host_tools.container",
+			name: "a reviewer that can't run under the cordon", code: "composition_failed", want: pastTheHostChecks,
 			change: func(t *testing.T, f cordonedInstallation) {
 				f.settings(t, map[domain.InstanceSettingsSection]string{
 					domain.InstanceSectionCordon: fmt.Sprintf(`{"agent_cli":"/opt/freeside-test/claude","agent_cli_sha256":%q,"projects":%q}`,
 						strings.Repeat("1", 64), filepath.Join(f.prod.root, "projects")),
 				}, nil)
+				warded := f.reviewConfiguration()
+				warded.Cordon.CodexCLI, warded.Cordon.CodexCLISHA256 = "", ""
+				f.approve(t, warded)
+			},
+		},
+		{
+			name: "an interrupted ward proof", code: "host_check_failed", want: "ward_work_left: the interrupted ward proof proof-left",
+			change: func(t *testing.T, f cordonedInstallation) {
+				if err := os.MkdirAll(filepath.Join(f.prod.appState, "adapter-conformance", "proof-left"), 0o700); err != nil {
+					t.Fatal(err)
+				}
 			},
 		},
 		{
@@ -286,12 +297,12 @@ func TestInstalledDaemonStartsACordonedCodexReviewerWithoutContainers(t *testing
 			}
 		})
 	}
-	t.Run("a project still on the ward", func(t *testing.T) {
+	t.Run("a project not yet moved", func(t *testing.T) {
 		t.Parallel()
 		f := newCordonedInstallation(t)
 		f.approve(t, f.reviewConfiguration())
-		if reason := executionCard(t, f.prod.start(t), "host_check_failed"); !strings.Contains(reason, "host_tools.container") {
-			t.Fatalf("card %q, want the container check", reason)
+		if reason := executionCard(t, f.prod.start(t), "composition_failed"); !strings.Contains(reason, pastTheHostChecks) {
+			t.Fatalf("card %q, want %q", reason, pastTheHostChecks)
 		}
 	})
 }

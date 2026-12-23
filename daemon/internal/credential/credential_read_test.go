@@ -482,7 +482,7 @@ func TestCredentialReaderUsesHostStoreAndCopiesForward(t *testing.T) {
 			if len(r.read) != 1 {
 				t.Fatalf("volumes read after copy-forward = %v, want 1", r.read)
 			}
-			if !strings.Contains(logs.String(), "claude token read from the credential volume") ||
+			if !strings.Contains(logs.String(), "claude token not usable from the host store") ||
 				!strings.Contains(logs.String(), "reason=absent") ||
 				!strings.Contains(logs.String(), "claude token copied to the host store") {
 				t.Errorf("logs = %s, want fallback and copy-forward entries", logs.String())

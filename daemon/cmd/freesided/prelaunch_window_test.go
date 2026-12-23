@@ -10,13 +10,11 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 var prelaunchWindowChecks = []string{
-	prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowMacosExecutor,
+	prelaunchWindowCredentialExpiry, prelaunchWindowUsage,
 }
 
 var prelaunchTestUntil = prelaunchTestNow.Add(8 * time.Hour)
@@ -123,62 +121,6 @@ func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 	})
 }
 
-func TestPrelaunchWindowMacosExecutor(t *testing.T) {
-	t.Parallel()
-	healthy := []macverify.Finding{{Piece: "slot fvslot1", State: macverify.StatePresent}}
-	for name, tc := range map[string]struct {
-		findings []macverify.Finding
-		outcome  domain.ConformanceOutcome
-		status   compositionStatus
-		want     string
-	}{
-		"an unhealthy piece": {
-			[]macverify.Finding{{Piece: "pf anchor", State: macverify.StateMissing}},
-			domain.ConformancePassed, compositionFailed, "stop every macos_host job from the start: install piece pf anchor is missing",
-		},
-		"a failed pass": {
-			healthy, domain.ConformanceFailed, compositionFailed,
-			"the latest conformance pass for this configuration failed",
-		},
-		"a passed pass": {healthy, domain.ConformancePassed, compositionPassed, "shows no broken piece"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newPrelaunchFixture(t)
-			settings := f.load(t)
-			settings.MacosVerification = &domain.MacosVerificationSettings{
-				Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
-				XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
-			}
-			backend, err := prelaunchMacverifyBackend(*settings.MacosVerification)
-			if err != nil {
-				t.Fatal(err)
-			}
-			st := storetest.Open(t, f.paths.DB, store.Options{})
-			defer func() { _ = st.Close() }()
-			recordHostVerificationConformance(t, st, tc.outcome, backend.ConfigurationDigest())
-			var inspected []macverify.InstallSpec
-			window := prelaunchWindow{
-				now: prelaunchTestNow, until: prelaunchTestUntil,
-				inspectExecutor: func(spec macverify.InstallSpec) ([]macverify.Finding, error) {
-					inspected = append(inspected, spec)
-					return tc.findings, nil
-				},
-			}
-			var record prelaunchRecord
-			checkPrelaunchMacosExecutor(t.Context(), &record, st, settings, window)
-			check := findPrelaunchCheck(record, prelaunchGroupWindow, prelaunchWindowMacosExecutor)
-			if check.Status != tc.status || !strings.Contains(check.Evidence, tc.want) {
-				t.Fatalf("macos_executor = %+v, want %s naming %q", check, tc.status, tc.want)
-			}
-			if len(inspected) != 1 || inspected[0].Root != "/Library/Freeside/macverify" ||
-				inspected[0].SlotPrefix != "fvslot" || inspected[0].SlotCount != 2 {
-				t.Fatalf("inspected %+v, want the settings' root and two fvslot slots", inspected)
-			}
-		})
-	}
-}
-
 func TestPrelaunchExpiryRuleTakesTheMarginAloneForAWardlessRole(t *testing.T) {
 	t.Parallel()
 	const budget = time.Hour
@@ -195,45 +137,5 @@ func TestPrelaunchExpiryRuleTakesTheMarginAloneForAWardlessRole(t *testing.T) {
 		domain.ClientEnrollment{RefreshStrategy: domain.RefreshExternal}, budget)
 	if added != 0 || margin != 0 || !checked {
 		t.Errorf("externally refreshed reviewer rule = %s, %s, %t; want an expiry read with nothing added", added, margin, checked)
-	}
-}
-
-func TestPrelaunchMacverifySpecRefusesSlotsAnInstallDoesNotName(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		slots []string
-		ok    bool
-	}{
-		"numbered from one":      {[]string{"fvslot2", "fvslot1"}, true},
-		"a gap in the numbering": {[]string{"fvslot1", "fvslot3"}, false},
-		"no prefix":              {[]string{"1", "2"}, false},
-		"mixed prefixes":         {[]string{"fvslot1", "other2"}, false},
-	} {
-		section := domain.MacosVerificationSettings{
-			Root: "/Library/Freeside/macverify", Slots: tc.slots, XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
-		}
-		if _, ok := prelaunchMacverifySpec(section); ok != tc.ok {
-			t.Errorf("%s: spec for %v inspectable = %t, want %t", name, tc.slots, ok, tc.ok)
-		}
-	}
-}
-
-func TestPrelaunchMacverifyBackendMatchesTheDeputyComposition(t *testing.T) {
-	t.Parallel()
-	section := domain.MacosVerificationSettings{
-		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
-		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
-	}
-	prelaunch, err := prelaunchMacverifyBackend(section)
-	if err != nil {
-		t.Fatal(err)
-	}
-	composed, err := daemoncompose.ComposeHostVerificationExecutor(t.Context(), openDeputyTestStore(t),
-		daemoncompose.NewMacverifyExecutorConfig(&section, 0), false, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := prelaunch.ConfigurationDigest(), composed.ConfigurationDigest(); got != want {
-		t.Errorf("prelaunch digest %s, want the deputy's %s", got, want)
 	}
 }

@@ -31,7 +31,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
@@ -198,18 +197,17 @@ func (r *prelaunchRecord) status(name string) compositionStatus {
 }
 
 type prelaunchHost struct {
-	authorityLock   func(stateDir string) (*publish.AuthorityWriterLock, error)
-	rig             rigHost
-	preflight       preflightEnvironment
-	leaseRoot       string
-	now             func() time.Time
-	build           string
-	preLease        func(loadedDeputySettings, deputyPaths) (deputyHomes, error)
-	prodAuthority   func(ctx context.Context, homes deputyHomes, settings loadedDeputySettings, tokenFile, leaseRoot string) error
-	prober          func(settings *loadedDeputySettings, stateRoot, tokenFile string) (lineupProber, error)
-	inspectImage    func(ctx context.Context, ref string) error
-	readIssue       func(ctx context.Context, cfg preflightConfig, now time.Time, number int) (prelaunchIssueObservation, error)
-	inspectExecutor func(macverify.InstallSpec) ([]macverify.Finding, error)
+	authorityLock func(stateDir string) (*publish.AuthorityWriterLock, error)
+	rig           rigHost
+	preflight     preflightEnvironment
+	leaseRoot     string
+	now           func() time.Time
+	build         string
+	preLease      func(loadedDeputySettings, deputyPaths) (deputyHomes, error)
+	prodAuthority func(ctx context.Context, homes deputyHomes, settings loadedDeputySettings, tokenFile, leaseRoot string) error
+	prober        func(settings *loadedDeputySettings, stateRoot, tokenFile string) (lineupProber, error)
+	inspectImage  func(ctx context.Context, ref string) error
+	readIssue     func(ctx context.Context, cfg preflightConfig, now time.Time, number int) (prelaunchIssueObservation, error)
 }
 
 type prelaunchIssueObservation struct {
@@ -240,8 +238,7 @@ func productionPrelaunchHost() prelaunchHost {
 		inspectImage: func(ctx context.Context, ref string) error {
 			return daemoncompose.CheckImageInStore(ctx, deputyContainerBin, ref)
 		},
-		readIssue:       readPrelaunchIssue,
-		inspectExecutor: inspectPrelaunchExecutor,
+		readIssue: readPrelaunchIssue,
 	}
 }
 
@@ -352,7 +349,7 @@ func evaluatePrelaunch(ctx context.Context, cfg prelaunchConfig, paths deputyPat
 	}
 	var window *prelaunchWindow
 	if cfg.Until != nil {
-		window = &prelaunchWindow{now: now, until: *cfg.Until, inspectExecutor: host.inspectExecutor}
+		window = &prelaunchWindow{now: now, until: *cfg.Until}
 	}
 	settings, err := loadDeputySettings(paths.Settings)
 	if err != nil {
@@ -1431,7 +1428,7 @@ func deputyClaudeDriverConfig(
 	return daemoncompose.NewClaudeDriverConfig(settings.runSettings(deputyContainerBin), daemoncompose.RunLaunch{
 		StateDir: paths.StateRoot, RigTokenFile: paths.Acquisition,
 		AppStateDir: settings.Prod.AppStateDir, AppCredentialsDir: settings.Prod.AppCredentialsDir,
-		ListenPort: listenPort(settings.Listen), JudgmentDigest: judgmentDigest,
+		JudgmentDigest:        judgmentDigest,
 		ProviderEndpoints:     []string{unattendedProviderEndpoints},
 		ReviewWorkspaceSizeMB: unattendedReviewWorkspaceSizeMB,
 		RunConformance:        true,

@@ -287,8 +287,7 @@ func newProductionPublicationWorkflow(
 ) (*productionPublicationWorkflow, error) {
 	shadowEnabled := cfg.ShadowReviewSource != nil
 	if st == nil || attention == nil || cfg.Transport == nil || cfg.Publisher == nil ||
-		cfg.Artifacts == nil || cfg.NewRoom == nil ||
-		cfg.ReviewRecovery == nil ||
+		cfg.Artifacts == nil ||
 		(!cfg.HoldOnly && (cfg.ReviewSource == nil || cfg.ReviewAdmission == nil ||
 			!contentaddr.Valid(string(cfg.ReviewConfigurationDigest)) ||
 			cfg.ReviewHostInstructions.validate() != nil)) {
@@ -358,7 +357,7 @@ func newProductionPublicationWorkflow(
 		openIssues:                        cfg.OpenIssues,
 		remediationPromptPackage:          cfg.RemediationPromptPackageDigest,
 		shadowReviewSource:                cfg.ShadowReviewSource,
-		reviewRecovery:                    cfg.ReviewRecovery, reviewRecoveryPending: true,
+		reviewRecovery:                    cfg.ReviewRecovery, reviewRecoveryPending: cfg.ReviewRecovery != nil,
 		reviewConfigurationDigest:       cfg.ReviewConfigurationDigest,
 		shadowReviewConfigurationDigest: cfg.ShadowReviewConfigurationDigest,
 		shadowReviewDefaultRate:         cfg.ShadowReviewDefaultRate,

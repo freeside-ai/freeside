@@ -82,13 +82,6 @@
 // unexported default handoff timeout; any drift between the two misjudges a
 // credential that expires within the difference.
 //
-// Prelaunch's macos_executor check fails only on an unhealthy install piece or
-// a failed latest conformance pass for the exact configuration the settings
-// build. Any other record passes because the deputy's stored-settings start
-// runs the full pass.
-// Mid-window slot quarantines live only in executor memory and are invisible
-// to prelaunch.
-//
 // # Submission
 //
 // freesided submit exits 0 when converged, 1 when refused, and 2 on flag

@@ -83,10 +83,6 @@ func imageMissingFromStore(err error) bool {
 	return strings.Contains(err.Error(), "image not found")
 }
 
-func containerSystemAnswers(err error) bool {
-	return err == nil || imageMissingFromStore(err)
-}
-
 func reseedImageFix(ref string) string {
 	host, _, _ := strings.Cut(ref, "/")
 	addr, err := netip.ParseAddrPort(host)
