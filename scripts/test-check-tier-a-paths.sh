@@ -261,6 +261,8 @@ assert '  workflow_call:' in workflow
 assert '  contents: read' in workflow
 assert 'group: tier-a-paths-${{' in workflow
 assert '        run: bash scripts/check.sh scripts tier-a-paths\n' in workflow
+assert 'bash scripts/tier-a-lookup.sh --range "$BASE_SHA" "$HEAD_SHA"' in workflow
+assert '$GITHUB_STEP_SUMMARY' in workflow
 assert not re.search(r'^\s+if:', workflow, re.M)
 caller = (root / '.github/workflows/pull-request.yml').read_text()
 jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
