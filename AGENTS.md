@@ -906,8 +906,8 @@ lists only the names resolved against it. Entries are relative to
   `internal/engine/production_publication_outcome.go` (authorizes a
   committed publication outcome),
   `internal/engine/production_verification.go` (resolves the cycle's
-  default-branch recipe for cordoned checks or binds the approved image recipe
-  for ward mode, runs verification, and stores its verdict),
+  default-branch recipe for cordoned checks, records a candidate bound to a
+  project image as refused, runs verification, and stores its verdict),
   `internal/engine/production_remediation_source.go` (authenticates the
   remediation source tree),
   `internal/engine/production_review_gate.go` (decides whether a reviewed
