@@ -973,11 +973,11 @@
             let workStatus = screenshotNavigation(selecting: nil)
             workStatus.route(to: .workStatus)
             func foot(
-                _ name: String, _ colorScheme: ColorScheme, navigation: NavigationModel, showsWorkStatus: Bool
+                _ name: String, navigation: NavigationModel, showsWorkStatus: Bool
             ) throws -> Surface {
                 let preferences = try screenshotListPreferences()
                 return Surface(
-                    name: name, width: 320, colorScheme: colorScheme,
+                    name: name, width: 320,
                     view: AnyView(
                         VStack(spacing: 0) {
                             UnifiedListView(
@@ -1006,42 +1006,39 @@
             let draft = screenshotDraft(
                 source: "Add a /health endpoint returning the daemon version and uptime, with a test.\nKeep it cheap.")
             draft.draft.projectID = "freeside"
-            var surfaces: [Surface] = []
-            for colorScheme in [ColorScheme.light, .dark] {
-                let suffix = colorScheme == .dark ? "-dark" : ""
-                surfaces += try [
-                    Surface(
-                        name: "unified-list" + suffix, width: 320, colorScheme: colorScheme, view: list(store)),
-                    Surface(
-                        name: "unified-list-working-expanded" + suffix, width: 320, colorScheme: colorScheme,
-                        view: list(store, expanded: true)),
-                    Surface(
-                        name: "unified-list-phone" + suffix, width: 390, colorScheme: colorScheme,
-                        view: list(store, expanded: true)),
-                    Surface(
-                        name: "unified-list-draft" + suffix, width: 320, colorScheme: colorScheme,
-                        view: list(store, draftStore: draft)),
-                    Surface(
-                        name: "unified-list-phone-draft" + suffix, width: 390, colorScheme: colorScheme,
-                        view: list(store, draftStore: draft)),
-                    Surface(
-                        name: "unified-list-keyboard-focus" + suffix, width: 320, colorScheme: colorScheme,
-                        view: AnyView(list(store).environment(\.listShowsKeyboardFocus, true))),
-                    Surface(
-                        name: "unified-list-phone-filtered-empty" + suffix, width: 390, colorScheme: colorScheme,
-                        view: filteredEmptyList()),
-                    foot("unified-list-foot" + suffix, colorScheme, navigation: selected, showsWorkStatus: false),
-                    foot("unified-list-foot-back" + suffix, colorScheme, navigation: workStatus, showsWorkStatus: true),
-                    Surface(
-                        name: "project-filter-popover" + suffix, width: 288, colorScheme: colorScheme,
-                        view: AnyView(
-                            ProjectFilterPopover(
-                                projects: ["freeside", "freeside-ai/oriole"], offersNoProject: true,
-                                selection: "freeside", onCancel: {}, onSelect: { _ in },
-                                rendersInteractiveControls: false
-                            ).padding(10))),
-                ]
-            }
+            let unifiedList = Surface(name: "unified-list", width: 320, view: try list(store))
+            var surfaces: [Surface] = try [
+                unifiedList,
+                unifiedList.inDark(named: "unified-list-dark"),
+                Surface(
+                    name: "unified-list-working-expanded", width: 320,
+                    view: list(store, expanded: true)),
+                Surface(
+                    name: "unified-list-phone", width: 390,
+                    view: list(store, expanded: true)),
+                Surface(
+                    name: "unified-list-draft", width: 320,
+                    view: list(store, draftStore: draft)),
+                Surface(
+                    name: "unified-list-phone-draft", width: 390,
+                    view: list(store, draftStore: draft)),
+                Surface(
+                    name: "unified-list-keyboard-focus", width: 320,
+                    view: AnyView(list(store).environment(\.listShowsKeyboardFocus, true))),
+                Surface(
+                    name: "unified-list-phone-filtered-empty", width: 390,
+                    view: filteredEmptyList()),
+                foot("unified-list-foot", navigation: selected, showsWorkStatus: false),
+                foot("unified-list-foot-back", navigation: workStatus, showsWorkStatus: true),
+                Surface(
+                    name: "project-filter-popover", width: 288,
+                    view: AnyView(
+                        ProjectFilterPopover(
+                            projects: ["freeside", "freeside-ai/oriole"], offersNoProject: true,
+                            selection: "freeside", onCancel: {}, onSelect: { _ in },
+                            rendersInteractiveControls: false
+                        ).padding(10))),
+            ]
             let filtered = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             filtered.replaceAll(with: store.orderedSnapshots)
             filtered.selectProjectFilter("freeside")
@@ -1086,17 +1083,15 @@
                             store: superseded, tasks: retries, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 400))))
-            for colorScheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "unified-list-finished-issue-retries" + (colorScheme == .dark ? "-dark" : ""),
-                        width: 320, colorScheme: colorScheme,
-                        view: AnyView(
-                            UnifiedListView(
-                                store: clear, tasks: retries, runs: runs,
-                                navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
-                            ).screenshotContent(now: screenshotNow, sidebarHeight: 320))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "unified-list-finished-issue-retries",
+                    width: 320,
+                    view: AnyView(
+                        UnifiedListView(
+                            store: clear, tasks: retries, runs: runs,
+                            navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
+                        ).screenshotContent(now: screenshotNow, sidebarHeight: 320))))
             try surfaces += workStatusSurfaces()
             return surfaces
         }
@@ -1116,18 +1111,14 @@
                         onShowAllTasks: {}
                     ).screenshotContent())
             }
-            var surfaces: [Surface] = []
-            for colorScheme in [ColorScheme.light, .dark] {
-                let suffix = colorScheme == .dark ? "-dark" : ""
-                surfaces += [
-                    Surface(
-                        name: "work-status" + suffix, width: 640, colorScheme: colorScheme,
-                        view: view(projectID: nil, selected: .stage("implementation"))),
-                    Surface(
-                        name: "work-status-phone" + suffix, width: 390, colorScheme: colorScheme,
-                        view: view(projectID: nil, selected: nil)),
-                ]
-            }
+            var surfaces: [Surface] = [
+                Surface(
+                    name: "work-status", width: 640,
+                    view: view(projectID: nil, selected: .stage("implementation"))),
+                Surface(
+                    name: "work-status-phone", width: 390,
+                    view: view(projectID: nil, selected: nil)),
+            ]
             surfaces += [
                 Surface(
                     name: "work-status-project-filter", width: 640,
@@ -1216,18 +1207,14 @@
                 .loaded(try #require(WorkHoursChart(hours, tasks: tasks)))
             }
             let loaded = try chart(WorkStatusFixtures.workHoursWeek())
-            var surfaces: [Surface] = []
-            for colorScheme in [ColorScheme.light, .dark] {
-                let suffix = colorScheme == .dark ? "-dark" : ""
-                surfaces += [
-                    Surface(
-                        name: "work-status-over-time" + suffix, width: 640, colorScheme: colorScheme,
-                        view: view(loaded, selected: "2026-08-10")),
-                    Surface(
-                        name: "work-status-over-time-phone" + suffix, width: 390, colorScheme: colorScheme,
-                        view: view(loaded, selected: "2026-08-09")),
-                ]
-            }
+            var surfaces: [Surface] = [
+                Surface(
+                    name: "work-status-over-time", width: 640,
+                    view: view(loaded, selected: "2026-08-10")),
+                Surface(
+                    name: "work-status-over-time-phone", width: 390,
+                    view: view(loaded, selected: "2026-08-09")),
+            ]
             let holdHistorySince = try #require(ISO8601DateFormatter().date(from: "2026-08-09T14:00:00Z"))
             surfaces += [
                 Surface(
@@ -1318,13 +1305,6 @@
                     width: 640,
                     view: AnyView(
                         DecisionFeedbackBanner(feedback: feedback, onView: { _ in }))))
-            surfaces.append(
-                Surface(
-                    name: "decision-feedback-dark",
-                    width: 640,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in }))))
             let attachmentStatesView = await attachmentStates()
             surfaces.append(Surface(name: "attachment-states", width: 480, view: attachmentStatesView))
             surfaces.append(
@@ -1391,37 +1371,12 @@
                             byteLimit: 8192,
                             rendersInteractiveControls: false,
                             submit: { _, _ in true }))))
-            surfaces.append(
-                Surface(
-                    name: "message-composer-dark",
-                    width: 720,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        MessageComposerSheet(
-                            ask: "What should the specification change?",
-                            submitLabel: "Request Changes",
-                            byteLimit: 8192,
-                            rendersInteractiveControls: false,
-                            submit: { _, _ in true }))))
-            surfaces.append(
-                Surface(
-                    name: "message-composer-phone-dark",
-                    width: 390,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        MessageComposerSheet(
-                            ask: "What should the specification change?",
-                            submitLabel: "Request Changes",
-                            byteLimit: 8192,
-                            rendersInteractiveControls: false,
-                            submit: { _, _ in true }))))
 
             let discussThread = AttentionFixtures.defaultConversations()[0]
             for (name, width, scheme, drawsThread) in [
                 ("discuss-composer", CGFloat(720), ColorScheme.light, true),
                 ("discuss-composer-phone", CGFloat(390), ColorScheme.light, true),
                 ("discuss-composer-phone-320", CGFloat(320), ColorScheme.light, true),
-                ("discuss-composer-dark", CGFloat(720), ColorScheme.dark, true),
                 ("discuss-composer-phone-dark", CGFloat(390), ColorScheme.dark, true),
                 ("discuss-composer-first", CGFloat(720), ColorScheme.light, false),
             ] {
@@ -1449,17 +1404,14 @@
                 name: "Layout bug.png", claimedMediaType: "image/png", bytes: AttentionFixtures.fixtureImagePNG)
             _ = discussAttachments.add(
                 name: "crash.log", claimedMediaType: "text/plain", bytes: Data(repeating: 0x61, count: 48_213))
-            for (name, width, scheme) in [
-                ("discuss-composer-attachments", CGFloat(720), ColorScheme.light),
-                ("discuss-composer-attachments-phone", CGFloat(390), ColorScheme.light),
-                ("discuss-composer-attachments-dark", CGFloat(720), ColorScheme.dark),
-                ("discuss-composer-attachments-phone-dark", CGFloat(390), ColorScheme.dark),
+            for (name, width) in [
+                ("discuss-composer-attachments", CGFloat(720)),
+                ("discuss-composer-attachments-phone", CGFloat(390)),
             ] {
                 surfaces.append(
                     Surface(
                         name: name,
                         width: width,
-                        colorScheme: scheme,
                         view: AnyView(
                             MessageComposerSheet(
                                 ask: DecisionDetailView.discussAsk(discussThread),
@@ -1488,25 +1440,19 @@
             let noTreeModel = TaskSubmissionModel(coordinator: noTreeCoordinator)
             let filledSource =
                 "Add a /health endpoint returning the daemon version and uptime, with a test."
-            for (name, width, scheme, platform, draftSource) in [
-                ("new-task-sheet", CGFloat(720), ColorScheme.light, NewTaskSheet.Platform.mac, ""),
-                ("new-task-sheet-filled-dark", CGFloat(720), ColorScheme.dark, .mac, filledSource),
-                ("new-task-sheet-phone", CGFloat(390), ColorScheme.light, .phone, ""),
-                ("new-task-sheet-phone-filled-dark", CGFloat(390), ColorScheme.dark, .phone, filledSource),
-                ("new-task-sheet-dark", CGFloat(720), ColorScheme.dark, .mac, ""),
-                ("new-task-sheet-filled", CGFloat(720), ColorScheme.light, .mac, filledSource),
-                ("new-task-sheet-phone-dark", CGFloat(390), ColorScheme.dark, .phone, ""),
-                ("new-task-sheet-phone-filled", CGFloat(390), ColorScheme.light, .phone, filledSource),
-                ("new-task-sheet-phone-filled-320", CGFloat(320), ColorScheme.light, .phone, filledSource),
-                ("new-task-sheet-560", CGFloat(560), ColorScheme.light, .mac, ""),
-                ("new-task-sheet-filled-560", CGFloat(560), ColorScheme.light, .mac, filledSource),
-                ("new-task-sheet-filled-560-dark", CGFloat(560), ColorScheme.dark, .mac, filledSource),
+            for (name, width, platform, draftSource) in [
+                ("new-task-sheet", CGFloat(720), NewTaskSheet.Platform.mac, ""),
+                ("new-task-sheet-phone", CGFloat(390), .phone, ""),
+                ("new-task-sheet-filled", CGFloat(720), .mac, filledSource),
+                ("new-task-sheet-phone-filled", CGFloat(390), .phone, filledSource),
+                ("new-task-sheet-phone-filled-320", CGFloat(320), .phone, filledSource),
+                ("new-task-sheet-560", CGFloat(560), .mac, ""),
+                ("new-task-sheet-filled-560", CGFloat(560), .mac, filledSource),
             ] {
                 surfaces.append(
                     Surface(
                         name: name,
                         width: width,
-                        colorScheme: scheme,
                         view: AnyView(
                             NewTaskSheet(
                                 projects: newTaskProjects,
@@ -1530,47 +1476,32 @@
                 .remediator: UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "max"),
                 .reviewer: UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "harness_default"),
             ]
-            for (name, width, scheme, platform, model, choices, open) in [
-                ("new-task-sheet-agents", CGFloat(720), ColorScheme.light, .mac, newTaskModel, writerAndReviewer, true),
+            for (name, width, platform, model, choices, open) in [
+                ("new-task-sheet-agents", CGFloat(720), .mac, newTaskModel, writerAndReviewer, true),
                 (
-                    "new-task-sheet-agents-dark", CGFloat(720), ColorScheme.dark, .mac, newTaskModel, writerAndReviewer,
-                    true
-                ),
-                (
-                    "new-task-sheet-phone-agents", CGFloat(390), ColorScheme.light, .phone, newTaskModel,
+                    "new-task-sheet-phone-agents", CGFloat(390), .phone, newTaskModel,
                     writerAndReviewer, true
                 ),
+                ("new-task-sheet-no-catalog", CGFloat(720), .mac, noTreeModel, [:], false),
+                ("new-task-sheet-phone-no-catalog", CGFloat(390), .phone, noTreeModel, [:], false),
                 (
-                    "new-task-sheet-phone-agents-dark", CGFloat(390), ColorScheme.dark, .phone, newTaskModel,
-                    writerAndReviewer,
-                    true
-                ),
-                ("new-task-sheet-no-catalog", CGFloat(720), ColorScheme.light, .mac, noTreeModel, [:], false),
-                ("new-task-sheet-no-catalog-dark", CGFloat(720), ColorScheme.dark, .mac, noTreeModel, [:], false),
-                ("new-task-sheet-phone-no-catalog", CGFloat(390), ColorScheme.light, .phone, noTreeModel, [:], false),
-                (
-                    "new-task-sheet-phone-no-catalog-dark", CGFloat(390), ColorScheme.dark, .phone, noTreeModel, [:],
-                    false
-                ),
-                (
-                    "new-task-sheet-agent-missing", CGFloat(720), ColorScheme.light, .mac, newTaskModel,
+                    "new-task-sheet-agent-missing", CGFloat(720), .mac, newTaskModel,
                     staleImplementer, true
                 ),
-                ("new-task-sheet-agents-mixed", CGFloat(560), ColorScheme.light, .mac, newTaskModel, mixed, false),
-                ("new-task-sheet-agents-mixed-dark", CGFloat(560), ColorScheme.dark, .mac, newTaskModel, mixed, false),
+                ("new-task-sheet-agents-mixed", CGFloat(560), .mac, newTaskModel, mixed, false),
                 (
-                    "new-task-sheet-phone-agents-mixed", CGFloat(390), ColorScheme.light, .phone, newTaskModel, mixed,
+                    "new-task-sheet-phone-agents-mixed", CGFloat(390), .phone, newTaskModel, mixed,
                     false
                 ),
             ]
                 as [(
-                    String, CGFloat, ColorScheme, NewTaskSheet.Platform, TaskSubmissionModel,
+                    String, CGFloat, NewTaskSheet.Platform, TaskSubmissionModel,
                     [NewTaskSheet.Role: AgentChoiceDisplay.Selection], Bool
                 )]
             {
                 surfaces.append(
                     Surface(
-                        name: name, width: width, colorScheme: scheme,
+                        name: name, width: width,
                         view: AnyView(
                             NewTaskSheet(
                                 projects: newTaskProjects, model: model,
@@ -1588,16 +1519,14 @@
                 + "a live build still holds: check the holder's heartbeat first and leave a fresh one alone. When "
                 + "the heartbeat is stale but the build is still running, log both and recover nothing. Note the "
                 + "recovery in the task's timeline so the operator can see it happened."
-            for (name, scheme) in [("new-task-sheet-grown", ColorScheme.light), ("new-task-sheet-grown-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: name, width: 720, colorScheme: scheme,
-                        view: AnyView(
-                            NewTaskSheet(
-                                projects: newTaskProjects, model: newTaskModel,
-                                draftStore: screenshotDraft(source: grownSource, choices: writerAndReviewer),
-                                onSubmitted: { _ in }, rendersInteractiveControls: false))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "new-task-sheet-grown", width: 720,
+                    view: AnyView(
+                        NewTaskSheet(
+                            projects: newTaskProjects, model: newTaskModel,
+                            draftStore: screenshotDraft(source: grownSource, choices: writerAndReviewer),
+                            onSubmitted: { _ in }, rendersInteractiveControls: false))))
 
             var composerAttachments = TaskAttachmentDraft()
             for (name, claim, bytes) in [
@@ -1633,15 +1562,13 @@
                                 initialRefusals: refusals))))
             }
 
-            for (name, width, scheme, platform) in [
-                ("new-task-sheet-restored", CGFloat(720), ColorScheme.light, NewTaskSheet.Platform.mac),
-                ("new-task-sheet-restored-dark", CGFloat(720), ColorScheme.dark, .mac),
-                ("new-task-sheet-phone-restored", CGFloat(390), ColorScheme.light, .phone),
-                ("new-task-sheet-phone-restored-dark", CGFloat(390), ColorScheme.dark, .phone),
+            for (name, width, platform) in [
+                ("new-task-sheet-restored", CGFloat(720), NewTaskSheet.Platform.mac),
+                ("new-task-sheet-phone-restored", CGFloat(390), .phone),
             ] {
                 surfaces.append(
                     Surface(
-                        name: name, width: width, colorScheme: scheme,
+                        name: name, width: width,
                         view: AnyView(
                             NewTaskSheet(
                                 projects: newTaskProjects, model: newTaskModel,
@@ -1665,15 +1592,13 @@
             }
 
             let recoveryModel = try await TaskSubmissionRecoveryScreenshots.model(client: client)
-            for (name, width, scheme) in [
-                ("new-task-recovery", CGFloat(520), ColorScheme.light),
-                ("new-task-recovery-dark", CGFloat(520), ColorScheme.dark),
-                ("new-task-recovery-phone", CGFloat(390), ColorScheme.light),
-                ("new-task-recovery-phone-dark", CGFloat(390), ColorScheme.dark),
+            for (name, width) in [
+                ("new-task-recovery", CGFloat(520)),
+                ("new-task-recovery-phone", CGFloat(390)),
             ] {
                 surfaces.append(
                     Surface(
-                        name: name, width: width, colorScheme: scheme,
+                        name: name, width: width,
                         view: AnyView(
                             TaskSubmissionRecoverySheet(
                                 model: recoveryModel, onRecovered: { _ in },
@@ -1766,116 +1691,115 @@
             }
             let macSync = settingsSync(devicesModel)
             let phoneSync = settingsSync(phoneDevicesModel)
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                for (surface, page) in [
-                    ("settings", NavigationModel.SettingsPage.general), ("devices", .devices),
-                    ("notifications", .notifications), ("daemon", .daemon),
-                ] {
-                    surfaces.append(
-                        Surface(
-                            name: surface + suffix, width: 760, colorScheme: scheme,
-                            view: settingsWindow(page, sync: macSync)))
-                }
-                for (narrow, width) in [("", CGFloat(390)), ("-320", 320)] {
-                    surfaces.append(
-                        Surface(
-                            name: "settings-phone" + narrow + suffix, width: width, colorScheme: scheme,
-                            view: AnyView(
-                                SettingsList(
-                                    navigation: NavigationModel(
-                                        launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil)),
-                                    sync: phoneSync, flowPreferences: flowPreferences, host: "studio.local",
-                                    client: .iPhone, rendersInteractiveControls: false))))
-                }
-                for (surface, page) in [
-                    ("general-phone", NavigationModel.SettingsPage.general), ("devices-phone", .devices),
-                    ("daemon-phone", .daemon),
-                ] {
-                    surfaces.append(
-                        Surface(
-                            name: surface + suffix, width: 390, colorScheme: scheme,
-                            view: phonePane(page, sync: phoneSync)))
-                }
+            for (surface, page) in [
+                ("settings", NavigationModel.SettingsPage.general), ("devices", .devices),
+                ("notifications", .notifications), ("daemon", .daemon),
+            ] {
                 surfaces.append(
                     Surface(
-                        name: "notifications-phone" + suffix, width: 390, colorScheme: scheme,
-                        view: phonePane(.notifications, sync: settingsSync(phoneNotificationsModel))))
-                for (state, hosts) in hostLists {
-                    surfaces += [
-                        Surface(
-                            name: "daemon-hosts" + state + suffix, width: 760, colorScheme: scheme,
-                            view: settingsWindow(.daemon, sync: settingsSync(devicesModel, hosts: hosts))),
-                        Surface(
-                            name: "daemon-hosts" + state + "-phone" + suffix, width: 390, colorScheme: scheme,
-                            view: phonePane(.daemon, sync: settingsSync(phoneDevicesModel, hosts: hosts))),
-                    ]
-                }
-                let healthSync = settingsSync(devicesModel, store: healthStore, age: 30)
-                let phoneHealthSync = settingsSync(phoneDevicesModel, store: healthStore, age: 30)
-                let emptySync = settingsSync(
-                    devicesModel, store: noFindings, unattendedOperation: .init(admission: .open, stops: []),
-                    age: 30)
-                let startChecksSync = settingsSync(
-                    devicesModel, store: startChecksStore,
-                    unattendedOperation: .init(
-                        admission: .stopped,
-                        stops: [
-                            .init(
-                                kind: .blocking_system_health, item_id: startChecks.item.id, command_id: nil,
-                                since: startChecks.item.created_at)
-                        ]),
-                    age: 30)
-                let drainSync = settingsSync(
-                    devicesModel, store: noFindings,
-                    unattendedOperation: .init(admission: .stopped, stops: [Self.updateDrainStop]),
-                    updateDrainProgress: .noWorkReported, age: 30)
-                let findingDrainSync = settingsSync(
-                    devicesModel, store: healthStore,
-                    unattendedOperation: .init(
-                        admission: .stopped, stops: healthStopped.stops + [Self.updateDrainStop]),
-                    updateDrainProgress: .workRunning, age: 30)
-                for (state, sync) in [("", drainSync), ("-finding", findingDrainSync)] {
-                    surfaces += [
-                        Surface(
-                            name: "system-health-update-drain" + state + suffix, width: 760, colorScheme: scheme,
-                            view: settingsWindow(.systemHealth, sync: sync)),
-                        Surface(
-                            name: "system-health-update-drain" + state + "-phone" + suffix, width: 390,
-                            colorScheme: scheme, view: phonePane(.systemHealth, sync: sync)),
-                    ]
-                }
+                        name: surface, width: 760,
+                        view: settingsWindow(page, sync: macSync)))
+            }
+            for (narrow, width) in [("", CGFloat(390)), ("-320", 320)] {
+                surfaces.append(
+                    Surface(
+                        name: "settings-phone" + narrow, width: width,
+                        view: AnyView(
+                            SettingsList(
+                                navigation: NavigationModel(
+                                    launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil)),
+                                sync: phoneSync, flowPreferences: flowPreferences, host: "studio.local",
+                                client: .iPhone, rendersInteractiveControls: false))))
+            }
+            for (surface, page) in [
+                ("general-phone", NavigationModel.SettingsPage.general), ("devices-phone", .devices),
+                ("daemon-phone", .daemon),
+            ] {
+                surfaces.append(
+                    Surface(
+                        name: surface, width: 390,
+                        view: phonePane(page, sync: phoneSync)))
+            }
+            surfaces.append(
+                Surface(
+                    name: "notifications-phone", width: 390,
+                    view: phonePane(.notifications, sync: settingsSync(phoneNotificationsModel))))
+            for (state, hosts) in hostLists {
                 surfaces += [
                     Surface(
-                        name: "system-health-start-checks" + suffix, width: 760, colorScheme: scheme,
-                        view: settingsWindow(.systemHealth, sync: startChecksSync)),
+                        name: "daemon-hosts" + state, width: 760,
+                        view: settingsWindow(.daemon, sync: settingsSync(devicesModel, hosts: hosts))),
                     Surface(
-                        name: "system-health" + suffix, width: 760, colorScheme: scheme,
-                        view: settingsWindow(.systemHealth, sync: healthSync)),
-                    Surface(
-                        name: "system-health-empty" + suffix, width: 760, colorScheme: scheme,
-                        view: settingsWindow(.systemHealth, sync: emptySync)),
-                    Surface(
-                        name: "system-health-history" + suffix, width: 760, colorScheme: scheme,
-                        view: settingsWindow(.systemHealth, sync: healthSync, listDefaults: historyDefaults)),
-                    Surface(
-                        name: "system-health-seat" + suffix, width: 760, colorScheme: scheme,
-                        view: settingsWindow(.systemHealth, sync: healthSync, finding: blockingFinding.id)),
-                    Surface(
-                        name: "system-health-held-seat" + suffix, width: 760, colorScheme: scheme,
-                        view: settingsWindow(
-                            .systemHealth, sync: healthSync, finding: heldFinding.item.id,
-                            tasks: TaskFixtures.defaultTasks())),
-                    Surface(
-                        name: "system-health-phone" + suffix, width: 390, colorScheme: scheme,
-                        view: phonePane(.systemHealth, sync: phoneHealthSync)),
-                    Surface(
-                        name: "system-health-empty-phone" + suffix, width: 390, colorScheme: scheme,
-                        view: phonePane(.systemHealth, sync: emptySync)),
-                    Surface(
-                        name: "system-health-history-phone" + suffix, width: 390, colorScheme: scheme,
-                        view: phonePane(.systemHealth, sync: phoneHealthSync, listDefaults: historyDefaults)),
+                        name: "daemon-hosts" + state + "-phone", width: 390,
+                        view: phonePane(.daemon, sync: settingsSync(phoneDevicesModel, hosts: hosts))),
                 ]
             }
+            let healthSync = settingsSync(devicesModel, store: healthStore, age: 30)
+            let phoneHealthSync = settingsSync(phoneDevicesModel, store: healthStore, age: 30)
+            let emptySync = settingsSync(
+                devicesModel, store: noFindings, unattendedOperation: .init(admission: .open, stops: []),
+                age: 30)
+            let startChecksSync = settingsSync(
+                devicesModel, store: startChecksStore,
+                unattendedOperation: .init(
+                    admission: .stopped,
+                    stops: [
+                        .init(
+                            kind: .blocking_system_health, item_id: startChecks.item.id, command_id: nil,
+                            since: startChecks.item.created_at)
+                    ]),
+                age: 30)
+            let drainSync = settingsSync(
+                devicesModel, store: noFindings,
+                unattendedOperation: .init(admission: .stopped, stops: [Self.updateDrainStop]),
+                updateDrainProgress: .noWorkReported, age: 30)
+            let findingDrainSync = settingsSync(
+                devicesModel, store: healthStore,
+                unattendedOperation: .init(
+                    admission: .stopped, stops: healthStopped.stops + [Self.updateDrainStop]),
+                updateDrainProgress: .workRunning, age: 30)
+            for (state, sync) in [("", drainSync), ("-finding", findingDrainSync)] {
+                surfaces += [
+                    Surface(
+                        name: "system-health-update-drain" + state, width: 760,
+                        view: settingsWindow(.systemHealth, sync: sync)),
+                    Surface(
+                        name: "system-health-update-drain" + state + "-phone", width: 390,
+                        view: phonePane(.systemHealth, sync: sync)),
+                ]
+            }
+            let systemHealth = Surface(
+                name: "system-health", width: 760, view: settingsWindow(.systemHealth, sync: healthSync))
+            surfaces += [
+                Surface(
+                    name: "system-health-start-checks", width: 760,
+                    view: settingsWindow(.systemHealth, sync: startChecksSync)),
+                systemHealth,
+                systemHealth.inDark(named: "system-health-dark"),
+                Surface(
+                    name: "system-health-empty", width: 760,
+                    view: settingsWindow(.systemHealth, sync: emptySync)),
+                Surface(
+                    name: "system-health-history", width: 760,
+                    view: settingsWindow(.systemHealth, sync: healthSync, listDefaults: historyDefaults)),
+                Surface(
+                    name: "system-health-seat", width: 760,
+                    view: settingsWindow(.systemHealth, sync: healthSync, finding: blockingFinding.id)),
+                Surface(
+                    name: "system-health-held-seat", width: 760,
+                    view: settingsWindow(
+                        .systemHealth, sync: healthSync, finding: heldFinding.item.id,
+                        tasks: TaskFixtures.defaultTasks())),
+                Surface(
+                    name: "system-health-phone", width: 390,
+                    view: phonePane(.systemHealth, sync: phoneHealthSync)),
+                Surface(
+                    name: "system-health-empty-phone", width: 390,
+                    view: phonePane(.systemHealth, sync: emptySync)),
+                Surface(
+                    name: "system-health-history-phone", width: 390,
+                    view: phonePane(.systemHealth, sync: phoneHealthSync, listDefaults: historyDefaults)),
+            ]
 
             for state in ["editing", "saving", "unconfirmed", "failed", "empty"] {
                 var pools = Array(UsageFixtures.defaultUsagePools().prefix(1))
@@ -1902,92 +1826,82 @@
                     model.failure = "The daemon refused this change. Check the limits and try again."
                 }
                 for width in [CGFloat(560), 390, 320] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "routing-pool-\(state)-\(Int(width))-\(scheme)", width: width,
-                                colorScheme: scheme,
-                                view: AnyView(
-                                    PoolLimitsView(
-                                        model: model, target: state == "empty" ? nil : id,
-                                        rendersInteractiveControls: false, initialDraft: draft
-                                    )
-                                    .readerTreatment()
-                                    .padding(20).foregroundStyle(Color.ink).background(Color.ground))))
-                        surfaces.append(
-                            Surface(
-                                name: "routing-pool-editor-\(state)-\(Int(width))-\(scheme)", width: width,
-                                colorScheme: scheme,
-                                view: AnyView(
-                                    PoolLimitEditor(
-                                        model: model, poolID: id, rendersInteractiveControls: false,
-                                        draft: draft
-                                    )
-                                    .background(Color.ground))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "routing-pool-\(state)-\(Int(width))-light", width: width,
+                            view: AnyView(
+                                PoolLimitsView(
+                                    model: model, target: state == "empty" ? nil : id,
+                                    rendersInteractiveControls: false, initialDraft: draft
+                                )
+                                .readerTreatment()
+                                .padding(20).foregroundStyle(Color.ink).background(Color.ground))))
+                    surfaces.append(
+                        Surface(
+                            name: "routing-pool-editor-\(state)-\(Int(width))-light", width: width,
+                            view: AnyView(
+                                PoolLimitEditor(
+                                    model: model, poolID: id, rendersInteractiveControls: false,
+                                    draft: draft
+                                )
+                                .background(Color.ground))))
                 }
             }
 
             for state in RoutingPolicyScreenshots.State.allCases {
                 let stateModel = await RoutingPolicyScreenshots.model(state)
-                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    if state.isEditing {
-                        for (platform, width) in [("", CGFloat(480)), ("-phone", 390), ("-phone-320", 320)] {
-                            surfaces.append(
-                                Surface(
-                                    name: state.surface + platform + suffix, width: width, colorScheme: scheme,
-                                    view: AnyView(RoutingPolicyEditor(model: stateModel).background(Color.ground))))
-                        }
-                        continue
-                    }
-                    surfaces.append(
-                        Surface(
-                            name: state.surface + suffix, width: 760, colorScheme: scheme,
-                            view: settingsWindow(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
-                    surfaces.append(
-                        Surface(
-                            name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
-                            view: phonePane(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
-                    if state == .policy {
+                if state.isEditing {
+                    for (platform, width) in [("", CGFloat(480)), ("-phone", 390), ("-phone-320", 320)] {
                         surfaces.append(
                             Surface(
-                                name: "routing-phone-320" + suffix, width: 320, colorScheme: scheme,
-                                view: phonePane(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
+                                name: state.surface + platform, width: width,
+                                view: AnyView(RoutingPolicyEditor(model: stateModel).background(Color.ground))))
                     }
+                    continue
+                }
+                surfaces.append(
+                    Surface(
+                        name: state.surface, width: 760,
+                        view: settingsWindow(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
+                surfaces.append(
+                    Surface(
+                        name: state.surface + "-phone", width: 390,
+                        view: phonePane(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
+                if state == .policy {
+                    surfaces.append(
+                        Surface(
+                            name: "routing-phone-320", width: 320,
+                            view: phonePane(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
                 }
             }
 
             for state in WorkflowPolicyScreenshots.State.allCases {
                 let stateModel = await WorkflowPolicyScreenshots.model(state)
-                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    surfaces.append(
-                        Surface(
-                            name: state.surface + suffix, width: 760, colorScheme: scheme,
-                            view: settingsWindow(.workflow, sync: settingsSync(devicesModel, workflow: stateModel))))
-                    surfaces.append(
-                        Surface(
-                            name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
-                            view: phonePane(.workflow, sync: settingsSync(devicesModel, workflow: stateModel))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: state.surface, width: 760,
+                        view: settingsWindow(.workflow, sync: settingsSync(devicesModel, workflow: stateModel))))
+                surfaces.append(
+                    Surface(
+                        name: state.surface + "-phone", width: 390,
+                        view: phonePane(.workflow, sync: settingsSync(devicesModel, workflow: stateModel))))
             }
 
             for state in AccountUsageScreenshots.State.allCases {
                 let stateModel = await AccountUsageScreenshots.model(state)
-                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    surfaces.append(
-                        Surface(
-                            name: state.surface + suffix, width: UsageWindowContent.width, colorScheme: scheme,
-                            view: AnyView(
-                                UsageWindowContent(model: stateModel, rendersInteractiveControls: false)
-                                    .environment(\.pinnedNow, state.now))))
-                    surfaces.append(
-                        Surface(
-                            name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
-                            view: AnyView(
-                                UsagePage(model: stateModel, client: .iPhone)
-                                    .background(Color.ground)
-                                    .environment(\.pinnedNow, state.now))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: state.surface, width: UsageWindowContent.width,
+                        view: AnyView(
+                            UsageWindowContent(model: stateModel, rendersInteractiveControls: false)
+                                .environment(\.pinnedNow, state.now))))
+                surfaces.append(
+                    Surface(
+                        name: state.surface + "-phone", width: 390,
+                        view: AnyView(
+                            UsagePage(model: stateModel, client: .iPhone)
+                                .background(Color.ground)
+                                .environment(\.pinnedNow, state.now))))
                 if state == .usage || state == .unconfirmed {
                     surfaces.append(
                         Surface(
@@ -2003,44 +1917,31 @@
                 DeviceNtfySubscription(serverURL: "https://ntfy.sh", topic: DeviceNtfySubscription.mock.topic))
             let hostedNotificationsModel = await DevicesScreenshots.model(
                 notificationSubscription: hostedSubscription, notificationsOn: true)
-            for (name, scheme) in [
-                ("notifications-phone-hosted", ColorScheme.light),
-                ("notifications-phone-hosted-dark", ColorScheme.dark),
-            ] {
-                surfaces.append(
-                    Surface(
-                        name: name, width: 390, colorScheme: scheme,
-                        view: phonePane(.notifications, sync: settingsSync(hostedNotificationsModel))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "notifications-phone-hosted", width: 390,
+                    view: phonePane(.notifications, sync: settingsSync(hostedNotificationsModel))))
 
             let failedTestNotificationModel = await DevicesScreenshots.model(
                 notificationSubscription: hostedSubscription, notificationsOn: true,
                 testNotificationAnswer: .outcome(
                     .init(outcome: .provider_rejected, provider_status: 403, transport_failure: nil)))
-            for (name, scheme) in [
-                ("notifications-phone-test-failed", ColorScheme.light),
-                ("notifications-phone-test-failed-dark", ColorScheme.dark),
-            ] {
-                surfaces.append(
-                    Surface(
-                        name: name, width: 390, colorScheme: scheme,
-                        view: phonePane(.notifications, sync: settingsSync(failedTestNotificationModel))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "notifications-phone-test-failed", width: 390,
+                    view: phonePane(.notifications, sync: settingsSync(failedTestNotificationModel))))
 
             let routedComposer: [Components.Schemas.AnswerRoute] = [
                 .retry_implementation, .revise_specification,
             ]
-            for (name, width, scheme) in [
-                ("answer-retry-composer", CGFloat(480), ColorScheme.light),
-                ("answer-retry-composer-phone", CGFloat(390), ColorScheme.light),
-                ("answer-retry-composer-dark", CGFloat(480), ColorScheme.dark),
-                ("answer-retry-composer-phone-dark", CGFloat(390), ColorScheme.dark),
+            for (name, width) in [
+                ("answer-retry-composer", CGFloat(480)),
+                ("answer-retry-composer-phone", CGFloat(390)),
             ] {
                 surfaces.append(
                     Surface(
                         name: name,
                         width: width,
-                        colorScheme: scheme,
                         view: AnyView(
                             MessageComposerSheet(
                                 ask: "What is your answer?",
@@ -2096,33 +1997,6 @@
                     view: AnyView(
                         awaitingPhoneDetail.screenshotCard(
                             awaitingItem.item, at: dynamicTypeSize, compactLayout: true))))
-            let awaitingDarkDetail = DecisionDetailView(
-                store: awaitingStore,
-                itemID: awaitingItem.item.id,
-                loadsAttachments: false,
-                showsValidationProgress: false,
-                now: screenshotNow)
-            surfaces.append(
-                Surface(
-                    name: "decision-spec_approval-awaiting-dark",
-                    colorScheme: .dark,
-                    view: AnyView(
-                        awaitingDarkDetail.screenshotCard(
-                            awaitingItem.item, at: dynamicTypeSize))))
-            let awaitingPhoneDarkDetail = DecisionDetailView(
-                store: awaitingStore,
-                itemID: awaitingItem.item.id,
-                loadsAttachments: false,
-                showsValidationProgress: false,
-                now: screenshotNow)
-            surfaces.append(
-                Surface(
-                    name: "decision-spec_approval-awaiting-phone-dark",
-                    width: 390,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        awaitingPhoneDarkDetail.screenshotCard(
-                            awaitingItem.item, at: dynamicTypeSize, compactLayout: true))))
 
             let replacementStore = InboxStore(client: client)
             var superseded = AttentionFixtures.fixture(type: .spec_approval)
@@ -2155,31 +2029,6 @@
                     width: 390,
                     view: AnyView(
                         replacementPhoneDetail.screenshotCard(
-                            superseded.item, at: dynamicTypeSize, compactLayout: true))))
-            let replacementDarkDetail = DecisionDetailView(
-                store: replacementStore,
-                itemID: superseded.item.id,
-                loadsAttachments: false,
-                showsValidationProgress: false)
-            surfaces.append(
-                Surface(
-                    name: "decision-spec_approval-superseded-link-dark",
-                    colorScheme: .dark,
-                    view: AnyView(
-                        replacementDarkDetail.screenshotCard(
-                            superseded.item, at: dynamicTypeSize))))
-            let replacementPhoneDarkDetail = DecisionDetailView(
-                store: replacementStore,
-                itemID: superseded.item.id,
-                loadsAttachments: false,
-                showsValidationProgress: false)
-            surfaces.append(
-                Surface(
-                    name: "decision-spec_approval-superseded-link-phone-dark",
-                    width: 390,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        replacementPhoneDarkDetail.screenshotCard(
                             superseded.item, at: dynamicTypeSize, compactLayout: true))))
 
             let dispute = AttentionFixtures.routedReviewDispute()
@@ -2264,10 +2113,8 @@
                                 snapshot.item, at: dynamicTypeSize, compactLayout: width != nil))))
             }
             for entry in closedMatrix {
-                let variants: [(suffix: String, width: CGFloat?, colorScheme: ColorScheme)] =
-                    entry.name == "review_dispute-resolved"
-                    ? [("", nil, .light), ("-phone", 390, .light), ("-dark", nil, .dark)]
-                    : [("", nil, .light)]
+                let variants: [(suffix: String, width: CGFloat?)] =
+                    entry.name == "review_dispute-resolved" ? [("", nil), ("-phone", 390)] : [("", nil)]
                 for variant in variants {
                     let detail = DecisionDetailView(
                         store: closedStore,
@@ -2280,7 +2127,6 @@
                         Surface(
                             name: "decision-\(entry.name)\(variant.suffix)",
                             width: variant.width,
-                            colorScheme: variant.colorScheme,
                             view: AnyView(
                                 detail.screenshotCard(
                                     entry.snapshot.item, at: dynamicTypeSize, compactLayout: variant.width != nil))))
@@ -2294,26 +2140,24 @@
             lostStore.replaceAll(with: [declaredLost])
             await preloadReferences(declaredLost.item, into: lostStore)
             for (suffix, width) in [("", canvasWidth), ("-phone", CGFloat(390))] {
-                for scheme in [ColorScheme.light, .dark] {
-                    for (name, snapshot, store, model) in [
-                        ("host_loss", unreachable, offered.store, offered.model as DecisionModel?),
-                        ("host_lost", declaredLost, lostStore, nil),
-                    ] {
-                        surfaces.append(
-                            Surface(
-                                name: "decision-system_health-\(name)" + suffix + (scheme == .dark ? "-dark" : ""),
-                                width: width, colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    DecisionDetailView(
-                                        store: store, itemID: snapshot.item.id,
-                                        loadsAttachments: false, showsValidationProgress: false,
-                                        now: screenshotNow, model: model
-                                    )
-                                    .screenshotCard(
-                                        snapshot.item, at: dynamicTypeSize, compactLayout: width < canvasWidth
-                                    )
-                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
-                    }
+                for (name, snapshot, store, model) in [
+                    ("host_loss", unreachable, offered.store, offered.model as DecisionModel?),
+                    ("host_lost", declaredLost, lostStore, nil),
+                ] {
+                    surfaces.append(
+                        Surface(
+                            name: "decision-system_health-\(name)" + suffix,
+                            width: width, nativeAppearance: true,
+                            view: AnyView(
+                                DecisionDetailView(
+                                    store: store, itemID: snapshot.item.id,
+                                    loadsAttachments: false, showsValidationProgress: false,
+                                    now: screenshotNow, model: model
+                                )
+                                .screenshotCard(
+                                    snapshot.item, at: dynamicTypeSize, compactLayout: width < canvasWidth
+                                )
+                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                 }
             }
 
@@ -2322,28 +2166,6 @@
                     Surface(
                         name: "inbox-selected-differentiate-without-color",
                         width: 560,
-                        view: AnyView(
-                            VStack(spacing: 8) {
-                                InboxRowView(
-                                    item: selected,
-                                    time: .listed(selected),
-                                    now: screenshotNow
-                                )
-                                InboxRowView(
-                                    item: selected,
-                                    time: .listed(selected),
-                                    isSelected: true,
-                                    now: screenshotNow
-                                )
-                            }
-                            .padding()
-                            .background(Color.sidebarGround)
-                        )))
-                surfaces.append(
-                    Surface(
-                        name: "inbox-selected-differentiate-without-color-dark",
-                        width: 560,
-                        colorScheme: .dark,
                         view: AnyView(
                             VStack(spacing: 8) {
                                 InboxRowView(
@@ -2371,14 +2193,11 @@
                 })?.item,
                 let closed = inbox.first(where: { $0.item.status != .open })?.item
             {
-                for variant: (suffix: String, width: CGFloat, colorScheme: ColorScheme) in [
-                    ("", 560, .light), ("-dark", 560, .dark), ("-phone", 390, .light), ("-phone-dark", 390, .dark),
-                ] {
+                for variant: (suffix: String, width: CGFloat) in [("", 560), ("-phone", 390)] {
                     surfaces.append(
                         Surface(
                             name: "inbox-viewed-mix\(variant.suffix)",
                             width: variant.width,
-                            colorScheme: variant.colorScheme,
                             view: AnyView(
                                 VStack(spacing: 8) {
                                     InboxRowView(item: unviewed, time: .listed(unviewed), now: screenshotNow)
@@ -2408,12 +2227,10 @@
                     store: store, itemID: snapshot.item.id,
                     loadsAttachments: false, showsValidationProgress: false, now: screenshotNow)
                 for (device, width) in [("mac", CGFloat(960)), ("iphone", CGFloat(390))] {
-                    for (theme, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
-                        surfaces.append(
-                            Surface(
-                                name: "\(snapshot.item.id)-\(device)-\(theme)", width: width, colorScheme: scheme,
-                                view: AnyView(detail.screenshotCard(snapshot.item, at: dynamicTypeSize))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "\(snapshot.item.id)-\(device)-light", width: width,
+                            view: AnyView(detail.screenshotCard(snapshot.item, at: dynamicTypeSize))))
                 }
             }
 
@@ -2606,22 +2423,15 @@
 
                 if snapshot.item._type == .agent_question {
                     let name = "decision-\(snapshot.item._type.rawValue)"
-                    for (suffix, width, scheme) in [
-                        ("phone", CGFloat(390), ColorScheme.light),
-                        ("dark", canvasWidth, ColorScheme.dark),
-                        ("phone-dark", CGFloat(390), ColorScheme.dark),
-                    ] {
-                        surfaces.append(
-                            Surface(
-                                name: "\(name)-\(suffix)",
-                                width: width,
-                                colorScheme: scheme,
-                                view: AnyView(
-                                    answerableDetail.screenshotCard(
-                                        snapshot.item,
-                                        at: dynamicTypeSize,
-                                        compactLayout: width < canvasWidth))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "\(name)-phone",
+                            width: 390,
+                            view: AnyView(
+                                answerableDetail.screenshotCard(
+                                    snapshot.item,
+                                    at: dynamicTypeSize,
+                                    compactLayout: true))))
                     let long = AttentionFixtures.longQuestion().item
                     for (suffix, width) in [("long", canvasWidth), ("long-phone", CGFloat(390))] {
                         surfaces.append(
@@ -2762,27 +2572,24 @@
                     placed.execution_failure?.value1.admitted?.value1.execution_host_id =
                         ExecutionHostFixtures.studioID
                     for (suffix, width) in [("", canvasWidth), ("-phone", CGFloat(390))] {
-                        for scheme in [ColorScheme.light, .dark] {
-                            surfaces.append(
-                                Surface(
-                                    name: "decision-execution_failure-host" + suffix
-                                        + (scheme == .dark ? "-dark" : ""),
-                                    width: width, colorScheme: scheme, nativeAppearance: true,
-                                    view: AnyView(
-                                        DecisionDetailView(
-                                            store: store,
-                                            itemID: snapshot.item.id,
-                                            expandedDisclosures: [.runDetails],
-                                            graphics: graphics,
-                                            loadsAttachments: false,
-                                            showsValidationProgress: false,
-                                            now: screenshotNow
-                                        )
-                                        .screenshotCard(
-                                            placed, at: dynamicTypeSize, compactLayout: width < canvasWidth
-                                        )
-                                        .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
-                        }
+                        surfaces.append(
+                            Surface(
+                                name: "decision-execution_failure-host" + suffix,
+                                width: width, nativeAppearance: true,
+                                view: AnyView(
+                                    DecisionDetailView(
+                                        store: store,
+                                        itemID: snapshot.item.id,
+                                        expandedDisclosures: [.runDetails],
+                                        graphics: graphics,
+                                        loadsAttachments: false,
+                                        showsValidationProgress: false,
+                                        now: screenshotNow
+                                    )
+                                    .screenshotCard(
+                                        placed, at: dynamicTypeSize, compactLayout: width < canvasWidth
+                                    )
+                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                     }
                     surfaces.append(
                         Surface(
@@ -2805,23 +2612,16 @@
                 }
 
                 if snapshot.item._type == .effect_proposal {
-                    for (suffix, width, scheme) in [
-                        ("phone", CGFloat(390), ColorScheme.light),
-                        ("dark", canvasWidth, ColorScheme.dark),
-                        ("phone-dark", CGFloat(390), ColorScheme.dark),
-                    ] {
-                        surfaces.append(
-                            Surface(
-                                name: "decision-effect_proposal-\(suffix)",
-                                width: width,
-                                colorScheme: scheme,
-                                view: AnyView(
-                                    answerableDetail.screenshotCard(
-                                        snapshot.item,
-                                        at: dynamicTypeSize,
-                                        effectProposalFacts: effectProposalFacts,
-                                        compactLayout: width != canvasWidth))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "decision-effect_proposal-phone",
+                            width: 390,
+                            view: AnyView(
+                                answerableDetail.screenshotCard(
+                                    snapshot.item,
+                                    at: dynamicTypeSize,
+                                    effectProposalFacts: effectProposalFacts,
+                                    compactLayout: true))))
                 }
 
                 if snapshot.item._type == .spec_approval {
@@ -2859,24 +2659,6 @@
                                     snapshot.item,
                                     at: dynamicTypeSize,
                                     proposalFacts: proposalFacts))))
-                    let phoneDarkDetail = DecisionDetailView(
-                        store: validated.store,
-                        itemID: snapshot.item.id,
-                        graphics: graphics,
-                        loadsAttachments: false,
-                        showsValidationProgress: false,
-                        now: screenshotNow,
-                        model: validated.model)
-                    surfaces.append(
-                        Surface(
-                            name: "decision-spec_approval-phone-dark",
-                            width: 390,
-                            colorScheme: .dark,
-                            view: AnyView(
-                                phoneDarkDetail.screenshotCard(
-                                    snapshot.item,
-                                    at: dynamicTypeSize,
-                                    proposalFacts: proposalFacts, compactLayout: true))))
 
                     for (name, content) in [
                         ("legacy", DecisionSummaryFixtures.specificationLegacy),
@@ -2891,22 +2673,20 @@
                                 expandsSummaryReports: expanded, loadsAttachments: false,
                                 showsValidationProgress: false, now: screenshotNow)
                             for width: CGFloat in [720, 390] {
-                                for theme in [ColorScheme.light, .dark] {
-                                    surfaces.append(
-                                        Surface(
-                                            name:
-                                                "decision-spec_approval-summary-\(name)-\(expanded ? "expanded-tail" : "collapsed")-\(Int(width))-\(theme)",
-                                            width: width, colorScheme: theme,
-                                            view: AnyView(
-                                                summaryDetail.screenshotCard(
-                                                    summarySnapshot.item, at: dynamicTypeSize,
-                                                    proposalFacts: proposalFacts,
-                                                    compactLayout: width == 390
-                                                )
-                                                .fixedSize(horizontal: false, vertical: true)
-                                                .frame(height: expanded ? 1_600 : nil, alignment: .bottom)
-                                                .clipped())))
-                                }
+                                surfaces.append(
+                                    Surface(
+                                        name:
+                                            "decision-spec_approval-summary-\(name)-\(expanded ? "expanded-tail" : "collapsed")-\(Int(width))-light",
+                                        width: width,
+                                        view: AnyView(
+                                            summaryDetail.screenshotCard(
+                                                summarySnapshot.item, at: dynamicTypeSize,
+                                                proposalFacts: proposalFacts,
+                                                compactLayout: width == 390
+                                            )
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(height: expanded ? 1_600 : nil, alignment: .bottom)
+                                            .clipped())))
                             }
                         }
                         if name == "structured" {
@@ -2950,21 +2730,6 @@
                                     revised.item, at: dynamicTypeSize, compactLayout: true))))
                     surfaces.append(
                         Surface(
-                            name: "decision-spec_approval-revised-dark",
-                            colorScheme: .dark,
-                            view: AnyView(
-                                revisedDetail.screenshotCard(
-                                    revised.item, at: dynamicTypeSize))))
-                    surfaces.append(
-                        Surface(
-                            name: "decision-spec_approval-revised-phone-dark",
-                            width: 390,
-                            colorScheme: .dark,
-                            view: AnyView(
-                                revisedDetail.screenshotCard(
-                                    revised.item, at: dynamicTypeSize, compactLayout: true))))
-                    surfaces.append(
-                        Surface(
                             name: "decision-spec_approval-specification-reader",
                             width: 720,
                             view: AnyView(
@@ -2974,22 +2739,6 @@
                         Surface(
                             name: "decision-spec_approval-specification-reader-phone",
                             width: 390,
-                            view: AnyView(
-                                revisedDetail.screenshotSpecApprovalReader(
-                                    .specification, item: revised.item))))
-                    surfaces.append(
-                        Surface(
-                            name: "decision-spec_approval-specification-reader-dark",
-                            width: 720,
-                            colorScheme: .dark,
-                            view: AnyView(
-                                revisedDetail.screenshotSpecApprovalReader(
-                                    .specification, item: revised.item))))
-                    surfaces.append(
-                        Surface(
-                            name: "decision-spec_approval-specification-reader-phone-dark",
-                            width: 390,
-                            colorScheme: .dark,
                             view: AnyView(
                                 revisedDetail.screenshotSpecApprovalReader(
                                     .specification, item: revised.item))))
@@ -3012,22 +2761,6 @@
                         Surface(
                             name: "decision-spec_approval-diff-reader-phone",
                             width: 390,
-                            view: AnyView(
-                                revisedDetail.screenshotSpecApprovalReader(
-                                    .diff, item: revised.item))))
-                    surfaces.append(
-                        Surface(
-                            name: "decision-spec_approval-diff-reader-dark",
-                            width: 720,
-                            colorScheme: .dark,
-                            view: AnyView(
-                                revisedDetail.screenshotSpecApprovalReader(
-                                    .diff, item: revised.item))))
-                    surfaces.append(
-                        Surface(
-                            name: "decision-spec_approval-diff-reader-phone-dark",
-                            width: 390,
-                            colorScheme: .dark,
                             view: AnyView(
                                 revisedDetail.screenshotSpecApprovalReader(
                                     .diff, item: revised.item))))
@@ -3068,21 +2801,19 @@
                                 expandsSummaryReports: expanded, loadsAttachments: false,
                                 showsValidationProgress: false, now: screenshotNow)
                             for width: CGFloat in [720, 390] {
-                                for theme in [ColorScheme.light, .dark] {
-                                    surfaces.append(
-                                        Surface(
-                                            name:
-                                                "decision-ready-summary-\(name)-\(expanded ? "expanded-tail" : "collapsed")-\(Int(width))-\(theme)",
-                                            width: width, colorScheme: theme,
-                                            view: AnyView(
-                                                summaryDetail.screenshotCard(
-                                                    summarySnapshot.item, at: dynamicTypeSize,
-                                                    compactLayout: width == 390
-                                                )
-                                                .fixedSize(horizontal: false, vertical: true)
-                                                .frame(height: expanded ? 1_600 : nil, alignment: .bottom)
-                                                .clipped())))
-                                }
+                                surfaces.append(
+                                    Surface(
+                                        name:
+                                            "decision-ready-summary-\(name)-\(expanded ? "expanded-tail" : "collapsed")-\(Int(width))-light",
+                                        width: width,
+                                        view: AnyView(
+                                            summaryDetail.screenshotCard(
+                                                summarySnapshot.item, at: dynamicTypeSize,
+                                                compactLayout: width == 390
+                                            )
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(height: expanded ? 1_600 : nil, alignment: .bottom)
+                                            .clipped())))
                             }
                         }
                     }
@@ -3217,15 +2948,12 @@
                                     at: dynamicTypeSize,
                                     compactLayout: true))))
                     let verificationFailed = AttentionFixtures.publishBlockedVerificationFailed().item
-                    let verificationFailedVariants: [(String, CGFloat?, ColorScheme)] = [
-                        ("", nil, .light), ("-phone", 390, .light), ("-dark", nil, .dark), ("-phone-dark", 390, .dark),
-                    ]
-                    for (suffix, width, scheme) in verificationFailedVariants {
+                    let verificationFailedVariants: [(String, CGFloat?)] = [("", nil), ("-phone", 390)]
+                    for (suffix, width) in verificationFailedVariants {
                         surfaces.append(
                             Surface(
                                 name: "decision-publish_blocked-verification-failed" + suffix,
                                 width: width,
-                                colorScheme: scheme,
                                 view: AnyView(
                                     detail.screenshotCard(
                                         verificationFailed,
@@ -3278,16 +3006,6 @@
                                 view: AnyView(
                                     detail.screenshotCard(drift.item, at: dynamicTypeSize))))
                     }
-                    surfaces.append(
-                        Surface(
-                            name: "decision-review_diminishing_returns-drift-over_hardened-phone-dark",
-                            width: 390,
-                            colorScheme: .dark,
-                            view: AnyView(
-                                detail.screenshotCard(
-                                    driftVariants[0].1.item,
-                                    at: dynamicTypeSize,
-                                    compactLayout: true))))
 
                     let preferencesSuite = "FreesideScreenshotDiminishingPreferences-\(UUID().uuidString)"
                     guard let preferencesDefaults = UserDefaults(suiteName: preferencesSuite) else {
@@ -3454,74 +3172,20 @@
             surfaces += try unifiedListSurfaces(inbox: inbox, tasks: tasks, runs: runs)
             let namedRows = ["task-campaign-freeside-ready", TaskFixtures.retryTaskID, TaskFixtures.legacyTaskID]
                 .compactMap { id in tasks.first { $0.task.id == id } }
-            for colorScheme in [ColorScheme.light, .dark] {
-                for contrast in [LaunchInputs.Contrast.standard, .increased] {
-                    surfaces.append(
-                        Surface(
-                            name: "tasks-names-\(colorScheme)-\(contrast)",
-                            width: 640,
-                            colorScheme: colorScheme,
-                            contrast: contrast,
-                            view: AnyView(
-                                VStack(spacing: 12) {
-                                    ForEach(namedRows, id: \.task.id) { snapshot in
-                                        TaskRowView(
-                                            task: snapshot.task,
-                                            position: TaskDisplay.position(snapshot.task, runs: runs),
-                                            time: .listed(snapshot.task, runs: runs),
-                                            isSelected: false,
-                                            now: RunFixtures.screenshotInstant)
-                                    }
-                                }
-                                .padding()
-                                .background(Color.sidebarGround)
-                            )))
-                }
-            }
-            var secondEqualName = retryTask
-            secondEqualName.task.id = "task-\(RunFixtures.readyRunID)"
-            secondEqualName.task.created_at = retryTask.task.created_at.addingTimeInterval(-26 * 3600)
-            let equalNameTasks = [retryTask, secondEqualName]
-            let equalNameAmbiguous = TaskDisplay.ambiguousTaskIDs(equalNameTasks)
-            for colorScheme in [ColorScheme.light, .dark] {
-                for (width, tail) in [(CGFloat(320), ""), (390, "-390")] {
-                    surfaces.append(
-                        Surface(
-                            name: "tasks-equal-names" + tail + (colorScheme == .dark ? "-dark" : ""),
-                            width: width,
-                            colorScheme: colorScheme,
-                            view: AnyView(
-                                VStack(spacing: 12) {
-                                    ForEach(equalNameTasks, id: \.task.id) { snapshot in
-                                        TaskRowView(
-                                            task: snapshot.task,
-                                            position: TaskDisplay.position(snapshot.task, runs: runs),
-                                            time: .listed(snapshot.task, runs: runs),
-                                            isSelected: false,
-                                            now: RunFixtures.screenshotInstant,
-                                            showsIdentifier: equalNameAmbiguous.contains(snapshot.task.id))
-                                    }
-                                }
-                                .padding()
-                                .background(Color.sidebarGround)
-                            )))
-                }
-            }
-            for colorScheme in [ColorScheme.light, .dark] {
+            for contrast in [LaunchInputs.Contrast.standard, .increased] {
                 surfaces.append(
                     Surface(
-                        name: "tasks-selected-differentiate-without-color"
-                            + (colorScheme == .dark ? "-dark" : ""),
-                        width: 560,
-                        colorScheme: colorScheme,
+                        name: "tasks-names-light-\(contrast)",
+                        width: 640,
+                        contrast: contrast,
                         view: AnyView(
-                            VStack(spacing: 8) {
-                                ForEach([false, true], id: \.self) { isSelected in
+                            VStack(spacing: 12) {
+                                ForEach(namedRows, id: \.task.id) { snapshot in
                                     TaskRowView(
-                                        task: retryTask.task,
-                                        position: TaskDisplay.position(retryTask.task, runs: runs),
-                                        time: .listed(retryTask.task, runs: runs),
-                                        isSelected: isSelected,
+                                        task: snapshot.task,
+                                        position: TaskDisplay.position(snapshot.task, runs: runs),
+                                        time: .listed(snapshot.task, runs: runs),
+                                        isSelected: false,
                                         now: RunFixtures.screenshotInstant)
                                 }
                             }
@@ -3529,6 +3193,50 @@
                             .background(Color.sidebarGround)
                         )))
             }
+            var secondEqualName = retryTask
+            secondEqualName.task.id = "task-\(RunFixtures.readyRunID)"
+            secondEqualName.task.created_at = retryTask.task.created_at.addingTimeInterval(-26 * 3600)
+            let equalNameTasks = [retryTask, secondEqualName]
+            let equalNameAmbiguous = TaskDisplay.ambiguousTaskIDs(equalNameTasks)
+            for (width, tail) in [(CGFloat(320), ""), (390, "-390")] {
+                surfaces.append(
+                    Surface(
+                        name: "tasks-equal-names" + tail,
+                        width: width,
+                        view: AnyView(
+                            VStack(spacing: 12) {
+                                ForEach(equalNameTasks, id: \.task.id) { snapshot in
+                                    TaskRowView(
+                                        task: snapshot.task,
+                                        position: TaskDisplay.position(snapshot.task, runs: runs),
+                                        time: .listed(snapshot.task, runs: runs),
+                                        isSelected: false,
+                                        now: RunFixtures.screenshotInstant,
+                                        showsIdentifier: equalNameAmbiguous.contains(snapshot.task.id))
+                                }
+                            }
+                            .padding()
+                            .background(Color.sidebarGround)
+                        )))
+            }
+            surfaces.append(
+                Surface(
+                    name: "tasks-selected-differentiate-without-color",
+                    width: 560,
+                    view: AnyView(
+                        VStack(spacing: 8) {
+                            ForEach([false, true], id: \.self) { isSelected in
+                                TaskRowView(
+                                    task: retryTask.task,
+                                    position: TaskDisplay.position(retryTask.task, runs: runs),
+                                    time: .listed(retryTask.task, runs: runs),
+                                    isSelected: isSelected,
+                                    now: RunFixtures.screenshotInstant)
+                            }
+                        }
+                        .padding()
+                        .background(Color.sidebarGround)
+                    )))
             surfaces.append(
                 Surface(
                     name: "tasks-row-sidebar",
@@ -3552,61 +3260,54 @@
                 throw ScreenshotError.missingRetryTask
             }
             let approvalFixture = TaskFixtures.approvedCampaign()
-            for scheme in [ColorScheme.light, .dark] {
-                let dispute = TaskProgressFixtures.make("Review dispute")
-                surfaces.append(
-                    Surface(
-                        name: "task-review-dispute-\(scheme)", width: 390,
-                        colorScheme: scheme, nativeAppearance: true,
-                        view: AnyView(
-                            TaskRowView(
-                                task: dispute.task, position: dispute.position,
-                                time: .listed(dispute.task, runs: dispute.runs, history: dispute.history),
-                                now: RunFixtures.screenshotInstant
-                            ).padding())))
-            }
+            let dispute = TaskProgressFixtures.make("Review dispute")
+            surfaces.append(
+                Surface(
+                    name: "task-review-dispute-light", width: 390, nativeAppearance: true,
+                    view: AnyView(
+                        TaskRowView(
+                            task: dispute.task, position: dispute.position,
+                            time: .listed(dispute.task, runs: dispute.runs, history: dispute.history),
+                            now: RunFixtures.screenshotInstant
+                        ).padding())))
             for (group, names) in TaskProgressFixtures.groups.enumerated() {
                 for width in [CGFloat(320), CGFloat(390)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "task-progress-\(group)-\(Int(width))-\(scheme)",
-                                width: width, colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    VStack(alignment: .leading, spacing: 16) {
-                                        ForEach(names, id: \.self) { name in
-                                            let fixture = TaskProgressFixtures.make(name)
-                                            Text(name).font(FreesideFont.subheadline)
-                                            TaskRowView(
-                                                task: fixture.task, position: fixture.position,
-                                                time: .listed(
-                                                    fixture.task, runs: fixture.runs, history: fixture.history),
-                                                now: RunFixtures.screenshotInstant)
-                                        }
-                                    }.padding())))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "task-progress-\(group)-\(Int(width))-light",
+                            width: width, nativeAppearance: true,
+                            view: AnyView(
+                                VStack(alignment: .leading, spacing: 16) {
+                                    ForEach(names, id: \.self) { name in
+                                        let fixture = TaskProgressFixtures.make(name)
+                                        Text(name).font(FreesideFont.subheadline)
+                                        TaskRowView(
+                                            task: fixture.task, position: fixture.position,
+                                            time: .listed(
+                                                fixture.task, runs: fixture.runs, history: fixture.history),
+                                            now: RunFixtures.screenshotInstant)
+                                    }
+                                }.padding())))
                 }
             }
             for (group, names) in HoldPresentationFixtures.groups.enumerated() {
                 for width in [CGFloat(320), CGFloat(390), CGFloat(820)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "task-holds-\(group)-\(Int(width))-\(scheme)",
-                                width: width, colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    VStack(alignment: .leading, spacing: 16) {
-                                        ForEach(names, id: \.self) { name in
-                                            let fixture = HoldPresentationFixtures.make(name)
-                                            Text(name).font(FreesideFont.subheadline)
-                                            TaskRowView(
-                                                task: fixture.task, position: fixture.position,
-                                                time: .listed(
-                                                    fixture.task, runs: fixture.runs, history: fixture.history),
-                                                now: RunFixtures.screenshotInstant)
-                                        }
-                                    }.padding())))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "task-holds-\(group)-\(Int(width))-light",
+                            width: width, nativeAppearance: true,
+                            view: AnyView(
+                                VStack(alignment: .leading, spacing: 16) {
+                                    ForEach(names, id: \.self) { name in
+                                        let fixture = HoldPresentationFixtures.make(name)
+                                        Text(name).font(FreesideFont.subheadline)
+                                        TaskRowView(
+                                            task: fixture.task, position: fixture.position,
+                                            time: .listed(
+                                                fixture.task, runs: fixture.runs, history: fixture.history),
+                                            now: RunFixtures.screenshotInstant)
+                                    }
+                                }.padding())))
                 }
             }
             let holdCalloutNames = ["Usage pool", "Capacity", "Input unavailable", "Stop requested beside capacity"]
@@ -3652,42 +3353,37 @@
             let reentryPosition = TaskDisplay.position(
                 reentry.task, runs: reentry.runs, attentionItems: reentry.items, history: reentry.history,
                 stage: TaskDisplay.currentStage(reentry.task, runs: reentry.runs, history: reentry.history))
-            for scheme in [ColorScheme.light, .dark] {
+            surfaces.append(
+                Surface(
+                    name: "task-external-review-stage-390-light", width: 390, nativeAppearance: true,
+                    view: AnyView(
+                        VStack(alignment: .leading, spacing: 28) {
+                            TaskRowView(
+                                task: reentry.task, position: reentryPosition,
+                                time: .listed(reentry.task, runs: reentry.runs, history: reentry.history),
+                                now: RunFixtures.screenshotInstant)
+                            TaskPageView(
+                                coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in },
+                                screenshotTimeline: reentry.history
+                            ).header(reentry.history)
+                        }
+                        .padding(24)
+                        .foregroundStyle(Color.ink)
+                        .background(Color.ground))))
+            for width in [CGFloat(820), CGFloat(390)] {
                 surfaces.append(
                     Surface(
-                        name: "task-external-review-stage-390-\(scheme)", width: 390, colorScheme: scheme,
-                        nativeAppearance: true,
+                        name: "task-hold-callout-\(Int(width))-light",
+                        width: width, nativeAppearance: true,
                         view: AnyView(
                             VStack(alignment: .leading, spacing: 28) {
-                                TaskRowView(
-                                    task: reentry.task, position: reentryPosition,
-                                    time: .listed(reentry.task, runs: reentry.runs, history: reentry.history),
-                                    now: RunFixtures.screenshotInstant)
-                                TaskPageView(
-                                    coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in },
-                                    screenshotTimeline: reentry.history
-                                ).header(reentry.history)
+                                ForEach(holdCalloutHeaders, id: \.0) { _, header in
+                                    header
+                                }
                             }
                             .padding(24)
                             .foregroundStyle(Color.ink)
                             .background(Color.ground))))
-            }
-            for width in [CGFloat(820), CGFloat(390)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-hold-callout-\(Int(width))-\(scheme)",
-                            width: width, colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                VStack(alignment: .leading, spacing: 28) {
-                                    ForEach(holdCalloutHeaders, id: \.0) { _, header in
-                                        header
-                                    }
-                                }
-                                .padding(24)
-                                .foregroundStyle(Color.ink)
-                                .background(Color.ground))))
-                }
             }
             for (name, slug) in [
                 ("Machine capacity", "machine-capacity"), ("Usage pool", "usage-pool"),
@@ -3709,26 +3405,23 @@
                     client: APIClientFactory.mock(server: MockServer()), cache: waitCache)
                 waitCoordinator.daemonFeatures = [.parked_task_move]
                 for width in [CGFloat(390), CGFloat(820)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "task-hold-\(slug)-\(Int(width))-\(scheme)", width: width,
-                                colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    VStack(alignment: .leading, spacing: 28) {
-                                        TaskRowView(
-                                            task: wait.task, position: wait.position,
-                                            time: .listed(wait.task, runs: wait.runs, history: wait.history),
-                                            now: RunFixtures.screenshotInstant)
-                                        TaskPageView(
-                                            coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in },
-                                            screenshotTimeline: wait.history
-                                        ).header(wait.history)
-                                    }
-                                    .padding(24)
-                                    .foregroundStyle(Color.ink)
-                                    .background(Color.ground))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "task-hold-\(slug)-\(Int(width))-light", width: width, nativeAppearance: true,
+                            view: AnyView(
+                                VStack(alignment: .leading, spacing: 28) {
+                                    TaskRowView(
+                                        task: wait.task, position: wait.position,
+                                        time: .listed(wait.task, runs: wait.runs, history: wait.history),
+                                        now: RunFixtures.screenshotInstant)
+                                    TaskPageView(
+                                        coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in },
+                                        screenshotTimeline: wait.history
+                                    ).header(wait.history)
+                                }
+                                .padding(24)
+                                .foregroundStyle(Color.ink)
+                                .background(Color.ground))))
                 }
             }
             let longConversation = AttentionFixtures.longConversation()
@@ -3738,23 +3431,21 @@
             ]
             for (state, expanded) in [("collapsed", Set<String>()), ("expanded", longMessageIDs)] {
                 for width in [CGFloat(560), CGFloat(390)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "conversation-long-\(state)-\(Int(width))-\(scheme)",
-                                width: width, colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    ConversationView(
-                                        snapshot: longConversation,
-                                        attachments: store.attachments,
-                                        loadsAttachments: false,
-                                        now: screenshotNow,
-                                        rendersInteractiveControls: false,
-                                        initiallyExpandedMessageIDs: expanded
-                                    )
-                                    .padding(16)
-                                    .background(Color.ground))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "conversation-long-\(state)-\(Int(width))-light",
+                            width: width, nativeAppearance: true,
+                            view: AnyView(
+                                ConversationView(
+                                    snapshot: longConversation,
+                                    attachments: store.attachments,
+                                    loadsAttachments: false,
+                                    now: screenshotNow,
+                                    rendersInteractiveControls: false,
+                                    initiallyExpandedMessageIDs: expanded
+                                )
+                                .padding(16)
+                                .background(Color.ground))))
                 }
             }
             var authorsConversation = longConversation
@@ -3772,72 +3463,64 @@
                     author: .agent, body: "Yes. The revision keeps the order and narrows the rollback step.",
                     attachments: [], created_at: screenshotNow.addingTimeInterval(-60)),
             ]
-            for scheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "conversation-authors-\(scheme)",
-                        width: 560, colorScheme: scheme, nativeAppearance: true,
-                        view: AnyView(
-                            ConversationView(
-                                snapshot: authorsConversation,
-                                attachments: store.attachments,
-                                loadsAttachments: false,
-                                now: screenshotNow,
-                                rendersInteractiveControls: false
-                            )
-                            .padding(16)
-                            .background(Color.ground))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "conversation-authors-light",
+                    width: 560, nativeAppearance: true,
+                    view: AnyView(
+                        ConversationView(
+                            snapshot: authorsConversation,
+                            attachments: store.attachments,
+                            loadsAttachments: false,
+                            now: screenshotNow,
+                            rendersInteractiveControls: false
+                        )
+                        .padding(16)
+                        .background(Color.ground))))
             var failedImplementation = approvalFixture.runs[0]
             failedImplementation.run.outcome = .failed
             failedImplementation.run.lifecycle = .finished
             failedImplementation.run.latest_milestone = .init(value1: .terminal_recorded)
             for width in [CGFloat(820), CGFloat(390)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-approval-\(Int(width))-\(scheme)", width: width, colorScheme: scheme,
-                            nativeAppearance: true,
-                            view: AnyView(
-                                VStack(alignment: .leading, spacing: 16) {
-                                    ForEach([false, true], id: \.self) { failed in
-                                        Text(
-                                            failed
-                                                ? "Approved specification, failed implementation"
-                                                : "Approved specification"
-                                        )
-                                        .font(FreesideFont.subheadline)
-                                        TaskRowView(
-                                            task: approvalFixture.task.task,
-                                            position: TaskDisplay.position(
-                                                approvalFixture.task.task,
-                                                runs: failed ? [failedImplementation] : approvalFixture.runs,
-                                                history: approvalFixture.history),
-                                            time: .listed(
-                                                approvalFixture.task.task,
-                                                runs: failed ? [failedImplementation] : approvalFixture.runs,
-                                                history: approvalFixture.history),
-                                            now: RunFixtures.screenshotInstant)
-                                    }
-                                }.padding())))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "task-approval-\(Int(width))-light", width: width, nativeAppearance: true,
+                        view: AnyView(
+                            VStack(alignment: .leading, spacing: 16) {
+                                ForEach([false, true], id: \.self) { failed in
+                                    Text(
+                                        failed
+                                            ? "Approved specification, failed implementation"
+                                            : "Approved specification"
+                                    )
+                                    .font(FreesideFont.subheadline)
+                                    TaskRowView(
+                                        task: approvalFixture.task.task,
+                                        position: TaskDisplay.position(
+                                            approvalFixture.task.task,
+                                            runs: failed ? [failedImplementation] : approvalFixture.runs,
+                                            history: approvalFixture.history),
+                                        time: .listed(
+                                            approvalFixture.task.task,
+                                            runs: failed ? [failedImplementation] : approvalFixture.runs,
+                                            history: approvalFixture.history),
+                                        now: RunFixtures.screenshotInstant)
+                                }
+                            }.padding())))
             }
             let publishedRun = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.completedRunID })
             let completeHistory = TaskHistoryFixtures.history(.published)
             let historyCoordinator = try TaskHistoryFixtures.coordinator(completeHistory)
             for width in [CGFloat(820), CGFloat(390)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-history-\(Int(width))-\(scheme)", width: width, colorScheme: scheme,
-                            nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: historyCoordinator,
-                                    snapshot: TaskHistoryFixtures.snapshot(completeHistory),
-                                    onOpenRun: { _ in }
-                                ).screenshotContent(completeHistory))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "task-history-\(Int(width))-light", width: width, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: historyCoordinator,
+                                snapshot: TaskHistoryFixtures.snapshot(completeHistory),
+                                onOpenRun: { _ in }
+                            ).screenshotContent(completeHistory))))
             }
             let emptyHistory = TaskHistoryFixtures.history(.creation)
             let emptyTask = TaskHistoryFixtures.snapshot(emptyHistory)
@@ -3863,17 +3546,14 @@
                 ("revised", revisedHistory, revisedCoordinator),
                 ("external-review", externalHistory, externalCoordinator),
             ] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-history-\(name)-390-\(scheme)", width: 390, colorScheme: scheme,
-                            nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: display, snapshot: TaskHistoryFixtures.snapshot(history),
-                                    onOpenRun: { _ in }
-                                ).screenshotContent(history))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "task-history-\(name)-390-light", width: 390, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: display, snapshot: TaskHistoryFixtures.snapshot(history),
+                                onOpenRun: { _ in }
+                            ).screenshotContent(history))))
             }
             let everythingOpen = TaskTimelineDisclosurePreferences(defaults: nil)
             for section in revisedHistory.sections {
@@ -3910,13 +3590,10 @@
             let heldRunID = heldHistory.sections[heldSection].runs[0].run_id
             heldHistory.sections[heldSection].runs[0].hold = .init(
                 value1: ExecutionHostFixtures.hold(runID: heldRunID))
-            for (width, scheme) in [
-                (CGFloat(820), ColorScheme.light), (820, .dark), (390, .light), (390, .dark),
-            ] {
+            for width in [CGFloat(820), 390] {
                 surfaces.append(
                     Surface(
-                        name: "task-hold-run-details-\(Int(width))-\(scheme)", width: width, colorScheme: scheme,
-                        nativeAppearance: true,
+                        name: "task-hold-run-details-\(Int(width))-light", width: width, nativeAppearance: true,
                         view: AnyView(
                             TaskPageView(
                                 coordinator: revisedCoordinator,
@@ -3933,32 +3610,27 @@
                 let history = try #require(page.history)
                 let stage = try TaskStageFixtures.coordinator(page)
                 for width in [CGFloat(820), CGFloat(390)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "task-stage-\(name)-\(Int(width))-\(scheme)", width: width,
-                                colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    TaskPageView(
-                                        coordinator: stage.coordinator, snapshot: stage.task, onOpenRun: { _ in }
-                                    ).screenshotContent(history))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "task-stage-\(name)-\(Int(width))-light", width: width, nativeAppearance: true,
+                            view: AnyView(
+                                TaskPageView(
+                                    coordinator: stage.coordinator, snapshot: stage.task, onOpenRun: { _ in }
+                                ).screenshotContent(history))))
                 }
             }
             let markersPage = TaskStageFixtures.page(.returned)
             let markersHistory = try #require(markersPage.history)
             let markers = try TaskStageFixtures.coordinator(markersPage)
-            for scheme in [ColorScheme.light, .dark] {
-                for contrast in [LaunchInputs.Contrast.standard, .increased] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-stage-markers-\(scheme)-\(contrast)", width: 390, colorScheme: scheme,
-                            contrast: contrast, nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: markers.coordinator, snapshot: markers.task, onOpenRun: { _ in }
-                                ).screenshotContent(markersHistory))))
-                }
+            for contrast in [LaunchInputs.Contrast.standard, .increased] {
+                surfaces.append(
+                    Surface(
+                        name: "task-stage-markers-light-\(contrast)", width: 390,
+                        contrast: contrast, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: markers.coordinator, snapshot: markers.task, onOpenRun: { _ in }
+                            ).screenshotContent(markersHistory))))
             }
             let publishedTask = try #require(tasks.first { $0.task.id == publishedRun.run.task_id })
             var publishedTimeline = try #require(
@@ -3974,17 +3646,15 @@
             await publishedCoordinator.refreshTimeline(for: publishedRun.run.id)
             let publishedHistory = try #require(publishedCoordinator.taskTimelinesByTaskID[publishedTask.task.id])
             for width in [CGFloat(820), CGFloat(390)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-published-review-\(Int(width))-\(scheme == .dark ? "dark" : "light")",
-                            width: width, colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: publishedCoordinator, snapshot: publishedTask, onOpenRun: { _ in }
-                                )
-                                .screenshotContent(publishedHistory))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "task-published-review-\(Int(width))-light",
+                        width: width, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: publishedCoordinator, snapshot: publishedTask, onOpenRun: { _ in }
+                            )
+                            .screenshotContent(publishedHistory))))
             }
             let legacyTask = try #require(tasks.first { $0.task.id == TaskFixtures.legacyTaskID })
             var legacyTimeline = try #require(
@@ -3997,17 +3667,15 @@
             await legacyCoordinator.refreshTaskTimeline(for: legacyTask.task.id)
             await legacyCoordinator.refreshTaskReviews(for: legacyTask.task.id)
             let legacyHistory = try #require(legacyCoordinator.taskTimelinesByTaskID[legacyTask.task.id])
-            for scheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "task-legacy-review-390-\(scheme == .dark ? "dark" : "light")",
-                        width: 390, colorScheme: scheme, nativeAppearance: true,
-                        view: AnyView(
-                            TaskPageView(
-                                coordinator: legacyCoordinator, snapshot: legacyTask, onOpenRun: { _ in }
-                            )
-                            .screenshotContent(legacyHistory))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "task-legacy-review-390-light",
+                    width: 390, nativeAppearance: true,
+                    view: AnyView(
+                        TaskPageView(
+                            coordinator: legacyCoordinator, snapshot: legacyTask, onOpenRun: { _ in }
+                        )
+                        .screenshotContent(legacyHistory))))
             surfaces.append(
                 Surface(
                     name: "task-page-parked",
@@ -4055,15 +3723,13 @@
                         message: TaskLineChangeModel.runningMessage(role: .reviewer, task: linedTask.task))
                 }
                 for width in [CGFloat(820), CGFloat(390)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "task-page-line-change-\(state)-\(Int(width))-\(scheme)", width: width,
-                                colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    TaskPageView(coordinator: lineCoordinator, snapshot: linedTask, onOpenRun: { _ in })
-                                        .screenshotContent(retryTimeline))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "task-page-line-change-\(state)-\(Int(width))-light", width: width,
+                            nativeAppearance: true,
+                            view: AnyView(
+                                TaskPageView(coordinator: lineCoordinator, snapshot: linedTask, onOpenRun: { _ in })
+                                    .screenshotContent(retryTimeline))))
                 }
             }
             surfaces.append(
@@ -4196,19 +3862,16 @@
                             .screenshotContent(timeline)
                         )))
             }
-            for scheme in [ColorScheme.light, .dark] {
-                for (tail, width) in [("", CGFloat?.none), ("-390", 390)] {
-                    surfaces.append(
-                        Surface(
-                            name: "run-timeline-hosts" + tail + (scheme == .dark ? "-dark" : ""), width: width,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                RunTimelineView(
-                                    coordinator: coordinator, snapshot: activeRun, expandsAdmissionDetails: true
-                                )
-                                .screenshotContent(ExecutionHostFixtures.placedTimeline())
-                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
-                }
+            for (tail, width) in [("", CGFloat?.none), ("-390", 390)] {
+                surfaces.append(
+                    Surface(
+                        name: "run-timeline-hosts" + tail, width: width, nativeAppearance: true,
+                        view: AnyView(
+                            RunTimelineView(
+                                coordinator: coordinator, snapshot: activeRun, expandsAdmissionDetails: true
+                            )
+                            .screenshotContent(ExecutionHostFixtures.placedTimeline())
+                            .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
             }
             for (name, slug) in [
                 ("Usage pool", "usage-pool"), ("Machine capacity", "machine-capacity"), ("Capacity", "identity"),
@@ -4224,16 +3887,13 @@
                 heldTimeline.hold = .init(value1: hold)
                 let hosts = slug.hasSuffix("one-host") ? ExecutionHostNames() : ExecutionHostsScreenshots.names
                 for width in [CGFloat(390), CGFloat(820)] {
-                    for scheme in [ColorScheme.light, .dark] {
-                        surfaces.append(
-                            Surface(
-                                name: "run-timeline-hold-\(slug)-\(Int(width))-\(scheme)", width: width,
-                                colorScheme: scheme, nativeAppearance: true,
-                                view: AnyView(
-                                    RunTimelineView(coordinator: coordinator, snapshot: heldRun)
-                                        .screenshotContent(heldTimeline)
-                                        .environment(\.executionHostNames, hosts))))
-                    }
+                    surfaces.append(
+                        Surface(
+                            name: "run-timeline-hold-\(slug)-\(Int(width))-light", width: width, nativeAppearance: true,
+                            view: AnyView(
+                                RunTimelineView(coordinator: coordinator, snapshot: heldRun)
+                                    .screenshotContent(heldTimeline)
+                                    .environment(\.executionHostNames, hosts))))
                 }
             }
             let stripCache = InMemoryCacheStore()
@@ -4247,19 +3907,16 @@
                     runTimelines: [RunFixtures.timeStripTimeline()]))
             let stripCoordinator = SyncCoordinator(client: client, cache: stripCache)
             for width in [CGFloat(390), CGFloat(820)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "run-timeline-strip-\(Int(width))-\(scheme)", width: width,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                RunTimelineView(
-                                    coordinator: stripCoordinator, snapshot: RunFixtures.timeStripRun(),
-                                    selectsStripSegmentAt: RunFixtures.timeStripInstant(minute: 100)
-                                )
-                                .screenshotContent(RunFixtures.timeStripTimeline())
-                                .environment(\.pinnedNow, RunFixtures.timeStripNow))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "run-timeline-strip-\(Int(width))-light", width: width, nativeAppearance: true,
+                        view: AnyView(
+                            RunTimelineView(
+                                coordinator: stripCoordinator, snapshot: RunFixtures.timeStripRun(),
+                                selectsStripSegmentAt: RunFixtures.timeStripInstant(minute: 100)
+                            )
+                            .screenshotContent(RunFixtures.timeStripTimeline())
+                            .environment(\.pinnedNow, RunFixtures.timeStripNow))))
             }
             let taskStrip = TaskFixtures.taskStrip()
             let taskStripCache = InMemoryCacheStore()
@@ -4275,28 +3932,24 @@
             let stageTimes = TaskTimelineDisclosurePreferences(defaults: nil)
             stageTimes.setExpanded(true, .stageTimes, taskID: taskStrip.task.task.id)
             for width in [CGFloat(390), CGFloat(820)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-page-stage-times-\(Int(width))-\(scheme)", width: width,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
-                                )
-                                .screenshotContent(taskStrip.history, disclosures: stageTimes)
-                                .environment(\.pinnedNow, RunFixtures.taskStripInstant(minute: 1_245)))))
-                    surfaces.append(
-                        Surface(
-                            name: "task-page-strip-\(Int(width))-\(scheme)", width: width,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
-                                )
-                                .screenshotContent(taskStrip.history)
-                                .environment(\.pinnedNow, RunFixtures.taskStripNow))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "task-page-stage-times-\(Int(width))-light", width: width, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
+                            )
+                            .screenshotContent(taskStrip.history, disclosures: stageTimes)
+                            .environment(\.pinnedNow, RunFixtures.taskStripInstant(minute: 1_245)))))
+                surfaces.append(
+                    Surface(
+                        name: "task-page-strip-\(Int(width))-light", width: width, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
+                            )
+                            .screenshotContent(taskStrip.history)
+                            .environment(\.pinnedNow, RunFixtures.taskStripNow))))
             }
             let runsOpen = TaskTimelineDisclosurePreferences(defaults: nil)
             runsOpen.setExpanded(true, .stageTimes, taskID: taskStrip.task.task.id)
@@ -4304,47 +3957,39 @@
                 runsOpen.setExpanded(true, .runRow(run.run_id), taskID: taskStrip.task.task.id)
             }
             for width in [CGFloat(820), 390, 320] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-page-runs-open-\(Int(width))-\(scheme)", width: width,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
-                                )
-                                .screenshotContent(taskStrip.history, disclosures: runsOpen)
-                                .environment(\.pinnedNow, RunFixtures.taskStripInstant(minute: 1_245)))))
-                }
-            }
-            for scheme in [ColorScheme.light, .dark] {
                 surfaces.append(
                     Surface(
-                        name: "run-timeline-320-\(scheme)", width: 320, colorScheme: scheme, nativeAppearance: true,
+                        name: "task-page-runs-open-\(Int(width))-light", width: width, nativeAppearance: true,
                         view: AnyView(
-                            RunTimelineView(coordinator: coordinator, snapshot: activeRun)
-                                .screenshotContent(timeline))))
+                            TaskPageView(
+                                coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
+                            )
+                            .screenshotContent(taskStrip.history, disclosures: runsOpen)
+                            .environment(\.pinnedNow, RunFixtures.taskStripInstant(minute: 1_245)))))
             }
+            surfaces.append(
+                Surface(
+                    name: "run-timeline-320-light", width: 320, nativeAppearance: true,
+                    view: AnyView(
+                        RunTimelineView(coordinator: coordinator, snapshot: activeRun)
+                            .screenshotContent(timeline))))
             let explained = TaskFixtures.taskStripExplained()
             let explainedRow = try #require(
                 TaskTimelinePresentation.rows(explained.history).first { $0.explanation != nil })
             for (suffix, open) in [("", false), ("-open", true)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    let disclosures = TaskTimelineDisclosurePreferences(defaults: nil)
-                    disclosures.setExpanded(
-                        open, .explanation(TaskTimelinePresentation.explanationKey(explainedRow)),
-                        taskID: explained.task.task.id)
-                    surfaces.append(
-                        Surface(
-                            name: "task-page-explanation-820-\(scheme)\(suffix)", width: 820,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(
-                                TaskPageView(
-                                    coordinator: taskStripCoordinator, snapshot: explained.task, onOpenRun: { _ in }
-                                )
-                                .screenshotContent(explained.history, disclosures: disclosures)
-                                .environment(\.pinnedNow, RunFixtures.taskStripNow))))
-                }
+                let disclosures = TaskTimelineDisclosurePreferences(defaults: nil)
+                disclosures.setExpanded(
+                    open, .explanation(TaskTimelinePresentation.explanationKey(explainedRow)),
+                    taskID: explained.task.task.id)
+                surfaces.append(
+                    Surface(
+                        name: "task-page-explanation-820-light\(suffix)", width: 820, nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: taskStripCoordinator, snapshot: explained.task, onOpenRun: { _ in }
+                            )
+                            .screenshotContent(explained.history, disclosures: disclosures)
+                            .environment(\.pinnedNow, RunFixtures.taskStripNow))))
             }
             let historyRun = RunFixtures.refreshedHistoryRun()
             surfaces.append(
@@ -4386,149 +4031,145 @@
                             .screenshotContent(try remediationHistoryTimeline())
                     )))
 
-            for colorScheme in [ColorScheme.light, .dark] {
-                for width in [CGFloat(820), 390] {
-                    for (name, round) in [
-                        ("clean", RunFixtures.reviewRound(.completed, availability: .available)),
-                        ("findings", RunFixtures.reviewRound(.completed, findings: true, availability: .available)),
-                        ("diagnostic", RunFixtures.reviewRound(.failed, availability: .available)),
-                        (
-                            "antigravity-findings",
-                            RunFixtures.reviewRound(
-                                .completed, findings: true, availability: .available, provider: "google",
-                                modelConfiguration: "gemini-3-pro/high")
-                        ),
-                        (
-                            "antigravity-failed",
-                            RunFixtures.reviewRound(
-                                .failed, availability: .available, provider: "google",
-                                modelConfiguration: "gemini-3-pro/high")
-                        ),
-                    ] {
-                        let evidence = RunFixtures.reviewEvidence(runID: activeRun.run.id, round: round)
-                        let presentation = ReviewEvidencePresentation(
-                            events: Array(evidence.events?.data ?? []),
-                            result: evidence.result.map { Array($0.data) }, exitStatus: evidence.exit_status,
-                            provider: round.provider)
-                        surfaces.append(
-                            Surface(
-                                name:
-                                    "review-evidence-\(name)-\(Int(width))-\(colorScheme == .dark ? "dark" : "light")",
-                                width: width, colorScheme: colorScheme, nativeAppearance: true,
-                                view: AnyView(
-                                    ReaderDocumentSheet(
-                                        title: ReviewEvidenceContent.title,
-                                        context: ReviewEvidenceContent.context(for: round), reading: .still
-                                    ) {
-                                        ReviewEvidenceContent(
-                                            round: round, evidence: evidence, presentation: presentation,
-                                            expandsSupportingOutput: name.hasSuffix("diagnostic")
-                                                || name.hasSuffix("failed"))
-                                    })))
-                    }
+            for width in [CGFloat(820), 390] {
+                for (name, round) in [
+                    ("clean", RunFixtures.reviewRound(.completed, availability: .available)),
+                    ("findings", RunFixtures.reviewRound(.completed, findings: true, availability: .available)),
+                    ("diagnostic", RunFixtures.reviewRound(.failed, availability: .available)),
+                    (
+                        "antigravity-findings",
+                        RunFixtures.reviewRound(
+                            .completed, findings: true, availability: .available, provider: "google",
+                            modelConfiguration: "gemini-3-pro/high")
+                    ),
+                    (
+                        "antigravity-failed",
+                        RunFixtures.reviewRound(
+                            .failed, availability: .available, provider: "google",
+                            modelConfiguration: "gemini-3-pro/high")
+                    ),
+                ] {
+                    let evidence = RunFixtures.reviewEvidence(runID: activeRun.run.id, round: round)
+                    let presentation = ReviewEvidencePresentation(
+                        events: Array(evidence.events?.data ?? []),
+                        result: evidence.result.map { Array($0.data) }, exitStatus: evidence.exit_status,
+                        provider: round.provider)
                     surfaces.append(
                         Surface(
-                            name: "review-output-invalid-utf8-\(Int(width))-\(colorScheme == .dark ? "dark" : "light")",
-                            width: width, colorScheme: colorScheme, nativeAppearance: true,
+                            name:
+                                "review-evidence-\(name)-\(Int(width))-light",
+                            width: width, nativeAppearance: true,
                             view: AnyView(
-                                ReviewOutputText(bytes: Array("Retained reviewer output: ".utf8) + [0xff, 0xfe])
-                                    .font(FreesideFont.trailingSummary)
-                                    .foregroundStyle(Color.ink)
-                                    .padding(24))))
-                    var unknownRound = RunFixtures.reviewRound(.completed, availability: .unknown)
-                    unknownRound.requested_at = nil
-                    unknownRound.completed_at = nil
-                    unknownRound.provider = nil
-                    unknownRound.model_configuration = nil
-                    unknownRound.outcome = nil
-                    unknownRound.findings_count = nil
-                    unknownRound.dispositions = nil
-                    unknownRound.source = .init(kind: "future-source", status: "quarantined")
-                    var externalRound = RunFixtures.reviewRound(.failed, round: 2)
-                    externalRound.retry_pending = true
-                    externalRound.source = .init(kind: "github")
-                    let threeRounds = [
-                        RunFixtures.reviewRound(.completed, round: 1),
-                        RunFixtures.reviewRound(.completed, round: 2),
-                        RunFixtures.reviewRound(.completed, round: 3, findings: true, availability: .available),
-                    ]
-                    for (name, rounds) in [
-                        ("unknown-external", [unknownRound, externalRound]),
-                        ("pending", [RunFixtures.reviewRound(.pending)]),
-                        ("running", [RunFixtures.reviewRound(.running)]),
-                        ("findings", [RunFixtures.reviewRound(.completed, findings: true, availability: .available)]),
-                        (
-                            "rereview",
-                            [
-                                RunFixtures.reviewRound(.completed, findings: true),
-                                RunFixtures.reviewRound(.running, round: 2),
-                            ]
-                        ),
-                        ("failed", [RunFixtures.reviewRound(.failed)]),
-                        ("clean", [RunFixtures.reviewRound(.completed, availability: .available)]),
-                        ("three-rounds", threeRounds),
-                    ] {
-                        surfaces.append(
-                            Surface(
-                                name: "run-review-\(name)-\(Int(width))-\(colorScheme == .dark ? "dark" : "light")",
-                                width: width, colorScheme: colorScheme, nativeAppearance: true,
-                                view: AnyView(
-                                    RunReviewSection(
-                                        coordinator: coordinator, runID: activeRun.run.id, facts: .init(rounds: rounds)
-                                    ).padding(24))))
-                    }
+                                ReaderDocumentSheet(
+                                    title: ReviewEvidenceContent.title,
+                                    context: ReviewEvidenceContent.context(for: round), reading: .still
+                                ) {
+                                    ReviewEvidenceContent(
+                                        round: round, evidence: evidence, presentation: presentation,
+                                        expandsSupportingOutput: name.hasSuffix("diagnostic")
+                                            || name.hasSuffix("failed"))
+                                })))
+                }
+                surfaces.append(
+                    Surface(
+                        name: "review-output-invalid-utf8-\(Int(width))-light",
+                        width: width, nativeAppearance: true,
+                        view: AnyView(
+                            ReviewOutputText(bytes: Array("Retained reviewer output: ".utf8) + [0xff, 0xfe])
+                                .font(FreesideFont.trailingSummary)
+                                .foregroundStyle(Color.ink)
+                                .padding(24))))
+                var unknownRound = RunFixtures.reviewRound(.completed, availability: .unknown)
+                unknownRound.requested_at = nil
+                unknownRound.completed_at = nil
+                unknownRound.provider = nil
+                unknownRound.model_configuration = nil
+                unknownRound.outcome = nil
+                unknownRound.findings_count = nil
+                unknownRound.dispositions = nil
+                unknownRound.source = .init(kind: "future-source", status: "quarantined")
+                var externalRound = RunFixtures.reviewRound(.failed, round: 2)
+                externalRound.retry_pending = true
+                externalRound.source = .init(kind: "github")
+                let threeRounds = [
+                    RunFixtures.reviewRound(.completed, round: 1),
+                    RunFixtures.reviewRound(.completed, round: 2),
+                    RunFixtures.reviewRound(.completed, round: 3, findings: true, availability: .available),
+                ]
+                for (name, rounds) in [
+                    ("unknown-external", [unknownRound, externalRound]),
+                    ("pending", [RunFixtures.reviewRound(.pending)]),
+                    ("running", [RunFixtures.reviewRound(.running)]),
+                    ("findings", [RunFixtures.reviewRound(.completed, findings: true, availability: .available)]),
+                    (
+                        "rereview",
+                        [
+                            RunFixtures.reviewRound(.completed, findings: true),
+                            RunFixtures.reviewRound(.running, round: 2),
+                        ]
+                    ),
+                    ("failed", [RunFixtures.reviewRound(.failed)]),
+                    ("clean", [RunFixtures.reviewRound(.completed, availability: .available)]),
+                    ("three-rounds", threeRounds),
+                ] {
                     surfaces.append(
                         Surface(
-                            name: "run-review-remediation-open-\(Int(width))-"
-                                + (colorScheme == .dark ? "dark" : "light"),
-                            width: width, colorScheme: colorScheme, nativeAppearance: true,
+                            name: "run-review-\(name)-\(Int(width))-light",
+                            width: width, nativeAppearance: true,
+                            view: AnyView(
+                                RunReviewSection(
+                                    coordinator: coordinator, runID: activeRun.run.id, facts: .init(rounds: rounds)
+                                ).padding(24))))
+                }
+                surfaces.append(
+                    Surface(
+                        name: "run-review-remediation-open-\(Int(width))-light",
+                        width: width, nativeAppearance: true,
+                        view: AnyView(
+                            RunReviewSection(
+                                coordinator: coordinator, runID: activeRun.run.id,
+                                facts: .init(rounds: [
+                                    RemediationFixtures.findingsRound(),
+                                    RemediationFixtures.reReview(.running),
+                                ]),
+                                stages: RemediationFixtures.stages,
+                                startsExpanded: true
+                            ).padding(24))))
+                surfaces.append(
+                    Surface(
+                        name: "run-review-three-rounds-open-\(Int(width))-light",
+                        width: width, nativeAppearance: true,
+                        view: AnyView(
+                            RunReviewSection(
+                                coordinator: coordinator, runID: activeRun.run.id,
+                                facts: .init(rounds: threeRounds), startsExpanded: true
+                            ).padding(24))))
+                for (name, round) in [
+                    (
+                        "running-open",
+                        RunFixtures.reviewRound(.running, requestedAt: screenshotNow.addingTimeInterval(-12 * 60))
+                    ),
+                    (
+                        "running-long-open",
+                        RunFixtures.reviewRound(.running, requestedAt: screenshotNow.addingTimeInterval(-47 * 60))
+                    ),
+                    (
+                        "running-identified-open",
+                        RunFixtures.reviewRound(
+                            .running, requestedAt: screenshotNow.addingTimeInterval(-12 * 60),
+                            provider: "openai", modelConfiguration: "codex/high")
+                    ),
+                    ("clean-open", RunFixtures.reviewRound(.completed, availability: .available)),
+                ] {
+                    surfaces.append(
+                        Surface(
+                            name: "run-review-\(name)-\(Int(width))-light",
+                            width: width, nativeAppearance: true,
                             view: AnyView(
                                 RunReviewSection(
                                     coordinator: coordinator, runID: activeRun.run.id,
-                                    facts: .init(rounds: [
-                                        RemediationFixtures.findingsRound(),
-                                        RemediationFixtures.reReview(.running),
-                                    ]),
-                                    stages: RemediationFixtures.stages,
-                                    startsExpanded: true
+                                    facts: .init(rounds: [round]), startsExpanded: true
                                 ).padding(24))))
-                    surfaces.append(
-                        Surface(
-                            name: "run-review-three-rounds-open-\(Int(width))-"
-                                + (colorScheme == .dark ? "dark" : "light"),
-                            width: width, colorScheme: colorScheme, nativeAppearance: true,
-                            view: AnyView(
-                                RunReviewSection(
-                                    coordinator: coordinator, runID: activeRun.run.id,
-                                    facts: .init(rounds: threeRounds), startsExpanded: true
-                                ).padding(24))))
-                    for (name, round) in [
-                        (
-                            "running-open",
-                            RunFixtures.reviewRound(.running, requestedAt: screenshotNow.addingTimeInterval(-12 * 60))
-                        ),
-                        (
-                            "running-long-open",
-                            RunFixtures.reviewRound(.running, requestedAt: screenshotNow.addingTimeInterval(-47 * 60))
-                        ),
-                        (
-                            "running-identified-open",
-                            RunFixtures.reviewRound(
-                                .running, requestedAt: screenshotNow.addingTimeInterval(-12 * 60),
-                                provider: "openai", modelConfiguration: "codex/high")
-                        ),
-                        ("clean-open", RunFixtures.reviewRound(.completed, availability: .available)),
-                    ] {
-                        surfaces.append(
-                            Surface(
-                                name: "run-review-\(name)-\(Int(width))-\(colorScheme == .dark ? "dark" : "light")",
-                                width: width, colorScheme: colorScheme, nativeAppearance: true,
-                                view: AnyView(
-                                    RunReviewSection(
-                                        coordinator: coordinator, runID: activeRun.run.id,
-                                        facts: .init(rounds: [round]), startsExpanded: true
-                                    ).padding(24))))
-                    }
                 }
             }
 
@@ -4654,26 +4295,6 @@
                             facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
                             rendersInteractiveControls: false
                         ) { _ in true })))
-            surfaces.append(
-                Surface(
-                    name: "task-proposal-revision-sheet-dark",
-                    width: 520,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        TaskProposalRevisionSheet(
-                            facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
-                            rendersInteractiveControls: false
-                        ) { _ in true })))
-            surfaces.append(
-                Surface(
-                    name: "task-proposal-revision-sheet-phone-dark",
-                    width: 390,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        TaskProposalRevisionSheet(
-                            facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
-                            rendersInteractiveControls: false
-                        ) { _ in true })))
 
             let effectProposalFacts = try #require(
                 AttentionFixtures.effectProposalFacts(
@@ -4709,17 +4330,14 @@
                 now: screenshotNow,
                 model: recommendedEffectValidated.model)
             let recommendedEffectFacts = AttentionFixtures.effectProposalFacts(for: recommendedEffect)
-            for (suffix, width, scheme) in [
-                ("", canvasWidth, ColorScheme.light),
-                ("-phone", CGFloat(390), ColorScheme.light),
-                ("-dark", canvasWidth, ColorScheme.dark),
-                ("-phone-dark", CGFloat(390), ColorScheme.dark),
+            for (suffix, width) in [
+                ("", canvasWidth),
+                ("-phone", CGFloat(390)),
             ] {
                 surfaces.append(
                     Surface(
                         name: "decision-effect_proposal-recommended\(suffix)",
                         width: width,
-                        colorScheme: scheme,
                         view: AnyView(
                             recommendedEffectDetail.screenshotCard(
                                 recommendedEffect.item,
@@ -4739,17 +4357,14 @@
                 showsValidationProgress: false,
                 now: screenshotNow)
             let filingEffectFacts = AttentionFixtures.effectProposalFacts(for: filingEffect)
-            for (suffix, width, scheme) in [
-                ("", canvasWidth, ColorScheme.light),
-                ("-phone", CGFloat(390), ColorScheme.light),
-                ("-dark", canvasWidth, ColorScheme.dark),
-                ("-phone-dark", CGFloat(390), ColorScheme.dark),
+            for (suffix, width) in [
+                ("", canvasWidth),
+                ("-phone", CGFloat(390)),
             ] {
                 surfaces.append(
                     Surface(
                         name: "decision-effect_proposal-filing\(suffix)",
                         width: width,
-                        colorScheme: scheme,
                         view: AnyView(
                             filingEffectDetail.screenshotCard(
                                 filingEffect.item,
@@ -4768,17 +4383,14 @@
                 showsValidationProgress: false,
                 now: screenshotNow)
             let commentEffectFacts = AttentionFixtures.effectProposalFacts(for: commentEffect)
-            for (suffix, width, scheme) in [
-                ("", canvasWidth, ColorScheme.light),
-                ("-phone", CGFloat(390), ColorScheme.light),
-                ("-dark", canvasWidth, ColorScheme.dark),
-                ("-phone-dark", CGFloat(390), ColorScheme.dark),
+            for (suffix, width) in [
+                ("", canvasWidth),
+                ("-phone", CGFloat(390)),
             ] {
                 surfaces.append(
                     Surface(
                         name: "decision-effect_proposal-comment\(suffix)",
                         width: width,
-                        colorScheme: scheme,
                         view: AnyView(
                             commentEffectDetail.screenshotCard(
                                 commentEffect.item,
@@ -4800,28 +4412,6 @@
                 Surface(
                     name: "task-proposal-snooze-sheet-phone",
                     width: 390,
-                    view: AnyView(
-                        TaskProposalSnoozeSheet(
-                            now: screenshotNow,
-                            proposalName: "Repair the acceptance rig",
-                            screenshotTimeZone: screenshotTimeZone
-                        ) { _ in true })))
-            surfaces.append(
-                Surface(
-                    name: "task-proposal-snooze-sheet-dark",
-                    width: 520,
-                    colorScheme: .dark,
-                    view: AnyView(
-                        TaskProposalSnoozeSheet(
-                            now: screenshotNow,
-                            proposalName: "Repair the acceptance rig",
-                            screenshotTimeZone: screenshotTimeZone
-                        ) { _ in true })))
-            surfaces.append(
-                Surface(
-                    name: "task-proposal-snooze-sheet-phone-dark",
-                    width: 390,
-                    colorScheme: .dark,
                     view: AnyView(
                         TaskProposalSnoozeSheet(
                             now: screenshotNow,
@@ -4952,7 +4542,6 @@
                 reason: String? = "The daemon stopped unattended operation after repeated restarts",
                 diagnosticCode: String? = nil,
                 updateDrainProgress: UpdateDrainProgress? = nil,
-                colorScheme: ColorScheme = .light,
                 paintsGround: Bool = false,
                 content: AnyView = AnyView(Text("Inbox").padding())
             ) -> Surface {
@@ -4976,7 +4565,6 @@
                 return Surface(
                     name: name,
                     width: width,
-                    colorScheme: colorScheme,
                     view: paintsGround ? AnyView(view.background(Color.ground)) : view)
             }
             let stoppedFresh = Date().addingTimeInterval(3_600)
@@ -5004,55 +4592,44 @@
                         diagnosticCode: UnattendedStoppedPresentation.startChecksDiagnostic))
             }
             for (suffix, width) in [("", Self.detailColumnWidth), ("-phone", CGFloat(390))] {
-                for (schemeSuffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    surfaces.append(
-                        stoppedSurface(
-                            name: "unattended-stopped-system-health" + suffix + schemeSuffix, width: width,
-                            operation: operatorStopped, lastUpdatedAt: stoppedFresh, reason: nil,
-                            colorScheme: scheme, paintsGround: true))
-                }
+                surfaces.append(
+                    stoppedSurface(
+                        name: "unattended-stopped-system-health" + suffix, width: width,
+                        operation: operatorStopped, lastUpdatedAt: stoppedFresh, reason: nil, paintsGround: true))
             }
             for (suffix, width) in [("", Self.detailColumnWidth), ("-phone", CGFloat(390))] {
-                for (schemeSuffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    surfaces += [
-                        stoppedSurface(
-                            name: "unattended-stopped-update-drain" + suffix + schemeSuffix, width: width,
-                            operation: updateDrained, lastUpdatedAt: stoppedFresh,
-                            updateDrainProgress: .workRunning,
-                            colorScheme: scheme, paintsGround: true),
-                        stoppedSurface(
-                            name: "unattended-stopped-update-drain-stale" + suffix + schemeSuffix, width: width,
-                            operation: updateDrained, lastUpdatedAt: stoppedStale,
-                            colorScheme: scheme, paintsGround: true),
-                        stoppedSurface(
-                            name: "unattended-stopped-update-drain-operator" + suffix + schemeSuffix,
-                            width: width,
-                            operation: operatorStoppedWhileDrained, lastUpdatedAt: stoppedFresh,
-                            updateDrainProgress: .noWorkReported,
-                            colorScheme: scheme, paintsGround: true),
-                    ]
-                }
+                surfaces += [
+                    stoppedSurface(
+                        name: "unattended-stopped-update-drain" + suffix, width: width,
+                        operation: updateDrained, lastUpdatedAt: stoppedFresh,
+                        updateDrainProgress: .workRunning, paintsGround: true),
+                    stoppedSurface(
+                        name: "unattended-stopped-update-drain-stale" + suffix, width: width,
+                        operation: updateDrained, lastUpdatedAt: stoppedStale, paintsGround: true),
+                    stoppedSurface(
+                        name: "unattended-stopped-update-drain-operator" + suffix,
+                        width: width,
+                        operation: operatorStoppedWhileDrained, lastUpdatedAt: stoppedFresh,
+                        updateDrainProgress: .noWorkReported, paintsGround: true),
+                ]
             }
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "settings-gear-badge-phone" + suffix,
-                        width: 390,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            HStack {
-                                SettingsGearLabel(badge: "2")
-                                Spacer()
-                                SettingsGearLabel(badge: "12")
-                                Spacer()
-                                SettingsGearLabel(badge: nil)
-                            }
-                            .font(.title3)
-                            .foregroundStyle(Color.accentText)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 14)
-                            .background(Color.ground))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "settings-gear-badge-phone",
+                    width: 390,
+                    view: AnyView(
+                        HStack {
+                            SettingsGearLabel(badge: "2")
+                            Spacer()
+                            SettingsGearLabel(badge: "12")
+                            Spacer()
+                            SettingsGearLabel(badge: nil)
+                        }
+                        .font(.title3)
+                        .foregroundStyle(Color.accentText)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 14)
+                        .background(Color.ground))))
             let errorChainReason = (1...10).map { line in
                 "production_publication: reconcile production publications: task "
                     + "\"production-publication/run-\(line)\": load publication disposition "
@@ -5067,25 +4644,23 @@
             findingOnly.replaceAll(with: [AttentionFixtures.blockingSystemHealth()])
             let clear = ListPlaceholder.caughtUp(
                 filter: nil, hasOtherRows: false, isCurrent: true, workIsStopped: true)
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                surfaces.append(
-                    stoppedSurface(
-                        name: "unattended-stopped-clear" + suffix, width: Self.detailColumnWidth,
-                        operation: findingStopped, lastUpdatedAt: stoppedFresh, colorScheme: scheme,
-                        paintsGround: true,
-                        content: AnyView(
-                            ReaderEmptyState(clear) { _ in }.scrollingEmptyStateSeat(.detailColumn))))
-                try surfaces.append(
-                    stoppedSurface(
-                        name: "unattended-stopped-clear-phone" + suffix, width: 390,
-                        operation: findingStopped, lastUpdatedAt: stoppedFresh, colorScheme: scheme,
-                        content: AnyView(
-                            UnifiedListView(
-                                store: findingOnly, tasks: [], runs: [],
-                                navigation: screenshotNavigation(selecting: nil),
-                                preferences: screenshotListPreferences()
-                            ).screenshotContent(now: screenshotNow))))
-            }
+            surfaces.append(
+                stoppedSurface(
+                    name: "unattended-stopped-clear", width: Self.detailColumnWidth,
+                    operation: findingStopped, lastUpdatedAt: stoppedFresh,
+                    paintsGround: true,
+                    content: AnyView(
+                        ReaderEmptyState(clear) { _ in }.scrollingEmptyStateSeat(.detailColumn))))
+            try surfaces.append(
+                stoppedSurface(
+                    name: "unattended-stopped-clear-phone", width: 390,
+                    operation: findingStopped, lastUpdatedAt: stoppedFresh,
+                    content: AnyView(
+                        UnifiedListView(
+                            store: findingOnly, tasks: [], runs: [],
+                            navigation: screenshotNavigation(selecting: nil),
+                            preferences: screenshotListPreferences()
+                        ).screenshotContent(now: screenshotNow))))
 
             let readerPreview = DecisionDetailView.NonImagePreview(
                 bytes: Data("verify: 3 checks passed\nlint: clean\nbuild: ok\n".utf8))
@@ -5119,11 +4694,12 @@
 
             for state in AgentTranscriptScreenshots.State.allCases {
                 for (platform, width) in [("", CGFloat(780)), ("-phone", 390)] {
-                    for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                        surfaces.append(
-                            Surface(
-                                name: state.surface + platform + suffix, width: width, colorScheme: scheme,
-                                view: AgentTranscriptScreenshots.sheet(state)))
+                    let transcript = Surface(
+                        name: state.surface + platform, width: width,
+                        view: AgentTranscriptScreenshots.sheet(state))
+                    surfaces.append(transcript)
+                    if transcript.name == "agent-transcript-finished" {
+                        surfaces.append(transcript.inDark(named: "agent-transcript-finished-dark"))
                     }
                 }
             }
@@ -5155,19 +4731,16 @@
                             action: .stop_unattended, item: AttentionFixtures.blockingSystemHealth().item,
                             rendersScrollableContent: false, submit: {}, cancel: {}))))
             for (suffix, width) in [("", CGFloat(480)), ("-phone", 390)] {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "consequence-sheet-host-loss" + suffix + (scheme == .dark ? "-dark" : ""),
-                            width: width,
-                            colorScheme: scheme,
-                            view: AnyView(
-                                ConsequenceSheet(
-                                    action: .declare_host_lost, item: ExecutionHostFixtures.unreachableNotice().item,
-                                    rendersScrollableContent: false, submit: {}, cancel: {}
-                                )
-                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "consequence-sheet-host-loss" + suffix,
+                        width: width,
+                        view: AnyView(
+                            ConsequenceSheet(
+                                action: .declare_host_lost, item: ExecutionHostFixtures.unreachableNotice().item,
+                                rendersScrollableContent: false, submit: {}, cancel: {}
+                            )
+                            .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
             }
 
             let panelHealth = DaemonHealth(version: "1.0.0", startedAt: AttentionFixtures.createdInstant)
@@ -5193,52 +4766,45 @@
                 UnattendedStoppedPresentation.make(
                     operation: operatorStopped, freshness: .fresh, lastUpdatedAt: screenshotNow,
                     now: screenshotNow, reason: { $0 }, diagnosticCode: { _ in nil }))
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "menu-panel-unattended-stopped" + suffix,
-                        width: 320,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            DaemonMenuPanel(
-                                state: .running(panelHealth, restartObserved: false),
-                                actionError: nil,
-                                needsYou: .init(rows: 6),
-                                unattendedStopped: .init(operatorStopPresentation),
-                                actions: panelActions))))
-                surfaces.append(
-                    Surface(
-                        name: "menu-panel-stop-confirm" + suffix,
-                        width: 320,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            DaemonMenuPanel(
-                                state: .running(panelHealth, restartObserved: false),
-                                actionError: nil,
-                                needsYou: .init(rows: 6),
-                                actions: panelActions
-                            )
-                            .screenshotConfirmingStop()
-                            .screenshotHighlighting(.cancelStop))))
-            }
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "menu-panel-system-health" + suffix,
-                        width: 320,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            DaemonMenuPanel(
-                                state: .running(panelHealth, restartObserved: false),
-                                actionError: nil,
-                                needsYou: .init(rows: 6),
-                                systemHealth: .init(open: 2),
-                                unattendedStopped: .init(
-                                    sentence: "Unattended operation is stopped by a system health finding.",
-                                    actionTitle: "Open Finding",
-                                    itemID: AttentionFixtures.blockingSystemHealth().item.id),
-                                actions: panelActions))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "menu-panel-unattended-stopped",
+                    width: 320,
+                    view: AnyView(
+                        DaemonMenuPanel(
+                            state: .running(panelHealth, restartObserved: false),
+                            actionError: nil,
+                            needsYou: .init(rows: 6),
+                            unattendedStopped: .init(operatorStopPresentation),
+                            actions: panelActions))))
+            surfaces.append(
+                Surface(
+                    name: "menu-panel-stop-confirm",
+                    width: 320,
+                    view: AnyView(
+                        DaemonMenuPanel(
+                            state: .running(panelHealth, restartObserved: false),
+                            actionError: nil,
+                            needsYou: .init(rows: 6),
+                            actions: panelActions
+                        )
+                        .screenshotConfirmingStop()
+                        .screenshotHighlighting(.cancelStop))))
+            surfaces.append(
+                Surface(
+                    name: "menu-panel-system-health",
+                    width: 320,
+                    view: AnyView(
+                        DaemonMenuPanel(
+                            state: .running(panelHealth, restartObserved: false),
+                            actionError: nil,
+                            needsYou: .init(rows: 6),
+                            systemHealth: .init(open: 2),
+                            unattendedStopped: .init(
+                                sentence: "Unattended operation is stopped by a system health finding.",
+                                actionTitle: "Open Finding",
+                                itemID: AttentionFixtures.blockingSystemHealth().item.id),
+                            actions: panelActions))))
             for (name, operation) in [
                 ("menu-panel-update-drain", updateDrained),
                 ("menu-panel-update-drain-operator", operatorStoppedWhileDrained),
@@ -5248,37 +4814,31 @@
                         operation: operation, freshness: .fresh, lastUpdatedAt: screenshotNow,
                         now: screenshotNow, updateDrainProgress: .workRunning, reason: { $0 },
                         diagnosticCode: { _ in nil }))
-                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    surfaces.append(
-                        Surface(
-                            name: name + suffix,
-                            width: 320,
-                            colorScheme: scheme,
-                            view: AnyView(
-                                DaemonMenuPanel(
-                                    state: .running(panelHealth, restartObserved: false),
-                                    actionError: nil,
-                                    needsYou: .init(rows: 6),
-                                    unattendedStopped: .init(presentation),
-                                    actions: panelActions))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: name,
+                        width: 320,
+                        view: AnyView(
+                            DaemonMenuPanel(
+                                state: .running(panelHealth, restartObserved: false),
+                                actionError: nil,
+                                needsYou: .init(rows: 6),
+                                unattendedStopped: .init(presentation),
+                                actions: panelActions))))
             }
             for (name, release) in try ReleaseUpdateScreenshots.states() {
-                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
-                    surfaces.append(
-                        Surface(
-                            name: "menu-panel-release-\(name)" + suffix,
-                            width: 320,
-                            colorScheme: scheme,
-                            view: AnyView(
-                                DaemonMenuPanel(
-                                    state: .running(panelHealth, restartObserved: false),
-                                    actionError: nil,
-                                    needsYou: .init(rows: 6),
-                                    release: ReleaseUpdateSummary(
-                                        release, locale: Locale(identifier: "en_US"), timeZone: .gmt),
-                                    actions: panelActions))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "menu-panel-release-\(name)",
+                        width: 320,
+                        view: AnyView(
+                            DaemonMenuPanel(
+                                state: .running(panelHealth, restartObserved: false),
+                                actionError: nil,
+                                needsYou: .init(rows: 6),
+                                release: ReleaseUpdateSummary(
+                                    release, locale: Locale(identifier: "en_US"), timeZone: .gmt),
+                                actions: panelActions))))
             }
             let startChecksPresentation = try #require(
                 UnattendedStoppedPresentation.make(
@@ -5394,25 +4954,22 @@
             let agentChange = HoldPresentationFixtures.make("Model unserved")
             let agentChangeTime = RowTime.listed(
                 agentChange.task, runs: agentChange.runs, history: agentChange.history)
-            for colorScheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "inbox-time-grammar" + (colorScheme == .dark ? "-dark" : ""),
-                        width: 480,
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            VStack(spacing: 8) {
-                                InboxRowView(
-                                    item: due, time: .listed(due), deadlineItem: due, now: screenshotNow)
-                                InboxRowView(item: age, time: .listed(age), now: screenshotNow)
-                                TaskRowView(
-                                    task: agentChange.task, position: agentChange.position, time: agentChangeTime,
-                                    now: agentChangeTime?.since.addingTimeInterval(42 * 60),
-                                    sectionRow: TaskDisplay.sectionRow(
-                                        agentChange.task, in: agentChangeTime?.section,
-                                        position: agentChange.position, stage: nil))
-                            }.padding().background(Color.ground))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "inbox-time-grammar",
+                    width: 480,
+                    view: AnyView(
+                        VStack(spacing: 8) {
+                            InboxRowView(
+                                item: due, time: .listed(due), deadlineItem: due, now: screenshotNow)
+                            InboxRowView(item: age, time: .listed(age), now: screenshotNow)
+                            TaskRowView(
+                                task: agentChange.task, position: agentChange.position, time: agentChangeTime,
+                                now: agentChangeTime?.since.addingTimeInterval(42 * 60),
+                                sectionRow: TaskDisplay.sectionRow(
+                                    agentChange.task, in: agentChangeTime?.section,
+                                    position: agentChange.position, stage: nil))
+                        }.padding().background(Color.ground))))
             for surface in surfaces
             where [
                 "pairing", "pairing-unreachable", "freshness-banner-stale", "freshness-banner-incompatible",
@@ -5448,22 +5005,15 @@
                     now: screenshotNow,
                     model: validated.model)
                 let name = "decision-\(snapshot.item._type.rawValue)"
-                for (suffix, width, scheme) in [
-                    ("phone", CGFloat(390), ColorScheme.light),
-                    ("dark", canvasWidth, ColorScheme.dark),
-                    ("phone-dark", CGFloat(390), ColorScheme.dark),
-                ] {
-                    surfaces.append(
-                        Surface(
-                            name: "\(name)-\(suffix)",
-                            width: width,
-                            colorScheme: scheme,
-                            view: AnyView(
-                                detail.screenshotCard(
-                                    snapshot.item,
-                                    at: dynamicTypeSize,
-                                    compactLayout: width < canvasWidth))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "\(name)-phone",
+                        width: 390,
+                        view: AnyView(
+                            detail.screenshotCard(
+                                snapshot.item,
+                                at: dynamicTypeSize,
+                                compactLayout: true))))
                 let oneClaimDetail = DecisionDetailView(
                     store: store,
                     itemID: snapshot.item.id,
@@ -5524,22 +5074,19 @@
                     alternativeSelections: ["finding-1": .decline, "finding-2": ._defer],
                     loadsAttachments: false, showsValidationProgress: false,
                     now: screenshotNow, model: routedModel)
-                for (suffix, width, scheme) in [
-                    ("", canvasWidth, ColorScheme.light),
-                    ("-dark", canvasWidth, ColorScheme.dark),
-                    ("-phone", CGFloat(390), ColorScheme.light),
-                    ("-phone-dark", CGFloat(390), ColorScheme.dark),
+                for (suffix, width) in [
+                    ("", canvasWidth),
+                    ("-phone", CGFloat(390)),
                 ] {
                     surfaces.append(
                         Surface(
-                            name: "decision-review_dispute-\(variant)\(suffix)", width: width, colorScheme: scheme,
+                            name: "decision-review_dispute-\(variant)\(suffix)", width: width,
                             view: AnyView(
                                 routedDetail.screenshotCard(
                                     routed.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
                     surfaces.append(
                         Surface(
                             name: "decision-review_dispute-\(variant)-selected\(suffix)", width: width,
-                            colorScheme: scheme,
                             view: AnyView(
                                 selectedRoutedDetail.screenshotCard(
                                     routed.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
@@ -5547,14 +5094,12 @@
                         surfaces.append(
                             Surface(
                                 name: "decision-review_dispute-routed-decline\(suffix)", width: width,
-                                colorScheme: scheme,
                                 view: AnyView(
                                     declineRoutedDetail.screenshotCard(
                                         routed.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
                         surfaces.append(
                             Surface(
                                 name: "decision-review_dispute-routed-reason\(suffix)", width: width,
-                                colorScheme: scheme,
                                 view: AnyView(
                                     reasonRoutedDetail.screenshotCard(
                                         routed.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
@@ -5563,7 +5108,6 @@
                         surfaces.append(
                             Surface(
                                 name: "decision-review_dispute-subset-details\(suffix)", width: width,
-                                colorScheme: scheme,
                                 view: AnyView(
                                     expandedRoutedDetail.screenshotCard(
                                         routed.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
@@ -5621,23 +5165,19 @@
                 itemID: realisticFindings.id,
                 loadsAttachments: false,
                 showsValidationProgress: false)
-            for (suffix, colorScheme) in [("", ColorScheme.light), ("-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "decision-finding_adjudication-realistic-messages\(suffix)",
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            findingsDetail.screenshotCard(
-                                realisticFindings, at: dynamicTypeSize))))
-                surfaces.append(
-                    Surface(
-                        name: "decision-finding_adjudication-realistic-messages-phone\(suffix)",
-                        width: 390,
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            findingsDetail.screenshotCard(
-                                realisticFindings, at: dynamicTypeSize, compactLayout: true))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "decision-finding_adjudication-realistic-messages",
+                    view: AnyView(
+                        findingsDetail.screenshotCard(
+                            realisticFindings, at: dynamicTypeSize))))
+            surfaces.append(
+                Surface(
+                    name: "decision-finding_adjudication-realistic-messages-phone",
+                    width: 390,
+                    view: AnyView(
+                        findingsDetail.screenshotCard(
+                            realisticFindings, at: dynamicTypeSize, compactLayout: true))))
             let expandedFindingsDetail = DecisionDetailView(
                 store: store,
                 itemID: realisticFindings.id,
@@ -5693,40 +5233,33 @@
                 showsValidationProgress: false,
                 now: screenshotNow,
                 findingReasonPreferences: expandedReason)
-            for (suffix, colorScheme) in [("", ColorScheme.light), ("-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "decision-finding_adjudication-reason-expanded\(suffix)",
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            expandedReasonDetail.screenshotCard(
-                                realisticFindings, at: dynamicTypeSize))))
-                surfaces.append(
-                    Surface(
-                        name: "decision-finding_adjudication-reason-expanded-phone\(suffix)",
-                        width: 390,
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            expandedReasonDetail.screenshotCard(
-                                realisticFindings, at: dynamicTypeSize, compactLayout: true))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "decision-finding_adjudication-reason-expanded",
+                    view: AnyView(
+                        expandedReasonDetail.screenshotCard(
+                            realisticFindings, at: dynamicTypeSize))))
+            surfaces.append(
+                Surface(
+                    name: "decision-finding_adjudication-reason-expanded-phone",
+                    width: 390,
+                    view: AnyView(
+                        expandedReasonDetail.screenshotCard(
+                            realisticFindings, at: dynamicTypeSize, compactLayout: true))))
             var settled = try #require(inbox.first)
             settled.item.status = .resolved
             let emptyStore = InboxStore(client: client)
             emptyStore.replaceAll(with: [settled])
-            for colorScheme in [ColorScheme.light, .dark] {
-                try surfaces.append(
-                    Surface(
-                        name: "unified-list-empty-needs-you" + (colorScheme == .dark ? "-dark" : ""),
-                        width: 320,
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            UnifiedListView(
-                                store: emptyStore, tasks: tasks,
-                                navigation: screenshotNavigation(selecting: nil),
-                                preferences: screenshotListPreferences()
-                            ).screenshotContent(now: screenshotNow, sidebarHeight: 640))))
-            }
+            try surfaces.append(
+                Surface(
+                    name: "unified-list-empty-needs-you",
+                    width: 320,
+                    view: AnyView(
+                        UnifiedListView(
+                            store: emptyStore, tasks: tasks,
+                            navigation: screenshotNavigation(selecting: nil),
+                            preferences: screenshotListPreferences()
+                        ).screenshotContent(now: screenshotNow, sidebarHeight: 640))))
             var framed = adjudication
             var report = try #require(framed.evidence_snapshot.first)
             report.id = "art-report-finding_adjudication"
@@ -5760,37 +5293,31 @@
                 loadsAttachments: false,
                 showsValidationProgress: false,
                 sectionPreferences: framedPreferences)
-            for (suffix, colorScheme) in [("", ColorScheme.light), ("-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "decision-finding_adjudication-foot-attachments\(suffix)",
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            framedDetail.screenshotCard(framed, at: dynamicTypeSize))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "decision-finding_adjudication-foot-attachments",
+                    view: AnyView(
+                        framedDetail.screenshotCard(framed, at: dynamicTypeSize))))
             let segments: [FreesideSegmentedControl<Int>.Segment] = [
                 .init(value: 0, label: "Open", count: 6),
                 .init(value: 1, label: "Snoozed", count: 2),
                 .init(value: 2, label: "Done"),
             ]
-            for (suffix, colorScheme) in [("", ColorScheme.light), ("-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "segmented-control-pointer-states\(suffix)",
-                        width: 280,
-                        colorScheme: colorScheme,
-                        view: AnyView(
-                            VStack(spacing: 12) {
-                                FreesideSegmentedControl(
-                                    accessibilityLabel: "Scope", segments: segments,
-                                    selection: .constant(0), screenshotHovered: 1)
-                                FreesideSegmentedControl(
-                                    accessibilityLabel: "Scope", segments: segments,
-                                    selection: .constant(0), screenshotPressed: 1)
-                            }
-                            .padding(12)
-                            .background(Color.sidebarGround))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "segmented-control-pointer-states",
+                    width: 280,
+                    view: AnyView(
+                        VStack(spacing: 12) {
+                            FreesideSegmentedControl(
+                                accessibilityLabel: "Scope", segments: segments,
+                                selection: .constant(0), screenshotHovered: 1)
+                            FreesideSegmentedControl(
+                                accessibilityLabel: "Scope", segments: segments,
+                                selection: .constant(0), screenshotPressed: 1)
+                        }
+                        .padding(12)
+                        .background(Color.sidebarGround))))
 
             surfaces.append(
                 Surface(
@@ -5801,24 +5328,21 @@
                             StandingNotices(freshness: .unauthenticated, lastUpdatedAt: nil, onRePair: {})
                             Text("Inbox").padding()
                         })))
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "revoked-pane" + suffix,
-                        width: 860,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            StandingDetailColumn(
-                                notices: StandingNotices(
-                                    saveWarning: nil, onDismissSaveWarning: {},
-                                    freshness: .unauthenticated, lastUpdatedAt: nil, onRePair: nil,
-                                    operation: nil, reason: { _ in nil }, onOpenSystemHealth: nil,
-                                    placement: .detailColumn)
-                            ) { _ in
-                                RevokedPane(onRePair: {}).frame(height: 320)
-                            }
-                            .background(Color.ground))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "revoked-pane",
+                    width: 860,
+                    view: AnyView(
+                        StandingDetailColumn(
+                            notices: StandingNotices(
+                                saveWarning: nil, onDismissSaveWarning: {},
+                                freshness: .unauthenticated, lastUpdatedAt: nil, onRePair: nil,
+                                operation: nil, reason: { _ in nil }, onOpenSystemHealth: nil,
+                                placement: .detailColumn)
+                        ) { _ in
+                            RevokedPane(onRePair: {}).frame(height: 320)
+                        }
+                        .background(Color.ground))))
             surfaces.append(
                 Surface(
                     name: "detail-column-standing-notices",
@@ -5841,63 +5365,58 @@
                                 adjudication, at: dynamicTypeSize, topMargin: topMargin)
                         }
                         .background(Color.ground))))
-            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
-                surfaces.append(
-                    Surface(
-                        name: "standing-notices-small-phone" + suffix,
-                        width: 375,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            VStack(spacing: 0) {
-                                StandingNotices(
-                                    freshness: .fresh, lastUpdatedAt: stoppedFresh, onRefresh: {},
-                                    operation: findingStopped,
-                                    reason: { _ in
-                                        "The daemon stopped unattended operation after repeated restarts"
-                                    },
-                                    onOpenSystemHealth: { _ in })
-                                recommendedDetail.screenshotCard(adjudication, at: dynamicTypeSize)
-                            }
-                            .frame(height: 667, alignment: .top)
-                            .clipped()
-                            .background(Color.ground))))
-                surfaces.append(
-                    Surface(
-                        name: "standing-notices-open-small-phone" + suffix,
-                        width: 375,
-                        colorScheme: scheme,
-                        view: AnyView(
+            surfaces.append(
+                Surface(
+                    name: "standing-notices-small-phone",
+                    width: 375,
+                    view: AnyView(
+                        VStack(spacing: 0) {
                             StandingNotices(
-                                freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                                freshness: .fresh, lastUpdatedAt: stoppedFresh, onRefresh: {},
                                 operation: findingStopped,
                                 reason: { _ in
                                     "The daemon stopped unattended operation after repeated restarts"
                                 },
-                                onOpenSystemHealth: { _ in },
-                                isExpanded: true
-                            )
-                            .frame(height: 667, alignment: .top)
-                            .background(Color.ground))))
-                surfaces.append(
-                    Surface(
-                        name: "standing-notices-stack-phone" + suffix,
-                        width: 390,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            VStack(spacing: 0) {
-                                StandingNotices(
-                                    saveWarning:
-                                        "The task was accepted, but its prompt history couldn't be saved.",
-                                    freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
-                                    operation: operatorStopped,
-                                    reason: { _ in
-                                        "The daemon stopped unattended operation after repeated restarts"
-                                    },
-                                    onOpenSystemHealth: { _ in })
-                                Text("Inbox").padding()
-                            }
-                            .background(Color.ground))))
-            }
+                                onOpenSystemHealth: { _ in })
+                            recommendedDetail.screenshotCard(adjudication, at: dynamicTypeSize)
+                        }
+                        .frame(height: 667, alignment: .top)
+                        .clipped()
+                        .background(Color.ground))))
+            surfaces.append(
+                Surface(
+                    name: "standing-notices-open-small-phone",
+                    width: 375,
+                    view: AnyView(
+                        StandingNotices(
+                            freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                            operation: findingStopped,
+                            reason: { _ in
+                                "The daemon stopped unattended operation after repeated restarts"
+                            },
+                            onOpenSystemHealth: { _ in },
+                            isExpanded: true
+                        )
+                        .frame(height: 667, alignment: .top)
+                        .background(Color.ground))))
+            surfaces.append(
+                Surface(
+                    name: "standing-notices-stack-phone",
+                    width: 390,
+                    view: AnyView(
+                        VStack(spacing: 0) {
+                            StandingNotices(
+                                saveWarning:
+                                    "The task was accepted, but its prompt history couldn't be saved.",
+                                freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                                operation: operatorStopped,
+                                reason: { _ in
+                                    "The daemon stopped unattended operation after repeated restarts"
+                                },
+                                onOpenSystemHealth: { _ in })
+                            Text("Inbox").padding()
+                        }
+                        .background(Color.ground))))
             surfaces.append(
                 Surface(
                     name: "pairing-phone",
@@ -6035,40 +5554,37 @@
                     logURL: URL(
                         fileURLWithPath: "/Users/operator/Library/Application Support/Freeside/daemon/freesided.log")))
             for (device, width) in [("mac", CGFloat(320)), ("iphone", CGFloat(390))] {
-                for (theme, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
-                    let list = UnifiedListView(
-                        store: unreachableStore,
-                        tasks: [],
-                        navigation: screenshotNavigation(selecting: nil),
-                        preferences: try screenshotListPreferences(),
-                        lastAttemptAt: unreachableAttemptAt)
-                    let view: AnyView =
-                        if device == "mac" {
-                            AnyView(
-                                VStack(spacing: 0) {
-                                    list
-                                    SidebarFooter(
-                                        freshness: .unreachable, lastUpdatedAt: nil, showsWorkStatus: false,
-                                        listLoaded: false, onOpenSettings: {}, onOpenWorkStatus: {},
-                                        onOpenUsage: {}, onLeaveWorkStatus: {})
-                                }
+                let list = UnifiedListView(
+                    store: unreachableStore,
+                    tasks: [],
+                    navigation: screenshotNavigation(selecting: nil),
+                    preferences: try screenshotListPreferences(),
+                    lastAttemptAt: unreachableAttemptAt)
+                let view: AnyView =
+                    if device == "mac" {
+                        AnyView(
+                            VStack(spacing: 0) {
+                                list
+                                SidebarFooter(
+                                    freshness: .unreachable, lastUpdatedAt: nil, showsWorkStatus: false,
+                                    listLoaded: false, onOpenSettings: {}, onOpenWorkStatus: {},
+                                    onOpenUsage: {}, onLeaveWorkStatus: {})
+                            }
+                            .frame(minHeight: 640)
+                            .background(Color.sidebarGround)
+                            .environment(\.hostDaemonStatus, unreachableHostStatus))
+                    } else {
+                        AnyView(
+                            list
                                 .frame(minHeight: 640)
                                 .background(Color.sidebarGround)
-                                .environment(\.hostDaemonStatus, unreachableHostStatus))
-                        } else {
-                            AnyView(
-                                list
-                                    .frame(minHeight: 640)
-                                    .background(Color.sidebarGround)
-                                    .environment(\.hostDaemonStatus, nil))
-                        }
-                    surfaces.append(
-                        Surface(
-                            name: "unified-list-unreachable-\(device)-\(theme)",
-                            width: width,
-                            colorScheme: scheme,
-                            view: view))
-                }
+                                .environment(\.hostDaemonStatus, nil))
+                    }
+                surfaces.append(
+                    Surface(
+                        name: "unified-list-unreachable-\(device)-light",
+                        width: width,
+                        view: view))
             }
         }
 
@@ -6078,9 +5594,9 @@
                 .init(kind: .event, label: "Implementation completed · Pass 2", recordedAt: nil),
                 .init(kind: .stageStart(nil), label: "Run submitted", recordedAt: nil),
             ]
-            return [ColorScheme.light, .dark].map { scheme in
+            return [
                 Surface(
-                    name: "task-style-\(scheme)", width: 390, colorScheme: scheme,
+                    name: "task-style-light", width: 390,
                     view: AnyView(
                         VStack(alignment: .leading, spacing: 12) {
                             StateChip(label: "Specification Approval Required", cut: .attention)
@@ -6103,7 +5619,7 @@
                             FreesideLink(title: "Open run history")
                             TimelineRail(rows: rail)
                         }.padding(24).foregroundStyle(Color.ink).background(Color.ground)))
-            }
+            ]
         }
 
         private func finalReviewFrameSurfaces(
@@ -6117,23 +5633,20 @@
                 showsValidationProgress: false,
                 now: screenshotNow)
             let width = Self.detailColumnWidth
-            return [("clean", clean), ("degraded", AttentionFixtures.degradedReady().item)].flatMap {
+            return [("clean", clean), ("degraded", AttentionFixtures.degradedReady().item)].map {
                 name, item in
-                [("light", ColorScheme.light), ("dark", ColorScheme.dark)].map { theme, scheme in
-                    Surface(
-                        name: "decision-ready-4b-\(name)-\(theme)",
-                        width: width,
-                        colorScheme: scheme,
-                        view: AnyView(
-                            detail.screenshotCard(item, at: dynamicTypeSize)))
-                }
+                Surface(
+                    name: "decision-ready-4b-\(name)-light",
+                    width: width,
+                    view: AnyView(
+                        detail.screenshotCard(item, at: dynamicTypeSize)))
             }
         }
 
         private func cardStyleSurfaces() -> [Surface] {
-            [ColorScheme.light, .dark].map { scheme in
+            [
                 Surface(
-                    name: "card-style-\(scheme)", width: 390, colorScheme: scheme,
+                    name: "card-style-light", width: 390,
                     view: AnyView(
                         VStack(alignment: .leading, spacing: 12) {
                             CardEyebrow(
@@ -6174,13 +5687,13 @@
                             FactRow(label: "Checks", chip: StateChip(label: "Degraded", cut: .attention))
                             FactRow(label: "Pull request", value: "owner/repo#7")
                         }.padding(24).foregroundStyle(Color.ink).background(Color.ground)))
-            }
+            ]
         }
 
         private func choiceListSurfaces() -> [Surface] {
-            [ColorScheme.light, .dark].map { scheme in
+            [
                 Surface(
-                    name: "choice-list-\(scheme)", width: 390, colorScheme: scheme,
+                    name: "choice-list-light", width: 390,
                     view: AnyView(
                         VStack(alignment: .leading, spacing: 22) {
                             VStack(alignment: .leading, spacing: 10) {
@@ -6211,11 +5724,12 @@
                                     ],
                                     selection: .constant("retry"))
                             }
-                        }.padding(24).foregroundStyle(Color.ink).background(Color.ground2)))
-            } + [ColorScheme.light, .dark].map(quietChoiceListSurface)
+                        }.padding(24).foregroundStyle(Color.ink).background(Color.ground2))),
+                quietChoiceListSurface(),
+            ]
         }
 
-        private func quietChoiceListSurface(_ scheme: ColorScheme) -> Surface {
+        private func quietChoiceListSurface() -> Surface {
             let options: [ChoiceList<String>.Option] = [
                 .init(
                     value: "keep", label: "Keep the two-question limit",
@@ -6229,7 +5743,7 @@
                     consequence: "Your words go in the note.", key: .writing, register: .item),
             ]
             return Surface(
-                name: "choice-list-quiet-\(scheme)", width: 390, colorScheme: scheme,
+                name: "choice-list-quiet-light", width: 390,
                 view: AnyView(
                     VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
                         ChoiceList(
@@ -6269,11 +5783,11 @@
                             command: command, taskName: prepared.entry.taskName,
                             projectName: prepared.entry.projectName)))
             }
-            return [ColorScheme.light, .dark].map { scheme in
+            return [
                 Surface(
-                    name: "task-stop-pending-\(scheme)", width: 390, colorScheme: scheme,
+                    name: "task-stop-pending-light", width: 390,
                     view: AnyView(TaskStopRecoveryView(coordinator: coordinator, rendersScrollableContent: false)))
-            }
+            ]
         }
 
         private func taskPageSurfaces(at dynamicTypeSize: DynamicTypeSize) throws -> [Surface] {
@@ -6390,27 +5904,26 @@
                 let card = DecisionDetailView(
                     store: coordinator.store, itemID: (leading ?? question).item.id, loadsAttachments: false,
                     showsValidationProgress: false)
-                for scheme in [ColorScheme.light, .dark] {
-                    let suffix = scheme == .dark ? "-dark" : ""
-                    for (width, compact, tail) in [(CGFloat?.none, false, ""), (390, true, "-390")] {
-                        surfaces.append(
-                            Surface(
-                                name: name + tail + suffix, width: width, colorScheme: scheme,
-                                nativeAppearance: true,
-                                view: AnyView(
-                                    view.screenshotContent(
-                                        timeline, disclosures: disclosures, leadingItemID: leading?.item.id,
-                                        leadingCard: leading.map {
-                                            AnyView(
-                                                card.screenshotPageCard(
-                                                    $0.item, at: dynamicTypeSize, compactLayout: compact))
-                                        },
-                                        decisionIdentifiers: leading.map {
-                                            DecisionDetailView.identifierRows(
-                                                $0.item, proposalFacts: nil, effectProposalFacts: nil)
-                                        } ?? []
-                                    )
-                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                for (width, compact, tail) in [(CGFloat?.none, false, ""), (390, true, "-390")] {
+                    let taskPage = Surface(
+                        name: name + tail, width: width, nativeAppearance: true,
+                        view: AnyView(
+                            view.screenshotContent(
+                                timeline, disclosures: disclosures, leadingItemID: leading?.item.id,
+                                leadingCard: leading.map {
+                                    AnyView(
+                                        card.screenshotPageCard(
+                                            $0.item, at: dynamicTypeSize, compactLayout: compact))
+                                },
+                                decisionIdentifiers: leading.map {
+                                    DecisionDetailView.identifierRows(
+                                        $0.item, proposalFacts: nil, effectProposalFacts: nil)
+                                } ?? []
+                            )
+                            .environment(\.executionHostNames, ExecutionHostsScreenshots.names)))
+                    surfaces.append(taskPage)
+                    if taskPage.name == "task-page-working" {
+                        surfaces.append(taskPage.inDark(named: "task-page-working-dark"))
                     }
                 }
             }
@@ -6442,33 +5955,27 @@
             let earlierFolds = TaskTimelineDisclosurePreferences(defaults: nil)
             earlierFolds.setExpanded(true, .conversation("conv-page-answered"), taskID: earlierTimeline.task_id)
             let earlierView = TaskPageView(coordinator: earlierCoordinator, snapshot: earlierTask, onOpenRun: { _ in })
-            for scheme in [ColorScheme.light, .dark] {
-                let suffix = scheme == .dark ? "-dark" : ""
-                for (width, tail) in [(CGFloat?.none, ""), (390, "-390")] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-page-earlier-conversations" + tail + suffix, width: width,
-                            colorScheme: scheme, nativeAppearance: true,
-                            view: AnyView(earlierView.screenshotContent(earlierTimeline, disclosures: earlierFolds))))
-                }
+            for (width, tail) in [(CGFloat?.none, ""), (390, "-390")] {
+                surfaces.append(
+                    Surface(
+                        name: "task-page-earlier-conversations" + tail, width: width, nativeAppearance: true,
+                        view: AnyView(earlierView.screenshotContent(earlierTimeline, disclosures: earlierFolds))))
             }
             let earlierCard = DecisionDetailView(
                 store: earlierCoordinator.store, itemID: approved.item.id, loadsAttachments: false,
                 showsValidationProgress: false, tasks: earlierCoordinator.tasks)
-            for scheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "task-page-earlier-card" + (scheme == .dark ? "-dark" : ""), colorScheme: scheme,
-                        nativeAppearance: true,
-                        view: AnyView(
-                            earlierView.screenshotContent(
-                                earlierTimeline, leadingItemID: approved.item.id,
-                                leadingCard: AnyView(
-                                    earlierCard.screenshotPageCard(approved.item, at: dynamicTypeSize)),
-                                decisionIdentifiers: DecisionDetailView.identifierRows(
-                                    approved.item, proposalFacts: nil, effectProposalFacts: nil),
-                                returnsToTask: true))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "task-page-earlier-card",
+                    nativeAppearance: true,
+                    view: AnyView(
+                        earlierView.screenshotContent(
+                            earlierTimeline, leadingItemID: approved.item.id,
+                            leadingCard: AnyView(
+                                earlierCard.screenshotPageCard(approved.item, at: dynamicTypeSize)),
+                            decisionIdentifiers: DecisionDetailView.identifierRows(
+                                approved.item, proposalFacts: nil, effectProposalFacts: nil),
+                            returnsToTask: true))))
             return surfaces
         }
 
@@ -6493,14 +6000,11 @@
                 let sheet = TaskDocumentReaderSheet(
                     request: .init(digest: digest, document: .specification(version: version)), attachments: loader,
                     content: content)
-                for scheme in [ColorScheme.light, .dark] {
-                    let suffix = scheme == .dark ? "-dark" : ""
-                    for (width, tail) in [(CGFloat(720), ""), (390, "-phone")] {
-                        surfaces.append(
-                            Surface(
-                                name: name + tail + suffix, width: width, colorScheme: scheme,
-                                view: AnyView(sheet.screenshotContent)))
-                    }
+                for (width, tail) in [(CGFloat(720), ""), (390, "-phone")] {
+                    surfaces.append(
+                        Surface(
+                            name: name + tail, width: width,
+                            view: AnyView(sheet.screenshotContent)))
                 }
             }
             return surfaces
@@ -6522,14 +6026,11 @@
             ] {
                 let sheet = TaskDocumentReaderSheet(
                     request: .init(digest: digest, document: .prompt), attachments: loader, content: content)
-                for scheme in [ColorScheme.light, .dark] {
-                    let suffix = scheme == .dark ? "-dark" : ""
-                    for (width, tail) in [(CGFloat(720), ""), (390, "-phone")] {
-                        surfaces.append(
-                            Surface(
-                                name: name + tail + suffix, width: width, colorScheme: scheme,
-                                view: AnyView(sheet.screenshotContent)))
-                    }
+                for (width, tail) in [(CGFloat(720), ""), (390, "-phone")] {
+                    surfaces.append(
+                        Surface(
+                            name: name + tail, width: width,
+                            view: AnyView(sheet.screenshotContent)))
                 }
             }
             return surfaces
@@ -6579,29 +6080,27 @@
                 if state == "uncertain", let prepared = coordinator.taskStop.prepare(taskID: snapshot.task.id) {
                     #expect(coordinator.retainTaskStop(prepared.entry))
                 }
-                for scheme in [ColorScheme.light, .dark] {
+                surfaces.append(
+                    Surface(
+                        name: "task-stop-\(state)-light", width: 390,
+                        view: AnyView(
+                            VStack(alignment: .leading, spacing: 16) {
+                                Text(snapshot.task.display_names.task.text).font(FreesideFont.title)
+                                Text(TaskDisplay.projectName(snapshot.task)).font(FreesideFont.callout)
+                                TaskActionsMenu(
+                                    coordinator: coordinator, taskID: snapshot.task.id,
+                                    confirmation: .constant(nil), completion: .constant(nil),
+                                    deletion: .constant(nil),
+                                    lineChange: .constant(nil), rendersInteractiveControls: false)
+                                TaskStopView(coordinator: coordinator, taskID: snapshot.task.id)
+                            }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
+                if state == "queued", let confirmation = coordinator.taskStop.prepare(taskID: snapshot.task.id) {
                     surfaces.append(
                         Surface(
-                            name: "task-stop-\(state)-\(scheme)", width: 390, colorScheme: scheme,
+                            name: "task-stop-confirmation-light", width: 390,
                             view: AnyView(
-                                VStack(alignment: .leading, spacing: 16) {
-                                    Text(snapshot.task.display_names.task.text).font(FreesideFont.title)
-                                    Text(TaskDisplay.projectName(snapshot.task)).font(FreesideFont.callout)
-                                    TaskActionsMenu(
-                                        coordinator: coordinator, taskID: snapshot.task.id,
-                                        confirmation: .constant(nil), completion: .constant(nil),
-                                        deletion: .constant(nil),
-                                        lineChange: .constant(nil), rendersInteractiveControls: false)
-                                    TaskStopView(coordinator: coordinator, taskID: snapshot.task.id)
-                                }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
-                    if state == "queued", let confirmation = coordinator.taskStop.prepare(taskID: snapshot.task.id) {
-                        surfaces.append(
-                            Surface(
-                                name: "task-stop-confirmation-\(scheme)", width: 390, colorScheme: scheme,
-                                view: AnyView(
-                                    TaskStopConfirmationView(
-                                        entry: confirmation.entry, rendersScrollableContent: false, onConfirm: {}))))
-                    }
+                                TaskStopConfirmationView(
+                                    entry: confirmation.entry, rendersScrollableContent: false, onConfirm: {}))))
                 }
             }
             var completable = try #require(
@@ -6618,14 +6117,12 @@
             let confirmCoordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: confirmCache)
             confirmCoordinator.store.freshness = .fresh
             if let confirmation = confirmCoordinator.taskCompletion.prepare(taskID: completable.task.id) {
-                for scheme in [ColorScheme.light, .dark] {
-                    surfaces.append(
-                        Surface(
-                            name: "task-complete-confirmation-\(scheme)", width: 390, colorScheme: scheme,
-                            view: AnyView(
-                                TaskCompletionConfirmationView(
-                                    entry: confirmation.entry, rendersScrollableContent: false, onConfirm: {}))))
-                }
+                surfaces.append(
+                    Surface(
+                        name: "task-complete-confirmation-light", width: 390,
+                        view: AnyView(
+                            TaskCompletionConfirmationView(
+                                entry: confirmation.entry, rendersScrollableContent: false, onConfirm: {}))))
             }
             let deletion = TaskDeletionModel.Confirmation(
                 entry: PendingTaskDeletion(
@@ -6639,14 +6136,12 @@
                     taskName: completable.task.display_names.task.text,
                     projectName: TaskDisplay.projectName(completable.task)),
                 isFromLabelIntake: true)
-            for scheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "task-delete-confirmation-\(scheme)", width: 390, colorScheme: scheme,
-                        view: AnyView(
-                            TaskDeletionConfirmationView(
-                                confirmation: deletion, rendersScrollableContent: false, onConfirm: {}))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "task-delete-confirmation-light", width: 390,
+                    view: AnyView(
+                        TaskDeletionConfirmationView(
+                            confirmation: deletion, rendersScrollableContent: false, onConfirm: {}))))
             var completing = TaskFixtures.confirmedStopped(completable)
             completing.task.lifecycle = .completing
             completing.task.wip = completable.task.wip
@@ -6661,21 +6156,19 @@
                     tasks: [completing]))
             let completingCoordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: completingCache)
             completingCoordinator.store.freshness = .fresh
-            for scheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "task-complete-completing-\(scheme)", width: 390, colorScheme: scheme,
-                        view: AnyView(
-                            VStack(alignment: .leading, spacing: 16) {
-                                Text(completing.task.display_names.task.text).font(FreesideFont.title)
-                                Text(TaskDisplay.projectName(completing.task)).font(FreesideFont.callout)
-                                TaskActionsMenu(
-                                    coordinator: completingCoordinator, taskID: completing.task.id,
-                                    confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
-                                    lineChange: .constant(nil), rendersInteractiveControls: false)
-                                TaskStopView(coordinator: completingCoordinator, taskID: completing.task.id)
-                            }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "task-complete-completing-light", width: 390,
+                    view: AnyView(
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(completing.task.display_names.task.text).font(FreesideFont.title)
+                            Text(TaskDisplay.projectName(completing.task)).font(FreesideFont.callout)
+                            TaskActionsMenu(
+                                coordinator: completingCoordinator, taskID: completing.task.id,
+                                confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+                                lineChange: .constant(nil), rendersInteractiveControls: false)
+                            TaskStopView(coordinator: completingCoordinator, taskID: completing.task.id)
+                        }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
             var deleting = completing
             deleting.task.lifecycle = .deleting
             let deletingCache = InMemoryCacheStore()
@@ -6688,25 +6181,23 @@
             let deletingCoordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: deletingCache)
             deletingCoordinator.store.freshness = .fresh
             let deletingRow = try #require(deletingCoordinator.unifiedList.rows.first?.taskSnapshot?.task)
-            for scheme in [ColorScheme.light, .dark] {
-                surfaces.append(
-                    Surface(
-                        name: "task-delete-deleting-\(scheme)", width: 390, colorScheme: scheme,
-                        view: AnyView(
-                            VStack(alignment: .leading, spacing: 16) {
-                                TaskRowView(
-                                    task: deletingRow, position: nil, time: .listed(deletingRow),
-                                    now: RunFixtures.screenshotInstant,
-                                    sectionRow: TaskDisplay.isActive(deletingRow)
-                                        ? TaskDisplay.workingRow(deletingRow, position: nil, stage: nil)
-                                        : TaskDisplay.finishedRow(deletingRow, position: nil))
-                                TaskActionsMenu(
-                                    coordinator: deletingCoordinator, taskID: deletingRow.id,
-                                    confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
-                                    lineChange: .constant(nil), rendersInteractiveControls: false)
-                                TaskStopView(coordinator: deletingCoordinator, taskID: deletingRow.id)
-                            }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
-            }
+            surfaces.append(
+                Surface(
+                    name: "task-delete-deleting-light", width: 390,
+                    view: AnyView(
+                        VStack(alignment: .leading, spacing: 16) {
+                            TaskRowView(
+                                task: deletingRow, position: nil, time: .listed(deletingRow),
+                                now: RunFixtures.screenshotInstant,
+                                sectionRow: TaskDisplay.isActive(deletingRow)
+                                    ? TaskDisplay.workingRow(deletingRow, position: nil, stage: nil)
+                                    : TaskDisplay.finishedRow(deletingRow, position: nil))
+                            TaskActionsMenu(
+                                coordinator: deletingCoordinator, taskID: deletingRow.id,
+                                confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+                                lineChange: .constant(nil), rendersInteractiveControls: false)
+                            TaskStopView(coordinator: deletingCoordinator, taskID: deletingRow.id)
+                        }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
             return surfaces
         }
 
@@ -6731,9 +6222,7 @@
             let popover = RolePickerLayout.popoverWidth
             let cases: [(String, CGFloat, ColorScheme, RolePicker, AgentChoiceDisplay.Catalog)] = [
                 ("role-picker-phone", phone, .light, chosen, catalog),
-                ("role-picker-phone-dark", phone, .dark, chosen, catalog),
                 ("role-picker-popover", popover, .light, chosen, catalog),
-                ("role-picker-popover-dark", popover, .dark, chosen, catalog),
                 ("role-picker-phone-default", phone, .light, lineup, catalog),
                 ("role-picker-popover-dropped", popover, .light, chosen, dropped),
                 ("role-picker-phone-change", phone, .light, change, catalog),
@@ -6885,7 +6374,7 @@
             let titledDecision = await validatedDecision(titled)
             add(
                 "task_proposal-agent_title", titled, proposalFacts: titledDecision.model.proposalFacts,
-                model: titledDecision.model, store: titledDecision.store, variants: [dark, phone, phoneDark, narrow])
+                model: titledDecision.model, store: titledDecision.store, variants: [dark, phone, narrow])
 
             let long = AttentionFixtures.followUpFilingEffectProposal()
             var longFacts = try #require(AttentionFixtures.effectProposalFacts(for: long))
@@ -6921,7 +6410,7 @@
             let rerun = await validatedDecision(publishedRerun)
             add(
                 "publish_blocked-published-rerun", publishedRerun, model: rerun.model, store: rerun.store,
-                variants: [canvas, dark, phone, phoneDark, narrow])
+                variants: [canvas, phone, narrow])
 
             add("publish_blocked-expired", AttentionFixtures.expiredPublishBlocked(), variants: [phoneDark])
 
