@@ -153,6 +153,27 @@ func TestSpecifierAdmissionResolvesNoWriterClass(t *testing.T) {
 	}
 }
 
+func TestAdmissionWithoutAWardBackendRefusesOnlyWardedLaunches(t *testing.T) {
+	t.Parallel()
+	cordoned := newInputFilesFixture(t)
+	cordoned.engine.admission.backend = nil
+	cordoned.composeCordon()
+	cordoned.setProjectExecutionMode(nil)
+	admission, admitted, err := cordoned.admitAs(t, domain.RoleImplementer)
+	if err != nil || !admitted {
+		t.Fatalf("cordoned writer: admit = %t, %v", admitted, err)
+	}
+	if admission.Backend != string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("cordoned writer placed on %s", admission.Backend)
+	}
+
+	warded := newInputFilesFixture(t)
+	warded.engine.admission.backend = nil
+	warded.setProjectExecutionMode(nil)
+	warded.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+	warded.refuseRetiredWard(t, domain.RoleSpecifier)
+}
+
 func TestSpecifierAdmissionNeedsTheStaticImagesProof(t *testing.T) {
 	t.Parallel()
 	for _, proved := range []bool{true, false} {
