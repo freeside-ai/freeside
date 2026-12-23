@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -15,27 +14,6 @@ import (
 )
 
 const signInStudio = domain.ExecutionHostID("studio")
-
-func rewindCordonAdoptions(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	execAll(t, ctx, db,
-		`DROP TABLE daemon_starts`,
-		`DELETE FROM schema_migrations WHERE name = '0178_daemon_starts.sql'`,
-		`DROP TABLE cordon_adoptions`,
-		`DELETE FROM schema_migrations WHERE name = '0177_cordon_adoptions.sql'`)
-}
-
-func rewindHostBoundSignIns(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindCordonAdoptions(t, ctx, db)
-	execAll(t, ctx, db,
-		`DROP TABLE cli_held_sign_in_lapses`,
-		`DROP TABLE cli_held_home_holds`,
-		`DROP TABLE cli_held_home_leases`,
-		`UPDATE client_enrollment_generations SET body = json_remove(body, '$.execution_host_id')`,
-		`ALTER TABLE client_enrollment_generations DROP COLUMN execution_host_id`,
-		`DELETE FROM schema_migrations WHERE name = '0176_host_bound_sign_ins.sql'`)
-}
 
 func twoHostSignIns(t *testing.T) *Store {
 	t.Helper()
@@ -477,7 +455,9 @@ func TestSignInBeforeHostsMigratesReadableAndCurrentNowhere(t *testing.T) {
 	}
 	admitted := antigravityOffers(t, "1-a", map[domain.ExecutionHostID]int{domain.DaemonHostID: 1})
 	wantPlaced(t, s, admitted, domain.DaemonHostID)
-	rewindHostBoundSignIns(t, ctx, s.db)
+	copyRowsThrough(t, s, "0176_")
+	execAll(t, ctx, s.db,
+		`UPDATE client_enrollment_generations SET body = json_remove(body, '$.execution_host_id')`)
 	if err := migrate(ctx, s.db, migrations.FS); err != nil {
 		t.Fatal(err)
 	}

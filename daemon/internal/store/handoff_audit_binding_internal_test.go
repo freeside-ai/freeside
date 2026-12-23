@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -10,25 +9,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-func rewindHandoffAuditBinding(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindTaskLineSelection(t, ctx, db)
-	for _, statement := range []string{
-		`ALTER TABLE publication_handoff_checks DROP COLUMN workflow_audit_id`,
-		`ALTER TABLE workflow_audits DROP COLUMN audited_ref`,
-		`DELETE FROM schema_migrations WHERE name = '0129_bind_handoff_check_to_audit.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestHandoffAuditBindingMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	st, check, _ := handoffCheckFixture(t)
-	rewindHandoffAuditBinding(t, ctx, st.db)
+	copyRowsThrough(t, st, "0129_")
 	var (
 		raw  []byte
 		body map[string]any

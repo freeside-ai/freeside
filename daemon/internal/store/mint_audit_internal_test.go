@@ -2,24 +2,9 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 )
-
-func rewindPublishAuditWorkflows(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindDuplicateSearches(t, ctx, db)
-	for _, statement := range []string{
-		`ALTER TABLE publish_mint_audits DROP COLUMN requested_workflows`,
-		`ALTER TABLE publish_mint_audits DROP COLUMN granted_workflows`,
-		`DELETE FROM schema_migrations WHERE name = '0136_publish_audit_workflows.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
 
 func TestEncryptedRestoreRoundTripsMintAuditIssues(t *testing.T) {
 	t.Parallel()

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -11,19 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
-
-func rewindUsagePoolCallLimit(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindDaemonReservations(t, ctx, db)
-	for _, statement := range []string{
-		`UPDATE usage_pools SET body = json_remove(body, '$.pool.max_calls_per_site')`,
-		`DELETE FROM schema_migrations WHERE name = '0143_usage_pool_call_limit.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
 
 func TestUsagePoolCallLimitMigrationWritesOne(t *testing.T) {
 	t.Parallel()
@@ -109,11 +95,10 @@ func TestUnlimitedLaunchMigrationPreservesFinitePoolsAndObservation(t *testing.T
 	if err := writeObservation(st, t, observation, observationAt); err != nil {
 		t.Fatal(err)
 	}
-	rewindHostBoundSignIns(t, ctx, st.db)
-	execAll(t, ctx, st.db,
-		`ALTER TABLE usage_pools ADD COLUMN max_parallel_executions INTEGER NOT NULL DEFAULT 1 CHECK (max_parallel_executions >= 1)`,
-		`UPDATE usage_pools SET max_parallel_executions = json_extract(body, '$.pool.max_parallel_executions')`,
-		`DELETE FROM schema_migrations WHERE name = '0175_usage_pool_unlimited_launches.sql'`)
+	copyRowsThrough(t, st, "0175_", copiedColumn{
+		table: "usage_pools", column: "max_parallel_executions",
+		value: `json_extract(body, '$.pool.max_parallel_executions')`,
+	})
 	type stored struct{ provider, at, body string }
 	snapshot := func(id domain.UsagePoolID) stored {
 		t.Helper()

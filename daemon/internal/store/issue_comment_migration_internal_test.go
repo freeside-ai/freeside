@@ -12,21 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-func rewindIssueCommentLedger(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindHandBackExternalDispositions(t, ctx, db)
-	for _, statement := range []string{
-		`DROP TABLE posted_issue_comments`,
-		`DROP TABLE issue_comment_attempts`,
-		`DROP TABLE issue_comment_intents`,
-		`DELETE FROM schema_migrations WHERE name = '0139_issue_comment_ledger.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
-
 func TestIssueCommentLedgerMigrationKeepsProposals(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -88,7 +73,7 @@ func TestIssueCommentLedgerMigrationKeepsProposals(t *testing.T) {
 		subject_handle, created_at, body FROM effect_proposal_instances ORDER BY instance_id`
 	before := queryRows(t, ctx, st.db, rowsSQL)
 
-	rewindIssueCommentLedger(t, ctx, st.db)
+	copyRowsThrough(t, st, "0139_")
 	if err := migrate(ctx, st.db, migrations.FS); err != nil {
 		t.Fatal(err)
 	}

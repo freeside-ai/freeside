@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -11,40 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
-
-func rewindAlternateAgentRetries(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindHandoffChecks(t, ctx, db)
-	for _, statement := range []string{
-		`ALTER TABLE run_hold_observations DROP COLUMN quota_alternate_agents`,
-		`DROP TABLE alternate_agent_retries`,
-		`ALTER TABLE task_lines RENAME TO task_lines_v3`,
-		`CREATE TABLE task_lines (
-			task_id TEXT NOT NULL REFERENCES tasks (id),
-			role TEXT NOT NULL CHECK (role IN ('specifier', 'implementer', 'remediator', 'reviewer')),
-			version INTEGER NOT NULL CHECK (version > 0),
-			id TEXT NOT NULL UNIQUE CHECK (id <> ''),
-			agent TEXT CHECK (agent <> ''),
-			predecessor_id TEXT,
-			source TEXT NOT NULL CHECK (source <> ''),
-			set_by TEXT NOT NULL CHECK (set_by <> ''),
-			set_at TEXT NOT NULL,
-			provenance TEXT CHECK ((source = 'router') = (provenance IS NOT NULL)),
-			cleared INTEGER NOT NULL DEFAULT 0 CHECK (cleared IN (0, 1)),
-			CHECK ((version = 1) = (predecessor_id IS NULL)),
-			CHECK ((cleared = 1) = (agent IS NULL)),
-			PRIMARY KEY (task_id, role, version)
-		) STRICT`,
-		`INSERT INTO task_lines SELECT task_id, role, version, id, agent, predecessor_id, source, set_by, set_at,
-			provenance, cleared FROM task_lines_v3`,
-		`DROP TABLE task_lines_v3`,
-		`DELETE FROM schema_migrations WHERE name = '0125_alternate_agent_retries.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 func routerProvenance(pool domain.UsagePoolID) *domain.TaskLineProvenance {
 	return &domain.TaskLineProvenance{
@@ -78,7 +43,7 @@ func TestAlternateAgentRetryMigrationKeepsTaskLines(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rewindAlternateAgentRetries(t, ctx, st.db)
+	copyRowsThrough(t, st, "0125_")
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO task_lines
 		(task_id, role, version, id, agent, predecessor_id, source, set_by, set_at, provenance, cleared)
 		VALUES (?, 'specifier', 1, 'line-x', 'claude-a', NULL, 'alternate_agent_move', 'x', ?, '{}', 0)`,
