@@ -30,6 +30,7 @@
 //   - credential_read.go reads an enrollment's current token under a read hold
 //     and returns it only when its digest matches the generation's record.
 //   - integrity_probe.go checks every enrolled store against its record.
+//   - codex_store_integrity.go observes one Codex store file for that check.
 //   - claude_usage_collector.go serves the usage that writer turns report. It
 //     holds captures in memory and makes no request.
 package credential

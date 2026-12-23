@@ -9,4 +9,7 @@
 // --auto --detach" child after a commit and other commands, which keeps
 // changing .git after the foreground command returns; maintenance.auto=false
 // stops it, and gc.auto=0 covers older git.
+//
+// workspace_clean.go holds the check that a seed checkout holds exactly its
+// commit, which reads the tree through a scratch index outside the checkout.
 package gitrun

@@ -48,8 +48,7 @@ func productionCredentialIntegrityObservers(
 			return ward.ObserveSetupTokenIntegrityIn(ctx, runtime, cfg.ExporterImage, volume, authorize, scratchParent)
 		},
 		codexStore: func(path string) (credential.CodexStoreIntegrity, error) {
-			seen, err := ward.ObserveCodexStoreIntegrity(cfg.ReviewInputRoot, path)
-			return credential.CodexStoreIntegrity(seen), err
+			return credential.ObserveCodexStoreIntegrity(cfg.ReviewInputRoot, path)
 		},
 		hostTokens: hostTokens,
 	}

@@ -9,8 +9,8 @@ import (
 	osexec "os/exec"
 
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const maxSeedEntries = 100_000
@@ -37,7 +37,7 @@ func productionHostProbes() hostProbes {
 		imageInStore: CheckImageInStore,
 		lookPath:     osexec.LookPath,
 		seedClean: func(ctx context.Context, dir string) error {
-			return ward.CheckCanonicalSeedWorkspaceClean(ctx, dir, maxSeedEntries)
+			return gitrun.CheckCanonicalSeedWorkspaceClean(ctx, dir, maxSeedEntries)
 		},
 	}
 }

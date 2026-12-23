@@ -33,6 +33,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -2042,7 +2043,7 @@ func (productionPreflightEnvironment) CheckTopicKey(dbPath string) error {
 }
 
 func (productionPreflightEnvironment) CheckSeed(ctx context.Context, seedRoot string) error {
-	return ward.CheckCanonicalSeedWorkspaceClean(ctx, seedRoot, preflightMaxSeedEntries)
+	return gitrun.CheckCanonicalSeedWorkspaceClean(ctx, seedRoot, preflightMaxSeedEntries)
 }
 
 func (productionPreflightEnvironment) InspectRepositoryAuthority(
