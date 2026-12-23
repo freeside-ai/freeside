@@ -193,8 +193,6 @@ func (c ClaudeDriverConfig) validateWriterImage() error {
 	switch {
 	case binding != nil && c.AgentImage != "":
 		return fmt.Errorf("a recipe binding and an agent image are both set: %w", domain.ErrProjectRecipeSourceAmbiguous)
-	case len(c.Served) == 0 && binding == nil && c.AgentImage == "":
-		return fmt.Errorf("-agent-image is required in claude driver mode")
 	}
 	if c.hasNoImageProject() {
 		if c.OperatingMode != domain.ModeUnattended {
@@ -647,8 +645,6 @@ type ClaudeComposition struct {
 	remediationPromptPackage        domain.Digest
 	derive                          engine.AdmissionDerivation
 	projectAuthority                engine.ProjectAuthoritySource
-	selectImage                     engine.ImageSelection
-	bindImageUpkeep                 func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
 	loops                           []repositoryLoop
 	agentBaseBumps                  agentBaseBumps
 	runConformance                  func(context.Context) error
@@ -681,59 +677,6 @@ type ClaudeComposition struct {
 	openIssues                      *publish.OpenIssueLister
 }
 
-func seedAdmittedImagePointer(
-	ctx context.Context, st *store.Store, image domain.ProjectImage, now time.Time,
-	logger *slog.Logger,
-) error {
-	var kept domain.AdmittedImagePointer
-	err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		existing, _, found, err := tx.GetAdmittedImagePointer(
-			ctx, image.RepositoryID, domain.HarnessClientClaudeCode)
-		if err != nil || found {
-			kept = existing
-			return err
-		}
-		return tx.AdvanceAdmittedImagePointer(ctx, domain.AdmittedImagePointer{
-			RepositoryID: image.RepositoryID, Repository: image.Repository,
-			Harness: domain.HarnessClientClaudeCode, ImageID: image.ID,
-			ImageRef: image.ImageRef, AdvancedAt: now,
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("seed admitted image pointer: %w", err)
-	}
-	if kept.ImageID != "" && kept.ImageID != image.ID {
-		logger.Info("admitted image pointer differs from the configured agent image; keeping the pointer",
-			"repository_id", image.RepositoryID, "pointer_image_ref", kept.ImageRef,
-			"configured_image_ref", image.ImageRef)
-	}
-	return nil
-}
-
-type ExactBaseFetcher func(ctx context.Context, dir string) (repositoryID int64, err error)
-
-func ObserveCompositionBaseInputs(
-	ctx context.Context, fetch ExactBaseFetcher, repositoryID int64, baseSHA string,
-	layout domain.ProjectImageInputLayout,
-) (domain.ProjectImageBaseInputs, error) {
-	scratch, err := os.MkdirTemp("", "freesided-project-image-base-")
-	if err != nil {
-		return domain.ProjectImageBaseInputs{}, fmt.Errorf("create base scratch: %w", err)
-	}
-	defer os.RemoveAll(scratch) //nolint:errcheck // best-effort cleanup of startup-owned observation state
-	dir := filepath.Join(scratch, "checkout")
-	fetchedID, err := fetch(ctx, dir)
-	if err != nil {
-		return domain.ProjectImageBaseInputs{}, fmt.Errorf("fetch exact base: %w", err)
-	}
-	if fetchedID != repositoryID {
-		return domain.ProjectImageBaseInputs{}, fmt.Errorf(
-			"fetched base carries repository id %d, not the configured %d: %w",
-			fetchedID, repositoryID, domain.ErrRepositoryIdentityMismatch)
-	}
-	return projectimage.ObserveBaseInputs(ctx, "git", dir, baseSHA, layout)
-}
-
 func wardEnforceableEgressProfiles() []domain.EgressProfile {
 	return []domain.EgressProfile{domain.EgressProviderOnly, domain.EgressProviderRegistry}
 }
@@ -750,7 +693,7 @@ func composeWardBackend(
 ) (ward.Runtime, ward.Config, *ward.Backend, error) {
 	runtime := cfg.containerRuntime()
 	wardConfig := ward.Config{
-		AgentImage:              string(cfg.defaultWardImage()),
+		AgentImage:              string(cfg.AgentBaseImage),
 		ExporterImage:           cfg.ExporterImage,
 		ExporterCommand:         export.HelperCommand(),
 		SeedRoot:                cfg.SeedRoot,
@@ -779,6 +722,10 @@ func composeClaudeDriver(
 	liftDrain func(context.Context) error, logger *slog.Logger,
 ) (_ *ClaudeComposition, err error) {
 	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	cfg, leftOut, err := cfg.withoutImageProjects()
+	if err != nil {
 		return nil, err
 	}
 	hostTokens, err := openClaudeTokenStore(cfg.StateDir)
@@ -817,11 +764,6 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, fmt.Errorf("remediation prompt package: %w", err)
 	}
-	prepared, err := prepareServedProjects(ctx, st, cfg)
-	if err != nil {
-		return nil, err
-	}
-	cfg = prepared.cfg
 	if err := cfg.AuthorityLock.Covers(cfg.StateRoot); err != nil {
 		return nil, fmt.Errorf("open the App authority: %w", err)
 	}
@@ -849,12 +791,11 @@ func composeClaudeDriver(
 		}
 		return checkout.RepositoryID(), nil
 	}
-	started, err := startServedProjects(ctx, st, prepared, refTipObserver(reconciler), utcNow(), logger)
+	started, err := startServedProjects(ctx, st, startedProjects{cfg: cfg, leftOut: leftOut}, refTipObserver(reconciler), utcNow(), logger)
 	if err != nil {
 		return nil, err
 	}
 	cfg = started.cfg
-	baseInputs := newBaseInputsMemo(servedBaseInputs(cfg, fetchTip), logger)
 	adapters, adapterErr := wardstore.New(st)
 	if adapterErr != nil {
 		return nil, fmt.Errorf("compose ward store adapters: %w", adapterErr)
@@ -980,9 +921,9 @@ func composeClaudeDriver(
 	}
 	wardInUse := newWardUse(st, projectAuthoritySource(cfg), cfg.served(), logger)
 	wardInUse.decideOff(ctx)
-	startImage, startOverran, unreadable, err := startUnlessWardOff(ctx, wardInUse, cfg.RunConformance, liftDrain,
-		func() (domain.ImageRef, bool, []LeftOutProject, error) {
-			return startClaudeConformance(ctx, st, backend, cfg, started.tips, baseInputs, started.seeds(),
+	startImage, startOverran, err := startUnlessWardOff(ctx, wardInUse, cfg.RunConformance, liftDrain,
+		func() (domain.ImageRef, bool, error) {
+			return startClaudeConformance(ctx, st, backend, cfg,
 				liftThenProve(liftDrain, func(runCtx context.Context, image domain.ImageRef) error {
 					return proveImage(runCtx, image, false)
 				}), logger)
@@ -990,8 +931,6 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	started = started.without(unreadable)
-	cfg = started.cfg
 	wardInUse.startServes(cfg.served())
 	hostVerification, err := ComposeHostVerificationExecutor(
 		ctx, st, cfg.HostVerification, cfg.RunConformance, logger, proveHostVerification)
@@ -1202,7 +1141,6 @@ func composeClaudeDriver(
 			})
 			return hosts, err
 		},
-		Preparation:    started.preparation,
 		Now:            func() time.Time { return time.Now().UTC() },
 		Logger:         logger,
 		Cordons:        cordons,
@@ -1253,7 +1191,7 @@ func composeClaudeDriver(
 		CredentialMode:            domain.CredentialSubscriptionContained,
 		EgressProfile:             domain.EgressProviderOnly,
 		EnforceableEgressProfiles: wardEnforceableEgressProfiles(),
-		ImageRef:                  cfg.defaultWardImage(),
+		ImageRef:                  cfg.AgentBaseImage,
 		PromptPackageDigest:       promptPackage,
 		ReviewConfigurationDigest: reviewConfigurationDigest,
 		VendorInstructions:        vendorInstructionsFor[domain.AgentVendorClaude],
@@ -1284,18 +1222,7 @@ func composeClaudeDriver(
 	if startOverran || cordonProofRetry {
 		follower.retryAdapterProof(startImage, startOverran)
 	}
-	var (
-		selectImage     engine.ImageSelection
-		bindImageUpkeep func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
-		noImageRepos    = newRepositorySet(cfg.noImageRepositoryIDs())
-	)
-	if cfg.OperatingMode == domain.ModeUnattended && cfg.hasImageProject() {
-		selector := &claudeImageSelector{
-			store: st, backend: backend, base: baseInputs, follower: follower,
-			agentBase: cfg.AgentBaseImage, noImageRepos: noImageRepos,
-		}
-		selectImage, bindImageUpkeep = selector.selectImage, selector.bindImageUpkeep
-	}
+	noImageRepos := newRepositorySet(cfg.noImageRepositoryIDs())
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
 		served: cfg, leftOut: started.leftOut, noImageRepos: noImageRepos, ward: wardInUse,
@@ -1363,20 +1290,17 @@ func composeClaudeDriver(
 		remediationPromptPackage:        remediationPromptPackage,
 		derive:                          claudeAdmissionDerivation(st),
 		projectAuthority:                projectAuthoritySource(cfg),
-		selectImage:                     selectImage,
-		bindImageUpkeep:                 bindImageUpkeep,
 		runConformance: func(runCtx context.Context) error {
 			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
 		cordon: cordonBackend, cordonCandidates: cordonCandidates, hostConfiguration: named.hostConfiguration, namedHosts: named.ids(),
 		cordonGates: hostGates,
-		Closer:      sessionGroup{cordonCloser, follower, baseInputs, driver, janitor},
+		Closer:      sessionGroup{cordonCloser, follower, driver, janitor},
 		janitor:     janitor,
 	}
 	if cfg.OperatingMode == domain.ModeUnattended && cfg.ProjectID != "" {
 		composition.readiness = composeProjectReadiness(st, cfg, reviewConfigurationDigest, projectReadinessGitHub{
 			observeTip: observeRefTip, fetchTip: fetchTip, appBotIdentity: commitAuthors,
-			baseInputs: readinessBaseInputs(cfg, baseInputs, fetchTip),
 		}, utcNow)
 	}
 	trouble.start(ctx)
@@ -1425,117 +1349,24 @@ func liftThenProve(
 
 func startUnlessWardOff(
 	ctx context.Context, ward *wardUse, runConformance bool, lift func(context.Context) error,
-	start func() (domain.ImageRef, bool, []LeftOutProject, error),
-) (startImage domain.ImageRef, overran bool, leftOut []LeftOutProject, err error) {
+	start func() (domain.ImageRef, bool, error),
+) (startImage domain.ImageRef, overran bool, err error) {
 	if !ward.isOff() {
 		return start()
 	}
 	if runConformance {
-		return "", false, nil, lift(ctx)
+		return "", false, lift(ctx)
 	}
-	return "", false, nil, nil
+	return "", false, nil
 }
 
 func startClaudeConformance(
 	ctx context.Context, st *store.Store, backend startupProofs, cfg ClaudeDriverConfig,
-	tips map[int64]domain.BaseRevision, base *baseInputsMemo, seeds map[int64]domain.ImageRef,
 	prove func(context.Context, domain.ImageRef) error, logger *slog.Logger,
-) (startImage domain.ImageRef, overran bool, leftOut []LeftOutProject, err error) {
-	startImage = cfg.defaultWardImage()
-	if cfg.OperatingMode == domain.ModeUnattended && cfg.hasImageProject() {
-		type recordedImages struct {
-			pointed     domain.ProjectImage
-			havePointer bool
-			images      []domain.ProjectImage
-		}
-		recorded := map[int64]recordedImages{}
-		var candidates []domain.ImageRef
-		if cfg.hasNoImageProject() && cfg.AgentBaseImage != "" {
-			candidates = append(candidates, cfg.AgentBaseImage)
-		}
-		if err := st.Read(ctx, func(tx *store.ReadTx) error {
-			for _, repository := range cfg.imageServedRepositories() {
-				var (
-					read recordedImages
-					err  error
-				)
-				_, read.pointed, read.havePointer, err = tx.GetAdmittedImagePointer(
-					ctx, repository.RepositoryID, domain.HarnessClientClaudeCode)
-				if err != nil {
-					return err
-				}
-				if read.images, err = tx.ListProjectImages(ctx, repository.RepositoryID); err != nil {
-					return err
-				}
-				if read.havePointer {
-					candidates = append(candidates, read.pointed.ImageRef)
-				}
-				for _, image := range read.images {
-					candidates = append(candidates, image.ImageRef)
-				}
-				recorded[repository.RepositoryID] = read
-			}
-			return nil
-		}); err != nil {
-			return "", false, nil, fmt.Errorf("read admitted images: %w", err)
-		}
-		restored, err := restoreRecordedProofs(ctx, st, backend, candidates)
-		if err != nil {
-			return "", false, nil, fmt.Errorf("restore ward backend conformance: %w", err)
-		}
-		picked := false
-		leaveOut := func(repository ServedProject, reason func(ServedProject) LeftOutProject) {
-			for _, project := range cfg.served() {
-				if project.RepositoryID == repository.RepositoryID {
-					leftOut = append(leftOut, reason(project))
-				}
-			}
-		}
-		for _, repository := range cfg.imageServedRepositories() {
-			tipSHA, read := tips[repository.RepositoryID].BaseSHA, recorded[repository.RepositoryID]
-			if read.havePointer && read.pointed.Repository != repository.Repo {
-				leaveOut(repository, func(project ServedProject) LeftOutProject {
-					return leftOutForPointer(project, read.pointed.Repository)
-				})
-				continue
-			}
-			if picked {
-				continue
-			}
-			startImage = seeds[repository.RepositoryID]
-			if read.havePointer {
-				startImage = read.pointed.ImageRef
-				selected, found, err := SelectAmongRecordedImages(read.pointed, read.images, repository.Repo, tipSHA, restored,
-					func(layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-						return base.read(ctx, repository.RepositoryID, tipSHA, layout)
-					})
-				if errors.Is(err, exec.ErrInputUnavailable) && ctx.Err() == nil {
-					leaveOut(repository, func(project ServedProject) LeftOutProject { return leftOutForBase(project, err) })
-					continue
-				}
-				if err != nil {
-					return "", false, nil, err
-				}
-				if found {
-					startImage = selected.ImageRef
-				}
-				if !found {
-					logger.Warn("no admitted project image serves the observed tip; writer attempts hold until one does",
-						"repository", repository.Repo, "tip_sha", tipSHA, "pointer_image_ref", read.pointed.ImageRef)
-				}
-			}
-			picked = true
-		}
-		if !picked && cfg.hasNoImageProject() && cfg.AgentBaseImage != "" {
-			startImage = cfg.AgentBaseImage
-			picked = true
-		}
-		if !picked {
-			return "", false, nil, leftOutErrors(leftOut)
-		}
-		logger.Info("ward writer start image", "image", startImage, "restored", restored)
-	} else if _, err := restoreRecordedProofs(ctx, st, backend, []domain.ImageRef{startImage}); err != nil {
-		return "", false, nil, fmt.Errorf("restore ward backend conformance: %w", err)
+) (startImage domain.ImageRef, overran bool, err error) {
+	startImage = cfg.AgentBaseImage
+	if _, err := restoreRecordedProofs(ctx, st, backend, []domain.ImageRef{startImage}); err != nil {
+		return "", false, fmt.Errorf("restore ward backend conformance: %w", err)
 	}
 	if cfg.RunConformance {
 		proveErr := prove(ctx, startImage)
@@ -1545,12 +1376,12 @@ func startClaudeConformance(
 				"image", startImage, "error", proveErr)
 			overran = true
 		case proveErr != nil:
-			return "", false, nil, fmt.Errorf("run ward conformance: %w", proveErr)
+			return "", false, fmt.Errorf("run ward conformance: %w", proveErr)
 		}
 	} else if cfg.OperatingMode == domain.ModeUnattended && len(backend.ProvenImages()) == 0 {
-		return "", false, nil, fmt.Errorf("restore production backend conformance: %w", errBackendConformanceUnavailable)
+		return "", false, fmt.Errorf("restore production backend conformance: %w", errBackendConformanceUnavailable)
 	}
-	return startImage, overran, leftOut, nil
+	return startImage, overran, nil
 }
 
 type codexAccessFunc func(context.Context, domain.RunID, *credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error)

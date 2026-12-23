@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -44,10 +45,25 @@ func newStoredProdFixture(t *testing.T) storedProdFixture {
 
 func (f storedProdFixture) importRunSettings(t *testing.T) {
 	t.Helper()
-	settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
-	if _, err := runSettings(t, t.Context(), "import", "-db", f.dbPath, "-settings", settingsPath,
-		"-container-bin", settingsTestContainer); err != nil {
-		t.Fatal(err)
+	importNoImageRunSettings(t, f.dbPath)
+}
+
+func importNoImageRunSettings(t *testing.T, dbPath string) {
+	t.Helper()
+	settings := deputySettingsFixture(t)
+	settings["images"].(map[string]any)["agent_base"] = deputyAgentBaseFixture
+	settingsPath, _ := writeDeputySettings(t, settings, 0o600)
+	recipe := settings["approved_recipe"].(string)
+	for _, args := range [][]string{
+		{"import", "-db", dbPath, "-settings", settingsPath, "-container-bin", settingsTestContainer},
+		{"set", "-db", dbPath, "-project", "project-widgets", "-section", "agent_image", "-clear"},
+		{"set", "-db", dbPath, "-project", "project-widgets", "-section", "recipe_binding", "-value", fmt.Sprintf(
+			`{"repository":"acme/widgets","repository_id":42,"commit_sha":%q,"recipe_digest":%q}`,
+			strings.Repeat("c", 40), recipe)},
+	} {
+		if _, err := runSettings(t, t.Context(), args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

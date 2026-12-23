@@ -92,15 +92,6 @@ func (u imageUpkeeps) all() []*engine.ImageUpkeep {
 	return upkeeps
 }
 
-func (u imageUpkeeps) pendingResolution(ctx context.Context, repositoryID int64) (*domain.ImageUpkeepHold, error) {
-	for _, served := range u {
-		if served.loop.RepositoryID == repositoryID {
-			return served.upkeep.PendingResolution(ctx)
-		}
-	}
-	return nil, nil
-}
-
 func (u imageUpkeeps) runScheduled(ctx context.Context, logger *slog.Logger) error {
 	failed := make([]error, len(u))
 	var passes sync.WaitGroup
@@ -204,22 +195,6 @@ func composeImageUpkeep(
 		},
 		Now:    cfg.Now,
 		Logger: logger.With("subsystem", "image_upkeep", "repository", loop.Repo),
-	}
-	if wiring.selectImage != nil {
-		upkeep.SubmitMaintenance = func(ctx context.Context, refusal domain.ImageUpkeepRefusal) error {
-			project, ok := ImageRepairProject(loop.Manual)
-			if !ok {
-				return fmt.Errorf("no project on repository %s is configured for manual submission: %w",
-					loop.Repo, store.ErrNotFound)
-			}
-			_, err := attention.SubmitImageRepairTask(ctx, project, refusal.ID)
-			return err
-		}
-		upkeep.MaintenancePending = func(
-			ctx context.Context, refusal domain.ImageUpkeepRefusal,
-		) (domain.Digest, domain.TaskID, bool, error) {
-			return PendingImageRepairTask(ctx, st, refusal)
-		}
 	}
 	upkeep.AdoptionPending = upkeep.PendingAdoption
 	if rebuild != nil {

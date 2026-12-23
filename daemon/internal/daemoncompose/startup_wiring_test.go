@@ -377,8 +377,16 @@ func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := schedTestStore(t)
-	seedSelectorImages(t, st, image)
 	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		if err := tx.RecordProjectImage(t.Context(), image); err != nil {
+			return err
+		}
+		if err := tx.AdvanceAdmittedImagePointer(t.Context(), domain.AdmittedImagePointer{
+			RepositoryID: image.RepositoryID, Repository: image.Repository, Harness: domain.HarnessClientClaudeCode,
+			ImageID: image.ID, ImageRef: image.ImageRef, AdvancedAt: activeResourceTestTime,
+		}); err != nil {
+			return err
+		}
 		return tx.RegisterProject(t.Context(), domain.Project{
 			ID: wiringProject, Repo: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID,
 		})
@@ -482,14 +490,11 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 	var projects []ServedProject
 	repositoryIDs := map[string]int64{}
 	for _, f := range w.served {
-		projects = append(projects, ServedProject{
-			ProjectID: f.authority.ProjectID, Repo: f.authority.Repo, RepositoryID: f.authority.RepositoryID,
-			BaseRef: f.authority.BaseRef, AgentImage: f.agentImage,
-			SettingsRevisions: &domain.SettingsRevisions{Instance: 1, Project: storeReadinessSettings(t, f)},
-		})
+		project := noImageServed(f.authority.ProjectID, f.authority.Repo, f.authority.RepositoryID, f.authority.BaseRef)
+		project.SettingsRevisions = &domain.SettingsRevisions{Instance: 1, Project: storeReadinessSettings(t, f)}
+		projects = append(projects, project)
 		repositoryIDs[f.authority.Repo] = f.authority.RepositoryID
 	}
-	base := selectorBaseInputs("a", nil)
 	w.set = composeProjectReadiness(intake.store, ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving(projects),
 		readinessReviewDigest, projectReadinessGitHub{
 			observeTip: func(_ context.Context, repo, branch string) (string, error) {
@@ -502,7 +507,6 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 				return repositoryIDs[repo], nil
 			},
 			appBotIdentity: &fakeBotIdentity{},
-			baseInputs:     readBase(base),
 		}, func() time.Time { return widgets.now })
 	for _, e := range w.set.evaluators.list() {
 		if readiness := widgets.evaluate(e); !readiness.Ready() {
@@ -519,9 +523,10 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 
 func storeReadinessSettings(t *testing.T, f *readinessFixture) int {
 	t.Helper()
-	sections := storedProject(f.authority.Repo, f.authority.RepositoryID, f.authority.BaseRef)
+	sections := storedProject(f.authority.Repo, f.authority.RepositoryID, "main")
 	sections[domain.ProjectSectionApprovedRecipe] = `"` + string(f.authority.ApprovedRecipe) + `"`
-	sections[domain.ProjectSectionAgentImage] = `"` + string(f.agentImage) + `"`
+	sections[domain.ProjectSectionRecipeBinding] = strings.ReplaceAll(
+		sections[domain.ProjectSectionRecipeBinding], storedTestDigest, string(f.authority.ApprovedRecipe))
 	var record domain.ProjectSettingsRecord
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		for _, section := range domain.AllProjectSettingsSections {

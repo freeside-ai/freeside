@@ -28,34 +28,6 @@ func TestImageRepairProjectIsTheFirstConfiguredProject(t *testing.T) {
 	}
 }
 
-func TestImageUpkeepSubmitsMaintenanceOnlyWithImageSelection(t *testing.T) {
-	t.Parallel()
-	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
-	t.Cleanup(func() { _ = st.Close() })
-	cfg := ClaudeStartupConfig{Claude: &ClaudeDriverConfig{SeedRoot: t.TempDir(), Repo: "owner/repo", RepositoryID: 7}}
-	for name, selection := range map[string]engine.ImageSelection{
-		"attended": nil,
-		"unattended": func(context.Context, domain.InvocationID, domain.BaseRevision, *domain.ImageUpkeepRefusal) (domain.ImageRef, error) {
-			return "", nil
-		},
-	} {
-		loops, err := servedLoops(t.Context(), st, cfg, &ClaudeComposition{}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		upkeeps, err := composeImageUpkeeps(st, signet.NewService(st), nil, cfg,
-			&ClaudeComposition{selectImage: selection}, nil, loops, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		upkeep := upkeeps[0].upkeep
-		submits := upkeep.SubmitMaintenance != nil && upkeep.MaintenancePending != nil
-		if submits != (selection != nil) {
-			t.Fatalf("%s composition submits maintenance = %t", name, submits)
-		}
-	}
-}
-
 func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	t.Parallel()
 	const project = domain.ProjectID("project-no-image")
@@ -116,15 +88,9 @@ func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	}
 }
 
-func TestNoProjectImageResolvesNoRecord(t *testing.T) {
+func TestAFixedAuthorityCopiesItsRecipeBinding(t *testing.T) {
 	t.Parallel()
-	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
-	_ = st.Close()
 	cfg := noImageClaudeConfig(ClaudeDriverConfig{Repo: "owner/repo", RepositoryID: 7, OperatingMode: domain.ModeUnattended})
-	prepared, err := prepareServedProjects(t.Context(), st, cfg)
-	if err != nil || len(prepared.images) != 0 || prepared.preparation != nil || len(prepared.leftOut) != 0 {
-		t.Fatalf("prepareServedProjects = %+v, %v; want nothing read", prepared, err)
-	}
 	authority := fixedProjectAuthority(cfg)
 	if authority.RecipeBinding == nil || *authority.RecipeBinding != *cfg.RecipeBinding {
 		t.Fatalf("authority binding = %+v, want %+v", authority.RecipeBinding, cfg.RecipeBinding)
@@ -159,7 +125,10 @@ func TestImageUpkeepsServeEachRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	claude := twoServedProjects()
+	claude := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{
+		imageServed("project-a", "owner/a", 1), imageServed("project-b", "owner/b", 2),
+	})
+	claude.Served[1].BaseRef = "trunk"
 	claude.SeedRoot = t.TempDir()
 	var reads, fetches []string
 	wiring := &ClaudeComposition{

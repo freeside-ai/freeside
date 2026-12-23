@@ -18,27 +18,35 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-func twoServedProjects() ClaudeDriverConfig {
-	image := func(name, fill string) domain.ImageRef {
-		return domain.ImageRef("ghcr.io/owner/" + name + "@sha256:" + strings.Repeat(fill, 64))
+func noImageServed(project domain.ProjectID, repo string, repositoryID int64, branch string) ServedProject {
+	return ServedProject{
+		ProjectID: project, Repo: repo, RepositoryID: repositoryID, BaseRef: branch,
+		RecipeBinding: &domain.RecipeBinding{
+			Repository: repo, RepositoryID: repositoryID,
+			CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest),
+		},
+		SettingsRevisions: &domain.SettingsRevisions{Instance: 3, Project: 4},
 	}
+}
+
+func imageServed(project domain.ProjectID, repo string, repositoryID int64) ServedProject {
+	return ServedProject{
+		ProjectID: project, Repo: repo, RepositoryID: repositoryID, BaseRef: "main",
+		AgentImage:        "registry.local/agent@" + storedTestDigest,
+		SettingsRevisions: &domain.SettingsRevisions{Instance: 3, Project: 4},
+	}
+}
+
+func twoServedProjects() ClaudeDriverConfig {
 	return ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{
-		{
-			ProjectID: "project-a", Repo: "owner/a", RepositoryID: 1, BaseRef: "main", AgentImage: image("a", "a"),
-			SettingsRevisions: &domain.SettingsRevisions{Instance: 3, Project: 4},
-		},
-		{
-			ProjectID: "project-b", Repo: "owner/b", RepositoryID: 2, BaseRef: "trunk", AgentImage: image("b", "b"),
-			SettingsRevisions: &domain.SettingsRevisions{Instance: 3, Project: 5},
-		},
+		noImageServed("project-a", "owner/a", 1, "main"),
+		noImageServed("project-b", "owner/b", 2, "trunk"),
 	})
 }
 
@@ -48,35 +56,10 @@ var (
 	servedNow  = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 )
 
-func servedStore(t *testing.T, projects ...ServedProject) *store.Store {
+func servedStore(t *testing.T) *store.Store {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	t.Cleanup(func() { _ = st.Close() })
-	for _, project := range projects {
-		commit, manifest := strings.Repeat("c", 40), "2"
-		if project.RepositoryID == 2 {
-			commit, manifest = strings.Repeat("d", 40), "5"
-		}
-		image, err := domain.NewProjectImage(domain.ProjectImageInput{
-			Repository: project.Repo, RepositoryID: project.RepositoryID, CommitSHA: commit,
-			RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("1", 64)),
-			PreparationCommand: []string{projectimage.PreparationPath},
-			BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("c", 64)),
-			ImageRef:           project.AgentImage,
-			Environment: &domain.ProjectImageEnvironment{
-				PackageJSONSHA256: strings.Repeat(manifest, 64), PackageLockSHA256: strings.Repeat(manifest, 64),
-				PreparationDigest: projectimage.PreparationDigest(),
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-			return tx.RecordProjectImage(t.Context(), image)
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return st
 }
 
@@ -113,16 +96,13 @@ func leftOutIDs(projects []LeftOutProject) []domain.ProjectID {
 func TestStartServesEachProjectFromItsOwnValues(t *testing.T) {
 	t.Parallel()
 	ctx, cfg, logger := t.Context(), twoServedProjects(), slog.New(slog.DiscardHandler)
-	st := servedStore(t, cfg.Served...)
-	started, err := prepareServedProjects(ctx, st, cfg)
+	st := servedStore(t)
+	started, err := startServedProjects(ctx, st, startedProjects{cfg: cfg}, servedTipReader(nil), servedNow, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started, err = startServedProjects(ctx, st, started, servedTipReader(nil), servedNow, logger); err != nil {
-		t.Fatal(err)
-	}
-	if len(started.leftOut) != 0 || !slices.Equal(started.preparation, []string{projectimage.PreparationPath}) {
-		t.Fatalf("started = %+v, want both projects served", started)
+	if len(started.leftOut) != 0 {
+		t.Fatalf("left out %+v, want both projects served", started.leftOut)
 	}
 	wantTips := map[int64]domain.BaseRevision{
 		1: {Repo: "owner/a", RepositoryID: 1, BaseRef: "main", BaseSHA: servedTipA},
@@ -137,21 +117,46 @@ func TestStartServesEachProjectFromItsOwnValues(t *testing.T) {
 			if err != nil || bound.Repo != project.Repo || bound.RepositoryID != project.RepositoryID {
 				t.Errorf("%s bound to %+v, %v", project.ProjectID, bound, err)
 			}
-			_, pointed, found, err := tx.GetAdmittedImagePointer(ctx, project.RepositoryID, domain.HarnessClientClaudeCode)
-			if err != nil || !found || pointed.ImageRef != project.AgentImage {
-				t.Errorf("%s pointer = %s, found %t, %v; want %s", project.Repo, pointed.ImageRef, found, err, project.AgentImage)
-			}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
-		base, err := conformanceBase(ctx, st, cfg, project.AgentImage)
-		if err != nil || base != wantTips[project.RepositoryID] {
-			t.Errorf("%s's image proves at %+v, %v; want %+v", project.ProjectID, base, err, wantTips[project.RepositoryID])
-		}
 	}
-	if seeds := started.seeds(); seeds[1] != cfg.Served[0].AgentImage || seeds[2] != cfg.Served[1].AgentImage {
-		t.Fatalf("seeds = %v", seeds)
+}
+
+func TestAnImageProjectIsLeftOutInEveryOperatingMode(t *testing.T) {
+	t.Parallel()
+	plain := noImageServed("project-plain", "owner/plain", 1, "main")
+	imaged := imageServed("project-imaged", "owner/imaged", 2)
+	sharing := imageServed("project-sharing", plain.Repo, plain.RepositoryID)
+	for _, mode := range []domain.OperatingMode{domain.ModeUnattended, domain.ModeAttendedDev} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			cfg := ClaudeDriverConfig{
+				OperatingMode: mode, AgentBaseImage: "registry.local/base@" + storedTestDigest,
+			}.serving([]ServedProject{imaged, plain, sharing})
+			served, leftOut, err := cfg.withoutImageProjects()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(projectIDs(served.served()), []domain.ProjectID{plain.ProjectID}) ||
+				served.ProjectID != plain.ProjectID || served.AgentImage != "" {
+				t.Fatalf("serving %v as %s on image %q, want only the project with no image",
+					projectIDs(served.served()), served.ProjectID, served.AgentImage)
+			}
+			if !slices.Equal(leftOutIDs(leftOut), []domain.ProjectID{imaged.ProjectID, sharing.ProjectID}) {
+				t.Fatalf("left out %v, want both image projects", leftOutIDs(leftOut))
+			}
+			if out := leftOut[0]; !strings.Contains(out.Cause, "project images are retired") ||
+				!strings.Contains(out.Fix, "freesided onboard owner/imaged -no-image") ||
+				!errors.Is(out.Err, domain.ErrWardRetired) {
+				t.Fatalf("left out = %+v, want the retirement and the -no-image fix", out)
+			}
+			_, _, err = cfg.serving([]ServedProject{imaged}).withoutImageProjects()
+			if !errors.Is(err, domain.ErrWardRetired) || !strings.Contains(err.Error(), "-no-image") {
+				t.Fatalf("a start with only an image project = %v, want the retirement and its fix", err)
+			}
+		})
 	}
 }
 
@@ -159,19 +164,14 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 	t.Parallel()
 	offline := errors.New("offline")
 	for name, tc := range map[string]struct {
-		unrecorded []domain.ProjectID
 		rebound    bool
 		failing    map[string]error
 		leftOut    []domain.ProjectID
 		cause, fix string
 	}{
-		"second image record": {
-			unrecorded: []domain.ProjectID{"project-b"}, leftOut: []domain.ProjectID{"project-b"},
-			cause: "project image", fix: "agent_image",
-		},
-		"first image record": {
-			unrecorded: []domain.ProjectID{"project-a"}, leftOut: []domain.ProjectID{"project-a"},
-			cause: "project image", fix: "agent_image",
+		"first base": {
+			failing: map[string]error{"owner/a": offline}, leftOut: []domain.ProjectID{"project-a"},
+			cause: "owner/a@main", fix: "GitHub App",
 		},
 		"second base": {
 			failing: map[string]error{"owner/b": offline}, leftOut: []domain.ProjectID{"project-b"},
@@ -184,21 +184,11 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 			failing: map[string]error{"owner/a": offline, "owner/b": offline},
 			leftOut: []domain.ProjectID{"project-a", "project-b"},
 		},
-		"both image records": {
-			unrecorded: []domain.ProjectID{"project-a", "project-b"},
-			leftOut:    []domain.ProjectID{"project-a", "project-b"},
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx, cfg, logger := t.Context(), twoServedProjects(), slog.New(slog.DiscardHandler)
-			var recorded []ServedProject
-			for _, project := range cfg.Served {
-				if !slices.Contains(tc.unrecorded, project.ProjectID) {
-					recorded = append(recorded, project)
-				}
-			}
-			st := servedStore(t, recorded...)
+			st := servedStore(t)
 			if tc.rebound {
 				if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 					return tx.RegisterProject(ctx, domain.Project{ID: "project-b", Repo: "owner/other", RepositoryID: 9})
@@ -206,13 +196,9 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			started, err := prepareServedProjects(ctx, st, cfg)
-			if err == nil {
-				started, err = startServedProjects(ctx, st, started, servedTipReader(tc.failing), servedNow, logger)
-			}
+			started, err := startServedProjects(ctx, st, startedProjects{cfg: cfg}, servedTipReader(tc.failing), servedNow, logger)
 			if len(tc.leftOut) == 2 {
-				if err == nil || (tc.failing != nil && !errors.Is(err, offline)) ||
-					(tc.unrecorded != nil && !errors.Is(err, projectimage.ErrComposition)) {
+				if !errors.Is(err, offline) {
 					t.Fatalf("a start with no project left = %v, want its projects' errors", err)
 				}
 				return
@@ -239,11 +225,7 @@ func TestStartLeavesOutAProjectItsOwnChecksRefuse(t *testing.T) {
 	st := servedStore(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := prepareServedProjects(ctx, st, twoServedProjects()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a canceled start = %v, want it to fail", err)
-	}
-	cfg := twoServedProjects()
-	if _, err := startServedProjects(ctx, st, startedProjects{cfg: cfg}, servedTipReader(nil), servedNow,
+	if _, err := startServedProjects(ctx, st, startedProjects{cfg: twoServedProjects()}, servedTipReader(nil), servedNow,
 		slog.New(slog.DiscardHandler)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a canceled start = %v, want it to fail", err)
 	}
@@ -257,13 +239,9 @@ func TestStartReadsASharedRepositoryOnce(t *testing.T) {
 	second.ProjectID = "project-a2"
 	cfg := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{first, second})
 	for _, failing := range []error{nil, errors.New("offline")} {
-		st := servedStore(t, first)
-		prepared, err := prepareServedProjects(ctx, st, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
+		st := servedStore(t)
 		reads := 0
-		started, err := startServedProjects(ctx, st, prepared, func(context.Context, string, string) (string, error) {
+		started, err := startServedProjects(ctx, st, startedProjects{cfg: cfg}, func(context.Context, string, string) (string, error) {
 			reads++
 			return servedTipA, failing
 		}, servedNow, logger)
@@ -282,161 +260,6 @@ func TestStartReadsASharedRepositoryOnce(t *testing.T) {
 	}
 }
 
-func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
-	t.Parallel()
-	failure := errors.New("fetch failed")
-	for name, tc := range map[string]struct {
-		failing   []int64
-		renamed   []int64
-		wantStart int
-		leftOut   []domain.ProjectID
-		wantErr   []error
-	}{
-		"both readable":     {},
-		"first unreadable":  {failing: []int64{1}, wantStart: 1, leftOut: []domain.ProjectID{"project-a"}},
-		"second unreadable": {failing: []int64{2}},
-		"none readable":     {failing: []int64{1, 2}, wantErr: []error{failure, exec.ErrInputUnavailable}},
-		"first renamed":     {renamed: []int64{1}, wantStart: 1, leftOut: []domain.ProjectID{"project-a"}},
-		"second renamed":    {renamed: []int64{2}, leftOut: []domain.ProjectID{"project-b"}},
-		"both renamed":      {renamed: []int64{1, 2}, wantErr: []error{domain.ErrRepositoryIdentityMismatch}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx, cfg, logger := t.Context(), twoServedProjects(), slog.New(slog.DiscardHandler)
-			st := servedStore(t, cfg.Served...)
-			prepared, err := prepareServedProjects(ctx, st, cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			started, err := startServedProjects(ctx, st, prepared, servedTipReader(nil), servedNow, logger)
-			if err != nil {
-				t.Fatal(err)
-			}
-			started.cfg.Served = slices.Clone(started.cfg.Served)
-			for i := range started.cfg.Served {
-				if slices.Contains(tc.renamed, started.cfg.Served[i].RepositoryID) {
-					started.cfg.Served[i].Repo += "-renamed"
-				}
-			}
-			ward := newFakeWard()
-			for _, project := range cfg.Served {
-				recordConformance(t, st, ward, project.AgentImage, domain.ConformancePassed)
-			}
-			tips := map[int64]string{1: servedTipA, 2: servedTipB}
-			memo := newBaseInputsMemo(func(
-				_ context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
-			) (domain.ProjectImageBaseInputs, error) {
-				if slices.Contains(tc.failing, repositoryID) {
-					return domain.ProjectImageBaseInputs{}, failure
-				}
-				if baseSHA != tips[repositoryID] {
-					t.Errorf("repository %d read at %s", repositoryID, baseSHA)
-				}
-				manifest := map[int64]string{1: "2", 2: "5"}[repositoryID]
-				return domain.ProjectImageBaseInputs{
-					CommitSHA:         baseSHA,
-					PackageJSONSHA256: strings.Repeat(manifest, 64), PackageLockSHA256: strings.Repeat(manifest, 64),
-				}, nil
-			}, logger)
-			start, _, leftOut, err := startClaudeConformance(ctx, st, ward, started.cfg, started.tips, memo, started.seeds(),
-				refuseProof(t), logger)
-			for _, want := range tc.wantErr {
-				if !errors.Is(err, want) {
-					t.Fatalf("start = %v, want %v", err, want)
-				}
-			}
-			if tc.wantErr != nil {
-				return
-			}
-			if err != nil || start != cfg.Served[tc.wantStart].AgentImage || !slices.Equal(leftOutIDs(leftOut), tc.leftOut) {
-				t.Fatalf("start = %s, left out %v, %v; want %s and %v",
-					start, leftOutIDs(leftOut), err, cfg.Served[tc.wantStart].AgentImage, tc.leftOut)
-			}
-			want := []string{string(cfg.Served[0].AgentImage), string(cfg.Served[1].AgentImage)}
-			if got := ward.ProvenImages(); !slices.Equal(got, want) {
-				t.Fatalf("restored %v, want both repositories' proofs %v", got, want)
-			}
-		})
-	}
-}
-
-func TestBaseInputsAreReadPerServedRepository(t *testing.T) {
-	t.Parallel()
-	cfg := twoServedProjects()
-	var fetched []string
-	fetch := func(_ context.Context, repo, branch, _, _ string) (int64, error) {
-		fetched = append(fetched, repo+"@"+branch)
-		return 0, errors.New("stop at the fetch")
-	}
-	observe := servedBaseInputs(cfg, fetch)
-	for _, repositoryID := range []int64{1, 2} {
-		if _, err := observe(t.Context(), repositoryID, servedTipA, domain.ProjectImageInputLayout{}); err == nil {
-			t.Fatal("a failed fetch read base inputs")
-		}
-	}
-	if !slices.Equal(fetched, []string{"owner/a@main", "owner/b@trunk"}) {
-		t.Fatalf("fetched %v, want each repository's own base", fetched)
-	}
-	if _, err := observe(t.Context(), 9, servedTipA, domain.ProjectImageInputLayout{}); !errors.Is(err, exec.ErrInputUnavailable) {
-		t.Fatalf("an unserved repository's base = %v, want input_unavailable", err)
-	}
-
-	memo := newBaseInputsMemo(func(
-		_ context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error) {
-		return domain.ProjectImageBaseInputs{
-			CommitSHA: baseSHA, PackageJSONSHA256: strings.Repeat(map[int64]string{1: "1", 2: "2"}[repositoryID], 64),
-		}, nil
-	}, slog.New(slog.DiscardHandler))
-	for repositoryID, want := range map[int64]string{1: "1", 2: "2"} {
-		for range 2 {
-			inputs, err := memo.read(t.Context(), repositoryID, servedTipA, domain.ProjectImageInputLayout{})
-			if err != nil || inputs.PackageJSONSHA256 != strings.Repeat(want, 64) {
-				t.Fatalf("repository %d at a shared commit = %+v, %v", repositoryID, inputs, err)
-			}
-		}
-	}
-}
-
-func TestSelectionReadsTheRunsOwnRepository(t *testing.T) {
-	t.Parallel()
-	ctx, cfg, logger := t.Context(), twoServedProjects(), slog.New(slog.DiscardHandler)
-	st := servedStore(t, cfg.Served...)
-	started, err := prepareServedProjects(ctx, st, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if started, err = startServedProjects(ctx, st, started, servedTipReader(nil), servedNow, logger); err != nil {
-		t.Fatal(err)
-	}
-	var proved []domain.ImageRef
-	memo := newBaseInputsMemo(func(
-		_ context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error) {
-		fill := map[int64]string{1: "2", 2: "5"}[repositoryID]
-		return domain.ProjectImageBaseInputs{
-			CommitSHA: baseSHA, PackageJSONSHA256: strings.Repeat(fill, 64), PackageLockSHA256: strings.Repeat(fill, 64),
-		}, nil
-	}, logger)
-	for _, project := range cfg.Served {
-		proved = append(proved, project.AgentImage)
-	}
-	for _, project := range cfg.Served {
-		selected := func() (domain.ProjectImage, bool, error) {
-			return selectRecordedImage(
-				ctx, st, project.Repo, project.RepositoryID, started.tips[project.RepositoryID], proved, memo)
-		}
-		image, found, err := selected()
-		if errors.Is(err, engine.ErrBaseInputsPending) {
-			memo.fetches.Wait()
-			image, found, err = selected()
-		}
-		if err != nil || !found || image.ImageRef != project.AgentImage {
-			t.Errorf("%s selects %s, found %t, %v; want %s", project.Repo, image.ImageRef, found, err, project.AgentImage)
-		}
-	}
-}
-
 func TestReadinessIsComposedPerServedProject(t *testing.T) {
 	t.Parallel()
 	cfg := twoServedProjects()
@@ -446,32 +269,9 @@ func TestReadinessIsComposedPerServedProject(t *testing.T) {
 		t.Fatalf("evaluators for %v, want %v", set.projects(), projectIDs(cfg.Served))
 	}
 	for at, e := range set.evaluators.list() {
-		if e.agentImage != cfg.Served[at].AgentImage || e.composed != cfg.Served[at].SettingsRevisions {
-			t.Errorf("%s evaluates %s at %v, want its own image and revisions", e.project, e.agentImage, e.composed)
+		if e.composed != cfg.Served[at].SettingsRevisions {
+			t.Errorf("%s evaluates at %v, want its own revisions", e.project, e.composed)
 		}
-	}
-	var memoRead []int64
-	memo := newBaseInputsMemo(func(
-		_ context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error) {
-		memoRead = append(memoRead, repositoryID)
-		return domain.ProjectImageBaseInputs{CommitSHA: baseSHA}, nil
-	}, slog.New(slog.DiscardHandler))
-	var fetched []string
-	read := readinessBaseInputs(cfg, memo, func(_ context.Context, repo, branch, _, _ string) (int64, error) {
-		fetched = append(fetched, repo+"@"+branch)
-		return 0, errors.New("stop at the fetch")
-	})
-	for _, repository := range []readinessRepository{
-		{repo: "owner/a", repositoryID: 1, baseRef: "main"},
-		{repo: "owner/b", repositoryID: 2, baseRef: "trunk"},
-		{repo: "owner/b", repositoryID: 2, baseRef: "dev"},
-		{repo: "owner/c", repositoryID: 3, baseRef: "main"},
-	} {
-		_, _ = read(t.Context(), repository, servedTipA, domain.ProjectImageInputLayout{})
-	}
-	if !slices.Equal(memoRead, []int64{1, 2}) || !slices.Equal(fetched, []string{"owner/b@dev", "owner/c@main"}) {
-		t.Fatalf("memo read %v and fetched %v", memoRead, fetched)
 	}
 }
 
@@ -512,45 +312,14 @@ func TestServedProjectsAreValidated(t *testing.T) {
 		change func(*ClaudeDriverConfig)
 		ok     bool
 	}{
-		"two projects":    {change: func(*ClaudeDriverConfig) {}, ok: true},
-		"another first":   {change: func(c *ClaudeDriverConfig) { c.ProjectID = "project-b" }},
-		"a project twice": {change: func(c *ClaudeDriverConfig) { c.Served[1].ProjectID = "project-a" }},
-		"one without image": {
-			change: func(c *ClaudeDriverConfig) {
-				c.Served[1].AgentImage, c.Served[1].RecipeBinding = "", &domain.RecipeBinding{}
-			},
-			ok: true,
-		},
-		"first without image, second with image": {
-			change: func(c *ClaudeDriverConfig) {
-				c.Served[0].AgentImage, c.AgentImage = "", ""
-				c.Served[0].RecipeBinding, c.RecipeBinding = &domain.RecipeBinding{}, &domain.RecipeBinding{}
-			},
-			ok: true,
-		},
-		"two without image": {
-			change: func(c *ClaudeDriverConfig) {
-				c.Served[0].AgentImage, c.AgentImage = "", ""
-				c.Served[0].RecipeBinding, c.RecipeBinding = &domain.RecipeBinding{}, &domain.RecipeBinding{}
-				c.Served[1].AgentImage, c.Served[1].RecipeBinding = "", &domain.RecipeBinding{}
-			},
-			ok: true,
-		},
-		"one repository both with and without image": {
-			change: func(c *ClaudeDriverConfig) {
-				c.Served[1].RepositoryID, c.Served[1].Repo, c.Served[1].BaseRef = 1, "owner/a", "main"
-				c.Served[1].AgentImage, c.Served[1].RecipeBinding = "", &domain.RecipeBinding{}
-			},
-		},
-		"no image, bound, alone": {change: func(c *ClaudeDriverConfig) {
-			*c = c.serving(c.Served[:1])
-			c.Served[0].AgentImage, c.AgentImage = "", ""
-			c.Served[0].RecipeBinding, c.RecipeBinding = &domain.RecipeBinding{}, &domain.RecipeBinding{}
-		}, ok: true},
-		"no repository":        {change: func(c *ClaudeDriverConfig) { c.Served[1].RepositoryID = 0 }},
-		"a malformed name":     {change: func(c *ClaudeDriverConfig) { c.Served[1].Repo = "owner" }},
-		"a malformed branch":   {change: func(c *ClaudeDriverConfig) { c.Served[1].BaseRef = "-x" }},
-		"one ID, two branches": {change: func(c *ClaudeDriverConfig) { c.Served[1].RepositoryID, c.Served[1].Repo = 1, "owner/a" }},
+		"two projects":           {change: func(*ClaudeDriverConfig) {}, ok: true},
+		"another first":          {change: func(c *ClaudeDriverConfig) { c.ProjectID = "project-b" }},
+		"a project twice":        {change: func(c *ClaudeDriverConfig) { c.Served[1].ProjectID = "project-a" }},
+		"an image and a binding": {change: func(c *ClaudeDriverConfig) { c.Served[1].AgentImage = "registry.local/agent" }},
+		"no repository":          {change: func(c *ClaudeDriverConfig) { c.Served[1].RepositoryID = 0 }},
+		"a malformed name":       {change: func(c *ClaudeDriverConfig) { c.Served[1].Repo = "owner" }},
+		"a malformed branch":     {change: func(c *ClaudeDriverConfig) { c.Served[1].BaseRef = "-x" }},
+		"one ID, two branches":   {change: func(c *ClaudeDriverConfig) { c.Served[1].RepositoryID, c.Served[1].Repo = 1, "owner/a" }},
 	} {
 		cfg := twoServedProjects()
 		tc.change(&cfg)
@@ -572,174 +341,27 @@ func TestAStoreCompositionServesNoFixedAuthority(t *testing.T) {
 	}
 }
 
-func TestAStoreCompositionServesNoImageProjectsAlongsideImageProjects(t *testing.T) {
+func TestAStoreCompositionServesEachProjectsStoredAuthority(t *testing.T) {
 	t.Parallel()
-	const noImageA, noImageB, imaged = domain.ProjectID("project-gadgets"), domain.ProjectID("project-tools"), domain.ProjectID("project-widgets")
 	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		noImageA: storedNoImageProject("acme/gadgets", 41),
-		noImageB: storedNoImageProject("acme/tools", 43),
-		imaged:   storedProject("acme/widgets", 42, "main"),
+		"project-gadgets": storedProject("acme/gadgets", 41, "main"),
+		"project-tools":   storedProject("acme/tools", 43, "main"),
 	})
-	revisions := &domain.SettingsRevisions{Instance: 1, Project: 1}
-	mixed := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{
-		{
-			ProjectID: noImageA, Repo: "acme/gadgets", RepositoryID: 41, BaseRef: "main",
-			RecipeBinding:     &domain.RecipeBinding{Repository: "acme/gadgets", RepositoryID: 41, CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest)},
-			SettingsRevisions: revisions,
-		},
-		{
-			ProjectID: noImageB, Repo: "acme/tools", RepositoryID: 43, BaseRef: "main",
-			RecipeBinding:     &domain.RecipeBinding{Repository: "acme/tools", RepositoryID: 43, CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest)},
-			SettingsRevisions: revisions,
-		},
-		{
-			ProjectID: imaged, Repo: "acme/widgets", RepositoryID: 42, BaseRef: "main",
-			AgentImage: "registry.local/agent-42@" + storedTestDigest, SettingsRevisions: revisions,
-		},
+	cfg := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{
+		noImageServed("project-gadgets", "acme/gadgets", 41, "main"), noImageServed("project-tools", "acme/tools", 43, "main"),
 	})
-	for _, project := range []domain.ProjectID{noImageA, noImageB, imaged} {
+	for _, project := range cfg.Served {
 		var authority engine.ProjectAuthority
 		err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 			var err error
-			authority, err = projectAuthoritySource(mixed)(t.Context(), tx, project)
+			authority, err = projectAuthoritySource(cfg)(t.Context(), tx, project.ProjectID)
 			return err
 		})
-		if err != nil || authority.ProjectID != project {
-			t.Errorf("%s: %+v, %v; want its stored authority", project, authority, err)
-		}
-		if wantNoImage := project != imaged; (authority.RecipeBinding != nil) != wantNoImage {
-			t.Errorf("%s: recipe binding present = %t, want %t", project, authority.RecipeBinding != nil, wantNoImage)
+		if err != nil || authority.ProjectID != project.ProjectID || authority.Repo != project.Repo || authority.RecipeBinding == nil {
+			t.Errorf("%s: %+v, %v; want its stored authority", project.ProjectID, authority, err)
 		}
 	}
 }
-
-func TestPrepareChecksNoImageRecordForAnAttendedOrNoImageStart(t *testing.T) {
-	t.Parallel()
-	attended := twoServedProjects()
-	attended.OperatingMode = domain.ModeAttendedDev
-	noImage := noImageClaudeConfig(ClaudeDriverConfig{
-		OperatingMode: domain.ModeUnattended, ProjectID: "project-a", Repo: "owner/a", RepositoryID: 1, BaseRef: "main",
-	})
-	for name, cfg := range map[string]ClaudeDriverConfig{"attended": attended, "no project image": noImage} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-			started, err := prepareServedProjects(t.Context(), st, cfg)
-			if err != nil || len(started.images) != 0 || started.preparation != nil {
-				t.Fatalf("start with no recorded image: %+v, %v; want nothing checked or prepared", started, err)
-			}
-		})
-	}
-}
-
-func TestMixedCompositionPreparesSelectsAndUpkeepsPerProject(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	imageRef := domain.ImageRef("registry.local/agent-b@sha256:" + strings.Repeat("b", 64))
-	baseImage := domain.ImageRef("registry.local/agent-base@sha256:" + strings.Repeat("f", 64))
-	revisions := &domain.SettingsRevisions{Instance: 1, Project: 1}
-	cfg := ClaudeDriverConfig{
-		OperatingMode: domain.ModeUnattended, SeedRoot: t.TempDir(),
-		AgentBaseImage: baseImage,
-		ApprovedRecipe: domain.Digest(storedTestDigest),
-	}.serving([]ServedProject{
-		{
-			ProjectID: "project-no-a", Repo: "owner/no-a", RepositoryID: 11, BaseRef: "main",
-			RecipeBinding: &domain.RecipeBinding{
-				Repository: "owner/no-a", RepositoryID: 11,
-				CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest),
-			},
-			SettingsRevisions: revisions,
-		},
-		{
-			ProjectID: "project-no-b", Repo: "owner/no-b", RepositoryID: 13, BaseRef: "main",
-			RecipeBinding: &domain.RecipeBinding{
-				Repository: "owner/no-b", RepositoryID: 13,
-				CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest),
-			},
-			SettingsRevisions: revisions,
-		},
-		{ProjectID: "project-img", Repo: "owner/img", RepositoryID: 12, BaseRef: "main", AgentImage: imageRef, SettingsRevisions: revisions},
-	})
-	if err := cfg.validateWriterImage(); err != nil {
-		t.Fatalf("validateWriterImage: %v", err)
-	}
-	if err := cfg.validateServed(); err != nil {
-		t.Fatalf("validateServed: %v", err)
-	}
-	imagedProject := ServedProject{
-		ProjectID: "project-img", Repo: "owner/img", RepositoryID: 12, BaseRef: "main", AgentImage: imageRef,
-	}
-	st := servedStore(t, imagedProject)
-	started, err := prepareServedProjects(ctx, st, cfg)
-	if err != nil {
-		t.Fatalf("prepareServedProjects: %v", err)
-	}
-	if len(started.leftOut) != 0 || len(started.images) != 1 || started.images["project-img"].ImageRef != imageRef {
-		t.Fatalf("prepared = %+v, want only project-img resolved and none left out", started)
-	}
-	seeds := started.seeds()
-	if len(seeds) != 1 || seeds[12] != imageRef {
-		t.Fatalf("seeds = %+v, want only repository 12", seeds)
-	}
-	startup := ClaudeStartupConfig{Claude: &cfg}
-	loops, err := servedLoops(ctx, st, startup, &ClaudeComposition{}, nil)
-	if err != nil {
-		t.Fatalf("servedLoops: %v", err)
-	}
-	upkeeps, err := composeImageUpkeeps(st, signet.NewService(st), nil, startup, &ClaudeComposition{}, nil, loops, nil)
-	if err != nil {
-		t.Fatalf("composeImageUpkeeps: %v", err)
-	}
-	if len(upkeeps) != 1 || upkeeps[0].upkeep.RepositoryID != 12 {
-		t.Fatalf("upkeeps = %+v, want one upkeep for repository 12 only", upkeeps)
-	}
-	trigger := newImageUpkeepTrigger(upkeeps.all()...)
-	advance := upkeepTipAdvance(newRepositorySet(cfg.noImageRepositoryIDs()), trigger)
-	for _, repoID := range []int64{11, 13, 12} {
-		if err := advance(ctx, domain.RepositoryTipObservation{
-			RepositoryID: repoID, TipSHA: strings.Repeat("1", 40),
-		}); err != nil {
-			t.Fatalf("upkeepTipAdvance(%d): %v", repoID, err)
-		}
-	}
-	if err := seedAdmittedImagePointer(ctx, st, started.images["project-img"], servedNow, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	ward := fakeProvenImages{proven: []string{string(baseImage), string(imageRef)}}
-	follower := newConformanceFollower(followerConfig{Start: imageRef})
-	t.Cleanup(func() { _ = follower.Close(ctx) })
-	selector := &claudeImageSelector{
-		store: st, backend: ward, follower: follower,
-		base: newBaseInputsMemo(func(context.Context, int64, string, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-			return domain.ProjectImageBaseInputs{}, nil
-		}, nil),
-		agentBase:    baseImage,
-		noImageRepos: newRepositorySet(cfg.noImageRepositoryIDs()),
-	}
-	for _, tc := range []struct {
-		repo   string
-		repoID int64
-		want   domain.ImageRef
-	}{
-		{"owner/no-a", 11, baseImage},
-		{"owner/no-b", 13, baseImage},
-		{"owner/img", 12, imageRef},
-	} {
-		got, err := selector.selectImage(ctx, "inv-1", domain.BaseRevision{
-			Repo: tc.repo, RepositoryID: tc.repoID, BaseRef: "main", BaseSHA: started.images["project-img"].CommitSHA,
-		}, nil)
-		if err != nil || got != tc.want {
-			t.Errorf("selectImage(%s) = %s, %v; want %s", tc.repo, got, err, tc.want)
-		}
-	}
-}
-
-type fakeProvenImages struct {
-	proven []string
-}
-
-func (f fakeProvenImages) ProvenImages() []string { return f.proven }
 
 func movedAuthorities(moved ...domain.ProjectID) engine.ProjectAuthoritySource {
 	return func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
@@ -759,8 +381,7 @@ func TestTheWardIsOffOnlyWhenEveryProjectsAuthorityReadsMovedWithNoImage(t *test
 	t.Parallel()
 	gadgets := ServedProject{ProjectID: "project-gadgets", RecipeBinding: &domain.RecipeBinding{}}
 	tools := ServedProject{ProjectID: "project-tools", RecipeBinding: &domain.RecipeBinding{}}
-	widgets := ServedProject{ProjectID: "project-widgets", AgentImage: "registry.local/agent"}
-	bothMoved := movedAuthorities(gadgets.ProjectID, tools.ProjectID, widgets.ProjectID)
+	bothMoved := movedAuthorities(gadgets.ProjectID, tools.ProjectID)
 	refused := func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
 		authority, _ := bothMoved(ctx, tx, project)
 		if project == tools.ProjectID {
@@ -780,7 +401,6 @@ func TestTheWardIsOffOnlyWhenEveryProjectsAuthorityReadsMovedWithNoImage(t *test
 		wantOff bool
 	}{
 		"every project moved with no image":         {source: bothMoved, served: []ServedProject{gadgets, tools}, wantOff: true},
-		"one project with an image":                 {source: bothMoved, served: []ServedProject{gadgets, widgets}},
 		"one project not moved":                     {source: movedAuthorities(gadgets.ProjectID), served: []ServedProject{gadgets, tools}},
 		"one authority read refused":                {source: refused, served: []ServedProject{gadgets, tools}},
 		"a moved project whose settings name image": {source: gainedImage, served: []ServedProject{gadgets}},
@@ -795,36 +415,20 @@ func TestTheWardIsOffOnlyWhenEveryProjectsAuthorityReadsMovedWithNoImage(t *test
 			if off := ward.decideOff(t.Context()); off != tc.wantOff || ward.isOff() != tc.wantOff {
 				t.Fatalf("ward off = %t and reads %t, want %t", off, ward.isOff(), tc.wantOff)
 			}
-			ward.add(widgets)
+			ward.add(ServedProject{ProjectID: "project-late", RecipeBinding: &domain.RecipeBinding{}})
 			if off := ward.decideOff(t.Context()); off != tc.wantOff {
-				t.Fatalf("ward off after an image project joined = %t, want %t: off holds until a restart", off, tc.wantOff)
+				t.Fatalf("ward off after an unmoved project joined = %t, want %t: off holds until a restart", off, tc.wantOff)
 			}
 		})
-	}
-}
-
-func TestAnImageProjectTheStartLeavesOutDoesNotKeepTheWardInUse(t *testing.T) {
-	t.Parallel()
-	gadgets := ServedProject{ProjectID: "project-gadgets", RecipeBinding: &domain.RecipeBinding{}}
-	widgets := ServedProject{ProjectID: "project-widgets", AgentImage: "registry.local/agent"}
-	started := startedProjects{cfg: ClaudeDriverConfig{Served: []ServedProject{gadgets, widgets}}}
-	use := testWardUse(t, storedDecisionStore(t, nil), movedAuthorities(gadgets.ProjectID), started.cfg.served()...)
-	if use.decideOff(t.Context()) {
-		t.Fatal("ward off while the start still serves an image project")
-	}
-	started = started.without([]LeftOutProject{{ProjectID: widgets.ProjectID}})
-	use.startServes(started.cfg.served())
-	if !use.decideOff(t.Context()) {
-		t.Fatal("ward in use for an image project the start left out")
 	}
 }
 
 func TestAProjectServedLiveKeepsTheWardInUseUntilItMoves(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-gadgets": storedNoImageProject("acme/gadgets", 41),
-		"project-tools":   storedNoImageProject("acme/tools", 43),
-	}, nil, "project-gadgets")
+		"project-gadgets": storedProject("acme/gadgets", 41, "main"),
+		"project-tools":   storedProject("acme/tools", 43, "main"),
+	}, "project-gadgets")
 	move := func(project domain.ProjectID) {
 		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 			return tx.RecordProjectCordonedMode(t.Context(), domain.ProjectCordonedMode{ProjectID: project, MovedAt: &servedNow})
@@ -861,7 +465,7 @@ type liveFixture struct {
 
 func newLiveFixture(
 	t *testing.T, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
-	startLeftOut []LeftOutProject, enabled ...domain.ProjectID,
+	enabled ...domain.ProjectID,
 ) *liveFixture {
 	t.Helper()
 	st := storedDecisionStore(t, projects)
@@ -896,7 +500,7 @@ func newLiveFixture(
 		f.moves.add(project.ProjectID)
 	}
 	f.ward = newWardUse(st, StoredProjectAuthority, cfg.served(), slog.New(slog.DiscardHandler))
-	f.live = newLiveServedProjects(st, cfg, startLeftOut, f.readiness, f.moves,
+	f.live = newLiveServedProjects(st, cfg, f.readiness, f.moves,
 		newRepositorySet(cfg.noImageRepositoryIDs()), f.ward, f.observeTip, &sync.Mutex{},
 		func() time.Time { return servedNow }, slog.New(slog.DiscardHandler))
 	f.live.servingRepositories(func(id int64) { f.guarded = append(f.guarded, id) })
@@ -976,9 +580,9 @@ func TestLivePassServesAndStopsANoImageProjectWithoutARestart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-			"project-gadgets": storedNoImageProject("acme/gadgets", 41),
-			"project-tools":   storedNoImageProject("acme/tools", 43),
-		}, nil, "project-gadgets")
+			"project-gadgets": storedProject("acme/gadgets", 41, "main"),
+			"project-tools":   storedProject("acme/tools", 43, "main"),
+		}, "project-gadgets")
 		ctx, cancel := context.WithCancel(t.Context())
 		var loops sync.WaitGroup
 		loops.Go(func() {
@@ -1025,8 +629,8 @@ func TestLivePassServesAndStopsANoImageProjectWithoutARestart(t *testing.T) {
 func TestLivePassFollowsARepositoryEdit(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-gadgets": storedNoImageProject("acme/gadgets", 41),
-	}, nil, "project-gadgets")
+		"project-gadgets": storedProject("acme/gadgets", 41, "main"),
+	}, "project-gadgets")
 	f.setSection("project-gadgets", domain.ProjectSectionRepository,
 		map[string]any{"repo": "acme/gadgets", "repository_id": 41, "base_ref": "trunk"})
 	f.pass()
@@ -1040,35 +644,36 @@ func TestLivePassFollowsARepositoryEdit(t *testing.T) {
 	f.setSection("project-gadgets", domain.ProjectSectionRecipeBinding, nil)
 	f.setSection("project-gadgets", domain.ProjectSectionAgentImage, "registry.local/agent-41@"+storedTestDigest)
 	f.pass()
+	if card := f.leftOutCards()["project-gadgets"]; f.serves("project-gadgets", 41) ||
+		!strings.Contains(card, "project images are retired") {
+		t.Fatalf("after gaining a project image: readiness for %v, card %q; want it left out for the retirement",
+			f.readiness.projects(), card)
+	}
+	f.setSection("project-gadgets", domain.ProjectSectionAgentImage, nil)
+	f.setSection("project-gadgets", domain.ProjectSectionRecipeBinding, json.RawMessage(
+		storedProject("acme/gadgets", 41, "main")[domain.ProjectSectionRecipeBinding]))
+	f.pass()
 	if !f.serves("project-gadgets", 41) || len(f.leftOutCards()) != 0 {
-		t.Fatalf("after gaining a project image: readiness for %v, cards %v; want it served as started until a restart",
+		t.Fatalf("after moving to no image: readiness for %v, cards %v; want it served without a restart",
 			f.readiness.projects(), f.leftOutCards())
 	}
 }
 
-func TestLivePassLeavesOutWhatTheStartWouldAndKeepsImageCards(t *testing.T) {
+func TestLivePassLeavesOutWhatTheStartWould(t *testing.T) {
 	t.Parallel()
-	bolts := LeftOutProject{ProjectID: "project-bolts", Cause: "its project image can't run", image: true}
 	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-gadgets": storedNoImageProject("acme/gadgets", 41),
-		"project-widgets": storedProject("acme/widgets", 42, "main"),
-		"project-spares":  storedNoImageProject("acme/widgets", 42),
-		"project-bolts":   storedProject("acme/bolts", 44, "main"),
-		"project-tools":   storedNoImageProject("acme/tools", 43),
-	}, []LeftOutProject{bolts}, "project-bolts", "project-gadgets", "project-widgets")
+		"project-gadgets": storedProject("acme/gadgets", 41, "main"),
+		"project-widgets": storedImageProject("acme/widgets", 42),
+		"project-spares":  storedProject("acme/widgets", 42, "main"),
+		"project-tools":   storedProject("acme/tools", 43, "main"),
+	}, "project-gadgets", "project-widgets")
 	f.setSection("project-spares", domain.ProjectSectionEnabled, true)
 	f.pass()
 	cards := f.leftOutCards()
-	if f.serves("project-spares", 42) || !strings.Contains(cards["project-spares"], "both with and without an agent image") {
-		t.Fatalf("no-image project on an image repository: cards %v, readiness for %v", cards, f.readiness.projects())
-	}
-	if _, ok := cards["project-bolts"]; !ok || len(cards) != 2 {
-		t.Fatalf("cards %v, want project-spares and the start's image card for project-bolts", cards)
-	}
-	f.setSection("project-spares", domain.ProjectSectionEnabled, false)
-	f.pass()
-	if cards := f.leftOutCards(); len(cards) != 1 || cards["project-bolts"] == "" {
-		t.Fatalf("cards after disabling project-spares = %v, want only project-bolts", cards)
+	if !f.serves("project-spares", 42) || len(cards) != 1 ||
+		!strings.Contains(cards["project-widgets"], "freesided onboard acme/widgets -no-image") {
+		t.Fatalf("cards %v, readiness for %v; want only the image project left out of the repository they share",
+			cards, f.readiness.projects())
 	}
 
 	delete(f.tips, "acme/tools@main")
@@ -1078,17 +683,5 @@ func TestLivePassLeavesOutWhatTheStartWouldAndKeepsImageCards(t *testing.T) {
 	f.pass()
 	if again := f.leftOutCards()["project-tools"]; unread == "" || again != unread {
 		t.Fatalf("card for an unreadable base = %q, then %q; want one card that stays as written", unread, again)
-	}
-
-	imageOnly := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-widgets": storedProject("acme/widgets", 42, "main"),
-		"project-tools":   storedNoImageProject("acme/tools", 43),
-	}, nil, "project-widgets")
-	imageOnly.setSection("project-tools", domain.ProjectSectionEnabled, true)
-	imageOnly.pass()
-	if imageOnly.serves("project-tools", 43) ||
-		!strings.Contains(imageOnly.leftOutCards()["project-tools"], "started serving no project without a project image") {
-		t.Fatalf("no-image project on an image-only start: cards %v, readiness for %v",
-			imageOnly.leftOutCards(), imageOnly.readiness.projects())
 	}
 }

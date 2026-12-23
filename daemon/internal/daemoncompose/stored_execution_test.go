@@ -140,8 +140,17 @@ func storedProject(repo string, id int64, baseRef string) map[domain.ProjectSett
 		domain.ProjectSectionRepository:     fmt.Sprintf(`{"repo":%q,"repository_id":%d,"base_ref":%q}`, repo, id, baseRef),
 		domain.ProjectSectionAllowedPaths:   `["src/**"]`,
 		domain.ProjectSectionApprovedRecipe: `"` + storedTestDigest + `"`,
-		domain.ProjectSectionAgentImage:     fmt.Sprintf(`"registry.local/agent-%d@%s"`, id, storedTestDigest),
+		domain.ProjectSectionRecipeBinding: fmt.Sprintf(
+			`{"repository":%q,"repository_id":%d,"commit_sha":%q,"recipe_digest":%q}`,
+			repo, id, strings.Repeat("c", 40), storedTestDigest),
 	}
+}
+
+func storedImageProject(repo string, id int64) map[domain.ProjectSettingsSection]string {
+	sections := storedProject(repo, id, "main")
+	delete(sections, domain.ProjectSectionRecipeBinding)
+	sections[domain.ProjectSectionAgentImage] = fmt.Sprintf(`"registry.local/agent-%d@%s"`, id, storedTestDigest)
+	return sections
 }
 
 func storedInstance() map[domain.InstanceSettingsSection]string {
@@ -236,10 +245,6 @@ func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 		delete(sections, section)
 		return sections
 	}
-	noImage := without(domain.ProjectSectionAgentImage)
-	noImage[domain.ProjectSectionRecipeBinding] = `{"repository":"acme/widgets","repository_id":42,"commit_sha":"` +
-		strings.Repeat("c", 40) + `","recipe_digest":"` + storedTestDigest + `"}`
-	noImageSameRepo := storedNoImageProject("acme/gadgets", 41)
 	for _, tc := range []struct {
 		name    string
 		second  map[domain.ProjectSettingsSection]string
@@ -263,12 +268,12 @@ func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 			want: []domain.ProjectID{first}, texts: []string{"allowed_paths", "settings set -project project-widgets"},
 		},
 		{
-			name: "no agent image on another repository", second: noImage,
-			want: []domain.ProjectID{first, second},
+			name: "project image", second: storedImageProject("acme/widgets", 42),
+			want: []domain.ProjectID{first}, texts: []string{"project images are retired", "freesided onboard acme/widgets -no-image"},
 		},
 		{
-			name: "same repository with and without image", second: noImageSameRepo,
-			want: []domain.ProjectID{first}, texts: []string{"both with and without an agent image", "project-widgets"},
+			name: "project image on the same repository", second: storedImageProject("acme/gadgets", 41),
+			want: []domain.ProjectID{first}, texts: []string{"project images are retired", "freesided onboard acme/gadgets -no-image"},
 		},
 		{
 			name: "another repository than its binding", second: storedProject("acme/widgets", 42, "main"), bind: true,
@@ -329,22 +334,13 @@ func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 	}
 }
 
-func storedNoImageProject(repo string, id int64) map[domain.ProjectSettingsSection]string {
-	sections := storedProject(repo, id, "main")
-	delete(sections, domain.ProjectSectionAgentImage)
-	sections[domain.ProjectSectionRecipeBinding] = fmt.Sprintf(
-		`{"repository":%q,"repository_id":%d,"commit_sha":%q,"recipe_digest":%q}`,
-		repo, id, strings.Repeat("c", 40), storedTestDigest)
-	return sections
-}
-
-func TestDecideStoredExecutionServesANoImageProjectAlone(t *testing.T) {
+func TestDecideStoredExecutionServesAProjectAlone(t *testing.T) {
 	t.Parallel()
 	refused := storedProject("acme/widgets", 42, "main")
 	delete(refused, domain.ProjectSectionAllowedPaths)
 	for name, projects := range map[string]map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"alone":              {"project-gadgets": storedNoImageProject("acme/gadgets", 41)},
-		"beside one refused": {"project-gadgets": storedNoImageProject("acme/gadgets", 41), "project-widgets": refused},
+		"alone":              {"project-gadgets": storedProject("acme/gadgets", 41, "main")},
+		"beside one refused": {"project-gadgets": storedProject("acme/gadgets", 41, "main"), "project-widgets": refused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -359,37 +355,12 @@ func TestDecideStoredExecutionServesANoImageProjectAlone(t *testing.T) {
 	}
 }
 
-func TestDecideStoredExecutionServesMultipleNoImageAndImageProjects(t *testing.T) {
-	t.Parallel()
-	projects := map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-gadgets": storedNoImageProject("acme/gadgets", 41),
-		"project-tools":   storedNoImageProject("acme/tools", 43),
-		"project-widgets": storedProject("acme/widgets", 42, "main"),
-	}
-	got, err := decideStoredExecution(t.Context(), storedDecisionStore(t, projects), storedSwitches{
-		executionOn: true, enabled: slices.Sorted(maps.Keys(projects)),
-	}, StoredExecution{})
-	if err != nil || got.state != "" || len(got.leftOut) != 0 || len(got.projects) != 3 {
-		t.Fatalf("decision = %+v, %v; want all three projects served", got, err)
-	}
-	var ids []domain.ProjectID
-	for _, p := range got.projects {
-		ids = append(ids, p.ProjectID)
-	}
-	want := []domain.ProjectID{"project-gadgets", "project-tools", "project-widgets"}
-	if !slices.Equal(ids, want) {
-		t.Fatalf("served %v, want %v", ids, want)
-	}
-}
-
 func TestDecideStoredExecutionStopsWhenNoProjectCanRun(t *testing.T) {
 	t.Parallel()
 	refusedA := storedProject("acme/tools", 43, "main")
 	delete(refusedA, domain.ProjectSectionAllowedPaths)
-	refusedB := storedNoImageProject("acme/gadgets", 41)
-	delete(refusedB, domain.ProjectSectionAllowedPaths)
 	got, err := decideStoredExecution(t.Context(), storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-gadgets": refusedB,
+		"project-gadgets": storedImageProject("acme/gadgets", 41),
 		"project-tools":   refusedA,
 	}), storedSwitches{
 		executionOn: true, enabled: []domain.ProjectID{"project-gadgets", "project-tools"},
@@ -397,7 +368,7 @@ func TestDecideStoredExecutionStopsWhenNoProjectCanRun(t *testing.T) {
 	if err != nil || got.state != ExecutionSettingsRefused || len(got.projects) != 0 || len(got.leftOut) != 2 {
 		t.Fatalf("decision = %+v, %v; want ExecutionSettingsRefused with every project left out", got, err)
 	}
-	for _, text := range []string{"project-gadgets", "project-tools", "allowed_paths"} {
+	for _, text := range []string{"project-gadgets", "project images are retired", "project-tools", "allowed_paths"} {
 		if !strings.Contains(got.detail, text) {
 			t.Errorf("card detail %q lacks %q", got.detail, text)
 		}
@@ -433,15 +404,20 @@ func TestStoredDriverConfigServesTheDecisionsProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	binding := func(repo string, id int64) *domain.RecipeBinding {
+		return &domain.RecipeBinding{
+			Repository: repo, RepositoryID: id, CommitSHA: strings.Repeat("c", 40), RecipeDigest: storedTestDigest,
+		}
+	}
 	want := []ServedProject{
 		{
 			ProjectID: "project-gadgets", Repo: "acme/gadgets", RepositoryID: 41, BaseRef: "main",
-			AgentImage:        domain.ImageRef("registry.local/agent-41@" + storedTestDigest),
+			RecipeBinding:     binding("acme/gadgets", 41),
 			SettingsRevisions: &domain.SettingsRevisions{Instance: 8, Project: 4},
 		},
 		{
 			ProjectID: "project-widgets", Repo: "acme/widgets", RepositoryID: 42, BaseRef: "trunk",
-			AgentImage:        domain.ImageRef("registry.local/agent-42@" + storedTestDigest),
+			RecipeBinding:     binding("acme/widgets", 42),
 			SettingsRevisions: &domain.SettingsRevisions{Instance: 8, Project: 4},
 		},
 	}

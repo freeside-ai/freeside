@@ -186,13 +186,13 @@ func loadEnabledProjects(
 				continue
 			}
 			served := settings.servedProject()
+			if served.hasImage() {
+				leftOut = append(leftOut, leftOutForImage(served))
+				continue
+			}
 			if first, ok := repositories[served.RepositoryID]; ok {
 				if !sameRepositoryCheckout(first, served) {
 					leftOut = append(leftOut, leftOutForRepository(served, first))
-					continue
-				}
-				if first.hasImage() != served.hasImage() {
-					leftOut = append(leftOut, leftOutForRecipeSource(served, first))
 					continue
 				}
 			} else {

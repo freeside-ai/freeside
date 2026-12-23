@@ -1185,11 +1185,9 @@ lists only the names resolved against it. Entries are relative to
   switches whether the installed daemon composes a driver, and which
   recipes and admission floor its store opens under),
   `internal/daemoncompose/served_projects.go` (chooses each served
-  project's repository, branch, and image or no-image recipe source, checks
-  the record of each project image, refuses serving one repository both with
-  and without an image, leaves out a project whose own checks fail, and
-  decides when no project uses the ward, after which the daemon runs no ward
-  proof), `internal/daemoncompose/containers_off.go` (decides from the
+  project's repository, branch, and recipe source, leaves out a project that
+  runs on a project image or whose own checks fail, and decides when no
+  project uses the ward, after which the daemon runs no ward proof), `internal/daemoncompose/containers_off.go` (decides from the
   settings and the database that no ward work is left, after which a start
   skips the container checks), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that

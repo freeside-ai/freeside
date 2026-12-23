@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -203,18 +204,29 @@ func TestBindStartupProject(t *testing.T) {
 
 func TestConformanceBaseIsTheImagesRepositoryTip(t *testing.T) {
 	t.Parallel()
-	served := selectorImage(t, strings.Repeat("a", 40), "1", "d")
-	other, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "owner/other", RepositoryID: 43, CommitSHA: strings.Repeat("e", 40),
-		RecipeDigest: served.RecipeDigest, PreparationCommand: served.PreparationCommand,
-		BaseImageRef: served.BaseImageRef,
-		ImageRef:     domain.ImageRef("ghcr.io/owner/other@sha256:" + strings.Repeat("f", 64)),
-		Environment:  served.Environment,
-	})
-	if err != nil {
+	recorded := func(repo string, repositoryID int64, name string) domain.ProjectImage {
+		image, err := domain.NewProjectImage(domain.ProjectImageInput{
+			Repository: repo, RepositoryID: repositoryID, CommitSHA: strings.Repeat("a", 40),
+			RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("1", 64)),
+			PreparationCommand: []string{"/usr/local/bin/freeside-project-prepare"},
+			BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("c", 64)),
+			ImageRef:           domain.ImageRef("ghcr.io/owner/" + name + "@sha256:" + strings.Repeat("d", 64)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return image
+	}
+	served, other := recorded(selectorRepo, selectorRepositoryID, "project"), recorded("owner/other", 43, "other")
+	selectorRevision := domain.BaseRevision{
+		Repo: selectorRepo, RepositoryID: selectorRepositoryID, BaseRef: "main", BaseSHA: selectorBase,
+	}
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return errors.Join(tx.RecordProjectImage(t.Context(), served), tx.RecordProjectImage(t.Context(), other))
+	}); err != nil {
 		t.Fatal(err)
 	}
-	st := selectorStore(t, served, other)
 	cfg := ClaudeDriverConfig{Repo: selectorRepo, RepositoryID: selectorRepositoryID, BaseRef: "main"}
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	recordTipObservation(t, st, domain.RepositoryTipObservation{

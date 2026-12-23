@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
@@ -289,41 +287,5 @@ func TestSelectPreflightWriterImage(t *testing.T) {
 		recorded(fixture.image, &anotherRecipe, fixture.image, anotherRecipe), fixture.config(fixture.image, drifted),
 	); !errors.Is(err, projectimage.ErrComposition) {
 		t.Fatalf("pointer under an unapproved recipe = %v, want projectimage.ErrComposition", err)
-	}
-}
-
-func TestObserveCompositionBaseInputs(t *testing.T) {
-	t.Parallel()
-	fixture := newCompositionImageFixture(t)
-	base := compositionCommit(t, fixture.root, map[string]string{"README.md": "docs\n"})
-	var fetched string
-	fetch := func(repositoryID int64) daemoncompose.ExactBaseFetcher {
-		return func(_ context.Context, dir string) (int64, error) {
-			fetched = dir
-			authorPreflightGit(t, fixture.root, "clone", "-q", "--bare", fixture.root, dir)
-			return repositoryID, nil
-		}
-	}
-
-	inputs, err := daemoncompose.ObserveCompositionBaseInputs(t.Context(), fetch(42), 42, base, domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.image.AdmissibleAt(inputs, projectimage.PreparationDigest()); err != nil {
-		t.Fatalf("inputs fetched at a source-only base refuse the image: %v", err)
-	}
-	if _, statErr := os.Stat(fetched); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("fetched checkout %s survived the observation: %v", fetched, statErr)
-	}
-
-	if _, err := daemoncompose.ObserveCompositionBaseInputs(t.Context(), fetch(7), 42, base, domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}); !errors.Is(
-		err, domain.ErrRepositoryIdentityMismatch) {
-		t.Fatalf("foreign repository = %v, want ErrRepositoryIdentityMismatch", err)
-	}
-	missing := errors.New("base absent from branch")
-	if _, err := daemoncompose.ObserveCompositionBaseInputs(t.Context(),
-		func(context.Context, string) (int64, error) { return 0, missing }, 42, base, domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM},
-	); !errors.Is(err, missing) {
-		t.Fatalf("failed fetch = %v, want the fetch error", err)
 	}
 }

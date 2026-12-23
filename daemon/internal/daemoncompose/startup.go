@@ -337,7 +337,6 @@ func ComposeClaudeWorkflow(
 		Admission: claudeWiring.env, AdmissionNow: func() time.Time { return time.Now().UTC() },
 		Derive:            claudeWiring.derive,
 		ProjectAuthority:  claudeWiring.projectAuthority,
-		SelectImage:       claudeWiring.selectImage,
 		HostVerification:  claudeWiring.hostVerification,
 		Cordon:            claudeWiring.cordonWriters(),
 		HostConfiguration: claudeWiring.hostConfiguration,
@@ -495,9 +494,6 @@ func ComposeClaudeWorkflow(
 		return nil, fmt.Errorf("resolve state directory: %w", err)
 	}
 	verifyScratchDir := filepath.Join(stateDir, "verify-scratch")
-	if claudeWiring.bindImageUpkeep != nil {
-		claudeWiring.bindImageUpkeep(upkeeps.pendingResolution)
-	}
 	claudeWiring.agentBaseBumps = composeAgentBaseBumps(st, attention, cfg, claudeWiring, upkeeps)
 	production.Publication = engine.ProductionPublicationConfig{
 		WorkDir:              filepath.Join(cfg.Claude.SeedRoot, "production-publication"),
@@ -681,8 +677,7 @@ func ComposeClaudeLoops(
 	var live *liveServedProjects
 	startWatches := tipWatches(claudeWiring.loops)
 	if claudeWiring.readiness != nil && claudeWiring.served.SettingsRevisions != nil {
-		startLeftOut := slices.Concat(cfg.LeftOut, claudeWiring.leftOut)
-		live = newLiveServedProjects(st, claudeWiring.served, startLeftOut, claudeWiring.readiness, moves,
+		live = newLiveServedProjects(st, claudeWiring.served, claudeWiring.readiness, moves,
 			claudeWiring.noImageRepos, claudeWiring.ward, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
 			func() time.Time { return time.Now().UTC() }, logger.With("subsystem", "served_projects"))
 		noImage := claudeWiring.served.noImageRepositoryIDs()

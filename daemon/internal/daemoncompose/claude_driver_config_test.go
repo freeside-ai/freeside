@@ -48,7 +48,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		t.Fatalf("a CLI-held review with no snapshot rejected: %v", err)
 	}
 	tests := map[string]func(*ClaudeDriverConfig){
-		"agent image":                  func(c *ClaudeDriverConfig) { c.AgentImage = "" },
 		"exporter image":               func(c *ClaudeDriverConfig) { c.ExporterImage = "" },
 		"seed root":                    func(c *ClaudeDriverConfig) { c.SeedRoot = "" },
 		"state dir":                    func(c *ClaudeDriverConfig) { c.StateDir = "" },
