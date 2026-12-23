@@ -546,14 +546,6 @@ type CheckState struct {
 	Applicable    *ApplicableCheckState `json:"applicable,omitempty"`
 }
 
-func NewNotApplicableCheckState(r RequirementResolution) (CheckState, error) {
-	s := CheckState{Resolution: r, NotApplicable: true}
-	if err := s.Validate(); err != nil {
-		return CheckState{}, err
-	}
-	return s, nil
-}
-
 func NewPassedCheckState(r RequirementResolution, proof CheckProof) (CheckState, error) {
 	s := CheckState{Resolution: r, Applicable: &ApplicableCheckState{Proof: clonePtr(&proof)}}
 	if err := s.Validate(); err != nil {
