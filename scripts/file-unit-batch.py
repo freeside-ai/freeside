@@ -40,10 +40,9 @@ The script checks the input before any forge call. Then:
    ignoring line endings and trailing blank lines. A real difference fails
    the run and names the issue.
 4. `trackercollect unit` runs on each new issue. An `unknown_relationships`
-   entry on that issue fails the run; entries on other issues and other
-   UNKNOWN entries are printed and don't. Its exits 2 and 3 are completed
-   reads (other open issues may carry such entries); exit 1 or a missing
-   unit.json fails the run. The binary is $TRACKERCOLLECT when set, else
+   entry fails the run; other UNKNOWN entries are printed and don't. Its
+   exits 2 and 3 are completed reads; exit 1 or a missing unit.json fails
+   the run. The binary is $TRACKERCOLLECT when set, else
    scripts/trackercollect built into a temporary directory (needs go)
    before pass 1, so a failed build writes nothing.
 
@@ -198,14 +197,13 @@ def body_difference(saved, draft):
     return '\n'.join(list(diff)[:20])
 
 
-def unit_findings(report, number):
-    """Split unit.json's entries into (failing, other) lines for one issue."""
-    failing, other = [], []
-    for entry in report.get('unknown_relationships') or []:
-        line = f"UNKNOWN relationship on #{entry.get('issue')}: {entry.get('reason')}: {entry.get('line')!r}"
-        (failing if entry.get('issue') == number else other).append(line)
-    for entry in report.get('unknowns') or []:
-        other.append(f"UNKNOWN {entry.get('code')} {entry.get('subject')}: {entry.get('detail')}")
+def unit_findings(report):
+    failing = [
+        f"UNKNOWN relationship on #{entry.get('issue')}: {entry.get('reason')}: {entry.get('line')!r}"
+        for entry in report.get('unknown_relationships') or []]
+    other = [
+        f"UNKNOWN {entry.get('code')} {entry.get('subject')}: {entry.get('detail')}"
+        for entry in report.get('unknowns') or []]
     return failing, other
 
 
@@ -313,7 +311,7 @@ def file_batch(directory, repo, units, drafts, recorded, scratch):
             passed = False
             print(f'#{number} {name}: saved body differs from the draft:\n{difference}', file=sys.stderr)
         try:
-            failing, other = unit_findings(collect_unit(binary, repo, number, scratch), number)
+            failing, other = unit_findings(collect_unit(binary, repo, number, scratch))
         except RunError as error:
             # Keep checking the other units so the report covers all of them.
             failing, other = [str(error)], []

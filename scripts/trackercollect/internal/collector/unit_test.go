@@ -42,25 +42,6 @@ func collectUnit(t *testing.T, fixture *contractFixture, issue int) UnitSnapshot
 	return snapshot
 }
 
-func unitMember(t *testing.T, snapshot UnitSnapshot, number int) UnitMember {
-	t.Helper()
-	for _, member := range snapshot.Members {
-		if member.Number == number {
-			return member
-		}
-	}
-	t.Fatalf("member #%d not in snapshot: %#v", number, snapshot.Members)
-	return UnitMember{}
-}
-
-func memberStates(snapshot UnitSnapshot) string {
-	parts := make([]string, 0, len(snapshot.Members))
-	for _, member := range snapshot.Members {
-		parts = append(parts, fmt.Sprintf("#%d=%s(%s)", member.Number, member.State, strings.Join(member.Relations, "+")))
-	}
-	return strings.Join(parts, " ")
-}
-
 func unknownRelationshipLines(snapshot UnitSnapshot) []string {
 	lines := make([]string, 0, len(snapshot.UnknownRelationships))
 	for _, unknown := range snapshot.UnknownRelationships {
@@ -83,19 +64,16 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 	fixture.dependencies(10,
 		"- `starts-after` #5: the resolver lands there",
 		"- merges-after: PR #6 / #7.",
-		"- `exclusive-with: #20` while both stay open",
 		"- `stacked-on`: none.",
 		"- Builds on merged #302.",
 		"Refs #12.",
-		"- `exclusive-with`: every other open `kind:contract` unit",
+		"- starts-after the store migration",
 	)
-	fixture.issue(20, "", "kind:feature")
 	snapshot := collectUnit(t, fixture, 10)
 
 	want := []UnitDependency{
 		{Kind: DependencyTyped, Relationship: "starts-after", Targets: []DependencyTarget{{TargetIssue, 5}}, Line: "- `starts-after` #5: the resolver lands there"},
 		{Kind: DependencyTyped, Relationship: "merges-after", Targets: []DependencyTarget{{TargetPullRequest, 6}, {TargetIssue, 7}}, Line: "- merges-after: PR #6 / #7."},
-		{Kind: DependencyTyped, Relationship: "exclusive-with", Targets: []DependencyTarget{{TargetIssue, 20}}, Line: "- `exclusive-with: #20` while both stay open"},
 		{Kind: DependencyNone, Relationship: "stacked-on", Targets: []DependencyTarget{}, Line: "- `stacked-on`: none."},
 	}
 	if !reflect.DeepEqual(snapshot.Dependencies, want) {
@@ -104,14 +82,39 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 	wantUnknown := []string{
 		"#10|- Builds on merged #302.|" + reasonUntyped,
 		"#10|Refs #12.|" + reasonUntyped,
-		"#10|- `exclusive-with`: every other open `kind:contract` unit|" + reasonNoTarget,
+		"#10|- starts-after the store migration|" + reasonNoTarget,
 	}
 	if got := unknownRelationshipLines(snapshot); !reflect.DeepEqual(got, wantUnknown) {
 		t.Errorf("unknown relationships = %q", got)
 	}
-	if !snapshot.Complete || memberStates(snapshot) != "#10=idle(assigned) #20=idle(forward)" {
-		t.Errorf("complete=%v members=%s unknowns=%s", snapshot.Complete, memberStates(snapshot), unknownCodes(snapshot))
+	if !snapshot.Complete || snapshot.ClaimState.State != ContractIdle {
+		t.Errorf("complete=%v state=%s unknowns=%s", snapshot.Complete, snapshot.ClaimState.State, unknownCodes(snapshot))
 	}
+
+	t.Run("retired lines are ignored", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "", "kind:feature")
+		fixture.dependencies(10,
+			"- `exclusive-with: #20` while both stay open",
+			"- `exclusive-with`: every other open `kind:contract` unit",
+			"exclusive-with #21: both edit the card",
+			"  that #22 introduced.",
+			"- Contract assessment, #397 (spine, 2026-10-05, at `8d834525`):",
+			"  independent, though Refs #23.",
+			"  - `starts-after` #5: the resolver",
+			"    lands there",
+			"1. contract assessments: none recorded",
+			"- `merges-after` #6",
+		)
+		snapshot := collectUnit(t, fixture, 10)
+		want := []UnitDependency{
+			{Kind: DependencyTyped, Relationship: "starts-after", Targets: []DependencyTarget{{TargetIssue, 5}}, Line: "- `starts-after` #5: the resolver\nlands there"},
+			{Kind: DependencyTyped, Relationship: "merges-after", Targets: []DependencyTarget{{TargetIssue, 6}}, Line: "- `merges-after` #6"},
+		}
+		if !reflect.DeepEqual(snapshot.Dependencies, want) || len(snapshot.UnknownRelationships) != 0 {
+			t.Errorf("dependencies=%#v unknown=%q", snapshot.Dependencies, unknownRelationshipLines(snapshot))
+		}
+	})
 
 	t.Run("a none line", func(t *testing.T) {
 		fixture := newContractFixture()
@@ -123,193 +126,91 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 		}
 	})
 	for name, body := range map[string]string{
-		"a missing section":  "### Objective\n\n- `exclusive-with` #20",
-		"a repeated section": "### Dependencies\n\nnone\n\n### Dependencies\n\n- `exclusive-with` #20",
+		"a missing section":  "### Objective\n\n- `starts-after` #20",
+		"a repeated section": "### Dependencies\n\nnone\n\n### Dependencies\n\n- `starts-after` #20",
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newContractFixture()
 			fixture.issue(10, "", "kind:feature")
 			fixture.issues[0]["body"] = body
-			fixture.issue(20, "", "kind:feature")
 			snapshot := collectUnit(t, fixture, 10)
 			got := unknownRelationshipLines(snapshot)
 			if len(got) != 1 || !strings.HasPrefix(got[0], "#10||expected exactly one Dependencies section, found ") {
 				t.Errorf("unknown relationships = %q", got)
 			}
-			// A repeated section is still read, so a partner it declares is
-			// never left out of the set.
-			if wantMember := name == "a repeated section"; (len(snapshot.Members) == 2) != wantMember {
-				t.Errorf("members = %s", memberStates(snapshot))
+			if wantRead := name == "a repeated section"; (len(snapshot.Dependencies) == 2) != wantRead {
+				t.Errorf("dependencies = %#v", snapshot.Dependencies)
 			}
 		})
 	}
 }
 
-func TestUnitExclusivitySetIsForwardAndReverse(t *testing.T) {
+func TestUnitClaimStates(t *testing.T) {
 	fixture := newContractFixture()
 	fixture.issue(10, "", "kind:feature")
-	fixture.dependencies(10, "- `exclusive-with` #20, #21 and #30", "- exclusive-with #10")
-	fixture.issue(20, "", "kind:feature")
-	fixture.claim(20, 2000, time.Hour, "feat/twenty")
-	// #21 is not in the open inventory: a closed partner, read no further.
-	fixture.issue(30, "", "kind:feature")
-	fixture.dependencies(30, "- `exclusive-with`: #10. Same card.")
-	fixture.issue(31, "", "kind:feature")
-	fixture.dependencies(31, "  - exclusive-with #99 and #10")
-	fixture.reservation(31, 3100, time.Hour)
-	// A nested item, indented as the forge allows under a list item.
-	fixture.issue(32, "", "kind:feature")
-	fixture.dependencies(32, "- `starts-after` #99", "    - exclusive-with #10")
-	// Declarations that do not name #10, and a #10 line of another type.
-	fixture.issue(40, "", "kind:feature")
-	fixture.dependencies(40, "- `exclusive-with` #99", "- `starts-after` #10")
-	// Lines that may declare the pair without parsing as a declaration.
-	fixture.issue(50, "", "kind:feature")
-	fixture.dependencies(50, "- `exclusive-with`: every other open `kind:contract` unit")
-	fixture.issue(51, "", "kind:feature")
-	fixture.dependencies(51, "- `starts-after` #99. In practice exclusive-with #10 too.")
-	fixture.issue(52, "", "kind:feature")
-	fixture.dependencies(52, "- `exclusive-with` #99: both edit the card", "  that #10 introduced.")
-	fixture.issue(53, "", "kind:feature")
-	fixture.dependencies(53, "- exclusive-with PR #10")
-	fixture.issue(54, "", "kind:feature")
-	fixture.dependencies(54, "- exclusive-with #0")
-	// No Dependencies section: the field may sit under another heading, so
-	// a line naming the pair is reported and a line naming another is not.
-	fixture.issue(55, "", "kind:feature")
-	fixture.issues[len(fixture.issues)-1]["body"] = "### Dependencies and Disposition\n\n- exclusive-with #10\n- exclusive-with #99\n- exclusive-with every contract unit"
-	snapshot := collectUnit(t, fixture, 10)
-
-	if got := memberStates(snapshot); got != "#10=idle(assigned) #20=active-lease(forward) #21=not-open(forward) #30=idle(forward+reverse) #31=reserved(reverse) #32=idle(reverse)" {
-		t.Errorf("members = %s", got)
-	}
-	if !snapshot.Complete {
-		t.Errorf("unknowns = %s", unknownCodes(snapshot))
-	}
-	if closed := unitMember(t, snapshot, 21); closed.Stamp != nil || closed.Title != "" || len(closed.Claims) != 0 {
-		t.Errorf("not-open member = %#v", closed)
-	}
-	want := []string{
-		"#50|- `exclusive-with`: every other open `kind:contract` unit|" + reasonNoTarget,
-		"#51|- `starts-after` #99. In practice exclusive-with #10 too.|carries exclusive-with and #10 without declaring the pair",
-		"#52|- `exclusive-with` #99: both edit the card\nthat #10 introduced.|carries exclusive-with and #10 without declaring the pair",
-		"#53|- exclusive-with PR #10|carries exclusive-with and #10 without declaring the pair",
-		"#54|- exclusive-with #0|" + reasonTargetOutRange,
-		"#55|- exclusive-with #10|carries exclusive-with and #10 outside a Dependencies section",
-	}
-	if got := unknownRelationshipLines(snapshot); !reflect.DeepEqual(got, want) {
-		t.Errorf("unknown relationships = %q", got)
-	}
-}
-
-func TestUnitAssignedLineCannotHideAnExclusivePartner(t *testing.T) {
-	fixture := newContractFixture()
-	fixture.issue(10, "", "kind:feature")
-	fixture.dependencies(10,
-		"- `starts-after` #5; exclusive-with #20 while both are open",
-		"- none otherwise, though exclusive-with: #21 in practice",
-		"- exclusive-with PR #400",
-		"- `exclusive-with` #20 or #22",
-		"- `exclusive-with` #20,",
-		"    #23",
-	)
-	fixture.issue(20, "", "kind:feature")
-	snapshot := collectUnit(t, fixture, 10)
-	want := []string{
-		"#10|- `starts-after` #5; exclusive-with #20 while both are open|carries exclusive-with and #5, #20 outside its declared exclusive-with targets",
-		"#10|- none otherwise, though exclusive-with: #21 in practice|carries exclusive-with and #21 outside its declared exclusive-with targets",
-		"#10|- exclusive-with PR #400|exclusive-with names pull request #400, not a unit issue; its unit is not in the set",
-		"#10|- `exclusive-with` #20 or #22|carries exclusive-with and #22 outside its declared exclusive-with targets",
-		"#10|- `exclusive-with` #20,\n#23|carries exclusive-with and #23 outside its declared exclusive-with targets",
-	}
-	if got := unknownRelationshipLines(snapshot); !reflect.DeepEqual(got, want) {
-		t.Errorf("unknown relationships = %q", got)
-	}
-	if got := memberStates(snapshot); got != "#10=idle(assigned) #20=idle(forward)" {
-		t.Errorf("members = %s", got)
-	}
-}
-
-func TestUnitClaimStatesMatchTheContractsResolver(t *testing.T) {
-	fixture := newContractFixture()
-	fixture.issue(10, "", "kind:feature")
-	fixture.dependencies(10, "- `exclusive-with` #11, #12, #13, #16, #17, #18, #19")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
-	// Lease at its 48th hour with no close-keyword PR.
 	fixture.issue(11, "1B", contractLabel)
 	fixture.claim(11, 1100, 48*time.Hour, "feat/eleven")
-	// Old claim kept alive by an open PR that closes the issue.
 	fixture.issue(12, "1B", contractLabel)
 	fixture.claim(12, 1200, 72*time.Hour, "feat/twelve")
 	fixture.pullRequest(412, "feat/twelve", canonicalRepository, 12)
-	// Open PR closing the issue with no claim comment.
 	fixture.issue(13, "1B", contractLabel)
 	fixture.pullRequest(413, "feat/thirteen", canonicalRepository, 13)
-	// Planning reservations, active and at their 48th hour.
 	fixture.issue(16, "1B", contractLabel)
 	fixture.reservation(16, 1600, time.Hour)
 	fixture.issue(17, "1B", contractLabel)
 	fixture.reservation(17, 1700, 48*time.Hour)
 	fixture.issue(18, "", contractLabel, deferralLabel)
 	fixture.issue(19, "1B", contractLabel)
-	snapshot := collectUnit(t, fixture, 10)
-	if !snapshot.Complete {
-		t.Fatalf("unknowns = %s", unknownCodes(snapshot))
-	}
 
-	wantStates := map[int]string{
+	members := map[int]UnitMember{}
+	var reports strings.Builder
+	for number, state := range map[int]string{
 		10: ContractActiveLease, 11: ContractExpired, 12: ContractActivePR, 13: ContractActivePRLegacy,
 		16: ContractReserved, 17: ContractIdle, 18: ContractDormant, 19: ContractIdle,
-	}
-	contracts := collectContracts(t, fixture)
-	for number, state := range wantStates {
-		member := unitMember(t, snapshot, number)
-		if member.State != state {
-			t.Errorf("#%d state = %s, want %s", number, member.State, state)
+	} {
+		snapshot := collectUnit(t, fixture, number)
+		if !snapshot.Complete {
+			t.Fatalf("#%d unknowns = %s", number, unknownCodes(snapshot))
 		}
-		if number == 10 {
-			continue
+		member := snapshot.ClaimState
+		if member.Number != number || member.State != state {
+			t.Errorf("#%d state = %s on #%d, want %s", number, member.State, member.Number, state)
 		}
-		// Every member but the assigned issue is a contract issue here, so the
-		// contracts mode derives the same unit from the same evidence.
-		unit := contractUnit(t, contracts, number)
-		if member.State != unit.State || !reflect.DeepEqual(member.OrderingClaim, unit.OrderingClaim) || !reflect.DeepEqual(member.Claims, unit.Claims) ||
-			!reflect.DeepEqual(member.LegacyPullRequests, unit.LegacyPullRequests) || !reflect.DeepEqual(member.Reservations, unit.Reservations) ||
-			member.Stamp == nil || *member.Stamp != unit.Stamp || member.Milestone != unit.Milestone || member.Deferral != unit.Deferral {
-			t.Errorf("#%d member = %#v\ncontracts unit = %#v", number, member, unit)
-		}
+		members[number] = member
+		reports.WriteString(RenderUnitReport(snapshot))
 	}
 
 	created := func(age time.Duration) string { return fixedClock().Add(-age).Format(time.RFC3339) }
-	assigned := unitMember(t, snapshot, 10)
-	if assigned.OrderingClaim == nil || assigned.OrderingClaim.CommentID != 1000 || assigned.OrderingClaim.CreatedAt != created(time.Hour) {
-		t.Errorf("assigned ordering claim = %#v", assigned.OrderingClaim)
+	leased := members[10]
+	if leased.OrderingClaim == nil || leased.OrderingClaim.CommentID != 1000 || leased.OrderingClaim.CreatedAt != created(time.Hour) {
+		t.Errorf("ordering claim = %#v", leased.OrderingClaim)
 	}
-	backed := unitMember(t, snapshot, 12)
+	backed := members[12]
 	if len(backed.Claims) != 1 || backed.Claims[0].CommentID != 1200 || backed.Claims[0].CreatedAt != created(72*time.Hour) ||
 		backed.Claims[0].Status != ClaimPRBacked || !reflect.DeepEqual(backed.Claims[0].ClosingPullRequests, []int{412}) {
 		t.Errorf("PR-backed claims = %#v", backed.Claims)
 	}
-	if legacy := unitMember(t, snapshot, 13); !reflect.DeepEqual(legacy.LegacyPullRequests, []int{413}) {
+	if legacy := members[13]; !reflect.DeepEqual(legacy.LegacyPullRequests, []int{413}) {
 		t.Errorf("legacy PRs = %#v", legacy.LegacyPullRequests)
 	}
 	wantReservation := []ContractReservation{{CommentID: 1600, CreatedAt: created(time.Hour), Active: true}}
-	if reserved := unitMember(t, snapshot, 16); !reflect.DeepEqual(reserved.Reservations, wantReservation) {
+	if reserved := members[16]; !reflect.DeepEqual(reserved.Reservations, wantReservation) {
 		t.Errorf("reservation = %#v", reserved.Reservations)
 	}
-	if lapsed := unitMember(t, snapshot, 17); len(lapsed.Reservations) != 1 || lapsed.Reservations[0].Active || lapsed.Reservations[0].CommentID != 1700 {
+	if lapsed := members[17]; len(lapsed.Reservations) != 1 || lapsed.Reservations[0].Active || lapsed.Reservations[0].CommentID != 1700 {
 		t.Errorf("expired reservation = %#v", lapsed.Reservations)
 	}
 
-	report := RenderUnitReport(snapshot)
+	report := reports.String()
 	for _, want := range []string{
-		"- #12 Unit 12: `active-pr` (#10 declares `exclusive-with` it), milestone: 1B",
+		"## Claim State\n\n- #12 Unit 12: `active-pr`, milestone: 1B\n",
 		"  - Ordering key: claim comment 1200, created " + created(72*time.Hour) + ".",
 		"  - Claim comment 1200 at " + created(72*time.Hour) + " on `feat/twelve`: pr-backed, open PR closing the issue: #412.",
 		"  - Open PR closing the issue with no claim comment behind it: #413.",
 		"  - Planning reservation comment 1600 at " + created(time.Hour) + ": active.",
 		"  - Planning reservation comment 1700 at " + created(48*time.Hour) + ": expired.",
-		"- #18 Unit 18: `dormant` (#10 declares `exclusive-with` it), milestone: none, deferral",
+		"- #18 Unit 18: `dormant`, milestone: none, deferral\n",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)
@@ -329,10 +230,8 @@ func assertIncompleteUnitReport(t *testing.T, directory string) UnitSnapshot {
 	if strings.Contains(report, "\nNone.\n") {
 		t.Errorf("report over incomplete evidence calls a list empty:\n%s", report)
 	}
-	for _, want := range []string{"The evidence is incomplete.", "Members found in retained evidence; the set may be larger."} {
-		if !strings.Contains(report, want) {
-			t.Errorf("report lacks %q:\n%s", want, report)
-		}
+	if want := "The evidence is incomplete."; !strings.Contains(report, want) {
+		t.Errorf("report lacks %q:\n%s", want, report)
 	}
 	var snapshot UnitSnapshot
 	rawJSON, err := os.ReadFile(filepath.Join(directory, "unit.json"))
@@ -345,32 +244,23 @@ func assertIncompleteUnitReport(t *testing.T, directory string) UnitSnapshot {
 	if snapshot.Complete || len(snapshot.Unknowns) == 0 {
 		t.Errorf("snapshot complete=%v unknowns=%#v", snapshot.Complete, snapshot.Unknowns)
 	}
-	for _, member := range snapshot.Members {
-		// A member the inventory does not hold has no title.
-		heading := strings.TrimSuffix(fmt.Sprintf("- #%d %s", member.Number, member.Title), " ") + ": `UNKNOWN`"
-		if member.State == MemberUnknown && (member.OrderingClaim != nil || !strings.Contains(report, heading)) {
-			t.Errorf("UNKNOWN member #%d carries an ordering claim or is not marked in the report", member.Number)
-		}
+	member := snapshot.ClaimState
+	heading := fmt.Sprintf("- #%d %s: `UNKNOWN`", member.Number, member.Title)
+	if member.State == MemberUnknown && (member.OrderingClaim != nil || !strings.Contains(report, heading)) {
+		t.Errorf("UNKNOWN claim state carries an ordering claim or is not marked in the report:\n%s", report)
 	}
 	return snapshot
 }
 
-// incompleteUnitFixture has an assigned issue with a live claim, a reverse
-// partner with a live claim, a forward partner that is not open, and one
-// unrelated open PR. Complete evidence over it exits 0.
 func incompleteUnitFixture() *contractFixture {
 	fixture := newContractFixture()
 	fixture.issue(10, "", "kind:feature")
-	fixture.dependencies(10, "- `exclusive-with` #21")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
-	fixture.issue(11, "", "kind:feature")
-	fixture.dependencies(11, "- `exclusive-with` #10")
-	fixture.claim(11, 1100, 2*time.Hour, "feat/eleven")
 	fixture.pullRequest(400, "feat/unrelated", canonicalRepository)
 	return fixture
 }
 
-func runIncompleteUnit(t *testing.T, runner *fixtureRunner, wantUnknown, wantMembers string) {
+func runIncompleteUnit(t *testing.T, runner *fixtureRunner, wantUnknown, wantState string) {
 	t.Helper()
 	directory := t.TempDir()
 	config := unitConfig(directory, 10)
@@ -383,8 +273,8 @@ func runIncompleteUnit(t *testing.T, runner *fixtureRunner, wantUnknown, wantMem
 	if got := unknownCodes(snapshot); got != wantUnknown {
 		t.Errorf("unknowns = %s, want %s", got, wantUnknown)
 	}
-	if got := memberStates(snapshot); got != wantMembers {
-		t.Errorf("members = %s, want %s", got, wantMembers)
+	if got := snapshot.ClaimState.State; got != wantState {
+		t.Errorf("state = %s, want %s", got, wantState)
 	}
 }
 
@@ -394,9 +284,8 @@ func TestUnitCompleteEvidenceOverTheIncompleteFixtureExitsZero(t *testing.T) {
 	if err != nil || exit != 0 {
 		t.Fatalf("exit=%d error=%v", exit, err)
 	}
-	snapshot := collectUnit(t, incompleteUnitFixture(), 10)
-	if got := memberStates(snapshot); got != "#10=active-lease(assigned) #11=active-lease(reverse) #21=not-open(forward)" {
-		t.Errorf("members = %s", got)
+	if got := collectUnit(t, incompleteUnitFixture(), 10).ClaimState.State; got != ContractActiveLease {
+		t.Errorf("state = %s", got)
 	}
 }
 
@@ -404,59 +293,51 @@ func TestUnitPageCapsKeepPartialEvidenceAndExitTwo(t *testing.T) {
 	t.Run("open-issue inventory", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "OpenIssues::", []string{"data", "repository", "issues"}, morePages())
-		// The members' own reads finished, so their states stand. A partner
-		// missing from a truncated inventory is not known to be closed.
-		runIncompleteUnit(t, runner, "page-cap-truncation(open issues)",
-			"#10=active-lease(assigned) #11=active-lease(reverse) #21=UNKNOWN(forward)")
+		runIncompleteUnit(t, runner, "page-cap-truncation(open issues)", ContractActiveLease)
 	})
 	t.Run("open-PR list", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "OpenPullRequests::", []string{"data", "repository", "pullRequests"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(open pull requests)",
-			"#10=UNKNOWN(assigned) #11=UNKNOWN(reverse) #21=not-open(forward)")
+		runIncompleteUnit(t, runner, "page-cap-truncation(open pull requests)", MemberUnknown)
 	})
 	t.Run("a PR's closing issues", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "PullRequestClosingIssues:400:", []string{"data", "repository", "pullRequest", "closingIssuesReferences"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(pull request #400 linked issues)",
-			"#10=UNKNOWN(assigned) #11=UNKNOWN(reverse) #21=not-open(forward)")
+		runIncompleteUnit(t, runner, "page-cap-truncation(pull request #400 linked issues)", MemberUnknown)
 	})
-	t.Run("a member's comments", func(t *testing.T) {
+	t.Run("the issue's comments", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
-		setFixturePageInfo(t, runner, "IssueComments:11:", []string{"data", "repository", "issue", "comments"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(issue #11 comments)",
-			"#10=active-lease(assigned) #11=UNKNOWN(reverse) #21=not-open(forward)")
+		setFixturePageInfo(t, runner, "IssueComments:10:", []string{"data", "repository", "issue", "comments"}, morePages())
+		runIncompleteUnit(t, runner, "page-cap-truncation(issue #10 comments)", MemberUnknown)
 	})
 }
 
-func TestUnitNeverShowsAnUnreadMemberAsUnclaimed(t *testing.T) {
-	onlyPartner := "#10=active-lease(assigned) #11=UNKNOWN(reverse) #21=not-open(forward)"
-	everyMember := "#10=UNKNOWN(assigned) #11=UNKNOWN(reverse) #21=not-open(forward)"
-	t.Run("a member's comment read fails", func(t *testing.T) {
+func TestUnitNeverShowsAnUnreadIssueAsUnclaimed(t *testing.T) {
+	t.Run("the comment read fails", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
-		delete(runner.responses, "IssueComments:11:")
-		runIncompleteUnit(t, runner, "read-failure(issue #11 comments)", onlyPartner)
+		delete(runner.responses, "IssueComments:10:")
+		runIncompleteUnit(t, runner, "read-failure(issue #10 comments)", MemberUnknown)
 	})
-	t.Run("a malformed marker among a member's comments", func(t *testing.T) {
+	t.Run("a malformed marker among the comments", func(t *testing.T) {
 		fixture := incompleteUnitFixture()
-		fixture.comment(11, 1101, time.Hour, workClaimMarker+"\n\n**Claim:** s, branch `feat/eleven`")
-		runIncompleteUnit(t, fixture.runner(t), "malformed-marker-comment(comment 1101)", onlyPartner)
+		fixture.comment(10, 1001, time.Hour, workClaimMarker+"\n\n**Claim:** s, branch `feat/ten`")
+		runIncompleteUnit(t, fixture.runner(t), "malformed-marker-comment(comment 1001)", MemberUnknown)
 	})
 	t.Run("a marker from an untrusted author", func(t *testing.T) {
 		fixture := incompleteUnitFixture()
-		fixture.claim(11, 1101, time.Hour, "feat/eleven")
-		fixture.postedBy(11, "NONE")
-		runIncompleteUnit(t, fixture.runner(t), "untrusted-marker-author(comment 1101)", onlyPartner)
+		fixture.claim(10, 1001, time.Hour, "feat/ten")
+		fixture.postedBy(10, "NONE")
+		runIncompleteUnit(t, fixture.runner(t), "untrusted-marker-author(comment 1001)", MemberUnknown)
 	})
 	t.Run("the open-PR read fails", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		delete(runner.responses, "OpenPullRequests::")
-		runIncompleteUnit(t, runner, "read-failure(open pull requests)", everyMember)
+		runIncompleteUnit(t, runner, "read-failure(open pull requests)", MemberUnknown)
 	})
 	t.Run("a closing-issue read fails", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		delete(runner.responses, "PullRequestClosingIssues:400:")
-		runIncompleteUnit(t, runner, "read-failure(pull request #400 linked issues)", everyMember)
+		runIncompleteUnit(t, runner, "read-failure(pull request #400 linked issues)", MemberUnknown)
 	})
 	t.Run("retained claims stay beside an UNKNOWN state", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
@@ -465,11 +346,11 @@ func TestUnitNeverShowsAnUnreadMemberAsUnclaimed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		member := unitMember(t, snapshot, 11)
-		if member.State != MemberUnknown || member.OrderingClaim != nil || len(member.Claims) != 1 || member.Claims[0].CommentID != 1100 {
+		member := snapshot.ClaimState
+		if member.State != MemberUnknown || member.OrderingClaim != nil || len(member.Claims) != 1 || member.Claims[0].CommentID != 1000 {
 			t.Errorf("member = %#v", member)
 		}
-		if report := RenderUnitReport(snapshot); !strings.Contains(report, "  - Claim state not established; see **UNKNOWN**. Any claim, PR, or reservation below is retained evidence only.\n  - Claim comment 1100") {
+		if report := RenderUnitReport(snapshot); !strings.Contains(report, "  - Claim state not established; see **UNKNOWN**. Any claim, PR, or reservation below is retained evidence only.\n  - Claim comment 1000") {
 			t.Errorf("report = %s", report)
 		}
 	})
@@ -523,32 +404,15 @@ func TestUnitTrackersListingTheIssue(t *testing.T) {
 	})
 }
 
-func TestUnitContractIssueLeavesTheConflictSetUnknown(t *testing.T) {
+func TestUnitContractIssueWithTypedDependenciesExitsZero(t *testing.T) {
 	fixture := newContractFixture()
 	fixture.issue(10, "1B", contractLabel)
-	fixture.dependencies(10, "- `exclusive-with` #11")
+	fixture.dependencies(10, "- `starts-after` #5", "- Contract assessment, #11 (spine): independent.")
 	fixture.issue(11, "1B", contractLabel)
 	fixture.claim(11, 1100, time.Hour, "feat/eleven")
-	// An unassessed contract unit the declared set does not hold.
-	fixture.issue(12, "1B", contractLabel)
-	directory := t.TempDir()
-	exit, err := RunUnit(context.Background(), unitConfig(directory, 10), fixture.runner(t), fixedClock)
-	if err != nil || exit != 2 {
+	exit, err := RunUnit(context.Background(), unitConfig(t.TempDir(), 10), fixture.runner(t), fixedClock)
+	if err != nil || exit != 0 {
 		t.Fatalf("exit=%d error=%v", exit, err)
-	}
-	snapshot := assertIncompleteUnitReport(t, directory)
-	if got := unknownCodes(snapshot); got != "contract-conflict-set(issue #10)" {
-		t.Fatalf("unknowns = %s", got)
-	}
-	detail := snapshot.Unknowns[0].Detail
-	for _, want := range []string{"contract conflict set", "the cap", "`trackercollect contracts`"} {
-		if !strings.Contains(detail, want) {
-			t.Errorf("detail lacks %q: %s", want, detail)
-		}
-	}
-	// The declared set is still reported, and its members were read.
-	if got := memberStates(snapshot); got != "#10=idle(assigned) #11=active-lease(forward)" {
-		t.Errorf("members = %s", got)
 	}
 
 	t.Run("truncated labels leave the classification unknown", func(t *testing.T) {
@@ -590,7 +454,7 @@ func TestUnitExitCodes(t *testing.T) {
 		directory := t.TempDir()
 		run(t, unitConfig(directory, 10), typed().runner(t), 0)
 		raw, _ := os.ReadFile(filepath.Join(directory, "unit.md"))
-		for _, want := range []string{"## UNKNOWN\n\nNone.\n", "## UNKNOWN Relationships\n\nNone.\n", "- `starts-after` #5\n  - `` - `starts-after` #5 ``\n", "- #10 Unit 10: `idle` (the assigned issue), milestone: none\n"} {
+		for _, want := range []string{"## UNKNOWN\n\nNone.\n", "## UNKNOWN Relationships\n\nNone.\n", "- `starts-after` #5\n  - `` - `starts-after` #5 ``\n", "- #10 Unit 10: `idle`, milestone: none\n"} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("report lacks %q:\n%s", want, raw)
 			}
@@ -601,11 +465,11 @@ func TestUnitExitCodes(t *testing.T) {
 		fixture.dependencies(10, "- `starts-after` #5", "Refs #6.")
 		run(t, unitConfig(t.TempDir(), 10), fixture.runner(t), 3)
 	})
-	t.Run("3 when a line elsewhere is an UNKNOWN relationship", func(t *testing.T) {
+	t.Run("0 when the only line that is not typed is on another issue", func(t *testing.T) {
 		fixture := typed()
 		fixture.issue(11, "", contractLabel)
-		fixture.dependencies(11, "- exclusive-with every other open `kind:contract` unit")
-		run(t, unitConfig(t.TempDir(), 10), fixture.runner(t), 3)
+		fixture.dependencies(11, "- exclusive-with every other open `kind:contract` unit", "Refs #10.")
+		run(t, unitConfig(t.TempDir(), 10), fixture.runner(t), 0)
 	})
 	t.Run("2 for any other UNKNOWN entry, even beside an UNKNOWN relationship", func(t *testing.T) {
 		fixture := typed()
@@ -657,26 +521,26 @@ func TestUnitExitCodes(t *testing.T) {
 	})
 }
 
-func TestUnitModeReadsOnlyQueriesAndOnlyItsMembers(t *testing.T) {
+func TestUnitModeReadsOnlyQueriesAndOnlyItsIssue(t *testing.T) {
 	fixture := incompleteUnitFixture()
 	fixture.issue(12, "", "kind:feature")
 	fixture.claim(12, 1200, time.Hour, "feat/twelve")
 	runner := fixture.runner(t)
-	// A read of an issue outside the set would fail and surface as UNKNOWN.
 	delete(runner.responses, "IssueComments:12:")
 	snapshot, err := CollectUnit(context.Background(), unitConfig("", 10), runner, fixedClock)
 	if err != nil || !snapshot.Complete {
 		t.Fatalf("error=%v unknowns=%s", err, unknownCodes(snapshot))
 	}
-	// Open issues, open PRs, one closing-issue read, and comments for the
-	// two open members. The not-open partner is never read.
-	if len(runner.queries) != 5 {
+	if len(runner.queries) != 4 {
 		t.Fatalf("queries = %d", len(runner.queries))
 	}
-	// A closed issue never declares or joins: the inventory the reverse scan
-	// and the member lookup read asks the forge for open issues only.
-	if !strings.Contains(runner.queries[0], "issues(first: $pageSize, after: $cursor, states: OPEN, orderBy") {
-		t.Errorf("open-issue inventory query = %s", runner.queries[0])
+	for index, want := range []string{
+		"issues(first: $pageSize, after: $cursor, states: OPEN, orderBy",
+		"query OpenPullRequests", "query PullRequestClosingIssues", "query IssueComments",
+	} {
+		if !strings.Contains(runner.queries[index], want) {
+			t.Errorf("query %d lacks %q: %s", index, want, runner.queries[index])
+		}
 	}
 }
 
@@ -721,13 +585,13 @@ func TestUnitReportsADaemonClaim(t *testing.T) {
 	if !snapshot.Complete {
 		t.Fatalf("unknowns = %s", unknownCodes(snapshot))
 	}
-	member := unitMember(t, snapshot, 10)
+	member := snapshot.ClaimState
 	if member.State != ContractActiveDaemon || member.OrderingClaim == nil || member.OrderingClaim.CommentID != 1001 {
 		t.Fatalf("member = %#v", member)
 	}
 }
 
-func TestUnitMemberClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
+func TestUnitClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
 	fixture := newContractFixture()
 	fixture.issue(10, "Wave 8")
 	fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
@@ -736,7 +600,7 @@ func TestUnitMemberClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
 	if got := unknownCodes(snapshot); got != "untrusted-pr-author(pull request #400)" {
 		t.Fatalf("unknowns = %s", got)
 	}
-	if member := unitMember(t, snapshot, 10); member.State != MemberUnknown || len(member.LegacyPullRequests) != 0 {
+	if member := snapshot.ClaimState; member.State != MemberUnknown || len(member.LegacyPullRequests) != 0 {
 		t.Fatalf("member = %#v", member)
 	}
 }

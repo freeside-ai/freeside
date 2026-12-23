@@ -233,9 +233,8 @@ milestones exist is the half-scheduled state the sweep detects.
   its claims, its planning reservation, its open PRs, and the open
   trackers that list it (docs/coordination.md, Claiming).
   `scripts/trackercollect unit` gathers that evidence; an `UNKNOWN` entry
-  in its report means that state isn't established, and a `kind:contract`
-  issue always carries one, so read that issue's comments and PRs
-  directly. An issue with a live claim, an open PR, or an active
+  in its report means that state isn't established, so read that issue's
+  comments and PRs directly. An issue with a live claim, an open PR, or an active
   reservation has someone working from its contract: coordinate before
   changing it (AGENTS.md, Forge Edits). Here that means the owner decides
   whether the wave's rescope lands now or after that work hands off. An
