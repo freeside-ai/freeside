@@ -14,8 +14,6 @@
 #                       fixture launches no agent from it
 #   recovers_unaided    the held work goes on by itself once the prerequisite
 #                       returns, with no operator action
-#   retries_unaided     the daemon starts again by itself once the prerequisite
-#                       returns; the fixture ends before agents run again
 #   needs_intervention  the fault names an operator action, and nothing in the
 #                       fixture clears it without one
 #   holds               the negative control: nothing dispatches while an
@@ -44,7 +42,6 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SCENARIOS=(
   "package_removal|keeps_serving|the cordon still accepts the approved Claude and Codex builds, from retained copies, after their vendor removes them; an unapproved replacement is refused|TestClaudePinSurvivesItsVendorRemovingTheApprovedBuild TestClaudePinRepairsOnlyFromApprovedBytes TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery"
   "failed_candidate|needs_intervention|an agent CLI that is missing or changed, with no approved bytes left, fails the cordon's proof but not the start; freesided settings refresh-cordon saves the installed build|TestAnUnavailablePinComposesTheCordonWithAFailedProof TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds"
-  "restored_tool|retries_unaided|a daemon refused for a missing container CLI starts again by itself once the CLI answers; the fixture then fails the next start check|TestAMissingContainerCLIStartsAgainOnceItReturns"
   "restored_host|recovers_unaided|a held attempt starts on its host once the condition clears, or moves to a healthy host; one notice per host condition|TestReadmissionWaitsWhenNoOtherHostIsOpen TestReadmissionMovesAnAttemptOffAHostThatIsAway TestHostTroubleLifecycle"
   "stop_control|holds|no dispatch while stopped, including a held admission whose fault cleared; the held work starts after resume|TestStopUnattendedHoldsDispatchUntilResume TestStopHoldsAReplayedRecordedAdmission"
 )

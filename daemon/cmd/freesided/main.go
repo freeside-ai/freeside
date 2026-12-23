@@ -185,14 +185,8 @@ func main() {
 		case "set-memory-budget":
 			runSetMemoryBudgetMain(os.Args[2:])
 			return
-		case "release-verification-memory":
-			runReleaseVerificationMemoryMain(os.Args[2:])
-			return
 		case "check-host":
 			runCheckHostMain(os.Args[2:])
-			return
-		case "release-daemon-memory":
-			runReleaseDaemonMemoryMain(os.Args[2:])
 			return
 		case "task-line":
 			runTaskLineMain(os.Args[2:])
@@ -320,8 +314,7 @@ func main() {
 	agentTreeCommit := flags.String("agent-tree-commit", "",
 		"exact commit of -agent-tree whose tree is read; the working tree is never read")
 	runConformance := flags.Bool("run-conformance", false,
-		"run and durably record the full ward suite for this exact Claude configuration before admission")
-	hostVerification := macverifyExecutorFlags(flags)
+		"prove and durably record each cordoned launch's adapter conformance before admission")
 	cordonBackend := cordon.BackendFlags(flags)
 	executionHostLauncherSocket := flags.String("execution-host-launcher-socket", "",
 		"with -driver claude: absolute path of the host launcher's socket on every named execution host, "+
@@ -550,7 +543,6 @@ func main() {
 			ShadowReviewAuthSnapshot:    review.ShadowAuthSnapshot,
 			ShadowReviewWorkspaceSizeMB: review.ShadowWorkspaceSizeMB,
 			ShadowReviewRate:            review.ShadowRate,
-			HostVerification:            hostVerification(*listenAddr),
 			Cordon:                      cordonBackend(),
 			ExecutionHosts: daemoncompose.ExecutionHostsConfig{
 				LauncherSocket: *executionHostLauncherSocket, LauncherBuild: launcherBuildName(),
@@ -588,7 +580,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := serveRecovering(process, first, installedContainerCLIRecheck, func() (servingAttempt, error) {
+	if err := serveRecovering(process, first, func() (servingAttempt, error) {
 		return startServingAttempt(process, stopProcess, daemonConfig)
 	}); err != nil {
 		if errors.Is(err, daemonshell.ErrRestartRequested) {
@@ -747,7 +739,6 @@ func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) 
 	return daemoncompose.RunLaunch{
 		StateDir:    stateDir,
 		AppStateDir: appStateDir, AppCredentialsDir: appCredentialsDir,
-		ListenPort:            listenPort(listenAddr),
 		ProviderEndpoints:     []string{unattendedProviderEndpoints},
 		ReviewWorkspaceSizeMB: unattendedReviewWorkspaceSizeMB,
 		RunConformance:        true,
@@ -772,20 +763,13 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 		cfg.Logger.Error("starting again without execution", "error", err)
 	}
 	retry := *cfg.StoredExecution
-	var (
-		holds   *daemoncompose.JanitorMintHoldsError
-		missing *daemoncompose.MissingContainerCLIError
-	)
+	var holds *daemoncompose.JanitorMintHoldsError
 	if cfg.recoversStartFailures {
 		holds = daemoncompose.JanitorMintHoldsOnly(err)
-		missing = daemoncompose.MissingContainerCLIOnly(err)
 	}
-	switch {
-	case holds != nil:
+	if holds != nil {
 		retry.MintHolds = holds
-	case missing != nil:
-		retry.MissingContainerCLI = missing
-	default:
+	} else {
 		retry.CompositionFailure = composition.Err
 	}
 	cfg.StoredExecution = &retry
@@ -797,9 +781,6 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 	h, ctx, stop, err = runOnceDatabaseLockFrees(newContext, cfg)
 	if err == nil && holds != nil {
 		h.mintHoldRetryAt = holds.RetryAt()
-	}
-	if err == nil && h.ContainerCLIRecheck != nil {
-		h.missingContainerCLI = missing
 	}
 	return h, ctx, stop, err
 }
@@ -823,9 +804,8 @@ func runOnceDatabaseLockFrees(newContext func() (context.Context, func()), cfg c
 
 type daemon struct {
 	*daemoncompose.Daemon
-	pairing             *pairingControl
-	mintHoldRetryAt     time.Time
-	missingContainerCLI *daemoncompose.MissingContainerCLIError
+	pairing         *pairingControl
+	mintHoldRetryAt time.Time
 }
 
 func run(parent context.Context, stop func(), cfg config) (*daemon, error) {

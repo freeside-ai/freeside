@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -1439,8 +1440,8 @@ func TestPreflightRefusesProdAppDirectoriesWithoutAuthority(t *testing.T) {
 	}
 }
 
-func mustRoutedReviewProvider(client domain.HarnessClientKind) ward.RoutedReviewProvider {
-	provider, ok := ward.LookupRoutedReviewProvider(client)
+func mustRoutedReviewProvider(client domain.HarnessClientKind) reviewjournal.RoutedReviewProvider {
+	provider, ok := reviewjournal.LookupRoutedReviewProvider(client)
 	if !ok {
 		panic("no routed review provider for " + string(client))
 	}

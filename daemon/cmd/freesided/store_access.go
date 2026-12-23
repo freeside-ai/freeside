@@ -110,19 +110,17 @@ func (a storeAccess) Close() error {
 type (
 	daemonStoreContextKey struct{}
 	daemonStoreContext    struct {
-		store                     *store.Store
-		blobs                     *signet.BlobStore
-		backupFiles               *store.LocalBackupFiles
-		dbPath                    string
-		approvedRecipes           map[domain.Digest]bool
-		repositoryIDs             []int64
-		credentialIntegrityProbe  daemoncompose.CredentialIntegrityProbe
-		commitWorkflowClosure     func(context.Context, domain.TaskID, func() error) error
-		commitTaskStop            func(context.Context, domain.TaskID, func() error) error
-		releaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error)
-		releaseDaemonMemory       func(context.Context, domain.InvocationID) (daemoncompose.DaemonMemoryRelease, error)
-		usageCollection           *usagecollect.Coordinator
-		running                   *engine.RunningWork
+		store                    *store.Store
+		blobs                    *signet.BlobStore
+		backupFiles              *store.LocalBackupFiles
+		dbPath                   string
+		approvedRecipes          map[domain.Digest]bool
+		repositoryIDs            []int64
+		credentialIntegrityProbe daemoncompose.CredentialIntegrityProbe
+		commitWorkflowClosure    func(context.Context, domain.TaskID, func() error) error
+		commitTaskStop           func(context.Context, domain.TaskID, func() error) error
+		usageCollection          *usagecollect.Coordinator
+		running                  *engine.RunningWork
 	}
 )
 

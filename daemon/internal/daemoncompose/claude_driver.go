@@ -3,9 +3,7 @@ package daemoncompose
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,22 +24,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
-	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 type ClaudeDriverConfig struct {
@@ -51,7 +45,6 @@ type ClaudeDriverConfig struct {
 	RecipeBinding                      *domain.RecipeBinding
 	ExporterImage                      string
 	ContainerBin                       string
-	containersOff                      bool
 	SeedRoot                           string
 	StateDir                           string
 	RigTokenFile                       string
@@ -74,7 +67,6 @@ type ClaudeDriverConfig struct {
 	ExecutionMode                      *domain.ExecutionMode
 	Served                             []ServedProject
 	RunConformance                     bool
-	HostVerification                   MacverifyExecutorConfig
 	Cordon                             cordon.BackendConfig
 	ExecutionHosts                     ExecutionHostsConfig
 	StateRoot                          string
@@ -92,7 +84,7 @@ type ClaudeDriverConfig struct {
 	ShadowReviewWorkspaceSizeMB        int64
 	ShadowReviewRate                   float64
 
-	ReviewProvider              ward.RoutedReviewProvider
+	ReviewProvider              reviewjournal.RoutedReviewProvider
 	ReviewAuthIdentityID        domain.AuthIdentityID
 	ReviewCostOwner             string
 	ReviewModel                 string
@@ -102,8 +94,6 @@ type ClaudeDriverConfig struct {
 	ShadowReviewModel           string
 	ShadowReviewReasoningEffort string
 }
-
-var errBackendConformanceUnavailable = errors.New("exact passing backend conformance proof is unavailable")
 
 func (c ClaudeDriverConfig) Validate() error {
 	if err := c.validateWriterImage(); err != nil {
@@ -602,110 +592,65 @@ func isPermanentSeedCredentialError(err error) bool {
 }
 
 type ClaudeComposition struct {
-	served                          ClaudeDriverConfig
-	leftOut                         []LeftOutProject
-	work                            daemonWorkRunner
-	driver                          *claude.Driver
-	Backend                         *ward.Backend
-	authority                       *publish.InstallationAuthorityStore
-	keystore                        *publish.Keystore
-	rawJanitor                      *publish.InstallationJanitor
-	publicationTransport            engine.PublicationTransport
-	publisher                       *publish.Publisher
-	FollowUpFiler                   *publish.FollowUpFiler
-	IssueCommentDispatcher          *publish.IssueCommentDispatcher
-	ReviewReplier                   *publish.ExternalReviewReplier
-	HandBackLabels                  *publish.HandBackLabelRemover
-	CheckReruns                     *publish.CheckRerunner
-	reviewSource                    exec.ReviewSource
-	reviewLive                      *reviewLiveTranscripts
-	shadowReviewSource              exec.ReviewSource
-	reviewAdmission                 engine.ReviewAdmitter
-	reviewRecovery                  func(context.Context) error
-	ReviewConfigurationDigest       domain.Digest
-	shadowReviewConfigurationDigest domain.Digest
-	selectionGate                   *agentSelectionGate
-	shadowReviewRate                float64
-	reviewHostInstructions          engine.ReviewHostInstructions
-	ContainerBin                    string
-	wardScratch                     string
-	hostTokens                      *claudetoken.Store
-	env                             engine.AdmissionEnvironment
-	specificationPromptPackage      domain.Digest
-	remediationPromptPackage        domain.Digest
-	derive                          engine.AdmissionDerivation
-	projectAuthority                engine.ProjectAuthoritySource
-	runConformance                  func(context.Context) error
-	ward                            *wardUse
-	hostVerification                *macverify.Backend
-	cordon                          *ComposedCordon
-	cordonCandidates                *cordonCandidateProver
-	hostConfiguration               engine.HostConfiguration
-	namedHosts                      []domain.ExecutionHostID
-	cordonGates                     map[domain.ExecutionHostID]*cordonGate
-	Closer                          SessionCloser
-	janitor                         *janitorSession
-	observeRepositoryTip            func(ctx context.Context, repo, branch string) (string, error)
-	fetchTip                        func(ctx context.Context, repo, branch, tipSHA, dir string) (int64, error)
-	observePull                     pullObserver
-	observeIssue                    issueObserver
-	mergeBase                       func(ctx context.Context, repo, baseRef, head string) (string, error)
-	handBackLabels                  publish.HandBackLabelLookup
-	observeLabelIssues              labelIssueObserver
-	evictLabelIssues                func(repo, label string)
-	observeReview                   NativeReviewObserver
-	reviewInvalidate                func(repo string, number int)
-	observeCheck                    requiredCheckObserver
-	readJobLog                      jobLogReader
-	appBotIdentity                  appBotIdentitySource
-	evictConcluded                  func(domain.ReadyItemPRBinding, *int)
-	readiness                       *projectReadinessSet
-	issueReadTokens                 publish.TokenSource
-	openIssues                      *publish.OpenIssueLister
+	served                     ClaudeDriverConfig
+	leftOut                    []LeftOutProject
+	driver                     *claude.Driver
+	authority                  *publish.InstallationAuthorityStore
+	keystore                   *publish.Keystore
+	rawJanitor                 *publish.InstallationJanitor
+	publicationTransport       engine.PublicationTransport
+	publisher                  *publish.Publisher
+	FollowUpFiler              *publish.FollowUpFiler
+	IssueCommentDispatcher     *publish.IssueCommentDispatcher
+	ReviewReplier              *publish.ExternalReviewReplier
+	HandBackLabels             *publish.HandBackLabelRemover
+	CheckReruns                *publish.CheckRerunner
+	reviewSource               exec.ReviewSource
+	reviewLive                 *reviewLiveTranscripts
+	reviewAdmission            engine.ReviewAdmitter
+	ReviewConfigurationDigest  domain.Digest
+	selectionGate              *agentSelectionGate
+	reviewHostInstructions     engine.ReviewHostInstructions
+	hostTokens                 *claudetoken.Store
+	env                        engine.AdmissionEnvironment
+	specificationPromptPackage domain.Digest
+	remediationPromptPackage   domain.Digest
+	derive                     engine.AdmissionDerivation
+	projectAuthority           engine.ProjectAuthoritySource
+	runConformance             func(context.Context) error
+	cordon                     *ComposedCordon
+	cordonCandidates           *cordonCandidateProver
+	hostConfiguration          engine.HostConfiguration
+	namedHosts                 []domain.ExecutionHostID
+	cordonGates                map[domain.ExecutionHostID]*cordonGate
+	Closer                     SessionCloser
+	janitor                    *janitorSession
+	observeRepositoryTip       func(ctx context.Context, repo, branch string) (string, error)
+	fetchTip                   func(ctx context.Context, repo, branch, tipSHA, dir string) (int64, error)
+	observePull                pullObserver
+	observeIssue               issueObserver
+	mergeBase                  func(ctx context.Context, repo, baseRef, head string) (string, error)
+	handBackLabels             publish.HandBackLabelLookup
+	observeLabelIssues         labelIssueObserver
+	evictLabelIssues           func(repo, label string)
+	observeReview              NativeReviewObserver
+	reviewInvalidate           func(repo string, number int)
+	observeCheck               requiredCheckObserver
+	readJobLog                 jobLogReader
+	appBotIdentity             appBotIdentitySource
+	evictConcluded             func(domain.ReadyItemPRBinding, *int)
+	readiness                  *projectReadinessSet
+	issueReadTokens            publish.TokenSource
+	openIssues                 *publish.OpenIssueLister
 }
 
 func wardEnforceableEgressProfiles() []domain.EgressProfile {
 	return []domain.EgressProfile{domain.EgressProviderOnly, domain.EgressProviderRegistry}
 }
 
-func followerProve(
-	prove func(ctx context.Context, image domain.ImageRef, wait bool) error,
-) func(context.Context, domain.ImageRef) error {
-	return func(ctx context.Context, image domain.ImageRef) error { return prove(ctx, image, true) }
-}
-
-func composeWardBackend(
-	cfg ClaudeDriverConfig, adapters *wardstore.Adapters, leaser ward.AuthStoreLeaser, blobs *signet.BlobStore,
-	wardScratch string, logger *slog.Logger,
-) (ward.Runtime, ward.Config, *ward.Backend, error) {
-	runtime := cfg.containerRuntime()
-	wardConfig := ward.Config{
-		AgentImage:              string(cfg.AgentBaseImage),
-		ExporterImage:           cfg.ExporterImage,
-		ExporterCommand:         export.HelperCommand(),
-		SeedRoot:                cfg.SeedRoot,
-		ExportRoot:              filepath.Join(cfg.StateDir, "ward-exports"),
-		ScratchParent:           wardScratch,
-		ProviderEndpoints:       cfg.ProviderEndpoints,
-		WriterStopTimeout:       cfg.WriterStopTimeout,
-		StallInterval:           cfg.WriterStallInterval,
-		Scanner:                 exportscan.Scanner{},
-		AuthStoreLeaser:         leaser,
-		Journal:                 adapters.Journal,
-		Logger:                  logger,
-		InputBlobs:              blobs,
-		ReleaseRuntimeResources: ProductionRigRuntimeReleaser(cfg.StateDir, cfg.RigTokenFile),
-	}
-	backend, err := ward.New(runtime, wardConfig)
-	if err != nil {
-		return nil, ward.Config{}, nil, fmt.Errorf("compose ward backend: %w", err)
-	}
-	return runtime, wardConfig, backend, nil
-}
-
 func composeClaudeDriver(
 	ctx context.Context, st *store.Store, blobs *signet.BlobStore, cfg ClaudeDriverConfig,
-	wardScratch string, work daemonWorkRunner, usage engine.ClaudeUsageSink,
+	usage engine.ClaudeUsageSink,
 	liftDrain func(context.Context) error, logger *slog.Logger,
 ) (_ *ClaudeComposition, err error) {
 	if err := cfg.Validate(); err != nil {
@@ -731,9 +676,12 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	shadowReviewDigests, err := requireApprovedShadowReviewConfiguration(ctx, st, cfg)
-	if err != nil {
+	if _, err := requireApprovedShadowReviewConfiguration(ctx, st, cfg); err != nil {
 		return nil, err
+	}
+	if cfg.ShadowReviewImage != "" {
+		logger.Warn("no shadow review runs: shadow reviews ran in a container, and this build runs none",
+			"image", cfg.ShadowReviewImage)
 	}
 	packages, err := ReadPromptPackages(cfg)
 	if err != nil {
@@ -783,88 +731,16 @@ func composeClaudeDriver(
 		return nil, err
 	}
 	cfg = started.cfg
-	adapters, adapterErr := wardstore.New(st)
-	if adapterErr != nil {
-		return nil, fmt.Errorf("compose ward store adapters: %w", adapterErr)
-	}
-	conformanceLeaser := &AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
-	runtime, wardConfig, backend, err := composeWardBackend(cfg, adapters, conformanceLeaser, blobs, wardScratch, logger)
-	if err != nil {
-		return nil, err
-	}
-	if err := recoverAdapterConformance(ctx, st, backend, cfg, conformanceLeaser); err != nil {
-		return nil, err
-	}
-	reviewLifecycle, lifecycleErr := ward.NewCodexReviewLifecycle(
-		runtime, wardConfig, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile),
-	)
-	if lifecycleErr != nil {
-		return nil, fmt.Errorf("compose Codex review lifecycle: %w", lifecycleErr)
+	readClaudeToken := hostTokenReader(st, hostTokens, utcNow, logger).Read
+	if err := warnOfUnusableSetupTokens(ctx, st, hostTokens, utcNow, logger); err != nil {
+		return nil, fmt.Errorf("read the enrolled Claude tokens: %w", err)
 	}
 	var (
 		reviewSource           exec.ReviewSource
 		reviewHostInstructions engine.ReviewHostInstructions
-	)
-	volumeLeaser, err := ward.NewRuntimeCodexReviewVolumeLeaser(runtime)
-	if err != nil {
-		return nil, fmt.Errorf("compose Codex review volume lifecycle: %w", err)
-	}
-	reviewRecovery, err := ward.NewCodexReviewRecovery(
-		reviewLifecycle, adapters.Journal, volumeLeaser, cfg.ReviewInputRoot)
-	if err != nil {
-		return nil, fmt.Errorf("compose Codex review recovery: %w", err)
-	}
-	routedClaude := cfg.OperatingMode == domain.ModeUnattended &&
-		cfg.ReviewProvider.Vendor == domain.AgentVendorClaude
-	var (
-		claudeLifecycle      *ward.CodexReviewLifecycle
-		claudeReviewRecovery func(context.Context) error
-	)
-	if routedClaude || cfg.ShadowReviewImage != "" {
-		claudeLifecycle, lifecycleErr = ward.NewClaudeReviewLifecycle(
-			runtime, wardConfig, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile),
-		)
-		if lifecycleErr != nil {
-			return nil, fmt.Errorf("compose Claude review lifecycle: %w", lifecycleErr)
-		}
-		claudeRecovery, recoveryErr := ward.NewCodexReviewRecovery(
-			claudeLifecycle, adapters.Journal, volumeLeaser, cfg.ReviewInputRoot,
-		)
-		if recoveryErr != nil {
-			return nil, fmt.Errorf("compose Claude review recovery: %w", recoveryErr)
-		}
-		claudeReviewRecovery = claudeRecovery.Reconcile
-	}
-	var (
-		shadowReviewSource exec.ReviewSource
-		codexAccess        codexAccessFunc
+		codexAccess            codexAccessFunc
 	)
 	reviewRoles := map[domain.RoleName]engine.ReviewRole{}
-	if cfg.ShadowReviewImage != "" {
-		shadowRole := ReviewRole(domain.RoleShadowReviewer, ShadowReviewProvider(),
-			[]string{"api.anthropic.com:443"})
-		reviewRoles[domain.RoleShadowReviewer] = shadowRole
-		shadowConfig := ward.CodexReviewConfig{
-			InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
-			ProviderEndpoints: shadowRole.EffectiveEgress,
-			ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
-			Model: cfg.ShadowReviewModel, ReasoningEffort: cfg.ShadowReviewReasoningEffort,
-			AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
-			Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
-			VolumeLifecycleLeaser: volumeLeaser,
-		}
-		shadowReviewSource, err = newWardedReviewSource(ClaudeDriverConfig{ReviewProvider: ShadowReviewProvider()}, ward.CodexReviewSourceConfig{
-			Review: shadowConfig, Journal: adapters.Journal,
-			WorkspaceSizeMB: cfg.ShadowReviewWorkspaceSizeMB,
-			AuthMode:        runnerio.CodexAuthSetupToken, AuthIdentityID: cfg.ShadowReviewAuthIdentityID,
-			AuthSnapshot: cfg.ShadowReviewAuthSnapshot, InstructionArtifacts: blobs,
-			ConfigurationDigest: shadowReviewDigests.Runtime,
-			CostOwner:           cfg.ShadowReviewCostOwner, Now: utcNow,
-		}, claudeLifecycle)
-		if err != nil {
-			return nil, fmt.Errorf("compose Claude shadow review source: %w", err)
-		}
-	}
 	if cfg.OperatingMode == domain.ModeUnattended {
 		forbiddenInstructionPaths, err := codexForbiddenInstructionPaths(
 			ctx, st, cfg.ReviewAuthSnapshot, cfg.ShadowReviewAuthSnapshot,
@@ -878,51 +754,15 @@ func composeClaudeDriver(
 		if err != nil {
 			return nil, fmt.Errorf("snapshot review host instructions: %w", err)
 		}
-		routedRole := ReviewRole(domain.RoleReviewer, cfg.ReviewProvider,
+		reviewRoles[domain.RoleReviewer] = ReviewRole(domain.RoleReviewer, cfg.ReviewProvider,
 			RoutedReviewEndpoints(cfg.ReviewProvider, cfg.ReviewAuthMode))
-		reviewRoles[domain.RoleReviewer] = routedRole
-		reviewConfig := routedReviewerConfig(cfg, routedRole.EffectiveEgress, adapters, volumeLeaser)
-		sourceConfig := ward.CodexReviewSourceConfig{
-			Lifecycle: reviewLifecycle, Review: reviewConfig, Journal: adapters.Journal,
-			WorkspaceSizeMB: cfg.ReviewWorkspaceSizeMB, AuthMode: cfg.ReviewAuthMode,
-			AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
-			InstructionArtifacts: blobs,
-			ConfigurationDigest:  reviewConfigurationDigest,
-			CostOwner:            cfg.ReviewCostOwner, Now: utcNow,
-			Credential: reviewCredential(cfg.ReviewProvider, credential.CredentialReader{
-				Store:          st,
-				ReadSetupToken: cfg.setupTokenVolumeReader(runtime, wardScratch),
-				HostTokens:     hostTokens,
-				Now:            utcNow,
-				Logger:         logger,
-			}.Read),
+		codexAccess = reviewerCodexAccess(cfg, st)
+		reviewSource = noWardedReview{harness: cfg.ReviewProvider.HarnessClient, intents: storedReviewIntents{store: st}}
+	}
+	if cfg.RunConformance {
+		if err := liftDrain(ctx); err != nil {
+			return nil, err
 		}
-		codexAccess = reviewerCodexAccess(cfg, st, reviewConfig)
-		reviewSource, err = newWardedReviewSource(cfg, sourceConfig, claudeLifecycle)
-		if err != nil {
-			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
-		}
-	}
-	proveImage := func(runCtx context.Context, image domain.ImageRef, wait bool) error {
-		return runClaudeConformance(runCtx, st, logger, transport, backend, cfg, conformanceLeaser, work, image, wait)
-	}
-	wardInUse := newWardUse(st, projectAuthoritySource(cfg), cfg.served(), logger)
-	wardInUse.decideOff(ctx)
-	startImage, startOverran, err := startUnlessWardOff(ctx, wardInUse, cfg.RunConformance, liftDrain,
-		func() (domain.ImageRef, bool, error) {
-			return startClaudeConformance(ctx, st, backend, cfg,
-				liftThenProve(liftDrain, func(runCtx context.Context, image domain.ImageRef) error {
-					return proveImage(runCtx, image, false)
-				}), logger)
-		})
-	if err != nil {
-		return nil, err
-	}
-	wardInUse.startServes(cfg.served())
-	hostVerification, err := ComposeHostVerificationExecutor(
-		ctx, st, cfg.HostVerification, cfg.RunConformance, logger, proveHostVerification)
-	if err != nil {
-		return nil, err
 	}
 	proofs := newCordonProofs(st, logger)
 	trouble := newHostTrouble(st, logger)
@@ -936,15 +776,9 @@ func composeClaudeDriver(
 		return nil, err
 	}
 	gateConfig := cordonGateConfig{
-		store: st,
-		readToken: credential.CredentialReader{
-			Store:          st,
-			ReadSetupToken: cfg.setupTokenVolumeReader(runtime, wardScratch),
-			HostTokens:     hostTokens,
-			Now:            utcNow,
-			Logger:         logger,
-		}.Read,
-		codexAccess: generalCodexWriterAccess(cfg, st, adapters),
+		store:       st,
+		readToken:   readClaudeToken,
+		codexAccess: generalCodexWriterAccess(cfg, st),
 		inputBlobs:  blobs,
 		unattended:  cfg.OperatingMode == domain.ModeUnattended,
 		scanRoot:    filepath.Join(cfg.StateDir, cordonScanDir), logger: logger,
@@ -971,21 +805,17 @@ func composeClaudeDriver(
 		if pressure, err = startHostPressureWatcher(ctx, st, cordon.ReadMemoryPressure, logger); err != nil {
 			return nil, errors.Join(err, named.Close(ctx))
 		}
-		byClass := func(
-			warded exec.ReviewSource, role domain.RoleName, vendor domain.AgentVendor, digest domain.Digest,
-		) (exec.ReviewSource, error) {
-			if warded == nil {
-				return nil, nil
-			}
-			launch, ok := cordonedReviewVendors[vendor]
+		if reviewSource != nil {
+			launch, ok := cordonedReviewVendors[cfg.ReviewProvider.Vendor]
 			if !ok {
-				return nil, fmt.Errorf("no cordoned review launch for vendor %q", vendor)
+				return nil, errors.Join(
+					fmt.Errorf("no cordoned review launch for vendor %q", cfg.ReviewProvider.Vendor), named.Close(ctx))
 			}
 			cordoned, err := newCordonedReviewSource(cordonedReviewConfig{
 				vendor: launch, codexAccess: codexAccess, codexIdentity: cfg.ReviewAuthIdentityID,
 				antigravity: newAntigravityReviews(st, utcNow),
-				backend:     cordonBackend.Backend, journal: adapters.Journal, artifacts: blobs, inputBlobs: blobs,
-				admit:     ReviewAdmission(st, agents.Tree, reviewRoles[role], utcNow),
+				backend:     cordonBackend.Backend, journal: reviewstore.New(st), artifacts: blobs, inputBlobs: blobs,
+				admit:     ReviewAdmission(st, agents.Tree, reviewRoles[domain.RoleReviewer], utcNow),
 				readToken: gateConfig.readToken,
 				prove: func(ctx context.Context) error {
 					return daemonGate.probe(ctx, domain.BackendCordonedHostProcess)
@@ -993,23 +823,13 @@ func composeClaudeDriver(
 				settle: func(ctx context.Context, failed error) error {
 					return daemonGate.settle(ctx, domain.BackendCordonedHostProcess, failed)
 				},
-				configurationDigest: digest, now: utcNow,
-				logger: logger.With("subsystem", "cordoned_review", "role", role),
+				configurationDigest: reviewConfigurationDigest, now: utcNow,
+				logger: logger.With("subsystem", "cordoned_review", "role", domain.RoleReviewer),
 			})
 			if err != nil {
-				return nil, err
+				return nil, errors.Join(err, named.Close(ctx))
 			}
-			return &reviewSourceByClass{warded: warded, cordoned: cordoned, admission: storedReviewAdmission(st)}, nil
-		}
-		if reviewSource, err = byClass(
-			reviewSource, domain.RoleReviewer, cfg.ReviewProvider.Vendor, reviewConfigurationDigest,
-		); err != nil {
-			return nil, errors.Join(err, named.Close(ctx))
-		}
-		if shadowReviewSource, err = byClass(
-			shadowReviewSource, domain.RoleShadowReviewer, ShadowReviewProvider().Vendor, shadowReviewDigests.Runtime,
-		); err != nil {
-			return nil, errors.Join(err, named.Close(ctx))
+			reviewSource = &reviewSourceByClass{warded: reviewSource, cordoned: cordoned, admission: storedReviewAdmission(st)}
 		}
 	}
 	if named != nil {
@@ -1024,7 +844,7 @@ func composeClaudeDriver(
 		driverLifetime = cordonDriverLifetime(ctx, cordonCloser.detach)
 	}
 
-	runningConfiguration := runningConfigurationDigestFor(backend, cordonBackend, named.hostConfiguration)
+	runningConfiguration := runningConfigurationDigestFor(cordonBackend, named.hostConfiguration)
 	var (
 		proveHeldCordoned func(context.Context) (bool, error)
 		cordonProofRetry  bool
@@ -1083,13 +903,12 @@ func composeClaudeDriver(
 		}
 	}
 
-	var follower *conformanceFollower
 	driver, driverErr := claude.New(claude.Config{
 		Lifetime:     driverLifetime,
 		Dir:          filepath.Join(cfg.StateDir, "claude-driver"),
 		SeedRoot:     cfg.SeedRoot,
 		ExportRoot:   filepath.Join(cfg.StateDir, "ward-exports"),
-		Gate:         backend,
+		Gate:         retiredWardGate{store: st},
 		Seeder:       transportSeeder{transport: transport},
 		Exports:      ExportRecorder{Store: st, usage: usage, logger: logger},
 		ImportStarts: ExportRecorder{Store: st, usage: usage, logger: logger},
@@ -1100,23 +919,8 @@ func composeClaudeDriver(
 			StartAuthors:                  admissionauth.NewCommitAuthorCache(),
 			BackendConfigurationDigestFor: runningConfiguration,
 		},
-		Artifacts: artifactStore{blobs: blobs, store: st},
-		Volumes:   adapters.Leaser,
-		PreJob: func(ctx context.Context, id domain.InvocationID, image domain.ImageRef) error {
-			if err := bindRigInvocationResources(cfg.StateDir, cfg.RigTokenFile, id); err != nil {
-				return err
-			}
-			if cfg.OperatingMode == domain.ModeUnattended {
-				if err := follower.use(image); err != nil {
-					return err
-				}
-			}
-			if err := backend.PreJob(ctx, string(image), ward.PreJobRunIDForInvocation(id)); err != nil {
-				return err
-			}
-			releasePreJobContainer(ctx, runtime, wardConfig.ReleaseRuntimeResources, id, logger)
-			return nil
-		},
+		Artifacts:     artifactStore{blobs: blobs, store: st},
+		Volumes:       credential.NewStoreLeaser(st),
 		Stall:         InvocationStallNotice(st, StallInterval(cfg.WriterStallInterval), time.Now),
 		RecoveryStall: StageRecoveryNotice(st, time.Now),
 		AdoptedRegistryHosts: func(ctx context.Context, repositoryID int64) ([]string, error) {
@@ -1141,13 +945,13 @@ func composeClaudeDriver(
 		return nil, errors.Join(fmt.Errorf("compose claude driver: %w", driverErr), cordonCloser.Close(ctx))
 	}
 
-	agents.AttemptBudget = backend.HandoffTimeout()
+	agents.AttemptBudget = attemptBudget(cfg.WriterStopTimeout)
 	writerPrompts := map[domain.RoleName]domain.Digest{
 		domain.RoleSpecifier: specificationPromptPackage, domain.RoleImplementer: promptPackage,
 		domain.RoleRemediator: remediationPromptPackage,
 	}
 	checkWriterRolesNow := func(ctx context.Context) *RoleAdmissionError {
-		return checkWriterRolesOn(ctx, st, *agents, wardInUse.writerClass(), writerPrompts, utcNow())
+		return checkWriterRolesOn(ctx, st, *agents, domain.BackendCordonedHostProcess, writerPrompts, utcNow())
 	}
 	selectionGate := newAgentSelectionGate(st, checkWriterRolesNow(ctx))
 	selectionGate.check = checkWriterRolesNow
@@ -1186,37 +990,24 @@ func composeClaudeDriver(
 		Agents:                    agents,
 		InstanceSettingsRevision:  instanceSettingsRevision(cfg.SettingsRevisions),
 	}
-	follower = newConformanceFollower(followerConfig{
-		Ledger: backend,
-		Prove:  followerProve(proveImage),
-		Retire: func(runCtx context.Context, image domain.ImageRef) error {
-			return backend.RetireConformance(runCtx, string(image), StoreConformanceRecorder{Store: st, Host: domain.DaemonHostID})
-		},
-		ProveAdapter: func(runCtx context.Context, image domain.ImageRef) error {
-			return runAdapterProofRetry(runCtx, st, logger, backend, cfg, conformanceLeaser, work, image)
-		},
+	follower := newConformanceFollower(followerConfig{
 		ProveHeld: proveHeldCordoned,
 		AfterProof: func(runCtx context.Context) {
 			if err := selectionGate.recheck(runCtx, checkWriterRolesNow, utcNow()); err != nil {
 				logger.Warn("recheck the writer roles after an adapter proof", "error", err)
 			}
 		},
-		Ward:   wardInUse,
-		Start:  startImage,
-		Now:    time.Now,
-		Logger: logger.With("subsystem", "writer_image_conformance"),
+		Logger: logger.With("subsystem", "adapter_conformance"),
 	})
-	if startOverran || cordonProofRetry {
-		follower.retryAdapterProof(startImage, startOverran)
+	if cordonProofRetry {
+		follower.retryAdapterProof()
 	}
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
-		served: cfg, leftOut: started.leftOut, ward: wardInUse,
-		work:       work,
+		served: cfg, leftOut: started.leftOut,
 		hostTokens: hostTokens,
-		driver:     driver, Backend: backend, authority: authority,
+		driver:     driver, authority: authority,
 		keystore: onboardAuth.keystore, rawJanitor: onboardAuth.janitor,
-		hostVerification:       hostVerification,
 		selectionGate:          selectionGate,
 		FollowUpFiler:          posters.filer,
 		IssueCommentDispatcher: posters.comments,
@@ -1256,26 +1047,16 @@ func composeClaudeDriver(
 			}
 		},
 		publicationTransport: publicationTransport,
-		publisher:            publisher, reviewSource: reviewSource, shadowReviewSource: shadowReviewSource,
-		reviewLive:      newReviewLiveTranscripts(logger),
-		reviewAdmission: ReviewAdmitter(st, *agents, reviewRoles),
-		reviewRecovery: func(recoveryCtx context.Context) error {
-			err := reviewRecovery.Reconcile(recoveryCtx)
-			if claudeReviewRecovery != nil {
-				err = errors.Join(err, claudeReviewRecovery(recoveryCtx))
-			}
-			return err
-		},
-		ReviewConfigurationDigest: reviewConfigurationDigest, ContainerBin: cfg.ContainerBin,
-		wardScratch:                     wardScratch,
-		shadowReviewConfigurationDigest: shadowReviewDigests.Runtime,
-		shadowReviewRate:                cfg.ShadowReviewRate,
-		reviewHostInstructions:          reviewHostInstructions,
-		env:                             env,
-		specificationPromptPackage:      specificationPromptPackage,
-		remediationPromptPackage:        remediationPromptPackage,
-		derive:                          claudeAdmissionDerivation(st),
-		projectAuthority:                projectAuthoritySource(cfg),
+		publisher:            publisher, reviewSource: reviewSource,
+		reviewLive:                 newReviewLiveTranscripts(logger),
+		reviewAdmission:            ReviewAdmitter(st, *agents, reviewRoles),
+		ReviewConfigurationDigest:  reviewConfigurationDigest,
+		reviewHostInstructions:     reviewHostInstructions,
+		env:                        env,
+		specificationPromptPackage: specificationPromptPackage,
+		remediationPromptPackage:   remediationPromptPackage,
+		derive:                     claudeAdmissionDerivation(st),
+		projectAuthority:           projectAuthoritySource(cfg),
 		runConformance: func(runCtx context.Context) error {
 			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
@@ -1294,114 +1075,45 @@ func composeClaudeDriver(
 }
 
 func runningConfigurationDigestFor(
-	wardBackend *ward.Backend, cordon *ComposedCordon, configuration engine.HostConfiguration,
+	cordon *ComposedCordon, configuration engine.HostConfiguration,
 ) func(domain.ExecutionHostID, domain.RunnerBackendClass, string) domain.Digest {
-	return func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
-		onDaemonHost := host == domain.DaemonHostID
+	return func(host domain.ExecutionHostID, class domain.RunnerBackendClass, _ string) domain.Digest {
 		switch class {
-		case domain.BackendFreshVMReadOnlyVolumeHandoff:
-			if onDaemonHost {
-				return wardBackend.ConfigurationDigestFor(image)
-			}
 		case domain.BackendCordonedHostProcess:
-			if onDaemonHost {
+			if host == domain.DaemonHostID {
 				return cordon.ConfigurationDigest()
 			}
 			return configuration(host, class)
 		case domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
 			domain.BackendUncordonedSimulatorDesktopHostProcess:
 			return configuration(host, class)
-		case domain.BackendCredentialFreeHostVerification:
+		case domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification:
 		}
 		return ""
 	}
 }
 
-type startupProofs interface {
-	proofRestorer
-	ProvenImages() []string
-}
-
-func liftThenProve(
-	lift func(context.Context) error, prove func(context.Context, domain.ImageRef) error,
-) func(context.Context, domain.ImageRef) error {
-	return func(ctx context.Context, image domain.ImageRef) error {
-		if err := lift(ctx); err != nil {
-			return err
-		}
-		return prove(ctx, image)
-	}
-}
-
-func startUnlessWardOff(
-	ctx context.Context, ward *wardUse, runConformance bool, lift func(context.Context) error,
-	start func() (domain.ImageRef, bool, error),
-) (startImage domain.ImageRef, overran bool, err error) {
-	if !ward.isOff() {
-		return start()
-	}
-	if runConformance {
-		return "", false, lift(ctx)
-	}
-	return "", false, nil
-}
-
-func startClaudeConformance(
-	ctx context.Context, st *store.Store, backend startupProofs, cfg ClaudeDriverConfig,
-	prove func(context.Context, domain.ImageRef) error, logger *slog.Logger,
-) (startImage domain.ImageRef, overran bool, err error) {
-	startImage = cfg.AgentBaseImage
-	if _, err := restoreRecordedProofs(ctx, st, backend, []domain.ImageRef{startImage}); err != nil {
-		return "", false, fmt.Errorf("restore ward backend conformance: %w", err)
-	}
-	if cfg.RunConformance {
-		proveErr := prove(ctx, startImage)
-		switch {
-		case adapterProofRetryable(proveErr):
-			logger.Warn("the start's adapter proof ran out its budget; the daemon starts and retries it after a backoff",
-				"image", startImage, "error", proveErr)
-			overran = true
-		case proveErr != nil:
-			return "", false, fmt.Errorf("run ward conformance: %w", proveErr)
-		}
-	} else if cfg.OperatingMode == domain.ModeUnattended && len(backend.ProvenImages()) == 0 {
-		return "", false, fmt.Errorf("restore production backend conformance: %w", errBackendConformanceUnavailable)
-	}
-	return startImage, overran, nil
-}
-
 type codexAccessFunc func(context.Context, domain.RunID, *credential.CodexAdmissionGeneration) (runnerio.CodexAccessSnapshot, error)
 
-func routedReviewerConfig(
-	cfg ClaudeDriverConfig, egress []string, adapters *wardstore.Adapters,
-	volumeLeaser ward.CodexReviewVolumeLifecycleLeaser,
-) ward.CodexReviewConfig {
-	return RoutedReviewConfig(cfg.ReviewProvider, ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
-		ProviderEndpoints: egress, ApprovedImage: cfg.ReviewImage,
-		ObserverImage: cfg.ExporterImage, Model: cfg.ReviewModel,
-		ReasoningEffort: cfg.ReviewReasoningEffort,
-		AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
-		AuthRefresher: routedCodexAuthRefresher(cfg.ReviewProvider),
-		Now:           func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
-		VolumeLifecycleLeaser: volumeLeaser,
-	})
-}
-
-func generalCodexWriterAccess(cfg ClaudeDriverConfig, st *store.Store, adapters *wardstore.Adapters) codexWriterAccessFunc {
-	if cfg.ReviewInputRoot == "" {
-		return nil
-	}
-	reader := credential.CodexAccessReader{Store: st, Auth: credential.CodexAuthConfig{
+func codexAuthConfig(cfg ClaudeDriverConfig, st *store.Store) credential.CodexAuthConfig {
+	now := func() time.Time { return time.Now().UTC() }
+	return credential.CodexAuthConfig{
 		InputRoot:                   cfg.ReviewInputRoot,
 		AccessTokenLifetimeFloor:    time.Hour,
 		AccessTokenRefreshThreshold: 2 * time.Hour,
-		AuthStoreLeaser:             adapters.Leaser,
+		AuthStoreLeaser:             credential.NewStoreLeaser(st),
 		AuthRefresher:               credential.NewCodexAuthHTTPRefresher(),
-		AuthState:                   adapters.AuthState,
-		Now:                         func() time.Time { return time.Now().UTC() },
+		AuthState:                   credential.NewCodexAuthStore(st, now),
+		Now:                         now,
 		ReleaseTimeout:              codexAccessReleaseTimeout,
-	}}
+	}
+}
+
+func generalCodexWriterAccess(cfg ClaudeDriverConfig, st *store.Store) codexWriterAccessFunc {
+	if cfg.ReviewInputRoot == "" {
+		return nil
+	}
+	reader := credential.CodexAccessReader{Store: st, Auth: codexAuthConfig(cfg, st)}
 	return func(
 		ctx context.Context, runID domain.RunID, identity domain.AuthIdentityID, snapshotPath string,
 		admitted *credential.CodexAdmissionGeneration,
@@ -1493,20 +1205,11 @@ func codexForbiddenInstructionPaths(
 	return paths, nil
 }
 
-func reviewerCodexAccess(cfg ClaudeDriverConfig, st *store.Store, reviewConfig ward.CodexReviewConfig) codexAccessFunc {
+func reviewerCodexAccess(cfg ClaudeDriverConfig, st *store.Store) codexAccessFunc {
 	if cfg.ReviewProvider.Vendor != domain.AgentVendorCodex {
 		return nil
 	}
-	reader := credential.CodexAccessReader{Store: st, Auth: credential.CodexAuthConfig{
-		InputRoot:                   reviewConfig.InputRoot,
-		AccessTokenLifetimeFloor:    reviewConfig.AccessTokenLifetimeFloor,
-		AccessTokenRefreshThreshold: reviewConfig.AccessTokenRefreshThreshold,
-		AuthStoreLeaser:             reviewConfig.AuthStoreLeaser,
-		AuthRefresher:               reviewConfig.AuthRefresher,
-		AuthState:                   reviewConfig.AuthState,
-		Now:                         reviewConfig.Now,
-		ReleaseTimeout:              codexAccessReleaseTimeout,
-	}}
+	reader := credential.CodexAccessReader{Store: st, Auth: codexAuthConfig(cfg, st)}
 	return func(
 		ctx context.Context, runID domain.RunID, admitted *credential.CodexAdmissionGeneration,
 	) (runnerio.CodexAccessSnapshot, error) {
@@ -1521,34 +1224,6 @@ func reviewerCodexAccess(cfg ClaudeDriverConfig, st *store.Store, reviewConfig w
 }
 
 const codexAccessReleaseTimeout = 2 * time.Minute
-
-func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuthRefresher {
-	if provider.Vendor != domain.AgentVendorCodex {
-		return nil
-	}
-	return credential.NewCodexAuthHTTPRefresher()
-}
-
-func newWardedReviewSource(
-	cfg ClaudeDriverConfig, sourceConfig ward.CodexReviewSourceConfig,
-	claudeLifecycle *ward.CodexReviewLifecycle,
-) (exec.ReviewSource, error) {
-	provider := cfg.ReviewProvider
-	sourceConfig.Admit = refuseWardReviewLaunch
-	switch provider.Vendor {
-	case domain.AgentVendorCodex:
-		if NativeCodexReviewer(cfg) {
-			return noWardedReview{harness: provider.HarnessClient, intents: sourceConfig.Journal}, nil
-		}
-		return ward.NewCodexReviewSource(sourceConfig)
-	case domain.AgentVendorClaude:
-		sourceConfig.Lifecycle = claudeLifecycle
-		return ward.NewClaudeReviewSource(sourceConfig)
-	case domain.AgentVendorAntigravity:
-		return noWardedReview{harness: provider.HarnessClient, intents: sourceConfig.Journal}, nil
-	}
-	return nil, fmt.Errorf("no routed review provider for vendor %q", provider.Vendor)
-}
 
 func requireApprovedReviewConfiguration(
 	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig,
@@ -1610,8 +1285,8 @@ func ClaudeReviewConfigurationDigest(cfg ClaudeDriverConfig) (domain.Digest, err
 	if provider.Vendor == domain.AgentVendorCodex && NativeCodexReviewer(cfg) {
 		return codexReviewConfigurationDigest(cfg)
 	}
-	digest, err := provider.ConfigurationDigest(RoutedReviewConfig(provider, ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
+	digest, err := provider.ConfigurationDigest(RoutedReviewConfig(provider, reviewjournal.ReviewConfiguration{
+		WorkspaceTarget:   "/workspace/project",
 		ProviderEndpoints: RoutedReviewEndpoints(provider, cfg.ReviewAuthMode), ApprovedImage: cfg.ReviewImage,
 		ObserverImage: cfg.ExporterImage, Model: cfg.ReviewModel,
 		ReasoningEffort: cfg.ReviewReasoningEffort,
@@ -1659,8 +1334,8 @@ type shadowReviewDigests struct {
 const shadowReviewCompositionDigestVersion = "freeside-shadow-review-composition/v1"
 
 func ShadowReviewConfigurationDigests(cfg ClaudeDriverConfig) (shadowReviewDigests, error) {
-	runtimeDigest, err := ward.ClaudeReviewConfigurationDigest(ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
+	runtimeDigest, err := reviewjournal.ClaudeReviewConfigurationDigest(reviewjournal.ReviewConfiguration{
+		WorkspaceTarget:   "/workspace/project",
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
 		Model: cfg.ShadowReviewModel, ReasoningEffort: cfg.ShadowReviewReasoningEffort,
@@ -1697,77 +1372,6 @@ func ShadowReviewCompositionDigest(runtimeDigest domain.Digest, rate float64) (d
 	return domain.Digest(contentaddr.Sum(body)), nil
 }
 
-func bindRigInvocationResources(
-	stateRoot, tokenFile string, invocationID domain.InvocationID,
-) error {
-	resources := ward.RuntimeResourceNamesFor(claude.RunIDFor(invocationID))
-	resources.Containers = append(
-		resources.Containers, ward.PreJobContainerNameForInvocation(invocationID),
-	)
-	return BindRigRuntimeResources(stateRoot, tokenFile, resources)
-}
-
-func releasePreJobContainer(
-	ctx context.Context, runtime ward.Runtime, release ward.RuntimeResourceReleaser,
-	id domain.InvocationID, logger *slog.Logger,
-) {
-	if err := ward.ReleaseAbsentRuntimeResources(ctx, runtime, release, ward.RuntimeResourceNames{
-		Containers: []string{ward.PreJobContainerNameForInvocation(id)},
-	}); err != nil && logger != nil {
-		logger.Warn("rig pre-job container name stays bound after a failed release",
-			"invocation", string(id), "error", err)
-	}
-}
-
-func ProductionRigRuntimeReleaser(
-	stateRoot, tokenFile string,
-) ward.RuntimeResourceReleaser {
-	if tokenFile == "" {
-		return nil
-	}
-	return func(_ context.Context, resources ward.RuntimeResourceNames) error {
-		token, err := ReadRigToken(tokenFile)
-		if err != nil {
-			return fmt.Errorf("read production rig token: %w", err)
-		}
-		if _, err := daemonlock.UnbindRigRuntimeResources(
-			stateRoot, token, resources.Containers, resources.Volumes, resources.Networks,
-		); err != nil {
-			return fmt.Errorf("release production rig runtime resources: %w", err)
-		}
-		return nil
-	}
-}
-
-func ProductionRigRuntimeAuthorizer(
-	stateRoot, tokenFile string,
-) ward.RuntimeResourceAuthorizer {
-	if tokenFile == "" {
-		return nil
-	}
-	return func(_ context.Context, resources ward.RuntimeResourceNames) error {
-		return BindRigRuntimeResources(stateRoot, tokenFile, resources)
-	}
-}
-
-func BindRigRuntimeResources(
-	stateRoot, tokenFile string, resources ward.RuntimeResourceNames,
-) error {
-	if tokenFile == "" {
-		return nil
-	}
-	token, err := ReadRigToken(tokenFile)
-	if err != nil {
-		return fmt.Errorf("read production rig token: %w", err)
-	}
-	if _, err := daemonlock.BindRigRuntimeResources(
-		stateRoot, token, resources.Containers, resources.Volumes, resources.Networks,
-	); err != nil {
-		return fmt.Errorf("bind production rig runtime resources: %w", err)
-	}
-	return nil
-}
-
 type StoreConformanceRecorder struct {
 	Store *store.Store
 	Host  domain.ExecutionHostID
@@ -1780,126 +1384,6 @@ func (r StoreConformanceRecorder) RecordBackendConformance(
 		_, err := tx.RecordBackendConformance(ctx, r.Host, record)
 		return err
 	})
-}
-
-func runClaudeConformance(
-	ctx context.Context,
-	st *store.Store,
-	logger *slog.Logger,
-	transport *publish.Transport,
-	backend *ward.Backend,
-	cfg ClaudeDriverConfig,
-	leaser *AdapterConformanceLeaser,
-	work daemonWorkRunner,
-	image domain.ImageRef,
-	wait bool,
-) error {
-	if backend != nil {
-		if err := recoverAdapterConformance(ctx, st, backend, cfg, leaser); err != nil {
-			return err
-		}
-	}
-	var nonce, registryNonce [8]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return fmt.Errorf("mint conformance run identity: %w", err)
-	}
-	if _, err := rand.Read(registryNonce[:]); err != nil {
-		return fmt.Errorf("mint conformance registry run identity: %w", err)
-	}
-	runID := "conf-" + hex.EncodeToString(nonce[:])
-	registryRunID := "conf-" + hex.EncodeToString(registryNonce[:])
-	if err := BindRigRuntimeResources(
-		cfg.StateDir, cfg.RigTokenFile,
-		ward.FullConformanceRuntimeResourceNamesFor(runID, registryRunID),
-	); err != nil {
-		return fmt.Errorf("bind production rig conformance resources: %w", err)
-	}
-	if err := os.MkdirAll(cfg.SeedRoot, 0o700); err != nil {
-		return fmt.Errorf("create conformance seed root: %w", err)
-	}
-	seedDir := filepath.Join(cfg.SeedRoot, "."+runID)
-	if _, err := os.Stat(seedDir); err == nil {
-		return fmt.Errorf("conformance seed path unexpectedly exists")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect conformance seed path: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(seedDir) }()
-	base, err := conformanceBase(ctx, st, cfg, image)
-	if err != nil {
-		return fmt.Errorf("conformance base: %w", err)
-	}
-	if err := (transportSeeder{transport: transport}).FetchBaseWorktree(
-		ctx, base.Repo, base.BaseRef, base.BaseSHA, seedDir,
-	); err != nil {
-		return fmt.Errorf("fetch exact conformance base: %w", err)
-	}
-	id, err := engine.NewDaemonWorkID("proof-pass")
-	if err != nil {
-		return err
-	}
-	return work.run(ctx, domain.RestartBlockerProofPass, engine.DaemonWork{
-		Kind: domain.ReservationProofPass, ID: id, Size: proofPassSize, VMs: proofPassVMs,
-	}, wait, func(ctx context.Context) error {
-		return runReservedConformance(ctx, st, logger, backend, cfg, leaser, image, base, runID, registryRunID, nonce, seedDir)
-	})
-}
-
-func runAdapterProofRetry(
-	ctx context.Context, st *store.Store, logger *slog.Logger, backend *ward.Backend, cfg ClaudeDriverConfig,
-	leaser *AdapterConformanceLeaser, work daemonWorkRunner, image domain.ImageRef,
-) error {
-	if err := recoverAdapterConformance(ctx, st, backend, cfg, leaser); err != nil {
-		return err
-	}
-	base, err := conformanceBase(ctx, st, cfg, image)
-	if err != nil {
-		return fmt.Errorf("adapter proof base: %w", err)
-	}
-	id, err := engine.NewDaemonWorkID("proof-pass")
-	if err != nil {
-		return err
-	}
-	return work.run(ctx, domain.RestartBlockerProofPass, engine.DaemonWork{
-		Kind: domain.ReservationProofPass, ID: id, Size: proofPassSize, VMs: proofPassVMs,
-	}, true, func(ctx context.Context) error {
-		return proveClaudeAdapter(ctx, st, logger, backend, cfg, image, base, leaser)
-	})
-}
-
-func conformanceSuiteFixture(
-	image domain.ImageRef, base domain.BaseRevision, runID, registryRunID string, nonce [8]byte, seedDir string,
-) ward.SuiteFixture {
-	return ward.SuiteFixture{ //nolint:gosec // G101: fixture carries an inert synthetic marker, never a credential
-		AgentImage:       string(image),
-		CredentialTarget: "/var/lib/freeside/conformance-token",
-		CredentialMarker: "FREESIDE_CONF_" + strings.ToUpper(hex.EncodeToString(nonce[:])),
-		RunID:            runID,
-		RegistryRunID:    registryRunID,
-		WorkspaceSizeMB:  claude.WorkspaceSizeMB,
-		Seed: runnerio.WorkspaceSeed{
-			Mode:      runnerio.SeedBaseCheckout,
-			SourceDir: seedDir,
-			Base:      base,
-		},
-	}
-}
-
-func runReservedConformance(
-	ctx context.Context, st *store.Store, logger *slog.Logger, backend *ward.Backend, cfg ClaudeDriverConfig,
-	leaser *AdapterConformanceLeaser, image domain.ImageRef, base domain.BaseRevision,
-	runID, registryRunID string, nonce [8]byte, seedDir string,
-) error {
-	suite, err := ward.NewSuite(
-		backend, conformanceSuiteFixture(image, base, runID, registryRunID, nonce, seedDir),
-		ward.WithConformanceRecorder(StoreConformanceRecorder{Store: st, Host: domain.DaemonHostID}),
-	)
-	if err != nil {
-		return err
-	}
-	if err := suite.Full(ctx); err != nil {
-		return err
-	}
-	return proveClaudeAdapter(ctx, st, logger, backend, cfg, image, base, leaser)
 }
 
 func claudeAdmissionDerivation(st *store.Store) engine.AdmissionDerivation {
@@ -1958,48 +1442,6 @@ func instanceSettingsRevision(revisions *domain.SettingsRevisions) int {
 		return 0
 	}
 	return revisions.Instance
-}
-
-func conformanceBase(
-	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig, image domain.ImageRef,
-) (domain.BaseRevision, error) {
-	var (
-		recorded    domain.ProjectImage
-		served      = cfg.served()[0]
-		isServed    = true
-		isRecorded  bool
-		observation domain.RepositoryTipObservation
-		found       bool
-	)
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if recorded, isRecorded, err = tx.GetProjectImageByRef(ctx, image); err != nil || !isRecorded {
-			return err
-		}
-		if served, isServed = cfg.servedRepository(recorded.RepositoryID); isServed {
-			return nil
-		}
-		observation, found, err = tx.GetRepositoryTipObservation(ctx, recorded.RepositoryID)
-		return err
-	}); err != nil {
-		return domain.BaseRevision{}, fmt.Errorf("read the image's repository tip: %w", err)
-	}
-	if isServed {
-		return storedRepositoryTip(ctx, st, served.Repo, served.RepositoryID, served.BaseRef)
-	}
-	if !found {
-		return domain.BaseRevision{}, fmt.Errorf("no observed tip of %s, the repository image %s was built for: %w",
-			recorded.Repository, image, exec.ErrInputUnavailable)
-	}
-	if observation.Repository != recorded.Repository {
-		return domain.BaseRevision{}, fmt.Errorf("the observed tip of repository %d is on %s, not %s, which image %s was built for: %w",
-			recorded.RepositoryID, observation.Repository, recorded.Repository, image,
-			domain.ErrRepositoryIdentityMismatch)
-	}
-	return domain.BaseRevision{
-		Repo: recorded.Repository, RepositoryID: recorded.RepositoryID, BaseRef: observation.Branch,
-		BaseSHA: observation.TipSHA,
-	}, nil
 }
 
 func storedRepositoryTip(ctx context.Context, st *store.Store, repo string, repositoryID int64, baseRef string) (domain.BaseRevision, error) {

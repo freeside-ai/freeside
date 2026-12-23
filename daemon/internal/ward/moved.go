@@ -23,6 +23,26 @@ const (
 	codexProductionReviewPromptVersion = reviewjournal.CodexProductionReviewPromptVersion
 	maxCodexReviewPromptBytes          = reviewjournal.MaxCodexReviewPromptBytes
 	codexReviewAccessFailureExitStatus = reviewjournal.CodexReviewAccessFailureExitStatus
+
+	CodexHomeTarget                 = reviewjournal.CodexHomeTarget
+	CodexAuthFileTarget             = reviewjournal.CodexAuthFileTarget
+	CodexInstructionTarget          = reviewjournal.CodexInstructionTarget
+	codexReviewSnapshotTarget       = reviewjournal.CodexReviewSnapshotTarget
+	codexReviewSnapshotAuthName     = reviewjournal.CodexReviewSnapshotAuthName
+	codexReviewSnapshotInstrName    = reviewjournal.CodexReviewSnapshotInstrName
+	codexReviewSnapshotAuthSource   = reviewjournal.CodexReviewSnapshotAuthSource
+	codexReviewSnapshotInstrSource  = reviewjournal.CodexReviewSnapshotInstrSource
+	codexReviewOutputDir            = reviewjournal.CodexReviewOutputDir
+	codexReviewResultPath           = reviewjournal.CodexReviewResultPath
+	codexReviewEventsPath           = reviewjournal.CodexReviewEventsPath
+	codexReviewStatusPath           = reviewjournal.CodexReviewStatusPath
+	codexReviewSchemaPath           = reviewjournal.CodexReviewSchemaPath
+	claudeReviewConfigTarget        = reviewjournal.ClaudeReviewConfigTarget
+	claudeReviewHome                = reviewjournal.ClaudeReviewHome
+	claudeReviewSnapshotTokenName   = reviewjournal.ClaudeReviewSnapshotTokenName
+	claudeReviewSnapshotInstrName   = reviewjournal.ClaudeReviewSnapshotInstrName
+	claudeReviewSnapshotTokenSource = reviewjournal.ClaudeReviewSnapshotTokenSource
+	claudeReviewSnapshotInstrSource = reviewjournal.ClaudeReviewSnapshotInstrSource
 )
 
 var (
@@ -37,7 +57,38 @@ type (
 	CodexReviewRetainedCollection   = reviewjournal.CodexReviewRetainedCollection
 	CodexReviewInstructionArtifacts = reviewjournal.CodexReviewInstructionArtifacts
 	CodexReviewSourceOutcome        = reviewjournal.CodexReviewSourceOutcome
+	RoutedReviewProvider            = reviewjournal.RoutedReviewProvider
 )
+
+func (c CodexReviewConfig) Configuration() reviewjournal.ReviewConfiguration {
+	return reviewjournal.ReviewConfiguration{
+		WorkspaceTarget: c.WorkspaceTarget, ProviderEndpoints: c.ProviderEndpoints,
+		ApprovedImage: c.ApprovedImage, ObserverImage: c.ObserverImage,
+		Model: c.Model, ReasoningEffort: c.ReasoningEffort,
+		AccessTokenLifetimeFloor:    c.AccessTokenLifetimeFloor,
+		AccessTokenRefreshThreshold: c.AccessTokenRefreshThreshold,
+	}
+}
+
+func LookupRoutedReviewProvider(client domain.HarnessClientKind) (RoutedReviewProvider, bool) {
+	return reviewjournal.LookupRoutedReviewProvider(client)
+}
+
+func CodexReviewConfigurationDigest(
+	cfg CodexReviewConfig, workspaceSizeMB int64, authMode CodexAuthMode,
+	authIdentityID domain.AuthIdentityID, costOwner string,
+) (domain.Digest, error) {
+	return reviewjournal.CodexReviewConfigurationDigest(
+		cfg.Configuration(), workspaceSizeMB, authMode, authIdentityID, costOwner)
+}
+
+func ClaudeReviewConfigurationDigest(
+	cfg CodexReviewConfig, workspaceSizeMB int64, authMode CodexAuthMode,
+	authIdentityID domain.AuthIdentityID, costOwner string,
+) (domain.Digest, error) {
+	return reviewjournal.ClaudeReviewConfigurationDigest(
+		cfg.Configuration(), workspaceSizeMB, authMode, authIdentityID, costOwner)
+}
 
 func ProductionReviewPromptIdentity() (name string, digest domain.Digest) {
 	return reviewjournal.ProductionReviewPromptIdentity()

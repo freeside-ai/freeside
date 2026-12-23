@@ -105,9 +105,6 @@ func transientExternalFailure(err error) bool {
 		}
 		return true
 	}
-	if _, ok := err.(*reproveRuntimeFailure); ok { //nolint:errorlint // matched per level, see above
-		return true
-	}
 	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
 		if cause := wrapped.Unwrap(); cause != nil {
 			return transientExternalFailure(cause)

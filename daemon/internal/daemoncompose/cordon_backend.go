@@ -10,7 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 )
 
 const (
@@ -105,11 +104,7 @@ func composeCordonForAccount(
 }
 
 func daemonCordonConfig(cfg ClaudeDriverConfig, account cordon.Account) (cordon.Config, cordon.DaemonSecrets, error) {
-	var ports []int
-	if cfg.HostVerification.Root != "" {
-		ports = macverify.Config{Slots: cfg.HostVerification.Slots, PortBase: cfg.HostVerification.PortBase}.ReservedPortList()
-	}
-	config, err := cordon.NewDaemonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
+	config, err := cordon.NewDaemonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), nil)
 	if err != nil {
 		return cordon.Config{}, cordon.DaemonSecrets{}, cordonCheckError(err)
 	}
@@ -172,7 +167,6 @@ func cordonDaemonDirs(cfg ClaudeDriverConfig) []cordon.DaemonDir {
 		{Flag: "-publication-state-dir", Path: cfg.StateRoot},
 		{Flag: "-publication-credentials-dir", Path: cfg.CredentialsDir},
 		{Flag: "-review-input-root", Path: cfg.ReviewInputRoot},
-		{Flag: "-macverify-root", Path: cfg.HostVerification.Root},
 	} {
 		if dir.Path != "" {
 			dirs = append(dirs, dir)

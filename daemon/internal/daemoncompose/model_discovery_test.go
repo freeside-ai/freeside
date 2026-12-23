@@ -13,18 +13,14 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
-	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
-	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-func discoveredReport(ids ...string) ward.ModelReport {
-	report := ward.ModelReport{CLIBuild: "2.1.282 (Claude Code)"}
+func discoveredReport(ids ...string) runnerio.ModelReport {
+	report := runnerio.ModelReport{CLIBuild: "2.1.282 (Claude Code)"}
 	for _, id := range ids {
 		report.Models = append(report.Models, domain.DiscoveredModel{ID: id, DisplayName: id, EffortLevels: []string{}})
 	}
@@ -77,7 +73,7 @@ func TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment(t *testing.T) {
 			}
 			return token, nil
 		},
-		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
 			return discoveredReport("opus", "sonnet"), discoverErr
 		},
 		now:    func() time.Time { return observedAt },
@@ -141,7 +137,7 @@ func TestModelCatalogRefreshSettlesTheDispatchHold(t *testing.T) {
 				readHostToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 					return token, nil
 				},
-				discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
+				discoverClaude: func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
 					discovered = true
 					if !held() {
 						t.Error("the dispatch hold closed before the probe ran")
@@ -170,90 +166,6 @@ func TestModelCatalogRefreshSettlesTheDispatchHold(t *testing.T) {
 				t.Fatalf("probe ran = %v, want %v", discovered, wantProbe)
 			}
 		})
-	}
-}
-
-func TestModelCatalogRefreshMigratesEnabledClaudeTokensEvenWhenDiscoveryFails(t *testing.T) {
-	t.Parallel()
-	if none, err := openClaudeTokenStore(""); err != nil || none != nil {
-		t.Fatalf("openClaudeTokenStore(\"\") = %v, %v; want nil, nil", none, err)
-	}
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	at := time.Now().UTC().Add(-time.Hour)
-	seedUsageEnrollment(t, st, "auth-claude-a", "enroll-claude-a", "pool-a", domain.HarnessClientClaudeCode, at)
-	seedUsageEnrollment(t, st, "auth-claude-b", "enroll-claude-b", "pool-b", domain.HarnessClientClaudeCode, at)
-	seedUsageEnrollment(t, st, "auth-claude-off", "enroll-claude-off", "pool-off", domain.HarnessClientClaudeCode, at)
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		identity, err := tx.GetAuthIdentity(t.Context(), "auth-claude-off")
-		if err != nil {
-			return err
-		}
-		identity.Enabled = false
-		return tx.RecordAuthIdentity(t.Context(), identity, at.Add(time.Minute))
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	hostTokens, err := openClaudeTokenStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokenDigest := domain.Digest(contentaddr.Sum([]byte(authAddTestToken)))
-	var volumeReads []string
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	reader := credential.CredentialReader{
-		Store: st,
-		ReadSetupToken: func(_ context.Context, volume string) (ward.SetupTokenRead, error) {
-			volumeReads = append(volumeReads, volume)
-			return ward.SetupTokenRead{Token: token, TokenDigest: tokenDigest, TreeDigest: usageManifest}, nil
-		},
-		HostTokens: hostTokens,
-		Now:        func() time.Time { return at.Add(2 * time.Hour) },
-		Logger:     logger,
-	}
-	hostReader := reader
-	hostReader.ReadSetupToken = func(context.Context, string) (ward.SetupTokenRead, error) {
-		return ward.SetupTokenRead{}, errHostTokenUnusable
-	}
-	refresh := modelCatalogRefresh{
-		store:           st,
-		readHostToken:   hostReader.Read,
-		readVolumeToken: reader.Read,
-		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
-			return ward.ModelReport{}, errors.New("discovery unavailable")
-		},
-		now:    func() time.Time { return at.Add(2 * time.Hour) },
-		logger: logger,
-	}
-	refresh.run(t.Context())
-
-	for _, name := range []string{"store-enroll-claude-a", "store-enroll-claude-b"} {
-		entry, err := hostTokens.Read(name)
-		if err != nil {
-			t.Fatalf("hostTokens.Read(%q) = %v, want copied entry", name, err)
-		}
-		if !entry.Matches(usageManifest) {
-			t.Errorf("host entry %q does not match recorded digest", name)
-		}
-	}
-	if _, err := hostTokens.Read("store-enroll-claude-off"); !errors.Is(err, claudetoken.ErrAbsent) {
-		t.Errorf("disabled enrollment host entry = %v, want ErrAbsent", err)
-	}
-	if len(volumeReads) != 2 {
-		t.Fatalf("volume reads = %v, want 2", volumeReads)
-	}
-
-	refresh.run(t.Context())
-	if len(volumeReads) != 2 {
-		t.Errorf("volume reads after second pass = %v, want still 2", volumeReads)
-	}
-	if strings.Contains(logs.String(), authAddTestToken) {
-		t.Error("logs leaked token bytes")
 	}
 }
 
@@ -290,7 +202,7 @@ func TestModelCatalogRefreshWithoutAHostCLIKeepsTheClaudeCatalog(t *testing.T) {
 		return runnerio.SetupToken{}, errors.New("unexpected read")
 	}
 	modelCatalogRefresh{
-		store: st, readHostToken: refuse, readVolumeToken: refuse,
+		store: st, readHostToken: refuse,
 		now: time.Now, logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}.run(t.Context())
 	catalog, err := readModelCatalog(t, st, "enroll-claude")
@@ -299,55 +211,5 @@ func TestModelCatalogRefreshWithoutAHostCLIKeepsTheClaudeCatalog(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "Claude model discovery skipped") {
 		t.Fatalf("logs = %s", logs.String())
-	}
-}
-
-func TestModelCatalogRefreshReservesMemoryOnlyForTheVolumeRead(t *testing.T) {
-	t.Parallel()
-	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, hostErr := range map[string]error{"host entry": nil, "volume only": errHostTokenUnusable} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			runner, _ := newWorkRunner(t, 16384)
-			seedUsageEnrollment(t, runner.store, "auth-claude", "enroll-claude", "pool-claude",
-				domain.HarnessClientClaudeCode, time.Now().UTC().Add(-time.Hour))
-			reserved := func(ctx context.Context) bool {
-				_, held := ward.LaunchReservationFrom(ctx)
-				return held
-			}
-			volumeReads := 0
-			modelCatalogRefresh{
-				store: runner.store, work: runner,
-				readHostToken: func(ctx context.Context, _ domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
-					if reserved(ctx) {
-						t.Error("the host read ran under a memory reservation")
-					}
-					return token, hostErr
-				},
-				readVolumeToken: func(ctx context.Context, _ domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
-					volumeReads++
-					if !reserved(ctx) {
-						t.Error("the volume read ran without a memory reservation")
-					}
-					return token, nil
-				},
-				discoverClaude: func(ctx context.Context, _ runnerio.SetupToken) (ward.ModelReport, error) {
-					if reserved(ctx) {
-						t.Error("host discovery ran under a memory reservation")
-					}
-					return discoveredReport("opus"), nil
-				},
-				now: time.Now, logger: slog.New(slog.DiscardHandler),
-			}.run(t.Context())
-			if want := map[bool]int{true: 0, false: 1}[hostErr == nil]; volumeReads != want {
-				t.Fatalf("volume reads = %d, want %d", volumeReads, want)
-			}
-			if _, err := readModelCatalog(t, runner.store, "enroll-claude"); err != nil {
-				t.Fatal(err)
-			}
-		})
 	}
 }

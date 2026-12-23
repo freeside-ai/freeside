@@ -1,4 +1,4 @@
-package ward
+package daemoncompose
 
 import (
 	"encoding/json"

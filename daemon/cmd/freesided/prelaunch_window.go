@@ -6,26 +6,21 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
 	prelaunchWindowCredentialExpiry = "credential_expiry" //nolint:gosec // G101: a check name, not a credential
 	prelaunchWindowUsage            = "usage_windows"
-	prelaunchWindowMacosExecutor    = "macos_executor"
 )
 
 type prelaunchWindow struct {
-	now, until      time.Time
-	inspectExecutor func(macverify.InstallSpec) ([]macverify.Finding, error)
+	now, until time.Time
 }
 
 func skipWindow(record *prelaunchRecord, window *prelaunchWindow, why string) {
@@ -33,7 +28,7 @@ func skipWindow(record *prelaunchRecord, window *prelaunchWindow, why string) {
 		return
 	}
 	for _, name := range []string{
-		prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowMacosExecutor,
+		prelaunchWindowCredentialExpiry, prelaunchWindowUsage,
 	} {
 		record.skip(prelaunchGroupWindow, name, why)
 	}
@@ -64,7 +59,6 @@ func checkPrelaunchWindow(
 			checkPrelaunchUsageWindows(ctx, record, st, roles, window)
 		}
 	}
-	checkPrelaunchMacosExecutor(ctx, record, st, settings, window)
 }
 
 type prelaunchRole struct {
@@ -162,7 +156,7 @@ func prelaunchAttemptBudget(settings loadedDeputySettings) time.Duration {
 	const seedTimeout, exporterTimeout, slack = 5 * time.Minute, 5 * time.Minute, 15 * time.Minute
 	writerStop := settings.stopTime
 	if writerStop == 0 {
-		writerStop = ward.DefaultWriterStopTimeout
+		writerStop = daemoncompose.DefaultWriterStopTimeout
 	}
 	return writerStop + exporterTimeout + 6*seedTimeout + slack
 }
@@ -417,114 +411,4 @@ func prelaunchSelectionHold(
 		}
 	}
 	return hold, true, true, nil
-}
-
-func checkPrelaunchMacosExecutor(
-	ctx context.Context, record *prelaunchRecord, st *store.Store, settings loadedDeputySettings, window prelaunchWindow,
-) {
-	const name = prelaunchWindowMacosExecutor
-	if settings.MacosVerification == nil {
-		record.pass(prelaunchGroupWindow, name, "no macOS executor is configured")
-		return
-	}
-	backend, err := prelaunchMacverifyBackend(*settings.MacosVerification)
-	if err != nil {
-		record.fail(prelaunchGroupWindow, name, "the macos_verification settings do not build an executor, so the deputy's "+
-			"start fails: "+err.Error(), "correct macos_verification in the settings")
-		return
-	}
-	digest := backend.ConfigurationDigest()
-	var (
-		conformance domain.BackendConformance
-		found       bool
-	)
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		conformance, found, err = tx.LatestBackendConformance(
-			ctx, domain.DaemonHostID, domain.BackendCredentialFreeHostVerification)
-		return err
-	}); err != nil {
-		record.fail(prelaunchGroupWindow, name, "the store read failed: "+err.Error(), "restore the database, or use a fresh root")
-		return
-	}
-	var stops, notes []string
-	spec, inspectable := prelaunchMacverifySpec(*settings.MacosVerification)
-	if inspectable {
-		findings, err := window.inspectExecutor(spec)
-		if err != nil {
-			stops = append(stops, "the install check could not run: "+err.Error())
-		}
-		for _, finding := range findings {
-			if !finding.Healthy() {
-				stops = append(stops, fmt.Sprintf("install piece %s is %s", finding.Piece, finding.State))
-			}
-		}
-	} else {
-		notes = append(notes, "the slots are not named <prefix>1 to <prefix>N, so prelaunch cannot check the install; "+
-			"run freesided macverify check with the install's flags")
-	}
-	switch {
-	case !found:
-		notes = append(notes, "no conformance record yet; the deputy's start runs the full pass")
-	case conformance.ConfigurationDigest != digest:
-		notes = append(notes, "the latest conformance record is for another configuration; the deputy's start runs the full pass")
-	case conformance.Outcome == domain.ConformanceFailed:
-		stops = append(stops, "the latest conformance pass for this configuration failed")
-	case conformance.Outcome != domain.ConformancePassed:
-		notes = append(notes, "the latest conformance pass for this configuration did not finish; the deputy's start runs the full pass")
-	}
-	if len(stops) != 0 {
-		record.fail(prelaunchGroupWindow, name, "the macOS executor at "+settings.MacosVerification.Root+
-			" would stop every macos_host job from the start: "+strings.Join(stops, "; "),
-			"repair the executor with sudo freesided macverify install, as daemon/README.md's "+
-				"Install the macOS Verification Executor describes; if the install used non-default flags, "+
-				"run freesided macverify check with them")
-		return
-	}
-	evidence := "the macOS executor at " + settings.MacosVerification.Root + " shows no broken piece"
-	if len(notes) != 0 {
-		evidence += "; " + strings.Join(notes, "; ")
-	}
-	record.pass(prelaunchGroupWindow, name, evidence)
-}
-
-func prelaunchMacverifyBackend(section domain.MacosVerificationSettings) (*macverify.Backend, error) {
-	cfg := daemoncompose.NewMacverifyExecutorConfig(&section, 0)
-	slots := slices.Sorted(slices.Values(cfg.Slots))
-	return macverify.New(macverify.Config{
-		ExecutorRoot:      cfg.Root,
-		SandboxProfile:    macverify.DefaultSandboxProfile(),
-		PacketFilterRules: macverify.PacketFilterRules(slots),
-		Slots:             slots,
-		Toolchain:         macverify.Toolchain{XcodeBuild: cfg.XcodeBuild, Swift: cfg.Swift},
-		PortBase:          cfg.PortBase,
-	})
-}
-
-func prelaunchMacverifySpec(section domain.MacosVerificationSettings) (macverify.InstallSpec, bool) {
-	cfg := daemoncompose.NewMacverifyExecutorConfig(&section, 0)
-	if len(cfg.Slots) == 0 {
-		return macverify.InstallSpec{}, false
-	}
-	prefix := strings.TrimRight(cfg.Slots[0], "0123456789")
-	want := make([]string, len(cfg.Slots))
-	for i := range want {
-		want[i] = prefix + strconv.Itoa(i+1)
-	}
-	if prefix == "" || !slices.Equal(slices.Sorted(slices.Values(cfg.Slots)), slices.Sorted(slices.Values(want))) {
-		return macverify.InstallSpec{}, false
-	}
-	spec, err := parseMacverifySpec("check", []string{
-		"-root", cfg.Root, "-slots", strconv.Itoa(len(cfg.Slots)), "-slot-prefix", prefix,
-		"-port-base", strconv.Itoa(cfg.PortBase),
-	}, defaultMacverifyOperator())
-	return spec, err == nil
-}
-
-func inspectPrelaunchExecutor(spec macverify.InstallSpec) ([]macverify.Finding, error) {
-	host, err := macverify.NewSystemHost()
-	if err != nil {
-		return nil, err
-	}
-	return macverify.Inspect(spec, host)
 }

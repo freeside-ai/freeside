@@ -631,7 +631,6 @@ func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
 		defer func() { _ = lock.Close() }()
 		instance := storedInstance()
 		instance[domain.InstanceSectionExecution] = `{"enabled":true}`
-		instance[domain.InstanceSectionHostTools] = `{"container":"/nonexistent/freeside-test/container"}`
 		project := storedProject("acme/widgets", 42, "main")
 		project[domain.ProjectSectionEnabled] = `{"enabled":true}`
 		dbPath := openStoredStartDB(t, instance, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
@@ -639,8 +638,8 @@ func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
 		})
 		_, err = Start(t.Context(), nil, baseOptions(t, dbPath, AppAuthority{Lock: lock}))
 		var comp *StoredCompositionError
-		if !errors.As(err, &comp) || !strings.Contains(err.Error(), "host_tools.container") {
-			t.Fatalf("Start with held lock and valid settings: err = %v, want StoredCompositionError for host_tools.container", err)
+		if !errors.As(err, &comp) || !strings.Contains(err.Error(), "seed_root:") {
+			t.Fatalf("Start with held lock and valid settings: err = %v, want StoredCompositionError for seed_root", err)
 		}
 		if _, err := publish.AcquireAuthorityWriterLock(stateDir); !errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
 			t.Fatalf("caller lock was released on composition failure: %v", err)

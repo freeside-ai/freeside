@@ -20,17 +20,16 @@ type ProdAuthorityGate struct {
 type ExecutionState string
 
 const (
-	ExecutionConfigured          ExecutionState = "configured"
-	ExecutionNotConfigured       ExecutionState = "not_configured"
-	ExecutionAuthorityInUse      ExecutionState = "app_authority_in_use"
-	ExecutionRigLeasePresent     ExecutionState = "rig_lease_present"
-	ExecutionPaused              ExecutionState = "execution_paused"
-	ExecutionSettingsRefused     ExecutionState = "settings_refused"
-	ExecutionNoEnabledProject    ExecutionState = "no_enabled_project"
-	ExecutionCompositionFailed   ExecutionState = "composition_failed"
-	ExecutionJanitorMintHeld     ExecutionState = "janitor_mint_held"
-	ExecutionHostCheckFailed     ExecutionState = "host_check_failed"
-	ExecutionContainerCLIMissing ExecutionState = "container_cli_missing"
+	ExecutionConfigured        ExecutionState = "configured"
+	ExecutionNotConfigured     ExecutionState = "not_configured"
+	ExecutionAuthorityInUse    ExecutionState = "app_authority_in_use"
+	ExecutionRigLeasePresent   ExecutionState = "rig_lease_present"
+	ExecutionPaused            ExecutionState = "execution_paused"
+	ExecutionSettingsRefused   ExecutionState = "settings_refused"
+	ExecutionNoEnabledProject  ExecutionState = "no_enabled_project"
+	ExecutionCompositionFailed ExecutionState = "composition_failed"
+	ExecutionJanitorMintHeld   ExecutionState = "janitor_mint_held"
+	ExecutionHostCheckFailed   ExecutionState = "host_check_failed"
 )
 
 var AllExecutionStates = []ExecutionState{
@@ -44,14 +43,13 @@ var AllExecutionStates = []ExecutionState{
 	ExecutionCompositionFailed,
 	ExecutionJanitorMintHeld,
 	ExecutionHostCheckFailed,
-	ExecutionContainerCLIMissing,
 }
 
 func (s ExecutionState) valid() bool {
 	switch s {
 	case ExecutionConfigured, ExecutionNotConfigured, ExecutionAuthorityInUse, ExecutionRigLeasePresent,
 		ExecutionPaused, ExecutionSettingsRefused, ExecutionNoEnabledProject,
-		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed, ExecutionContainerCLIMissing:
+		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed:
 		return true
 	default:
 		return false

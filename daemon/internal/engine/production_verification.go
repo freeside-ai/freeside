@@ -17,12 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func (w *productionPublicationWorkflow) materializeReplay(
@@ -213,62 +211,43 @@ func (w *productionPublicationWorkflow) verificationRooms(
 	}
 	switch route {
 	case routeSlotExecutor:
-		if err := w.settleOtherChecks(ctx, task, class); err != nil {
-			return verificationRoomSet{}, err
-		}
-		room, err := w.slotExecutorRoom(ctx, task)
-		if err != nil {
-			return verificationRoomSet{}, err
-		}
-		set.rooms[verify.ClassMacOSHost] = room
-		return set, nil
+		return verificationRoomSet{}, w.refuseSlotExecutor(ctx, task)
 	case routeSelfCheck, routeUncordonedCheck:
-		checked := routed
-		if macOSOnSlots {
-			checked = []verify.ExecutionClass{verify.ClassProjectImage}
+		if macOSOnSlots && runs(verify.ClassMacOSHost) {
+			return verificationRoomSet{}, w.refuseSlotExecutor(ctx, task)
 		}
 		if checksOnly {
 			skips := parsed.Skips(changes)
 			for i, command := range parsed.Commands {
-				if command.History && skips[i] == nil && slices.Contains(checked, command.Class) {
+				if command.History && skips[i] == nil && slices.Contains(routed, command.Class) {
 					return verificationRoomSet{}, &selfCheckHistoryRefused{
 						argv0: command.Argv[0], projectImage: binding.recipeBinding == nil,
 					}
 				}
 			}
 		}
-		if !slices.ContainsFunc(checked, runs) {
+		if !slices.ContainsFunc(routed, runs) {
 			class = ""
 		}
 		if err := w.settleOtherChecks(ctx, task, class); err != nil {
 			return verificationRoomSet{}, err
 		}
 		if class != "" {
-			admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands), checksFillTwoLanes(parsed, changes, checked))
+			admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands), checksFillTwoLanes(parsed, changes, routed))
 			if err != nil {
 				return verificationRoomSet{}, err
 			}
-			room, err := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, checked...)
+			room, err := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
 			if err != nil {
 				return verificationRoomSet{}, &verificationReservationRefused{
 					invocationID: admission.InvocationID,
 					err:          productionPublicationRetryableError(errors.Join(errCordonedCheckUnavailable, err)),
 				}
 			}
-			for _, class := range checked {
+			for _, class := range routed {
 				set.rooms[class] = room
 			}
 			set.checks = &admission
-		}
-		if macOSOnSlots && runs(verify.ClassMacOSHost) {
-			room, err := w.slotExecutorRoom(ctx, task)
-			if err != nil {
-				if releaseErr := w.releaseRoomChecks(ctx, set); releaseErr != nil {
-					return verificationRoomSet{}, errors.Join(err, releaseErr)
-				}
-				return verificationRoomSet{}, err
-			}
-			set.rooms[verify.ClassMacOSHost] = room
 		}
 		return set, nil
 	case routeHold:
@@ -307,31 +286,11 @@ func verificationGateError(ctx context.Context, err error) error {
 	return productionPublicationRetryableError(err)
 }
 
-func (w *productionPublicationWorkflow) slotExecutorRoom(
-	ctx context.Context, task productionPublicationTask,
-) (verify.Room, error) {
-	if w.hostVerificationRoom == nil {
-		return nil, &hostVerificationUnavailable{refusal: &HostVerificationRefusal{
-			InvocationID: task.verificationInvocationID(), Reason: "no host verification backend is configured",
-		}}
+func (w *productionPublicationWorkflow) refuseSlotExecutor(ctx context.Context, task productionPublicationTask) error {
+	if err := w.settleOtherChecks(ctx, task, ""); err != nil {
+		return err
 	}
-	room, admission, err := w.hostVerificationRoom(ctx, task)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, productionPublicationRetryableError(ctxErr)
-		}
-		if productionPublicationRetryableFailure(err) {
-			return nil, productionPublicationRetryableError(err)
-		}
-		return nil, &hostVerificationUnavailable{refusal: err}
-	}
-	if w.logger != nil {
-		w.logger.Info("host verification admitted",
-			"run_id", admission.RunID, "invocation_id", admission.InvocationID,
-			"backend", admission.Backend, "configuration_digest", admission.BackendConfigurationDigest,
-			"operating_mode", admission.OperatingMode)
-	}
-	return &hostSlotsRoom{Room: room}, nil
+	return errSlotExecutorRetired
 }
 
 func (w *productionPublicationWorkflow) settleOtherChecks(
@@ -502,33 +461,26 @@ func selfCheckHistoryRefusedVerification(
 	}, nil
 }
 
-type hostVerificationUnavailable struct {
-	refusal error
-}
+var errSlotExecutorRetired = fmt.Errorf("recipe names execution class %s, and the slot executor is retired", verify.ClassMacOSHost)
 
-func (e *hostVerificationUnavailable) Error() string {
-	return fmt.Sprintf("recipe names execution class %s: %v", verify.ClassMacOSHost, e.refusal)
-}
+const slotExecutorRemedy = "Put the project in cordoned mode and clear its slot_verification setting, then submit the task again"
 
-func (e *hostVerificationUnavailable) Unwrap() error { return e.refusal }
-
-func hostVerificationRefusedLine(unavailable *hostVerificationUnavailable) string {
-	return fmt.Sprintf("Host verification refused: the recipe names execution class %s, and no macOS verification executor was admitted for this job (%v).",
-		verify.ClassMacOSHost, unavailable.refusal)
+func hostVerificationRefusedLine() string {
+	return fmt.Sprintf("Host verification refused: the recipe names execution class %s, and the slot executor this task was routed to is retired.",
+		verify.ClassMacOSHost)
 }
 
 func hostVerificationRefusedVerification(
 	task productionPublicationTask,
 	binding productionBinding,
 	headSHA string,
-	unavailable *hostVerificationUnavailable,
 	approvedRecipes map[domain.Digest]bool,
 ) (verify.Result, error) {
 	content := fmt.Sprintf(
 		"%s\n\n"+
 			"Freeside did not verify candidate %s. No verification command ran.\n\n"+
-			"Configure and prove the executor (freesided -macverify-root and -run-conformance), then rerun the work.\n",
-		hostVerificationRefusedLine(unavailable), headSHA)
+			"%s.\n",
+		hostVerificationRefusedLine(), headSHA, slotExecutorRemedy)
 	recipe, err := binding.boundRecipe()
 	if err != nil {
 		return verify.Result{}, err
@@ -547,13 +499,12 @@ func hostVerificationRefusedVerification(
 func reentryHostVerificationRefusedReason(
 	task productionPublicationTask, baseSHA string, err error,
 ) (string, bool) {
-	var unavailable *hostVerificationUnavailable
-	if !errors.As(err, &unavailable) {
+	if !errors.Is(err, errSlotExecutorRetired) {
 		return "", false
 	}
 	return fmt.Sprintf(
-		"Readiness re-entry stopped because pull request head %s could not be verified against base %s: %s No verification command ran. Configure and prove the executor, then rerun the work.",
-		task.HeadSHA, baseSHA, hostVerificationRefusedLine(unavailable)), true
+		"Readiness re-entry stopped because pull request head %s could not be verified against base %s: %s No verification command ran. %s.",
+		task.HeadSHA, baseSHA, hostVerificationRefusedLine(), slotExecutorRemedy), true
 }
 
 func reentryHistoryRefusedReason(
@@ -654,33 +605,14 @@ type verificationReservationRefused struct {
 func (e *verificationReservationRefused) Error() string { return e.err.Error() }
 func (e *verificationReservationRefused) Unwrap() error { return e.err }
 
-func (w *productionPublicationWorkflow) releaseVerification(
-	ctx context.Context, task productionPublicationTask, run domain.Run, roomErr error,
-) error {
+func (w *productionPublicationWorkflow) releaseVerification(ctx context.Context, task productionPublicationTask) error {
 	ctx = context.WithoutCancel(ctx)
 	bound, err := currentLaunchBound(ctx, w.store, w.launchBound)
 	if err != nil || !bound.Budgeted() {
 		return err
 	}
-	invocation := task.verificationInvocationID()
-	if w.proveVerificationAbsent != nil {
-		proofCtx, cancel := context.WithTimeout(ctx, ward.VerificationCleanupTimeout)
-		err := w.proveVerificationAbsent(proofCtx, run, invocation)
-		cancel()
-		if errors.Is(err, ward.ErrVerificationAbsenceUnproven) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("prove verification absent: %w", err)
-		}
-	} else if errors.Is(roomErr, ward.ErrVerificationAbsenceUnproven) {
-		return nil
-	}
-	if errors.Is(roomErr, macverify.ErrAbsenceUnproven) {
-		return nil
-	}
 	return w.store.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.ReleaseVerificationReservation(ctx, invocation, w.now().UTC())
+		return tx.ReleaseVerificationReservation(ctx, task.verificationInvocationID(), w.now().UTC())
 	})
 }
 
@@ -695,16 +627,14 @@ func (w *productionPublicationWorkflow) roomAndRecipe(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	image domain.ProjectImage,
 ) (ProductionVerificationRoom, []byte, error) {
+	if w.newRoom == nil {
+		return nil, nil, fmt.Errorf("verification in project image %s: %w", image.ImageRef, domain.ErrWardRetired)
+	}
 	sizes, err := runnerio.ResolveLaunchSizes(binding.resolvedPolicy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve verification size: %w", err)
 	}
-	var room ProductionVerificationRoom
-	if w.newBoundRoom != nil {
-		room, err = w.newBoundRoom(image, sizes.Verification, binding.run, task.verificationInvocationID())
-	} else {
-		room, err = w.newRoom(image, sizes.Verification)
-	}
+	room, err := w.newRoom(image, sizes.Verification)
 	if err != nil {
 		return nil, nil, fmt.Errorf("construct networkless verification room: %w", err)
 	}
@@ -876,16 +806,15 @@ func (w *productionPublicationWorkflow) runVerification(
 	defer end()
 	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding, checkoutDir)
 	if err != nil {
-		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, err))
+		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task))
 	}
 	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, imported.Changes, imported.CommitSHA)
 	if err != nil {
-		if releaseErr := w.releaseVerification(ctx, task, binding.run, nil); releaseErr != nil {
+		if releaseErr := w.releaseVerification(ctx, task); releaseErr != nil {
 			return verify.Result{}, errors.Join(err, releaseErr)
 		}
-		var unavailable *hostVerificationUnavailable
-		if errors.As(err, &unavailable) {
-			return hostVerificationRefusedVerification(task, binding, imported.CommitSHA, unavailable, recipes)
+		if errors.Is(err, errSlotExecutorRetired) {
+			return hostVerificationRefusedVerification(task, binding, imported.CommitSHA, recipes)
 		}
 		var history *selfCheckHistoryRefused
 		if errors.As(err, &history) {
@@ -894,7 +823,7 @@ func (w *productionPublicationWorkflow) runVerification(
 		return verify.Result{}, err
 	}
 	if err := w.recordVerificationStarted(ctx, task); err != nil {
-		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil),
+		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task),
 			w.releaseRoomChecks(ctx, rooms))
 	}
 	reportStep, endStep := w.verificationProgress.begin(task.RunID, w.clock())
@@ -912,25 +841,17 @@ func (w *productionPublicationWorkflow) runVerification(
 		Progress: reportStep,
 	})
 	endStep()
-	if releaseErr := errors.Join(w.releaseVerification(ctx, task, binding.run, err),
+	if releaseErr := errors.Join(w.releaseVerification(ctx, task),
 		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
 		return verify.Result{}, errors.Join(err, releaseErr)
 	}
-	if retireErr := w.retireHostSlotsNotice(ctx, task, rooms.rooms, err); retireErr != nil {
-		return verify.Result{}, errors.Join(err, retireErr)
-	}
 	if err != nil {
-		if !productionVerificationStateContradiction(err) && !verificationMemoryLimit(err) {
+		if !productionVerificationStateContradiction(err) {
 			err = productionPublicationRetryableError(err)
 		}
 		return verify.Result{}, fmt.Errorf("clean production verification: %w", err)
 	}
 	return verified, nil
-}
-
-func verificationMemoryLimit(err error) bool {
-	var limit *ward.MemoryLimitError
-	return errors.As(err, &limit) && limit.Class == runnerio.LaunchVerification
 }
 
 func productionVerificationStateContradiction(err error) bool {

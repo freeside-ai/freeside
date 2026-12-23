@@ -181,7 +181,7 @@ func runDeputy(
 	}
 	reportDeputyPairing(stderr, canonicalStateRoot, first.daemon.Readiness())
 	watch(first)
-	return serveRecovering(ctx, first, installedContainerCLIRecheck, func() (servingAttempt, error) {
+	return serveRecovering(ctx, first, func() (servingAttempt, error) {
 		attempt, err := startServingAttempt(ctx, stop, daemonConfig)
 		if err == nil {
 			watch(attempt)

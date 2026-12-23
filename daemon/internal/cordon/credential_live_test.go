@@ -20,7 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 //nolint:gosec // G101: names the token's variable and prefix, holds no token
@@ -101,12 +102,9 @@ func TestLiveCredentialLaunchAuthenticates(t *testing.T) {
 	}
 	cli := liveCredentialEnv(t, "FREESIDE_CORDON_LIVE_CLI")
 	volume := liveCredentialEnv(t, "FREESIDE_CORDON_LIVE_TOKEN_VOLUME")
-	exporter := liveCredentialEnv(t, "FREESIDE_WARD_EXPORTER_IMAGE")
-	containerBin, err := exec.LookPath("container")
-	if err != nil {
-		t.Fatalf("container CLI not on PATH: %v", err)
-	}
+	tokenStore := liveCredentialEnv(t, "FREESIDE_CORDON_LIVE_TOKEN_STORE")
 	f := liveFixture(t)
+	var err error
 	if f.cfg.AgentCLI, err = filepath.EvalSymlinks(cli); err != nil {
 		t.Fatal(err)
 	}
@@ -121,12 +119,20 @@ func TestLiveCredentialLaunchAuthenticates(t *testing.T) {
 	}
 	t.Logf("agent CLI %s", bytes.TrimSpace(version))
 
-	read, err := ward.ReadSetupToken(t.Context(), ward.NewCLIRuntime(containerBin), exporter, volume, nil)
+	hostTokens, err := claudetoken.OpenReadOnly(tokenStore)
 	if err != nil {
-		t.Fatalf("read the token from %s: %v", volume, err)
+		t.Fatal(err)
 	}
-	token := read.Token.Reveal()
+	entry, err := hostTokens.Read(volume)
+	if err != nil {
+		t.Fatalf("read the host token entry for %s: %v", volume, err)
+	}
+	token := entry.Token
 	t.Cleanup(func() { clear(token) })
+	setupToken, err := runnerio.NewSetupToken(token)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sum := sha256.Sum256(token)
 
 	keychainBefore := claudeKeychainItems(t)
@@ -136,7 +142,7 @@ func TestLiveCredentialLaunchAuthenticates(t *testing.T) {
 	}
 	id := "credential"
 	req := request(id)
-	req.Token = read.Token
+	req.Token = setupToken
 	req.Prompt = []byte("Run `python3 probe.py " + strconv.Itoa(len(token)) + " " + hex.EncodeToString(sum[:]) +
 		"` in the working directory, then reply with the single word done.")
 	req.Args = []string{

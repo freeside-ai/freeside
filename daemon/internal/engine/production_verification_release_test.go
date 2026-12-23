@@ -14,12 +14,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var errProbeRollback = errors.New("probe rollback")
@@ -27,15 +25,12 @@ var errProbeRollback = errors.New("probe rollback")
 type releaseFixture struct {
 	w      *productionPublicationWorkflow
 	task   productionPublicationTask
-	run    domain.Run
 	budget int
 	size   int
 	at     time.Time
-	proved error
-	asked  []domain.InvocationID
 }
 
-func newReleaseFixture(t *testing.T, bound bool) *releaseFixture {
+func newReleaseFixture(t *testing.T) *releaseFixture {
 	t.Helper()
 	f := newSpecificationFixture(t, false, 4)
 	f.submit(t)
@@ -46,21 +41,12 @@ func newReleaseFixture(t *testing.T, bound bool) *releaseFixture {
 	}
 	size := runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB
 	rf := &releaseFixture{
-		task: productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, VerificationID: "inv-verification"},
-		run:  run, budget: size + size/2, size: size, at: *f.now,
+		task:   productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, VerificationID: "inv-verification"},
+		budget: size + size/2, size: size, at: *f.now,
 	}
 	rf.w = &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, now: func() time.Time { return *f.now },
 		launchBound: runnerio.LaunchBound{BudgetMiB: rf.budget, RuntimeVersion: runnerio.RuntimeNone},
-	}
-	if bound {
-		rf.w.proveVerificationAbsent = func(ctx context.Context, got domain.Run, invocation domain.InvocationID) error {
-			if got.ID != rf.run.ID || ctx.Err() != nil {
-				t.Errorf("proof asked for run %q under a done context %v", got.ID, ctx.Err())
-			}
-			rf.asked = append(rf.asked, invocation)
-			return rf.proved
-		}
 	}
 	reservation := domain.LaunchReservation{
 		InvocationID: rf.task.verificationInvocationID(), RunID: runID,
@@ -93,101 +79,16 @@ func (rf *releaseFixture) held(t *testing.T) bool {
 	return refused != nil
 }
 
-func (rf *releaseFixture) release(t *testing.T, roomErr error) error {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	return rf.w.releaseVerification(ctx, rf.task, rf.run, roomErr)
-}
-
-var unproven = ward.ErrVerificationAbsenceUnproven
-
-func TestVerificationReleaseWaitsForEveryRoom(t *testing.T) {
+func TestVerificationReleaseOutlivesACanceledPass(t *testing.T) {
 	t.Parallel()
-	rf := newReleaseFixture(t, true)
+	rf := newReleaseFixture(t)
 	if !rf.held(t) {
 		t.Fatal("the fixture's reservation is not held")
 	}
-	rf.proved = unproven
-	if err := rf.release(t, unproven); err != nil || !rf.held(t) {
-		t.Fatalf("unproven first pass: release = %v, held = %v", err, rf.held(t))
-	}
-	if err := rf.release(t, nil); err != nil || !rf.held(t) {
-		t.Fatalf("clean retry over an unproven earlier room: release = %v, held = %v", err, rf.held(t))
-	}
-	rf.proved = nil
-	if err := rf.release(t, nil); err != nil || rf.held(t) {
-		t.Fatalf("clean retry once every room is proved: release = %v, held = %v", err, rf.held(t))
-	}
-	for _, got := range rf.asked {
-		if got != rf.task.verificationInvocationID() {
-			t.Fatalf("proof asked for %q, want the task's verification invocation", got)
-		}
-	}
-}
-
-func TestVerificationReleaseAfterMemoryLimitKill(t *testing.T) {
-	t.Parallel()
-	kill := errors.Join(ward.ErrMemoryLimit, unproven)
-	for _, tc := range []struct {
-		name   string
-		proved error
-		held   bool
-	}{
-		{"second-cleanup-proves", nil, false},
-		{"second-cleanup-fails", errors.Join(unproven, errors.New("runtime refused the delete")), true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			rf := newReleaseFixture(t, true)
-			rf.proved = tc.proved
-			if err := rf.release(t, kill); err != nil {
-				t.Fatal(err)
-			}
-			if got := rf.held(t); got != tc.held {
-				t.Fatalf("held = %v, want %v", got, tc.held)
-			}
-		})
-	}
-}
-
-func TestVerificationReleaseReturnsAProofFailure(t *testing.T) {
-	t.Parallel()
-	rf := newReleaseFixture(t, true)
-	rf.proved = domain.ErrEmptyID
-	if err := rf.release(t, nil); !errors.Is(err, domain.ErrEmptyID) || !rf.held(t) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := rf.w.releaseVerification(canceled, rf.task); err != nil || rf.held(t) {
 		t.Fatalf("release = %v, held = %v", err, rf.held(t))
-	}
-}
-
-func TestVerificationReleaseWithoutBoundRooms(t *testing.T) {
-	t.Parallel()
-	rf := newReleaseFixture(t, false)
-	if err := rf.release(t, unproven); err != nil || !rf.held(t) {
-		t.Fatalf("unproven room: release = %v, held = %v", err, rf.held(t))
-	}
-	if err := rf.release(t, errors.New("recipe failed")); err != nil || rf.held(t) {
-		t.Fatalf("proved room: release = %v, held = %v", err, rf.held(t))
-	}
-}
-
-func TestVerificationReleaseHoldsForAnUnprovenHostSlot(t *testing.T) {
-	t.Parallel()
-	slot := fmt.Errorf("slot teardown: %w", macverify.ErrAbsenceUnproven)
-	for name, bound := range map[string]bool{"bound": true, "unbound": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			rf := newReleaseFixture(t, bound)
-			if err := rf.release(t, slot); err != nil || !rf.held(t) {
-				t.Fatalf("unproven slot: release = %v, held = %v", err, rf.held(t))
-			}
-			if bound && len(rf.asked) != 1 {
-				t.Fatalf("ward proof ran %d times for the unproven slot's pass, want once", len(rf.asked))
-			}
-			if err := rf.release(t, nil); err != nil || rf.held(t) {
-				t.Fatalf("later proved pass: release = %v, held = %v", err, rf.held(t))
-			}
-		})
 	}
 }
 
@@ -195,33 +96,6 @@ type (
 	fakeTransport struct{ PublicationTransport }
 	fakeArtifacts struct{ ArtifactStore }
 )
-
-func TestProductionPublicationRefusesBoundRoomsWithoutAbsenceProof(t *testing.T) {
-	t.Parallel()
-	f := newSpecificationFixture(t, false, 4)
-	newRoom := func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
-		return nil, errors.New("unused")
-	}
-	cfg := ProductionPublicationConfig{
-		WorkDir: t.TempDir(), VerifyScratchDir: t.TempDir(), Transport: fakeTransport{}, Publisher: &publish.Publisher{},
-		Artifacts: fakeArtifacts{}, NewRoom: newRoom, HoldOnly: true,
-		ReviewRecovery: func(context.Context) error { return nil },
-		NewBoundRoom: func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error) {
-			return nil, errors.New("unused")
-		},
-	}
-	if _, err := newProductionPublicationWorkflow(f.store, f.signet, cfg); err == nil {
-		t.Fatal("bound rooms without an absence proof were accepted")
-	}
-	cfg.ProveVerificationAbsent = func(context.Context, domain.Run, domain.InvocationID) error { return nil }
-	if _, err := newProductionPublicationWorkflow(f.store, f.signet, cfg); err == nil {
-		t.Fatal("bound rooms without the operator release's container-only proof were accepted")
-	}
-	cfg.ProveVerificationContainersAbsent = func(context.Context, domain.Run, domain.InvocationID) error { return nil }
-	if _, err := newProductionPublicationWorkflow(f.store, f.signet, cfg); err != nil {
-		t.Fatalf("bound rooms with an absence proof: %v", err)
-	}
-}
 
 func TestProductionPublicationPreparesVerifyScratchDir(t *testing.T) {
 	t.Parallel()

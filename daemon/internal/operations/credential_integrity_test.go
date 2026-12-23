@@ -8,14 +8,14 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -60,10 +60,6 @@ func newIntegrityDoctor(t *testing.T) *integrityDoctor {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
 	digest := domain.Digest(contentaddr.Sum([]byte("token")))
 	identity := domain.AuthIdentity{
 		ID: integrityIdentity, Provider: "claude", AccountBinding: integrityAccount,
@@ -72,7 +68,7 @@ func newIntegrityDoctor(t *testing.T) *integrityDoctor {
 			AuthStoreVolume: "claude-main-auth", RefreshStrategy: domain.RefreshOnDemand,
 		},
 	}
-	bootstrap := ward.EnrollmentBootstrap{
+	bootstrap := runnerio.EnrollmentBootstrap{
 		Enrollment: domain.ClientEnrollment{
 			ID: integrityEnrollment, AuthIdentityID: integrityIdentity,
 			HarnessClient: domain.HarnessClientClaudeCode,
@@ -86,18 +82,18 @@ func newIntegrityDoctor(t *testing.T) *integrityDoctor {
 			StoreManifestDigest: new(digest),
 		},
 	}
-	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", integrityAt, integrityAt.Add(time.Minute))
+	lease, err := credential.NewEnrollmentStore(st).Begin(ctx, identity, bootstrap, "enroll", integrityAt, integrityAt.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+	if _, err := credential.NewEnrollmentStore(st).AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: integrityEnrollment, AuthStoreVolume: "claude-main-auth",
 		StoreManifestDigest: new(digest), LeaseFence: lease.Fence,
 		AccountBinding: integrityAccount, RecordedAt: integrityAt,
 	}, integrityAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapters.Leaser.Release(ctx, integrityIdentity, "enroll", lease.Fence, integrityAt); err != nil {
+	if err := credential.NewStoreLeaser(st).Release(ctx, integrityIdentity, "enroll", lease.Fence, integrityAt); err != nil {
 		t.Fatal(err)
 	}
 	attention := signet.NewService(st)

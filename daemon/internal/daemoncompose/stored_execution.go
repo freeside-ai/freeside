@@ -20,7 +20,6 @@ type StoredExecution struct {
 	Launch               RunLaunch
 	CompositionFailure   error
 	MintHolds            *JanitorMintHoldsError
-	MissingContainerCLI  *MissingContainerCLIError
 	ReadManualSubmission func(path string) (map[domain.ProjectID]engine.ManualInitiator, error)
 }
 
@@ -133,9 +132,6 @@ func decideStoredExecution(
 	switch failure := execution.CompositionFailure; {
 	case execution.MintHolds != nil:
 		return stop(ExecutionJanitorMintHeld, janitorMintHoldDetail(execution.MintHolds))
-	case execution.MissingContainerCLI != nil:
-		missing := execution.MissingContainerCLI
-		return stop(ExecutionContainerCLIMissing, containerCLICheckError(missing.Path, missing).Error())
 	case failure != nil:
 		if named := namedCompositionFailure(failure); named != nil {
 			return stop(ExecutionHostCheckFailed, named.Error())

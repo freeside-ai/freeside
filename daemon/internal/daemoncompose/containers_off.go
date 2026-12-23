@@ -12,62 +12,53 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const taskVerificationDir = "task-verification"
 
-var (
-	errContainersOff     = errors.New("this daemon started without containers, so it reads no credential volume")
-	errNoVolumeToObserve = fmt.Errorf("%w: %w", errContainersOff, runnerio.ErrCredentialStoreAbsent)
-)
+const closedReviewIntent = "closed"
 
-func decideContainersOff(
-	ctx context.Context, st *store.Store, cfg *ClaudeDriverConfig, now time.Time, logger *slog.Logger,
-) {
-	if !NativeCodexReviewer(*cfg) {
-		return
-	}
-	if err := containersUnused(ctx, st, projectAuthoritySource(*cfg), *cfg, now); err != nil {
-		logger.Info("this start still needs the container CLI and images", "reason", err)
-		return
-	}
-	cfg.containersOff = true
-	logger.Info("this start uses no containers: every project is cordoned and no ward work is left")
-}
+const endedReviewOutcome = "ready"
 
-func containersUnused(
-	ctx context.Context, st *store.Store, source engine.ProjectAuthoritySource, cfg ClaudeDriverConfig, now time.Time,
-) error {
-	if !NativeCodexReviewer(cfg) {
-		return errors.New("the reviewer isn't a Codex subscription on a pinned CLI")
-	}
-	if cfg.ShadowReviewImage != "" {
-		return errors.New("a shadow reviewer image is set")
-	}
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		needed, err := wardNeeded(ctx, tx, source, cfg.served())
-		if err != nil {
-			return err
-		}
-		if needed {
-			return errors.New("a served project still uses the ward")
-		}
+func requireNoWardWorkLeft(ctx context.Context, st *store.Store, stateDir string, now time.Time) error {
+	err := st.Read(ctx, func(tx *store.ReadTx) error {
 		if err := noWardWorkLeft(ctx, tx, now); err != nil {
 			return err
 		}
-		return noStopNeedsContainers(ctx, tx, cfg.StateDir)
-	}); err != nil {
+		return noStopNeedsContainers(ctx, tx, stateDir)
+	})
+	if err == nil {
+		err = noAdapterProofLeft(stateDir)
+	}
+	if err == nil {
+		return nil
+	}
+	return &HostCheckError{
+		Check:    "ward_work_left",
+		Evidence: err.Error(),
+		Fix:      "this build runs no containers: finish or stop that work with the previous Freeside build, then start this one again",
+		Err:      err,
+	}
+}
+
+func warnOfUnusableSetupTokens(
+	ctx context.Context, st *store.Store, hostTokens *claudetoken.Store, now func() time.Time, logger *slog.Logger,
+) error {
+	targets, err := setupTokenGenerations(ctx, st)
+	if err != nil {
 		return err
 	}
-	if err := noAdapterProofLeft(cfg.StateDir); err != nil {
-		return err
+	reader := hostTokenReader(st, hostTokens, now, nil)
+	for _, target := range targets {
+		if _, err := reader.ReadUnheld(ctx, target.enrollment, target.generation); err != nil {
+			logger.Warn("a Claude enrollment can't launch until it's enrolled again",
+				"enrollment", target.enrollment, "generation", target.generation, "error", err)
+		}
 	}
-	return setupTokensOnHost(ctx, st, cfg.StateDir, now)
+	return ctx.Err()
 }
 
 func noWardWorkLeft(ctx context.Context, tx *store.ReadTx, now time.Time) error {
@@ -89,6 +80,9 @@ func noWardWorkLeft(ctx context.Context, tx *store.ReadTx, now time.Time) error 
 			admission, err := tx.GetReviewAdmission(ctx, id)
 			if err != nil {
 				return fmt.Errorf("review %s: %w", id, err)
+			}
+			if admission.Role == domain.RoleShadowReviewer {
+				return fmt.Errorf("shadow review %s hasn't ended, and this build runs no shadow reviewer", id)
 			}
 			class = admission.Class()
 		default:
@@ -118,7 +112,7 @@ func noWardWorkLeft(ctx context.Context, tx *store.ReadTx, now time.Time) error 
 		if err != nil {
 			return fmt.Errorf("ward review %s: %w", id, err)
 		}
-		if intent.State != string(ward.CodexReviewIntentClosed) {
+		if intent.State != closedReviewIntent {
 			return fmt.Errorf("ward review %s is still open", id)
 		}
 	}
@@ -141,9 +135,13 @@ func noStopNeedsContainers(ctx context.Context, tx *store.ReadTx, stateDir strin
 	if err != nil {
 		return err
 	}
-	verified, err := containerVerifiedTasks(stateDir)
+	verifications, err := containerVerifications(stateDir)
 	if err != nil {
 		return err
+	}
+	verified := make(map[domain.TaskID]bool, len(verifications))
+	for _, verification := range verifications {
+		verified[verification.TaskID] = true
 	}
 	for _, snapshot := range tasks {
 		task := snapshot.Value
@@ -177,8 +175,13 @@ func stopMayBeOwed(task domain.Task) bool {
 	return domain.TaskWIP(task)
 }
 
-func containerVerifiedTasks(stateDir string) (map[domain.TaskID]bool, error) {
-	tasks := make(map[domain.TaskID]bool)
+type containerVerification struct {
+	TaskID domain.TaskID `json:"task_id"`
+	RunID  domain.RunID  `json:"run_id"`
+}
+
+func containerVerifications(stateDir string) ([]containerVerification, error) {
+	var records []containerVerification
 	root := filepath.Join(stateDir, taskVerificationDir)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if path == root && errors.Is(err, fs.ErrNotExist) {
@@ -191,19 +194,72 @@ func containerVerifiedTasks(stateDir string) (map[domain.TaskID]bool, error) {
 		if err != nil {
 			return err
 		}
-		var record struct {
-			TaskID domain.TaskID `json:"task_id"`
-		}
+		var record containerVerification
 		if err := json.Unmarshal(body, &record); err != nil {
 			return fmt.Errorf("verification record %s: %w", path, err)
 		}
-		if record.TaskID == "" {
-			return fmt.Errorf("verification record %s names no task", path)
+		if record.TaskID == "" || record.RunID == "" {
+			return fmt.Errorf("verification record %s names no task or no run", path)
 		}
-		tasks[record.TaskID] = true
+		records = append(records, record)
 		return nil
 	})
-	return tasks, err
+	return records, err
+}
+
+func refuseStopOfContainerVerification(stateDir string, run domain.RunID) error {
+	verifications, err := containerVerifications(stateDir)
+	if err != nil {
+		return err
+	}
+	for _, verification := range verifications {
+		if verification.RunID == run {
+			return fmt.Errorf("%w: run %s was verified in a container, so this build can't prove that ended",
+				domain.ErrWardRetired, run)
+		}
+	}
+	return nil
+}
+
+type endedShadowReviews struct {
+	noWardedReview
+	store *store.Store
+}
+
+func newEndedShadowReviews(st *store.Store) endedShadowReviews {
+	return endedShadowReviews{
+		noWardedReview: noWardedReview{harness: ShadowReviewProvider().HarnessClient, intents: storedReviewIntents{store: st}},
+		store:          st,
+	}
+}
+
+func (r endedShadowReviews) CancelReview(ctx context.Context, id domain.InvocationID) error {
+	admission, admitted, err := storedReviewAdmission(r.store)(ctx, id)
+	if err != nil {
+		return transientReviewFailure(err)
+	}
+	if !admitted || !admission.Cordoned() {
+		return r.requireNoOpenWardReview(ctx, id)
+	}
+	err = r.store.Read(ctx, func(tx *store.ReadTx) error {
+		if _, err := tx.GetCodexReviewRequest(ctx, string(id)); errors.Is(err, store.ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		outcome, err := tx.GetCodexReviewOutcome(ctx, string(id))
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err != nil || outcome.State != endedReviewOutcome {
+			return fmt.Errorf("shadow review %s from before this build hasn't ended; finish or stop it with the previous Freeside build", id)
+		}
+		return nil
+	})
+	if err != nil {
+		return transientReviewFailure(err)
+	}
+	return nil
 }
 
 func noAdapterProofLeft(stateDir string) error {
@@ -216,24 +272,6 @@ func noAdapterProofLeft(stateDir string) error {
 	}
 	for _, entry := range entries {
 		return fmt.Errorf("the interrupted ward proof %s isn't cleaned up", entry.Name())
-	}
-	return nil
-}
-
-func setupTokensOnHost(ctx context.Context, st *store.Store, stateDir string, now time.Time) error {
-	hostTokens, err := openClaudeTokenStore(stateDir)
-	if err != nil {
-		return err
-	}
-	reader := hostTokenReader(st, hostTokens, func() time.Time { return now.UTC() })
-	targets, err := setupTokenGenerations(ctx, st)
-	if err != nil {
-		return err
-	}
-	for _, target := range targets {
-		if _, err := reader.ReadUnheld(ctx, target.enrollment, target.generation); err != nil {
-			return fmt.Errorf("claude enrollment %s generation %d: %w", target.enrollment, target.generation, err)
-		}
 	}
 	return nil
 }
@@ -261,26 +299,4 @@ func setupTokenGenerations(ctx context.Context, st *store.Store) ([]modelCatalog
 		return nil
 	})
 	return targets, err
-}
-
-type uninspectedContainerRuntime struct{ *ward.CLIRuntime }
-
-func (c ClaudeDriverConfig) containerRuntime() ward.Runtime {
-	runtime := ward.NewCLIRuntime(c.ContainerBin)
-	if c.containersOff {
-		return uninspectedContainerRuntime{runtime}
-	}
-	return runtime
-}
-
-func (c ClaudeDriverConfig) setupTokenVolumeReader(
-	runtime ward.Runtime, scratchParent string,
-) func(context.Context, string) (runnerio.SetupTokenRead, error) {
-	if c.containersOff {
-		return func(context.Context, string) (runnerio.SetupTokenRead, error) {
-			return runnerio.SetupTokenRead{}, errContainersOff
-		}
-	}
-	return productionSetupTokenReader(
-		runtime, c.ExporterImage, ProductionRigRuntimeAuthorizer(c.StateDir, c.RigTokenFile), scratchParent)
 }

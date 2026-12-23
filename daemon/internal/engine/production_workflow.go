@@ -1960,9 +1960,6 @@ func productionQuarantineNoticeFor(prefix, reason string) bool {
 	if prefix == admissionConfigurationChangedPrefix {
 		return reason != ""
 	}
-	if prefix == hostSlotsQuarantinedPrefix {
-		return reason != ""
-	}
 	if prefix == uncordonedCheckRefusedPrefix {
 		return reason != ""
 	}

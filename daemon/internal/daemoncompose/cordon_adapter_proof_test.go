@@ -3,16 +3,13 @@ package daemoncompose
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -22,95 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
-
-func TestTheCordonedAdapterProofSettlesApartFromTheImagePass(t *testing.T) {
-	t.Parallel()
-	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("d", 64))
-	notFinished := &cordonProofRetryError{errors.New("no host could launch it")}
-	type held struct {
-		ran bool
-		err error
-	}
-	for name, tc := range map[string]struct {
-		imageErr                                 error
-		unpublished                              bool
-		held                                     []held
-		wantImageRetries, wantHeld, wantRechecks int
-	}{
-		"a cordoned proof that didn't finish leaves a passed image its recheck and is retried alone": {
-			held: []held{{true, notFinished}, {true, nil}}, wantHeld: 2, wantRechecks: 2,
-		},
-		"a cordoned proof the daemon can't run doesn't fail the image's pass": {
-			held: []held{{false, errors.New("read the recovery directory: disk failure")}}, wantHeld: 1, wantRechecks: 1,
-		},
-		"a cordoned retry outlasts the image losing its published proof": {
-			imageErr: testAdapterProofOverran(), unpublished: true, held: []held{{true, notFinished}, {true, nil}},
-			wantHeld: 2, wantRechecks: 1,
-		},
-		"a cordoned pass is rechecked while the image's adapter proof is retried": {
-			imageErr: testAdapterProofOverran(), held: []held{{true, nil}},
-			wantImageRetries: 1, wantHeld: 2, wantRechecks: 2,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				var (
-					mu                              sync.Mutex
-					imageRetries, heldRan, rechecks int
-				)
-				ward := newFakeWard()
-				follower := newConformanceFollower(followerConfig{
-					Ledger: ward, Retire: ward.retire, Start: image, Now: time.Now, Logger: slog.New(slog.DiscardHandler),
-					Prove: func(_ context.Context, proved domain.ImageRef) error {
-						ward.publish(proved, true)
-						return tc.imageErr
-					},
-					ProveAdapter: func(context.Context, domain.ImageRef) error {
-						mu.Lock()
-						defer mu.Unlock()
-						imageRetries++
-						return nil
-					},
-					ProveHeld: func(context.Context) (bool, error) {
-						mu.Lock()
-						defer mu.Unlock()
-						heldRan++
-						if heldRan > len(tc.held) {
-							return false, nil
-						}
-						return tc.held[heldRan-1].ran, tc.held[heldRan-1].err
-					},
-					AfterProof: func(context.Context) {
-						mu.Lock()
-						defer mu.Unlock()
-						rechecks++
-					},
-				})
-				t.Cleanup(func() { _ = follower.Close(context.Background()) })
-
-				follower.request(image)
-				time.Sleep(time.Minute)
-				if tc.unpublished {
-					ward.publish(image, false)
-				}
-				time.Sleep(24 * time.Hour)
-
-				mu.Lock()
-				defer mu.Unlock()
-				if imageRetries != tc.wantImageRetries || heldRan != tc.wantHeld || rechecks != tc.wantRechecks {
-					t.Fatalf("image adapter retries = %d, cordoned proof runs = %d, writer-role rechecks = %d, want %d, %d, and %d",
-						imageRetries, heldRan, rechecks, tc.wantImageRetries, tc.wantHeld, tc.wantRechecks)
-				}
-				if follower.failedFor(image) {
-					t.Fatal("the cordoned proof's result failed the image's pass")
-				}
-			})
-		})
-	}
-}
 
 func TestTheCordonedAdapterProofTriesTheDaemonsHostFirst(t *testing.T) {
 	t.Parallel()
@@ -331,15 +240,12 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 	}
 	manifest := domain.Digest(contentaddr.Sum(body))
 	st := storetest.Open(t, filepath.Join(root, "freeside.db"), store.Options{})
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
+	enrollments, leaser := credential.NewEnrollmentStore(st), credential.NewStoreLeaser(st)
 	const account = "acct-fixture"
 	enrollmentID := domain.ClientEnrollmentID(string(identity) + "/codex_cli")
 	now := time.Now().UTC()
 	holder := domain.InvocationID("enroll-" + string(identity))
-	lease, err := adapters.Claude.Begin(t.Context(), domain.AuthIdentity{
+	lease, err := enrollments.Begin(t.Context(), domain.AuthIdentity{
 		ID: identity, Provider: domain.AuthProviderOpenAI, AccountBinding: account, Enabled: true,
 		AuthStoreMutationLease: true, CostOwner: "operator",
 		Interim: domain.InterimClientFacts{
@@ -359,13 +265,13 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Claude.AppendGeneration(t.Context(), domain.EnrollmentGeneration{
+	if _, err := enrollments.AppendGeneration(t.Context(), domain.EnrollmentGeneration{
 		EnrollmentID: enrollmentID, AuthStoreVolume: authStore, StoreManifestDigest: &manifest,
 		LeaseFence: lease.Fence, AccountBinding: account, TokenExpiry: &expires, RecordedAt: now,
 	}, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapters.Leaser.Release(t.Context(), identity, holder, lease.Fence, now); err != nil {
+	if err := leaser.Release(t.Context(), identity, holder, lease.Fence, now); err != nil {
 		t.Fatal(err)
 	}
 	cfg := ClaudeDriverConfig{
@@ -373,8 +279,7 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 		ReviewInputRoot: inputRoot, ReviewAuthMode: runnerio.CodexAuthSubscription,
 		ReviewAuthIdentityID: identity, ReviewAuthSnapshot: authStore,
 	}
-	egress := RoutedReviewEndpoints(cfg.ReviewProvider, cfg.ReviewAuthMode)
-	access := reviewerCodexAccess(cfg, st, routedReviewerConfig(cfg, egress, adapters, nil))
+	access := reviewerCodexAccess(cfg, st)
 	ctx, cancel := context.WithTimeout(t.Context(), adapterProofBudget)
 	defer cancel()
 	snapshot, err := access(ctx, cordonAdapterProofRunID,
@@ -384,20 +289,5 @@ func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
 	}
 	if !snapshot.Expires().Equal(expires) {
 		t.Fatalf("the snapshot expires at %s, want the stored token's %s", snapshot.Expires(), expires)
-	}
-}
-
-func TestOnlyTheCodexReviewerConfigGetsACodexRefresher(t *testing.T) {
-	t.Parallel()
-	for client, want := range map[domain.HarnessClientKind]bool{
-		domain.HarnessClientCodexCLI:       true,
-		domain.HarnessClientClaudeCode:     false,
-		domain.HarnessClientAntigravityCLI: false,
-	} {
-		cfg := ClaudeDriverConfig{ReviewProvider: mustRoutedReviewProvider(client)}
-		review := routedReviewerConfig(cfg, nil, &wardstore.Adapters{}, nil)
-		if got := review.AuthRefresher != nil; got != want {
-			t.Errorf("the %s reviewer's config has a Codex refresher = %v, want %v", client, got, want)
-		}
 	}
 }

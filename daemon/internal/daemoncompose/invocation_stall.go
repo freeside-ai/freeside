@@ -9,7 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const InvocationStalledItemPrefix = "invocation-stalled-"
@@ -74,7 +73,7 @@ func invocationStallReason(id domain.InvocationID, interval time.Duration, repor
 			"If this lasts %d minutes, the ward ends the writer as a memory-limit failure. "+
 			"This notice resolves itself when the pressure clears or the writer stops.",
 		id, pressure.Size.MemoryMiB, float64(pressure.ReadBytesPerMinute)/(1<<30),
-		int(pressure.Held/time.Minute), int(ward.MemoryPressureEndWindow/time.Minute))
+		int(pressure.Held/time.Minute), int(MemoryPressureEndWindow/time.Minute))
 }
 
 func invocationSilenceReason(id domain.InvocationID, interval time.Duration, silence *runnerio.WriterSilence) string {
@@ -163,7 +162,7 @@ func ResolveInvocationStallNotices(
 
 func StallInterval(configured time.Duration) time.Duration {
 	if configured == 0 {
-		return ward.DefaultStallInterval
+		return DefaultStallInterval
 	}
 	return configured
 }

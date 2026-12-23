@@ -25,18 +25,16 @@ import (
 type authAddDeps struct {
 	codexRefresher      ward.CodexAuthRefresher
 	runtime             func(containerBin string) ward.Runtime
-	codexModelDiscovery func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer
+	codexModelDiscovery func(runtime ward.Runtime) codexModelDiscoverer
 	antigravity         antigravityDeps
 }
 
 func productionAuthAddDeps() authAddDeps {
 	return authAddDeps{
-		codexRefresher: credential.NewCodexAuthHTTPRefresher(),
-		runtime:        func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
-		codexModelDiscovery: func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer {
-			return daemoncompose.ProductionCodexModelDiscoverer(runtime, nil, "")
-		},
-		antigravity: productionAntigravityDeps(),
+		codexRefresher:      credential.NewCodexAuthHTTPRefresher(),
+		runtime:             func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
+		codexModelDiscovery: containerCodexModelDiscoverer,
+		antigravity:         productionAntigravityDeps(),
 	}
 }
 
@@ -339,7 +337,7 @@ func readSetupToken(stdin io.Reader, stderr io.Writer) (runnerio.SetupToken, err
 
 func discoverCodexAfterAuthChange(
 	ctx context.Context, st *store.Store, runtime func(string) ward.Runtime,
-	discovery func(ward.Runtime) daemoncompose.CodexModelDiscoverer, containerBin, image, storeRoot, storePath string,
+	discovery func(ward.Runtime) codexModelDiscoverer, containerBin, image, storeRoot, storePath string,
 	enrollments []domain.ClientEnrollmentID, stderr io.Writer,
 ) {
 	if len(enrollments) == 0 {

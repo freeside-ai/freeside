@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	osexec "os/exec"
 
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 )
 
 const maxSeedEntries = 100_000
@@ -27,36 +24,24 @@ func (e *HostCheckError) Error() string {
 func (e *HostCheckError) Unwrap() error { return e.Err }
 
 type hostProbes struct {
-	imageInStore func(ctx context.Context, containerBin, ref string) error
-	lookPath     func(file string) (string, error)
-	seedClean    func(ctx context.Context, dir string) error
+	lookPath  func(file string) (string, error)
+	seedClean func(ctx context.Context, dir string) error
 }
 
 func productionHostProbes() hostProbes {
 	return hostProbes{
-		imageInStore: CheckImageInStore,
-		lookPath:     osexec.LookPath,
+		lookPath: osexec.LookPath,
 		seedClean: func(ctx context.Context, dir string) error {
-			return ward.CheckCanonicalSeedWorkspaceClean(ctx, dir, maxSeedEntries)
+			return gitrun.CheckCanonicalSeedWorkspaceClean(ctx, dir, maxSeedEntries)
 		},
 	}
 }
 
 func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) error {
-	if !cfg.containersOff {
-		if err := checkContainerCLI(cfg.ContainerBin); err != nil {
-			return err
-		}
-	}
 	if _, err := probes.lookPath("git"); err != nil {
 		return &HostCheckError{
 			Check: "host_tools.git", Evidence: "git does not resolve on this daemon's PATH",
 			Fix: "install the Xcode command line tools with xcode-select --install", Err: err,
-		}
-	}
-	if !cfg.containersOff {
-		if err := checkImages(ctx, cfg, probes); err != nil {
-			return err
 		}
 	}
 	if err := probes.seedClean(ctx, cfg.SeedRoot); err != nil {
@@ -93,60 +78,6 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 		}
 	}
 	return nil
-}
-
-func checkImages(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) error {
-	images := []struct{ check, ref string }{
-		{"exporter_image", cfg.ExporterImage},
-	}
-	if cfg.ReviewAuthMode != runnerio.CodexAuthCLIHeld && !NativeCodexReviewer(cfg) {
-		images = append(images, struct{ check, ref string }{"reviewer_image", cfg.ReviewImage})
-	}
-	if cfg.hasNoImageProject() {
-		images = append(images, struct{ check, ref string }{"agent_base_image", string(cfg.AgentBaseImage)})
-	}
-	if cfg.ShadowReviewImage != "" {
-		images = append(images, struct{ check, ref string }{"shadow_reviewer_image", cfg.ShadowReviewImage})
-	}
-	for _, image := range images {
-		if err := probes.imageInStore(ctx, cfg.ContainerBin, image.ref); err != nil {
-			evidence, fix := ImageStoreFailure(image.ref, err)
-			return &HostCheckError{Check: image.check, Evidence: evidence, Fix: fix, Err: err}
-		}
-	}
-	return nil
-}
-
-type MissingContainerCLIError struct {
-	Path string
-	Err  error
-}
-
-func (e *MissingContainerCLIError) Error() string {
-	return "the container CLI is missing at " + e.Path + ": " + e.Err.Error()
-}
-
-func (e *MissingContainerCLIError) Unwrap() error { return e.Err }
-
-func checkContainerCLI(path string) *HostCheckError {
-	info, err := os.Stat(path)
-	if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-		return nil
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		err = &MissingContainerCLIError{Path: path, Err: err}
-	}
-	return containerCLICheckError(path, err)
-}
-
-func containerCLICheckError(path string, err error) *HostCheckError {
-	return &HostCheckError{
-		Check:    "host_tools.container",
-		Evidence: "no executable container CLI is at " + path,
-		Fix: "install the Apple container CLI there, or set its path with freesided settings set " +
-			"-section host_tools",
-		Err: err,
-	}
 }
 
 func namedCompositionFailure(err error) *HostCheckError {

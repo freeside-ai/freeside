@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
@@ -53,6 +54,8 @@ func dependencyChangeCandidate() map[string]string {
 		"package-lock.json": `{"name":"fixture","lockfileVersion":3,"packages":{"":{"name":"fixture","dependencies":{"left":"^1.0.0","right":"^2.0.0"}}}}` + "\n",
 	}
 }
+
+var mixedRecipe = []byte(`{"commands":[["/usr/bin/true"],{"argv":["/usr/bin/true"],"room":"macos_host"}],"capture":"none"}`)
 
 type movedProject struct {
 	mode                *domain.ExecutionMode
@@ -206,17 +209,36 @@ func TestMovedCordonedModeFailedCheckNamesTheCommand(t *testing.T) {
 	}
 }
 
-func TestMovedCordonedModeSlotSettingSendsOnlyMacOSHostCommandsToSlots(t *testing.T) {
+func TestASlotRoutedVerificationIsRefusedOnce(t *testing.T) {
 	t.Parallel()
 	p, port := newMovedProjectHarness(t, mixedRecipe, movedProject{slots: true})
-	host := newHostExecutor(t, p)
-	p.publishReady(t)
-	assertNoWardVerification(t, p, port)
-	if port.count() != 1 || host.room.runs != 1 {
-		t.Fatalf("ran %d checks and %d slot commands, want one of each", port.count(), host.room.runs)
+	p.startAndRecordExport(t)
+	result, err := p.reconcileLanes()
+	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 ||
+		result.PublicationTasksCompleted != 1 {
+		t.Fatalf("refused cycle = %#v, %v", result, err)
 	}
-	assertStepsPlaced(t, readyReport(t, p),
-		domain.BackendCordonedHostProcess, domain.BackendCredentialFreeHostVerification)
+	p.assertNoRoomAndNoRetry(t)
+	assertNoWardVerification(t, p, port)
+	if port.count() != 0 {
+		t.Fatalf("a refused verification ran %d checks", port.count())
+	}
+	blocked, text := p.blockedEvidenceText(t, domain.ProductionBlockedItemID(p.runID))
+	if blocked.PublishBlock == nil || blocked.PublishBlock.TrustRule == nil ||
+		*blocked.PublishBlock.TrustRule != domain.TrustRuleVerificationFailed {
+		t.Fatalf("blocked item = %#v, want a failed verification", blocked)
+	}
+	for _, want := range []string{"Host verification refused: ", "macos_host", "retired", p.replay.HeadSHA, "slot_verification"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("evidence does not name %q:\n%s", want, text)
+		}
+	}
+	if failures := p.failedVerifications(t); failures != 1 {
+		t.Fatalf("recorded %d failed verifications over three passes, want one", failures)
+	}
+	if refs, prs := p.forge.Counts(); refs != 0 || prs != 0 {
+		t.Fatalf("a refused verification published %d refs, %d PRs", refs, prs)
+	}
 }
 
 func TestMovedWardModeVerifiesInTheWardRoom(t *testing.T) {
@@ -390,5 +412,40 @@ func TestAnImageProjectWithNoStoredMoveRunsAsToday(t *testing.T) {
 	}
 	if len(*reviews) == 0 || slices.Contains(*reviews, domain.BackendCordonedHostProcess) {
 		t.Fatalf("review admitted as %v, want no cordoned review", *reviews)
+	}
+}
+
+func readyReport(t *testing.T, p *productionPublicationHarness) verify.Report {
+	t.Helper()
+	for _, evidence := range p.currentReadyItem(t).EvidenceSnapshot {
+		reader, err := p.blobs.Open(evidence.Digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report, err := verify.ParseReport(raw); err == nil {
+			return report
+		}
+	}
+	t.Fatal("ready item carries no verification report")
+	return verify.Report{}
+}
+
+func (p *productionPublicationHarness) budgetMemory(t *testing.T, budgetMiB int) {
+	t.Helper()
+	p.machineCapacity = &runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
+	p.recordMemoryBudget(t, budgetMiB)
+}
+
+func (p *productionPublicationHarness) recordMemoryBudget(t *testing.T, budgetMiB int) {
+	t.Helper()
+	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
+		return tx.RecordMemoryBudget(p.ctx, budgetMiB, p.now.UTC())
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

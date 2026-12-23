@@ -105,7 +105,7 @@ func convergeLeftOutProjects(
 	case ExecutionNotConfigured, ExecutionNoEnabledProject:
 		leftOut = nil
 	case ExecutionAuthorityInUse, ExecutionRigLeasePresent, ExecutionPaused, ExecutionSettingsRefused,
-		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed, ExecutionContainerCLIMissing:
+		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed:
 		return nil
 	}
 	at := time.Now().UTC()
@@ -233,8 +233,6 @@ func executionStateDiagnostic(state ExecutionState, detail string) (code, reason
 		return string(state), "Agent execution is on, but a start check failed: " + detail + ". " +
 			executionDriverlessScope + " Once it is fixed, run freesided execution resume to restart this " +
 			"daemon with execution."
-	case ExecutionContainerCLIMissing:
-		return string(ExecutionHostCheckFailed), containerCLIMissingReason(detail)
 	}
 	return "", ""
 }
@@ -262,33 +260,6 @@ func janitorMintHoldDetail(holds *JanitorMintHoldsError) string {
 
 func janitorMintHoldRetry(at time.Time) string {
 	return janitorMintHoldRetryLead + at.UTC().Format(time.RFC3339) + janitorMintHoldRetryTail
-}
-
-const containerCLIRecheckNotice = "This daemon checks the path again on its own and restarts with execution " +
-	"once an executable container CLI there answers; freesided execution status shows its last check."
-
-const containerCLIPathMark = "\x00"
-
-var containerCLIMissingPattern = regexp.MustCompile("^" + strings.Replace(
-	regexp.QuoteMeta(containerCLIMissingReason(containerCLICheckError(containerCLIPathMark, nil).Error())),
-	containerCLIPathMark, "(.+)", 1) + "$")
-
-func containerCLIMissingReason(detail string) string {
-	return "Agent execution is on, but a start check failed: " + detail + ". " + executionDriverlessScope + " " +
-		containerCLIRecheckNotice + " Run freesided execution resume to retry at once."
-}
-
-func ContainerCLIRecheckNotice(item domain.AttentionItem) (string, bool) {
-	if !IsExecutionConfigurationItem(item.ID) || item.HealthDiagnostic == nil ||
-		item.HealthDiagnostic.Code != string(ExecutionHostCheckFailed) {
-		return "", false
-	}
-	match := containerCLIMissingPattern.FindStringSubmatch(item.Reason)
-	if match == nil {
-		return "", false
-	}
-	return "The host_tools.container start check found no container CLI at " + match[1] + ". " +
-		containerCLIRecheckNotice, true
 }
 
 func JanitorMintHoldRetryNotice(item domain.AttentionItem) (string, bool) {

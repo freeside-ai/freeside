@@ -471,6 +471,47 @@ func TestRunRigBindRecordsPreJobContainer(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
+func TestRigRuntimeAuthorizerBindsCredentialObserver(t *testing.T) {
+	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
+	lease, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
+		Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: os.Getpid()},
+		StateRoot: stateRoot, DatabasePath: databasePath,
+		ListenAddress: "127.0.0.1:8677", SeedRoot: seedRoot,
+		LeaseRoot: filepath.Join(filepath.Dir(stateRoot), "rig-locks"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lease.Close() })
+	tokenFile := filepath.Join(t.TempDir(), "rig.json")
+	body, err := json.Marshal(daemoncompose.RigHoldOutput{Token: lease.Token(), Manifest: lease.Manifest()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tokenFile, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	authorize := rigRuntimeAuthorizer(stateRoot, tokenFile)
+	if authorize == nil {
+		t.Fatal("authorizer is nil for a configured rig token file")
+	}
+	observer := "freeside-preflight-credential-" + strings.Repeat("b", 12)
+	if err := authorize(
+		context.Background(), ward.RuntimeResourceNames{Containers: []string{observer}},
+	); err != nil {
+		t.Fatalf("authorize credential observer: %v", err)
+	}
+	manifest, err := daemonlock.ReadRigManifest(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(manifest.Resources.Containers, observer) {
+		t.Fatalf("bound containers = %v, want the credential observer %q", manifest.Resources.Containers, observer)
+	}
+}
+
 func assertVolumeResiduePreservesGlobalGate(
 	t *testing.T, resources ward.RuntimeResourceNames, residualVolume string,
 ) {
@@ -494,7 +535,7 @@ func assertVolumeResiduePreservesGlobalGate(
 	if err := os.WriteFile(tokenFile, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := daemoncompose.BindRigRuntimeResources(stateRoot, tokenFile, resources); err != nil {
+	if err := bindRigRuntimeResources(stateRoot, tokenFile, resources); err != nil {
 		t.Fatal(err)
 	}
 	if err := lease.Abandon(); err != nil {

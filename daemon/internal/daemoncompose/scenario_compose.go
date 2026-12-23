@@ -290,7 +290,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			ShadowReviewFailure:             nil,
 			ReviewHostInstructions:          engine.ReviewHostInstructions{},
 			HoldOnly:                        false,
-			ProveReservationAbsent:          nil,
 			Now:                             now,
 			TransitionHook:                  sc.PublicationTransitionHook,
 			NewRoom: func(image domain.ProjectImage, _ runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
@@ -308,7 +307,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				}
 				return room, nil
 			},
-			NewBoundRoom: nil,
 		},
 		SelectImage: func(_ context.Context, _ domain.InvocationID, base domain.BaseRevision) (domain.ImageRef, error) {
 			return selectImage(base)

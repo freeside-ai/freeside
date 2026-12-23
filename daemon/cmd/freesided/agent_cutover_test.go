@@ -21,9 +21,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func flagEraReviewConfig() daemoncompose.ClaudeDriverConfig {
@@ -63,7 +63,7 @@ func TestLineupResolvedReviewDigestsEqualTheFlagEraDigests(t *testing.T) {
 	}
 
 	cfg := flags
-	cfg.ReviewProvider = ward.RoutedReviewProvider{}
+	cfg.ReviewProvider = reviewjournal.RoutedReviewProvider{}
 	cfg.ReviewAuthIdentityID, cfg.ReviewCostOwner = "", ""
 	cfg.ReviewModel, cfg.ReviewReasoningEffort = "", ""
 	cfg.ShadowReviewAuthIdentityID, cfg.ShadowReviewCostOwner = "", ""
@@ -139,7 +139,7 @@ func TestReviewLaunchSendsTheHarnessNativeEffort(t *testing.T) {
 	want := flagEraReviewConfig()
 	want.ReviewReasoningEffort, want.ShadowReviewReasoningEffort = "xhigh", "max"
 	cfg := want
-	cfg.ReviewProvider = ward.RoutedReviewProvider{}
+	cfg.ReviewProvider = reviewjournal.RoutedReviewProvider{}
 	cfg.ReviewModel, cfg.ReviewReasoningEffort = "", ""
 	cfg.ShadowReviewModel, cfg.ShadowReviewReasoningEffort = "", ""
 	f.withStore(t, func(st *store.Store) {
@@ -1188,7 +1188,7 @@ func admittedReviewRequest(
 func testReviewRole(role domain.RoleName, egress []string) engine.ReviewRole {
 	provider := daemoncompose.ShadowReviewProvider()
 	if role == domain.RoleReviewer {
-		provider, _ = ward.LookupRoutedReviewProvider(domain.HarnessClientCodexCLI)
+		provider, _ = reviewjournal.LookupRoutedReviewProvider(domain.HarnessClientCodexCLI)
 	}
 	return daemoncompose.ReviewRole(role, provider, egress)
 }

@@ -3,6 +3,8 @@ package ward
 import (
 	"context"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 )
 
 type runtimeOps struct {
@@ -31,7 +33,7 @@ type runtimeOpsConfig struct {
 func newRuntimeOps(rt Runtime, cfg Config) runtimeOps {
 	checkWorkspace := cfg.checkSeedWorkspace
 	if checkWorkspace == nil {
-		checkWorkspace = checkCanonicalSeedWorkspaceClean
+		checkWorkspace = gitrun.CheckCanonicalSeedWorkspaceCleanIn
 	}
 	return runtimeOps{rt: rt, cfg: runtimeOpsConfig{
 		ExporterImage:   cfg.ExporterImage,

@@ -36,6 +36,17 @@ func (p *productionPublicationHarness) assertNoRoomAndNoRetry(t *testing.T) {
 	}
 }
 
+func (p *productionPublicationHarness) failedVerifications(t *testing.T) int {
+	t.Helper()
+	failures := 0
+	for _, milestone := range observeProductionRun(t, p.store, p.runID).Milestones {
+		if milestone.Kind == domain.MilestoneVerificationFailed {
+			failures++
+		}
+	}
+	return failures
+}
+
 func TestImageBoundFirstCycleRecordsOneRefusedVerification(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -57,13 +68,7 @@ func TestImageBoundFirstCycleRecordsOneRefusedVerification(t *testing.T) {
 			t.Errorf("evidence does not name %q:\n%s", want, text)
 		}
 	}
-	failures := 0
-	for _, milestone := range observeProductionRun(t, p.store, p.runID).Milestones {
-		if milestone.Kind == domain.MilestoneVerificationFailed {
-			failures++
-		}
-	}
-	if failures != 1 {
+	if failures := p.failedVerifications(t); failures != 1 {
 		t.Fatalf("recorded %d failed verifications over three passes, want one", failures)
 	}
 	if refs, prs := p.forge.Counts(); refs != 0 || prs != 0 {

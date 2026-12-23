@@ -159,13 +159,14 @@ func (r CredentialReader) read(
 			return token, nil
 		}
 		if r.Logger != nil {
-			r.Logger.Info("claude token read from the credential volume",
+			r.Logger.Info("claude token not usable from the host store",
 				"enrollment", enrollment, "generation", ordinal, "reason", reason)
 		}
 	}
 	seen, err := r.ReadSetupToken(ctx, generation.AuthStoreVolume)
 	if err != nil {
-		return runnerio.SetupToken{}, fmt.Errorf("credential read: %w", err)
+		return runnerio.SetupToken{}, fmt.Errorf("credential read of enrollment %s generation %d: %w",
+			enrollment, ordinal, err)
 	}
 	if recorded == nil || (*recorded != seen.TokenDigest && *recorded != seen.TreeDigest) {
 		return runnerio.SetupToken{}, ErrCredentialReadDigestMismatch

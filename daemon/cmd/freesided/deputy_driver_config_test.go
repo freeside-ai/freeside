@@ -10,7 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 )
 
 func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
@@ -70,10 +69,6 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 	everyOption.AgentBaseImage = deputyAgentBaseFixture
 	everyOption.HandBackLabel = "needs-rework"
 	everyOption.ExecutionMode = new(domain.ExecutionModeWard)
-	everyOption.HostVerification = daemoncompose.MacverifyExecutorConfig{
-		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
-		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2", PortBase: macverify.DefaultPortBase, ListenPort: 7340,
-	}
 	everyOption.Cordon = cordon.BackendConfig{
 		AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("c", 64),
 		Projects: "/Users/run/projects", ProtectedRoots: []string{"/prod"},

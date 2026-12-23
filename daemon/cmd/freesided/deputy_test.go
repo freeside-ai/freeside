@@ -215,10 +215,7 @@ func TestRunDeputyStartsWithoutSettingsJSONHoldsLockAndServesDriverless(t *testi
 			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-project", "project-widgets", "-section", "enabled", "-value", `{"enabled":true}`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "host_tools", "-value", `{"container":"/nonexistent/freeside-test/container"}`); err != nil {
-				t.Fatal(err)
-			}
-		}, wantCode: string(daemoncompose.ExecutionHostCheckFailed), wantText: "host_tools.container"},
+		}, wantCode: string(daemoncompose.ExecutionHostCheckFailed), wantText: "seed_root:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDeputyRunFixture(t)
@@ -665,7 +662,7 @@ func TestDeputyDaemonConfigUsesStoredExecutionAndHeldLock(t *testing.T) {
 	launch := cfg.StoredExecution.Launch
 	if launch.StateDir != "/deputy/daemon" || launch.RigTokenFile != "" ||
 		launch.AppStateDir != "/prod/daemon" || launch.AppCredentialsDir != "/prod/credentials" ||
-		launch.ListenPort != 7340 || launch.OperatingMode != domain.ModeUnattended || !launch.RunConformance {
+		launch.OperatingMode != domain.ModeUnattended || !launch.RunConformance {
 		t.Fatalf("deputy stored launch = %+v", launch)
 	}
 	if !slices.Equal(launch.ProviderEndpoints, []string{unattendedProviderEndpoints}) {

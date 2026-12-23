@@ -21,7 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
 type Config struct {
@@ -237,7 +236,7 @@ func (d *Driver) handoffSpec(ctx context.Context, in intent) (runnerio.HandoffSp
 			"%w: provider handoff run ID differs from the durable input",
 			ErrUnsupportedStart,
 		)
-	case providerInput.Spec.Workspace != wardname.Name(wardname.HandoffPrefix, hs.RunID, wardname.Workspace):
+	case providerInput.Spec.Workspace != runnerio.HandoffWorkspace(hs.RunID):
 		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff workspace differs from the ward run identity",
 			ErrUnsupportedStart,

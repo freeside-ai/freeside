@@ -10,7 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func (cfg StartOptions) startupLaunchBound(
@@ -37,7 +36,7 @@ func (cfg StartOptions) startupLaunchBound(
 		cfg.MemoryBudgetMiB = recordedMiB
 		source = "recorded memory budget (change it with freesided set-memory-budget)"
 	}
-	bound, err := cfg.launchBound(ctx)
+	bound, err := cfg.launchBound()
 	if err == nil {
 		err = RequireManualProjectsFit(manualProjects, bound)
 	}
@@ -47,46 +46,17 @@ func (cfg StartOptions) startupLaunchBound(
 	return bound, err
 }
 
-func (cfg StartOptions) launchBound(ctx context.Context) (runnerio.LaunchBound, error) {
+func (cfg StartOptions) launchBound() (runnerio.LaunchBound, error) {
 	if cfg.MemoryBudgetMiB <= 0 {
-		if cfg.Claude != nil {
-			return runnerio.LaunchBound{}, nil
-		}
 		return runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}, nil
 	}
 	bound := runnerio.LaunchBound{BudgetMiB: cfg.MemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone}
-	usesContainers := cfg.Claude != nil && !cfg.Claude.containersOff
-	if usesContainers {
-		version, err := ward.NewCLIRuntime(cfg.Claude.ContainerBin).Version(ctx)
-		if err != nil {
-			return runnerio.LaunchBound{}, err
-		}
-		bound.RuntimeVersion = version
-	}
 	for _, class := range runnerio.AllLaunchClasses {
 		if _, err := policySizeBound(bound).Reservation(runnerio.DefaultLaunchSize(class)); err != nil {
 			return runnerio.LaunchBound{}, fmt.Errorf("a default %s launch: %w", class, err)
 		}
 	}
-	if usesContainers {
-		if err := daemonWorkFits(policySizeBound(bound)); err != nil {
-			return runnerio.LaunchBound{}, err
-		}
-	}
 	return bound, nil
-}
-
-func daemonWorkFits(bound runnerio.LaunchBound) error {
-	pass, ok, err := bound.DaemonReservation("start-check", domain.ReservationProofPass, proofPassSize, proofPassVMs)
-	if err != nil || !ok {
-		return err
-	}
-	if pass.TotalMiB() > bound.BudgetMiB {
-		return fmt.Errorf("a default proof pass: %w", &domain.LaunchNeverFitsError{
-			SizeMiB: pass.MemoryMiB, OverheadMiB: pass.OverheadMiB, BudgetMiB: bound.BudgetMiB,
-		})
-	}
-	return nil
 }
 
 func logLaunchBound(logger *slog.Logger, bound runnerio.LaunchBound) {

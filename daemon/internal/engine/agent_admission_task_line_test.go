@@ -215,7 +215,7 @@ func TestTaskLineAdmissionBindsTheLinesAgent(t *testing.T) {
 	}); err != nil || stored.ID != admission.ID {
 		t.Fatalf("read back = %s, %v; want %s", stored.ID, err, admission.ID)
 	}
-	volume, err := f.adapters.Leaser.AuthStoreVolume(ctx, identity.ID, admission.InvocationID)
+	volume, err := f.leaser.AuthStoreVolume(ctx, identity.ID, admission.InvocationID)
 	if err != nil || volume != "claude-second-generation" {
 		t.Fatalf("agent-bound volume = %q, %v", volume, err)
 	}

@@ -28,7 +28,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const maxSubmissionFileBytes = 4 << 20
@@ -85,7 +84,7 @@ func validateWriterStopBudget(writerStop, supervision time.Duration) error {
 	}
 	effective := writerStop
 	if effective == 0 {
-		effective = ward.DefaultWriterStopTimeout
+		effective = daemoncompose.DefaultWriterStopTimeout
 	}
 	if supervision > 0 && effective >= supervision {
 		return fmt.Errorf(

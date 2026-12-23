@@ -766,12 +766,12 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: InputRoot is invalid", ErrInvalidCodexReviewSpec)
 	case cfg.Now == nil:
 		return fmt.Errorf("%w: credential lifetime configuration is invalid", ErrInvalidCodexReviewSpec)
-	case provider.requiresExpiringCredential() && cfg.AccessTokenLifetimeFloor <= 0:
+	case provider.RequiresExpiringCredential() && cfg.AccessTokenLifetimeFloor <= 0:
 		return fmt.Errorf("%w: credential lifetime configuration is invalid", ErrInvalidCodexReviewSpec)
-	case provider.requiresExpiringCredential() && cfg.AccessTokenRefreshThreshold != 0 &&
+	case provider.RequiresExpiringCredential() && cfg.AccessTokenRefreshThreshold != 0 &&
 		cfg.AccessTokenRefreshThreshold <= cfg.AccessTokenLifetimeFloor:
 		return fmt.Errorf("%w: credential refresh threshold must exceed its lifetime floor", ErrInvalidCodexReviewSpec)
-	case !provider.acceptsAuthMode(launch.AuthMode):
+	case !provider.AcceptsAuthMode(launch.AuthMode):
 		return fmt.Errorf("%w: auth mode is not delivered by this provider", ErrInvalidCodexReviewSpec)
 	case launch.AuthMode == CodexAuthSubscription &&
 		(cfg.AuthStoreLeaser == nil || cfg.AuthRefresher == nil || cfg.AuthState == nil):

@@ -363,99 +363,10 @@ func TestAStoreCompositionServesEachProjectsStoredAuthority(t *testing.T) {
 	}
 }
 
-func movedAuthorities(moved ...domain.ProjectID) engine.ProjectAuthoritySource {
-	return func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
-		return engine.ProjectAuthority{
-			ProjectID: project, RecipeBinding: &domain.RecipeBinding{},
-			MovedToCordoned: slices.Contains(moved, project),
-		}, nil
-	}
-}
-
-func testWardUse(t *testing.T, st *store.Store, source engine.ProjectAuthoritySource, served ...ServedProject) *wardUse {
-	t.Helper()
-	return newWardUse(st, source, served, slog.New(slog.DiscardHandler))
-}
-
-func TestTheWardIsOffOnlyWhenEveryProjectsAuthorityReadsMovedWithNoImage(t *testing.T) {
-	t.Parallel()
-	gadgets := ServedProject{ProjectID: "project-gadgets", RecipeBinding: &domain.RecipeBinding{}}
-	tools := ServedProject{ProjectID: "project-tools", RecipeBinding: &domain.RecipeBinding{}}
-	bothMoved := movedAuthorities(gadgets.ProjectID, tools.ProjectID)
-	refused := func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
-		authority, _ := bothMoved(ctx, tx, project)
-		if project == tools.ProjectID {
-			return authority, engine.ErrProjectSettingsRefused
-		}
-		return authority, nil
-	}
-	gainedImage := func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
-		authority, err := bothMoved(ctx, tx, project)
-		authority.RecipeBinding = nil
-		return authority, err
-	}
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	for name, tc := range map[string]struct {
-		source  engine.ProjectAuthoritySource
-		served  []ServedProject
-		wantOff bool
-	}{
-		"every project moved with no image":         {source: bothMoved, served: []ServedProject{gadgets, tools}, wantOff: true},
-		"one project not moved":                     {source: movedAuthorities(gadgets.ProjectID), served: []ServedProject{gadgets, tools}},
-		"one authority read refused":                {source: refused, served: []ServedProject{gadgets, tools}},
-		"a moved project whose settings name image": {source: gainedImage, served: []ServedProject{gadgets}},
-		"no served project":                         {source: bothMoved},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ward := testWardUse(t, st, tc.source, tc.served...)
-			if ward.isOff() {
-				t.Fatal("the ward reads off before anything decided it")
-			}
-			if off := ward.decideOff(t.Context()); off != tc.wantOff || ward.isOff() != tc.wantOff {
-				t.Fatalf("ward off = %t and reads %t, want %t", off, ward.isOff(), tc.wantOff)
-			}
-			ward.add(ServedProject{ProjectID: "project-late", RecipeBinding: &domain.RecipeBinding{}})
-			if off := ward.decideOff(t.Context()); off != tc.wantOff {
-				t.Fatalf("ward off after an unmoved project joined = %t, want %t: off holds until a restart", off, tc.wantOff)
-			}
-		})
-	}
-}
-
-func TestAProjectServedLiveKeepsTheWardInUseUntilItMoves(t *testing.T) {
-	t.Parallel()
-	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		"project-gadgets": storedProject("acme/gadgets", 41, "main"),
-		"project-tools":   storedProject("acme/tools", 43, "main"),
-	}, "project-gadgets")
-	move := func(project domain.ProjectID) {
-		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
-			return tx.RecordProjectCordonedMode(t.Context(), domain.ProjectCordonedMode{ProjectID: project, MovedAt: &servedNow})
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if f.ward.decideOff(t.Context()) {
-		t.Fatal("ward off before the start's project moved")
-	}
-	f.setSection("project-tools", domain.ProjectSectionEnabled, true)
-	f.pass()
-	move("project-gadgets")
-	if f.ward.decideOff(t.Context()) {
-		t.Fatal("ward off before the project served live moved")
-	}
-	move("project-tools")
-	if !f.ward.decideOff(t.Context()) {
-		t.Fatal("ward in use after every project moved")
-	}
-}
-
 type liveFixture struct {
 	t         *testing.T
 	store     *store.Store
 	live      *liveServedProjects
-	ward      *wardUse
 	readiness *projectReadinessSet
 	moves     *cordonedModeMoves
 	guarded   []int64
@@ -499,9 +410,8 @@ func newLiveFixture(
 	for _, project := range cfg.served() {
 		f.moves.add(project.ProjectID)
 	}
-	f.ward = newWardUse(st, StoredProjectAuthority, cfg.served(), slog.New(slog.DiscardHandler))
 	f.live = newLiveServedProjects(st, cfg, f.readiness, f.moves,
-		f.ward, f.observeTip, &sync.Mutex{},
+		f.observeTip, &sync.Mutex{},
 		func() time.Time { return servedNow }, slog.New(slog.DiscardHandler))
 	f.live.servingRepositories(func(id int64) { f.guarded = append(f.guarded, id) })
 	return f
@@ -624,6 +534,40 @@ func TestLivePassServesAndStopsANoImageProjectWithoutARestart(t *testing.T) {
 		cancel()
 		loops.Wait()
 	})
+}
+
+func TestAProjectNotYetMovedIsServedAndCanStillMove(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-gadgets": storedProject("acme/gadgets", 41, "main"),
+	}, "project-gadgets")
+	f.pass()
+	moved := func() bool {
+		t.Helper()
+		var mode domain.ProjectCordonedMode
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			mode, _, err = tx.ProjectCordonedMode(t.Context(), "project-gadgets")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return mode.Moved()
+	}
+	if !f.serves("project-gadgets", 41) || moved() || len(f.leftOutCards()) != 0 {
+		t.Fatalf("before its move: readiness for %v, moved %t, cards %v; want it served unmoved",
+			f.readiness.projects(), moved(), f.leftOutCards())
+	}
+	at := servedNow
+	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RecordProjectCordonedMode(t.Context(), domain.ProjectCordonedMode{ProjectID: "project-gadgets", MovedAt: &at})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	if !f.serves("project-gadgets", 41) || !moved() {
+		t.Fatalf("after its move: readiness for %v, moved %t; want it still served", f.readiness.projects(), moved())
+	}
 }
 
 func TestLivePassFollowsARepositoryEdit(t *testing.T) {

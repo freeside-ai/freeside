@@ -17,7 +17,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 type testReviewInstructionArtifacts map[domain.Digest][]byte
@@ -75,7 +75,7 @@ func TestCodexProductionReviewPromptPreservesPriorEvidenceCapacity(t *testing.T)
 		t.Fatalf("420-artifact production review prompt = %d bytes, limit %d",
 			len(prompt), maxCodexReviewPromptBytes)
 	}
-	command := codexReviewCommand("/workspace/project", "gpt-5.2-codex", "high", prompt, "base", "head")
+	command := reviewjournal.CodexReviewCommand("/workspace/project", "gpt-5.2-codex", "high", prompt, "base", "head")
 	if got := command[len(command)-1]; got != prompt {
 		t.Fatal("production review prompt was not preserved as its own command argument")
 	}
@@ -2908,76 +2908,6 @@ func TestCodexReviewSourceVerifyRejectsSwappedRequestAuthority(t *testing.T) {
 			}}
 			if err := source.VerifyRequestAuthority(t.Context(), id, expected); !errors.Is(err, domain.ErrParentKeyMismatch) {
 				t.Fatalf("swapped request authority verification = %v", err)
-			}
-		})
-	}
-}
-
-func TestCodexReviewConfigurationDigestBindsEffectiveInputs(t *testing.T) {
-	t.Parallel()
-	cfg, request := testCodexReview(t)
-	digest := func(
-		config CodexReviewConfig,
-		size int64,
-		authMode CodexAuthMode,
-		identity domain.AuthIdentityID,
-		costOwner string,
-	) domain.Digest {
-		t.Helper()
-		got, err := CodexReviewConfigurationDigest(
-			config, size, authMode, identity, costOwner,
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	base := digest(cfg, 64, request.AuthMode, request.AuthIdentityID, "subscription:owner")
-	golden.Assert(t, "codex-review-configuration-digest", []byte(base+"\n"))
-	reordered := cfg
-	reordered.ProviderEndpoints = slices.Clone(cfg.ProviderEndpoints)
-	slices.Reverse(reordered.ProviderEndpoints)
-	if got := digest(reordered, 64, request.AuthMode, request.AuthIdentityID,
-		"subscription:owner"); got != base {
-		t.Fatalf("endpoint order changed digest: %q != %q", got, base)
-	}
-	mutated := cfg
-	mutated.Model += "-different"
-	if got := digest(mutated, 64, request.AuthMode, request.AuthIdentityID,
-		"subscription:owner"); got == base {
-		t.Fatal("model change did not change configuration digest")
-	}
-	if got := digest(cfg, 65, request.AuthMode, request.AuthIdentityID,
-		"subscription:owner"); got == base {
-		t.Fatal("workspace size change did not change configuration digest")
-	}
-	if got := digest(cfg, 64, request.AuthMode, request.AuthIdentityID,
-		"different-owner"); got == base {
-		t.Fatal("cost owner change did not change configuration digest")
-	}
-	envelope, err := newCodexReviewConfigurationEnvelope(
-		codexReviewProvider{}, cfg, 64, request.AuthMode, request.AuthIdentityID, "subscription:owner",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, mutate := range map[string]func(*codexReviewConfigurationEnvelope){
-		"command template": func(changed *codexReviewConfigurationEnvelope) {
-			changed.CommandTemplateDigest += "-different"
-		},
-		"prompt protocol": func(changed *codexReviewConfigurationEnvelope) {
-			changed.PromptProtocol += "-different"
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			changed := envelope
-			mutate(&changed)
-			got, err := digestCodexReviewConfigurationEnvelope(changed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got == base {
-				t.Fatalf("%s change did not change configuration digest", name)
 			}
 		})
 	}

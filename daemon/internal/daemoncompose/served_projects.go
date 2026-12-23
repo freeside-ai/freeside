@@ -8,11 +8,9 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -75,15 +73,6 @@ func (c ClaudeDriverConfig) servedRepositories() []ServedProject {
 	return repositories
 }
 
-func (c ClaudeDriverConfig) servedRepository(repositoryID int64) (ServedProject, bool) {
-	for _, project := range c.served() {
-		if project.RepositoryID == repositoryID {
-			return project, true
-		}
-	}
-	return ServedProject{}, false
-}
-
 func (c ClaudeDriverConfig) servedRepositoryIDs() []int64 {
 	var ids []int64
 	for _, project := range c.servedRepositories() {
@@ -99,88 +88,6 @@ func (c ClaudeDriverConfig) hasNoImageProject() bool {
 		}
 	}
 	return false
-}
-
-type wardUse struct {
-	store     *store.Store
-	authority engine.ProjectAuthoritySource
-	logger    *slog.Logger
-
-	off atomic.Bool
-
-	mu         sync.Mutex
-	everServed []ServedProject
-}
-
-func newWardUse(
-	st *store.Store, authority engine.ProjectAuthoritySource, served []ServedProject, logger *slog.Logger,
-) *wardUse {
-	return &wardUse{store: st, authority: authority, logger: logger, everServed: slices.Clone(served)}
-}
-
-func (w *wardUse) add(project ServedProject) {
-	if w == nil {
-		return
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.everServed = append(w.everServed, project)
-}
-
-func (w *wardUse) startServes(served []ServedProject) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.everServed = slices.Clone(served)
-}
-
-func (w *wardUse) isOff() bool { return w != nil && w.off.Load() }
-
-func (w *wardUse) writerClass() domain.RunnerBackendClass {
-	if w.isOff() {
-		return domain.BackendCordonedHostProcess
-	}
-	return domain.BackendFreshVMReadOnlyVolumeHandoff
-}
-
-func (w *wardUse) decideOff(ctx context.Context) bool {
-	if w == nil {
-		return false
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.off.Load() {
-		return true
-	}
-	var needed bool
-	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		needed, err = wardNeeded(ctx, tx, w.authority, w.everServed)
-		return err
-	}); err != nil {
-		w.logger.Warn("could not read whether every project moved to cordoned mode; the ward stays in use", "error", err)
-		return false
-	}
-	if needed {
-		return false
-	}
-	w.off.Store(true)
-	w.logger.Info("no project uses the ward; its checks stay off until the daemon restarts")
-	return true
-}
-
-func wardNeeded(
-	ctx context.Context, tx *store.ReadTx, source engine.ProjectAuthoritySource, served []ServedProject,
-) (bool, error) {
-	for _, project := range served {
-		authority, err := source(ctx, tx, project.ProjectID)
-		if err != nil {
-			return true, fmt.Errorf("project %s: %w", project.ProjectID, err)
-		}
-		if authority.RecipeBinding == nil || !authority.MovedToCordoned {
-			return true, nil
-		}
-	}
-	return len(served) == 0, nil
 }
 
 func sameRepositoryCheckout(a, b ServedProject) bool {
@@ -404,7 +311,6 @@ type liveServedProjects struct {
 	instanceRevision int
 	readiness        *projectReadinessSet
 	moves            *cordonedModeMoves
-	ward             *wardUse
 	observeTip       func(ctx context.Context, repo, branch string) (string, error)
 	lock             sync.Locker
 	now              func() time.Time
@@ -417,13 +323,13 @@ type liveServedProjects struct {
 
 func newLiveServedProjects(
 	st *store.Store, cfg ClaudeDriverConfig, readiness *projectReadinessSet,
-	moves *cordonedModeMoves, ward *wardUse,
+	moves *cordonedModeMoves,
 	observeTip func(ctx context.Context, repo, branch string) (string, error),
 	lock sync.Locker, now func() time.Time, logger *slog.Logger,
 ) *liveServedProjects {
 	live := &liveServedProjects{
 		store: st, instanceRevision: cfg.SettingsRevisions.Instance,
-		readiness: readiness, moves: moves, ward: ward, observeTip: observeTip,
+		readiness: readiness, moves: moves, observeTip: observeTip,
 		lock: lock, now: now, logger: logger, served: map[domain.ProjectID]ServedProject{},
 	}
 	for _, project := range cfg.served() {
@@ -560,7 +466,6 @@ func (l *liveServedProjects) serve(ctx context.Context, project ServedProject) (
 	project.SettingsRevisions = &domain.SettingsRevisions{
 		Instance: l.instanceRevision, Project: project.SettingsRevisions.Project,
 	}
-	l.ward.add(project)
 	l.mu.Lock()
 	l.served[project.ProjectID] = project
 	l.mu.Unlock()

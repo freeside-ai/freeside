@@ -12,14 +12,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
-	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -41,7 +39,7 @@ func (e *RoleAdmissionError) Error() string {
 
 func (e *RoleAdmissionError) Unwrap() error { return e.Err }
 
-func ReviewRole(role domain.RoleName, provider ward.RoutedReviewProvider, egress []string) engine.ReviewRole {
+func ReviewRole(role domain.RoleName, provider reviewjournal.RoutedReviewProvider, egress []string) engine.ReviewRole {
 	name, digest := reviewjournal.ProductionReviewPromptIdentity()
 	return engine.ReviewRole{
 		Role: role, PromptName: name, PromptDigest: digest,
@@ -50,24 +48,24 @@ func ReviewRole(role domain.RoleName, provider ward.RoutedReviewProvider, egress
 	}
 }
 
-func ShadowReviewProvider() ward.RoutedReviewProvider {
-	provider, _ := ward.LookupRoutedReviewProvider(domain.HarnessClientClaudeCode)
+func ShadowReviewProvider() reviewjournal.RoutedReviewProvider {
+	provider, _ := reviewjournal.LookupRoutedReviewProvider(domain.HarnessClientClaudeCode)
 	return provider
 }
 
 func ReviewProviderFor(
 	ctx context.Context, st *store.Store, tree agenttree.Tree, role domain.RoleName,
-) (ward.RoutedReviewProvider, error) {
+) (reviewjournal.RoutedReviewProvider, error) {
 	if role == domain.RoleShadowReviewer {
 		return ShadowReviewProvider(), nil
 	}
 	harness, err := engine.RoleHarnessClient(ctx, st, tree, role)
 	if err != nil {
-		return ward.RoutedReviewProvider{}, &RoleAdmissionError{Role: role, Err: err}
+		return reviewjournal.RoutedReviewProvider{}, &RoleAdmissionError{Role: role, Err: err}
 	}
-	provider, ok := ward.LookupRoutedReviewProvider(harness)
+	provider, ok := reviewjournal.LookupRoutedReviewProvider(harness)
 	if !ok {
-		return ward.RoutedReviewProvider{}, &RoleAdmissionError{Role: role, Err: &ReviewProviderMismatch{
+		return reviewjournal.RoutedReviewProvider{}, &RoleAdmissionError{Role: role, Err: &ReviewProviderMismatch{
 			Harness: harness,
 		}}
 	}
@@ -148,7 +146,7 @@ func composableReviewAgent(agent engine.ReviewRoleAgent, err error) (engine.Revi
 	return agent, err
 }
 
-func RequireReviewAuthMode(provider ward.RoutedReviewProvider, mode runnerio.CodexAuthMode) error {
+func RequireReviewAuthMode(provider reviewjournal.RoutedReviewProvider, mode runnerio.CodexAuthMode) error {
 	if !provider.AcceptsAuthMode(mode) {
 		return &RoleAdmissionError{Role: domain.RoleReviewer, Err: &ReviewProviderMismatch{
 			Harness: provider.HarnessClient, AuthMode: mode,
@@ -157,7 +155,7 @@ func RequireReviewAuthMode(provider ward.RoutedReviewProvider, mode runnerio.Cod
 	return nil
 }
 
-func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode runnerio.CodexAuthMode) []string {
+func RoutedReviewEndpoints(provider reviewjournal.RoutedReviewProvider, mode runnerio.CodexAuthMode) []string {
 	switch provider.Vendor {
 	case domain.AgentVendorClaude:
 		return []string{"api.anthropic.com:443"}
@@ -174,7 +172,7 @@ func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode runnerio.Cod
 	return nil
 }
 
-func RoutedReviewConfig(provider ward.RoutedReviewProvider, cfg ward.CodexReviewConfig) ward.CodexReviewConfig {
+func RoutedReviewConfig(provider reviewjournal.RoutedReviewProvider, cfg reviewjournal.ReviewConfiguration) reviewjournal.ReviewConfiguration {
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
 		cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold = time.Hour, 2*time.Hour
@@ -212,37 +210,6 @@ func ReviewAdmission(
 			}
 		}
 		return nil
-	}
-}
-
-func refuseWardReviewLaunch(context.Context, exec.ReviewRequest) error {
-	return fmt.Errorf("a review outside the cordon: %w", domain.ErrWardRetired)
-}
-
-func reviewCredential(
-	provider ward.RoutedReviewProvider,
-	read func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error),
-) func(context.Context, domain.ReviewAdmission) (ward.ReviewCredential, error) {
-	return func(ctx context.Context, admission domain.ReviewAdmission) (ward.ReviewCredential, error) {
-		binding := admission.AgentBinding
-		if provider.Vendor != domain.AgentVendorClaude {
-			return ward.ReviewCredential{}, fmt.Errorf(
-				"a %s review source reads no credential of another identity: %w",
-				provider.HarnessClient, engine.ErrAgentNotAdmissible)
-		}
-		token, err := read(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
-		if err != nil {
-			err = fmt.Errorf("enrollment %s generation %d: %w", binding.EnrollmentID, binding.EnrollmentGeneration, err)
-			if errors.Is(err, credential.ErrCredentialReadUnsupported) ||
-				errors.Is(err, credential.ErrCredentialReadGenerationChanged) ||
-				errors.Is(err, credential.ErrCredentialReadDigestMismatch) {
-				return ward.ReviewCredential{}, errors.Join(engine.ErrAgentNotAdmissible, err)
-			}
-			return ward.ReviewCredential{}, &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}
-		}
-		body := token.Reveal()
-		defer clear(body)
-		return ward.NewReviewCredential(body), nil
 	}
 }
 

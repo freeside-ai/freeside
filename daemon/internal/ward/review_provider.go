@@ -2,7 +2,6 @@ package ward
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
@@ -13,10 +12,7 @@ import (
 )
 
 type reviewProvider interface {
-	reviewjournal.ReviewReading
-	configurationVersion() string
-	promptProtocol() string
-	reviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string) []string
+	reviewjournal.RoutedReview
 	vendor() domain.AgentVendor
 	reviewPrompt(req exec.ReviewRequest) string
 	reviewContainerSuffix() string
@@ -25,8 +21,6 @@ type reviewProvider interface {
 	containerEnv() []string
 	snapshotCredentialName() string
 	snapshotInstructionName() string
-	requiresExpiringCredential() bool
-	acceptsAuthMode(mode CodexAuthMode) bool
 	inspectAgentAuthSnapshot(mode CodexAuthMode, body []byte) ([]byte, *time.Time, error)
 	newCredentialStrategy(lc *CodexReviewLifecycle) credentialStrategy
 }
@@ -47,20 +41,10 @@ func allReviewProviders() []reviewProvider {
 }
 
 type codexReviewProvider struct {
-	reviewjournal.CodexReviewReading
+	reviewjournal.CodexRoutedReview
 }
 
 var _ reviewProvider = codexReviewProvider{}
-
-func (codexReviewProvider) configurationVersion() string { return "codex-review-configuration-v4" }
-
-func (codexReviewProvider) promptProtocol() string { return codexProductionReviewPromptVersion }
-
-func (codexReviewProvider) reviewCommand(
-	workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string,
-) []string {
-	return codexReviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA)
-}
 
 func (codexReviewProvider) vendor() domain.AgentVendor { return domain.AgentVendorCodex }
 
@@ -79,12 +63,6 @@ func (codexReviewProvider) containerEnv() []string {
 
 func (codexReviewProvider) snapshotCredentialName() string  { return codexReviewSnapshotAuthName }
 func (codexReviewProvider) snapshotInstructionName() string { return codexReviewSnapshotInstrName }
-
-func (codexReviewProvider) requiresExpiringCredential() bool { return true }
-
-func (codexReviewProvider) acceptsAuthMode(mode CodexAuthMode) bool {
-	return mode == CodexAuthSubscription || mode == CodexAuthAPIKey
-}
 
 func (codexReviewProvider) inspectAgentAuthSnapshot(
 	mode CodexAuthMode, body []byte,
@@ -137,52 +115,4 @@ func (l codexAuthLease) reserveStartAdmission(
 
 func (l codexAuthLease) release(ctx context.Context) error {
 	return l.guard.Release(ctx)
-}
-
-type RoutedReviewProvider struct {
-	HarnessClient domain.HarnessClientKind
-	Vendor        domain.AgentVendor
-	CLI           string
-
-	provider reviewProvider
-}
-
-func LookupRoutedReviewProvider(client domain.HarnessClientKind) (RoutedReviewProvider, bool) {
-	switch client {
-	case domain.HarnessClientCodexCLI:
-		return RoutedReviewProvider{
-			HarnessClient: client, Vendor: domain.AgentVendorCodex, CLI: "codex",
-			provider: codexReviewProvider{},
-		}, true
-	case domain.HarnessClientClaudeCode:
-		return RoutedReviewProvider{
-			HarnessClient: client, Vendor: domain.AgentVendorClaude, CLI: "claude",
-			provider: claudeReviewProvider{},
-		}, true
-	case domain.HarnessClientAntigravityCLI:
-		return RoutedReviewProvider{
-			HarnessClient: client, Vendor: domain.AgentVendorAntigravity, CLI: "agy",
-		}, true
-	}
-	return RoutedReviewProvider{}, false
-}
-
-func (p RoutedReviewProvider) AcceptsAuthMode(mode CodexAuthMode) bool {
-	if p.HarnessClient == domain.HarnessClientAntigravityCLI {
-		return mode == CodexAuthCLIHeld
-	}
-	return p.provider != nil && p.provider.acceptsAuthMode(mode)
-}
-
-func (p RoutedReviewProvider) ConfigurationDigest(
-	cfg CodexReviewConfig,
-	workspaceSizeMB int64,
-	authMode CodexAuthMode,
-	authIdentityID domain.AuthIdentityID,
-	costOwner string,
-) (domain.Digest, error) {
-	if p.provider == nil {
-		return "", errors.New("no routed review provider")
-	}
-	return reviewConfigurationDigest(p.provider, cfg, workspaceSizeMB, authMode, authIdentityID, costOwner)
 }

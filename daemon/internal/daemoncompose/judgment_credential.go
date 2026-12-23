@@ -9,13 +9,10 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
-	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var ErrJudgmentCredentialUnavailable = errors.New(
@@ -94,45 +91,9 @@ func (c *JudgmentCredentials) unavailable(enrollment domain.ClientEnrollmentID, 
 	return ErrJudgmentCredentialUnavailable
 }
 
-func ProductionSetupTokenReader(
-	runtime ward.Runtime, exporterImage string, authorize ward.RuntimeResourceAuthorizer,
-) func(context.Context, string) (ward.SetupTokenRead, error) {
-	return productionSetupTokenReader(runtime, exporterImage, authorize, "")
-}
-
-func productionSetupTokenReader(
-	runtime ward.Runtime, exporterImage string, authorize ward.RuntimeResourceAuthorizer, scratchParent string,
-) func(context.Context, string) (ward.SetupTokenRead, error) {
-	return func(ctx context.Context, volume string) (ward.SetupTokenRead, error) {
-		return ward.ReadSetupTokenIn(ctx, runtime, exporterImage, volume, authorize, scratchParent)
-	}
-}
-
 func productionJudgmentCredentials(
-	st *store.Store, cfg ClaudeDriverConfig, runtime ward.Runtime, work daemonWorkRunner,
-	scratchParent string, hostTokens *claudetoken.Store, logger *slog.Logger,
+	st *store.Store, hostTokens *claudetoken.Store, logger *slog.Logger,
 ) *JudgmentCredentials {
-	reader := credential.CredentialReader{
-		Store:          st,
-		ReadSetupToken: cfg.setupTokenVolumeReader(runtime, scratchParent),
-		HostTokens:     hostTokens,
-		Now:            func() time.Time { return time.Now().UTC() },
-		Logger:         logger,
-	}
-	read := func(ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
-		id, err := engine.NewDaemonWorkID("judgment-credential")
-		if err != nil {
-			return runnerio.SetupToken{}, err
-		}
-		var token runnerio.SetupToken
-		err = work.reserved(ctx, engine.DaemonWork{
-			Kind: domain.ReservationProbe, ID: id, Size: probeSize, VMs: 1,
-		}, false, func(ctx context.Context) error {
-			var err error
-			token, err = reader.Read(ctx, enrollment, ordinal)
-			return err
-		})
-		return token, err
-	}
-	return NewJudgmentCredentials(read, logger)
+	utcNow := func() time.Time { return time.Now().UTC() }
+	return NewJudgmentCredentials(hostTokenReader(st, hostTokens, utcNow, logger).Read, logger)
 }

@@ -12,9 +12,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type cordonedModeMoves struct {
@@ -209,7 +209,7 @@ func (c cordonedRoleCheck) reviewer(ctx context.Context) error {
 	return engine.CheckCordonedReviewCoverage(ctx, c.store, agent)
 }
 
-func reviewerHasCordonedLaunch(provider ward.RoutedReviewProvider, clis cordonedReviewCLIs) error {
+func reviewerHasCordonedLaunch(provider reviewjournal.RoutedReviewProvider, clis cordonedReviewCLIs) error {
 	switch provider.Vendor {
 	case domain.AgentVendorClaude:
 		return nil

@@ -394,10 +394,6 @@
 //     container's events file
 //   - read_hold.go shared auth-store read holds for a read-only handoff
 //   - journal.go the durable handoff record and HandoffJournal seam
-//   - cancellation_coverage.go CancellationCoverage, the tasks that predate
-//     runtime ownership journaling
-//   - task_judgments.go TaskJudgments, the task-owned journal under advisory
-//     inference calls
 //   - never_launched.go NeverLaunched, the proof that a warded invocation a
 //     task Stop covers never reached the runtime
 //   - recover.go restart-safe recovery: adopt-or-loss, the orphan audit, and
@@ -441,8 +437,6 @@
 //     set, and its cleanup
 //   - codex_review_inputs.go the task's attachments seeded into a ward-owned
 //     input volume for the reviewer, and its listing proof
-//   - codex_review_access.go the sandboxed probe that the review can read the
-//     candidate
 //   - codex_review_volume_lease.go serialized review-volume attachment leases
 //   - codex_review_collection.go inspect, collect, clean up, and abort a
 //     stopped review

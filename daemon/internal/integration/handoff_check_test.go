@@ -17,10 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func (p *productionPublicationHarness) advanceBaseBeforePublication(
@@ -448,30 +446,6 @@ func TestHandoffStopRecoversWithoutVerifyingAgain(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestHandoffVerificationMemoryLimitBlocks(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	p.startAndRecordExport(t)
-	p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
-	p.failHandoffVerification(t, func(room *productionRoom) {
-		room.runErr = &ward.MemoryLimitError{
-			Class: runnerio.LaunchVerification, Size: runnerio.DefaultLaunchSize(runnerio.LaunchVerification),
-			Cause: errors.New("verification container exited 137"),
-		}
-	})
-	for range 3 {
-		if _, err := p.reconcileLanes(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p.assertHandoffBlocked(t, domain.PublicationBlockVerificationMemoryLimit)
-	if p.room.runs != 2 {
-		t.Fatalf("killed handoff verified %d times, want 2", p.room.runs)
-	}
-	assertVerificationResults(t, p.store, p.runID,
-		domain.MilestoneVerificationPassed, domain.MilestoneVerificationFailed)
 }
 
 func TestHandoffDoesNotReresolveAnAdvanceAfterTheSeal(t *testing.T) {

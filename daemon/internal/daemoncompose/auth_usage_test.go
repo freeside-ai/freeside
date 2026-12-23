@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const usageManifest = domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -93,14 +93,14 @@ func seedUsageStore(
 
 type blockingUsageCollector struct {
 	mu       sync.Mutex
-	requests []ward.UsageCollectionRequest
+	requests []runnerio.UsageCollectionRequest
 	called   chan struct{}
 	release  chan struct{}
 }
 
 func (c *blockingUsageCollector) CollectUsage(
-	ctx context.Context, request ward.UsageCollectionRequest,
-) (ward.UsageCollection, error) {
+	ctx context.Context, request runnerio.UsageCollectionRequest,
+) (runnerio.UsageCollection, error) {
 	c.mu.Lock()
 	c.requests = append(c.requests, request)
 	c.mu.Unlock()
@@ -108,9 +108,9 @@ func (c *blockingUsageCollector) CollectUsage(
 	select {
 	case <-c.release:
 	case <-ctx.Done():
-		return ward.UsageCollection{}, ctx.Err()
+		return runnerio.UsageCollection{}, ctx.Err()
 	}
-	return ward.UsageCollection{
+	return runnerio.UsageCollection{
 		Availability: domain.AvailabilitySupported,
 		Windows: []domain.WindowReading{{
 			Window: "five_hour", EnrollmentID: request.Enrollment.ID, Generation: request.Generation,
@@ -128,7 +128,7 @@ func TestPeriodicUsageReadsReachSyncWithNoClientOrCommand(t *testing.T) {
 		collector := &countingUsageCollector{}
 		refreshAge, usage, _ := newUsageCollection(st, StartOptions{
 			DoctorInterval:  24 * time.Hour,
-			UsageCollectors: map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientCodexCLI: collector},
+			UsageCollectors: map[domain.HarnessClientKind]runnerio.UsageCollector{domain.HarnessClientCodexCLI: collector},
 		}, &StartupBindings{})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer func() {
@@ -186,12 +186,12 @@ type countingUsageCollector struct {
 }
 
 func (c *countingUsageCollector) CollectUsage(
-	_ context.Context, request ward.UsageCollectionRequest,
-) (ward.UsageCollection, error) {
+	_ context.Context, request runnerio.UsageCollectionRequest,
+) (runnerio.UsageCollection, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls++
-	return ward.UsageCollection{
+	return runnerio.UsageCollection{
 		Availability: domain.AvailabilitySupported,
 		Windows: []domain.WindowReading{{
 			Window: "five_hour", EnrollmentID: request.Enrollment.ID, Generation: request.Generation,

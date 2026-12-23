@@ -18,18 +18,18 @@ import (
 
 func TestLaunchBoundOfAComposition(t *testing.T) {
 	t.Parallel()
-	bound, err := StartOptions{MemoryBudgetMiB: 4096}.launchBound(t.Context())
+	bound, err := StartOptions{MemoryBudgetMiB: 4096}.launchBound()
 	if err != nil || bound != (runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: runnerio.RuntimeNone}) {
 		t.Fatalf("scenario bound = %+v, %v", bound, err)
 	}
-	if _, err := (StartOptions{MemoryBudgetMiB: 1024}).launchBound(t.Context()); !errors.Is(err, domain.ErrLaunchNeverFits) {
+	if _, err := (StartOptions{MemoryBudgetMiB: 1024}).launchBound(); !errors.Is(err, domain.ErrLaunchNeverFits) {
 		t.Fatalf("1024 MiB bound = %v, want a never-fits refusal", err)
 	}
-	bound, err = StartOptions{}.launchBound(t.Context())
+	bound, err = StartOptions{}.launchBound()
 	if err != nil || bound != (runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}) {
 		t.Fatalf("unbudgeted scenario bound = %+v, %v", bound, err)
 	}
-	bound, err = StartOptions{Claude: &ClaudeDriverConfig{ContainerBin: "/nonexistent/container"}}.launchBound(t.Context())
+	bound, err = StartOptions{Claude: &ClaudeDriverConfig{ContainerBin: "/nonexistent/container"}}.launchBound()
 	if err != nil || bound.Budgeted() {
 		t.Fatalf("unbudgeted bound = %+v, %v", bound, err)
 	}
@@ -89,16 +89,5 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 	_, err = (StartOptions{MemoryBudgetMiB: 16384}).startupLaunchBound(t.Context(), st, projects)
 	if !errors.Is(err, domain.ErrLaunchNeverFits) {
 		t.Fatalf("recorded 4096 MiB start with an 8192 MiB project = %v, want ErrLaunchNeverFits", err)
-	}
-}
-
-func TestDaemonWorkFitsRefusesABudgetTooSmallForTheDaemonsOwnWork(t *testing.T) {
-	t.Parallel()
-	need := proofPassSize.MemoryMiB * proofPassVMs
-	for budget, fits := range map[int]bool{0: true, need - 1: false, need: true} {
-		err := daemonWorkFits(runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone})
-		if fits != (err == nil) || (!fits && !errors.Is(err, domain.ErrLaunchNeverFits)) {
-			t.Fatalf("budget %d MiB: %v, want fits %t", budget, err, fits)
-		}
 	}
 }

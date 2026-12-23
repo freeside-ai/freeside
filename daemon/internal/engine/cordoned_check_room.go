@@ -18,7 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func cordonedCheckRunID(invocation domain.InvocationID, ordinal int) string {
@@ -222,7 +221,7 @@ func checkStepResult(ctx context.Context, runID string, end CordonedCheckEnd) (v
 func (w *productionPublicationWorkflow) releaseCordonedChecks(
 	ctx context.Context, admission domain.CordonedCheckAdmission,
 ) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ward.VerificationCleanupTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationCleanupTimeout)
 	defer cancel()
 	port, err := w.cordonedChecks.on(admission)
 	if err != nil {

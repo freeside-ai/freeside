@@ -9,7 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -108,7 +107,6 @@ type RunLaunch struct {
 	RigTokenFile          string
 	AppStateDir           string
 	AppCredentialsDir     string
-	ListenPort            int
 	JudgmentDigest        string
 	ProviderEndpoints     []string
 	ReviewWorkspaceSizeMB int64
@@ -162,7 +160,6 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ReviewAuthMode:     runnerio.CodexAuthMode(instance.Review.AuthMode),
 		ReviewAuthSnapshot: instance.Review.AuthSnapshot, ReviewInstructions: instance.Review.Instructions,
 		ReviewWorkspaceSizeMB: launch.ReviewWorkspaceSizeMB,
-		HostVerification:      NewMacverifyExecutorConfig(instance.MacosVerification, launch.ListenPort),
 		SettingsRevisions:     settings.revisions(),
 		ProjectID:             settings.ProjectID,
 		ApprovedRecipe:        project.ApprovedRecipe,
@@ -200,19 +197,5 @@ func newJudgmentConfig(judgment *domain.JudgmentSettings, expectedDigest string)
 		CLI:                     claudeinference.Config{Binary: judgment.ClaudeBin, SHA256: judgment.ClaudeSHA256},
 		PublicationAuthorPrompt: judgment.PublicationAuthorPrompt,
 		ExpectedDigest:          expectedDigest,
-	}
-}
-
-func NewMacverifyExecutorConfig(section *domain.MacosVerificationSettings, listenPort int) MacverifyExecutorConfig {
-	if section == nil {
-		return MacverifyExecutorConfig{}
-	}
-	portBase := section.PortBase
-	if portBase == 0 {
-		portBase = macverify.DefaultPortBase
-	}
-	return MacverifyExecutorConfig{
-		Root: section.Root, Slots: slices.Clone(section.Slots), XcodeBuild: section.XcodeBuild, Swift: section.Swift,
-		PortBase: portBase, ListenPort: listenPort,
 	}
 }

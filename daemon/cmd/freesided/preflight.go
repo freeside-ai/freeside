@@ -33,6 +33,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -258,7 +259,7 @@ type preflightAgentSelection struct {
 	CodexWriterAuthVolume       string
 	SecondAuthVolume            string
 	SecondAuthError             error
-	ReviewProvider              ward.RoutedReviewProvider
+	ReviewProvider              reviewjournal.RoutedReviewProvider
 	ReviewAuthIdentityID        domain.AuthIdentityID
 	ReviewCostOwner             string
 	ReviewModel                 string
@@ -411,7 +412,7 @@ func composePreflight(
 				rolesCfg := cfg
 				rolesCfg.DBPath = manifest.Rig.Resources.DatabasePath
 				checks, err := environment.CheckJudgmentRoles(ctx, rolesCfg, runtime, manifest.Rig.Resources.StateRoot,
-					daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile), now)
+					rigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile), now)
 				evaluateJudgmentRoles(&manifest, checks, err)
 			}
 		}
@@ -905,7 +906,7 @@ func evaluateComposition(
 		notRunCheck(manifest, "claude_credentials", "database inspection did not complete")
 	} else if database.CredentialError != nil || environment.CheckWriterCredential(
 		ctx, cfg.ContainerBin, cfg.AuthVolume, cfg.ExporterImage, manifest.Rig.Resources.StateRoot,
-		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
+		rigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
 	) != nil {
 		failCheck(manifest, "claude_credentials", "Claude auth identity or setup-token credential manifest is absent or invalid", "record a lease-enabled Claude identity and restore its setup token with freesided auth add -client claude_code before production submission; see daemon/README.md, Enroll An Agent Credential")
 	} else {
@@ -1040,7 +1041,7 @@ func evaluateSecondClaudeCredentials(
 			cfg.SecondAuthIdentityID, cfg.SecondAuthVolume), adopt)
 	case environment.CheckWriterCredential(
 		ctx, cfg.ContainerBin, cfg.SecondAuthVolume, cfg.ExporterImage, manifest.Rig.Resources.StateRoot,
-		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
+		rigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
 	) != nil:
 		failCheck(manifest, secondClaudeCredentialCheck, fmt.Sprintf(
 			"second writer setup token %s is in neither the host token store nor a valid credential volume", cfg.SecondAuthVolume),
@@ -1482,7 +1483,7 @@ func reviewDriverConfig(cfg preflightConfig) daemoncompose.ClaudeDriverConfig {
 
 const claudeReviewCredentialCheck = "claude_review_credentials"
 
-func useReviewCredentialCheck(manifest *compositionManifest, provider ward.RoutedReviewProvider) {
+func useReviewCredentialCheck(manifest *compositionManifest, provider reviewjournal.RoutedReviewProvider) {
 	if provider.Vendor != domain.AgentVendorClaude {
 		return
 	}
@@ -1518,8 +1519,8 @@ func preflightShadowReviewConfigurationDigest(cfg preflightConfig) (domain.Diges
 	if cfg.ShadowReviewImage == "" {
 		return "", nil
 	}
-	runtimeDigest, err := ward.ClaudeReviewConfigurationDigest(ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
+	runtimeDigest, err := reviewjournal.ClaudeReviewConfigurationDigest(reviewjournal.ReviewConfiguration{
+		WorkspaceTarget:   "/workspace/project",
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
 		Model: cfg.Agents.ShadowReviewModel, ReasoningEffort: cfg.Agents.ShadowReviewReasoningEffort,
@@ -1724,7 +1725,7 @@ func preflightCredentialReader(
 	return credential.CredentialReader{
 		Store:          st,
 		HostTokens:     hostTokens,
-		ReadSetupToken: daemoncompose.ProductionSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
+		ReadSetupToken: volumeSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
 	}, nil
 }
 
@@ -2042,7 +2043,7 @@ func (productionPreflightEnvironment) CheckTopicKey(dbPath string) error {
 }
 
 func (productionPreflightEnvironment) CheckSeed(ctx context.Context, seedRoot string) error {
-	return ward.CheckCanonicalSeedWorkspaceClean(ctx, seedRoot, preflightMaxSeedEntries)
+	return gitrun.CheckCanonicalSeedWorkspaceClean(ctx, seedRoot, preflightMaxSeedEntries)
 }
 
 func (productionPreflightEnvironment) InspectRepositoryAuthority(

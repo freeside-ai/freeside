@@ -156,12 +156,6 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 	}
 	if !found {
 		stored, err = w.verifyReentry(ctx, key, verifyTask, cycle, checkoutDir)
-		if verificationMemoryLimit(err) {
-			if err := w.recordVerificationStopped(ctx, verifyTask); err != nil {
-				return domain.HandoffCheck{}, nil, err
-			}
-			return block(productionBlockMemoryLimit, checkpoint.Artifacts)
-		}
 		if account, stop := handoffStopAccount(task, check.TipSHA, merge, binding.image.ImageRef, err); stop {
 			if err := w.recordVerificationStopped(ctx, verifyTask); err != nil {
 				return domain.HandoffCheck{}, nil, err
@@ -341,13 +335,12 @@ func handoffStopAccount(
 				"%s, then rerun the work against the current base.\n",
 			imageVerificationRefusedLine(imageRef), subject, imageProjectRemedy), true
 	}
-	var unavailable *hostVerificationUnavailable
-	if errors.As(err, &unavailable) {
+	if errors.Is(err, errSlotExecutorRetired) {
 		return fmt.Sprintf(
 			"%s\n\n"+
 				"Freeside did not verify %s. No verification command ran, and nothing was published.\n\n"+
-				"Configure and prove the executor (freesided -macverify-root and -run-conformance), then rerun the work against the current base.\n",
-			hostVerificationRefusedLine(unavailable), subject), true
+				"%s.\n",
+			hostVerificationRefusedLine(), subject, slotExecutorRemedy), true
 	}
 	var history *selfCheckHistoryRefused
 	if errors.As(err, &history) {

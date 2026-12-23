@@ -39,7 +39,7 @@
 //
 // The start checks look up git on PATH alone because launchd's default PATH
 // includes /usr/bin, where macOS keeps git once the command line tools are
-// installed. CheckImageInStore runs
+// installed. CheckImageInStore, which only operator commands call, runs
 // `container image inspect` against the local container store only, with no
 // rig lease and no registry pull: a
 // pinned digest whose seeding registry is gone fails the check instead of
@@ -60,11 +60,9 @@
 //     Its place then stays held until a later daemon proves its end.
 //   - Register the session closer as soon as the driver exists, because
 //     Reconcile can resume credential-bearing sessions before startup ends.
-//   - Recover daemon memory reservations before any site reserves. A
-//     reservation an older daemon left for an image build or registry is
-//     released only once no container it could name is running; the daemon
-//     stops none of them, so one still running keeps its memory held until
-//     the operator stops it.
+//   - Look for work a retired ward run left before composing the driver, and
+//     refuse to compose while any is left. This build can't prove a container
+//     run ended, so a record that can't be read counts as work left.
 //   - Serve HTTP and the control socket before the host checks and driver
 //     composition, so a client can read and decide while they run. Until
 //     startChecks finishes, one open start_checks_running item holds unattended
@@ -80,8 +78,8 @@
 //     messages a stopped daemon left before startChecks finishes, because
 //     writer messages are refused until then.
 //   - Run LiftUpdateDrain before serving, so it precedes the first client write.
-//     Composition runs it again just before the ward proof, or at that same
-//     point when the ward is off, which changes nothing once lifted.
+//     Composition runs it again before the cordoned proofs when conformance is
+//     on, which changes nothing once lifted.
 //   - Derive cordon paths from stateDir, not SeedRoot, because the cordon
 //     denies writes under the daemon's root and SeedRoot can sit outside it.
 //   - Hold new work for a CLI update through its cordon_adoptions record, not
@@ -111,18 +109,17 @@
 //
 // # Supervision and Doctor
 //
-// The doctor and janitor run in every mode, attended_dev included. Startup runs
-// each once directly, then arms them on the durable scheduler so a fresh
+// The doctor and janitor run in every mode, attended_dev included. Startup
+// runs each once directly, then arms them on the durable scheduler so a fresh
 // schedule fires one interval later while an unchanged schedule keeps its
 // durable clock across restarts. Startup's doctor pass omits the live
-// credential-integrity probe so startup launches no observer containers.
-// Scheduled passes run the probe except during an update drain or an execution
-// pause. The probe runs before the pass takes doctorConvergenceLock because it
-// lasts as long as its observer containers and the unattended engine waits on
-// that lock before every dispatch. Doctor reruns only store-local
-// project-readiness checks (each project's own loop reads GitHub), and a failed
-// doctor check still refreshes readiness. Usage readings go stale after one
-// missed scheduled pass (2 * DoctorInterval), matching bootstrap's stale_at.
+// credential-integrity probe; scheduled passes run it, except during an
+// update drain or an execution pause. The probe runs before the pass takes
+// doctorConvergenceLock because the unattended engine waits on that lock
+// before every dispatch. Doctor reruns only store-local project-readiness
+// checks (each project's own loop reads GitHub), and a failed doctor check
+// still refreshes readiness. Usage readings go stale after one missed
+// scheduled pass (2 * DoctorInterval), matching bootstrap's stale_at.
 //
 // Usage collection and model discovery are unsupervised observers whose
 // failures never stop the daemon. Attention delivery is supervised, except a

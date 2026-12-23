@@ -1,24 +1,23 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
@@ -51,67 +50,6 @@ func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
 	}
 }
 
-type observerCreateRuntime struct {
-	ward.Runtime
-	volume  string
-	created []string
-}
-
-func (r *observerCreateRuntime) ListVolumes(context.Context) ([]ward.VolumeSummary, error) {
-	return []ward.VolumeSummary{{Name: r.volume}}, nil
-}
-
-func (r *observerCreateRuntime) CreateContainer(_ context.Context, spec ward.ContainerSpec) error {
-	r.created = append(r.created, spec.Name)
-	return errors.New("create refused by test runtime")
-}
-
-func (r *observerCreateRuntime) Inspect(context.Context, string) (ward.InspectReport, error) {
-	return ward.InspectReport{}, errors.New("no such container")
-}
-
-//nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
-func TestProductionCredentialIntegrityObserversBindSetupTokenObserver(t *testing.T) {
-	stateRoot, seedRoot, databasePath := rigCommandRoots(t)
-	lease, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: os.Getpid()},
-		StateRoot: stateRoot, DatabasePath: databasePath,
-		ListenAddress: "127.0.0.1:8677", SeedRoot: seedRoot,
-		LeaseRoot: filepath.Join(filepath.Dir(stateRoot), "rig-locks"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lease.Close() })
-	tokenFile := filepath.Join(t.TempDir(), "rig.json")
-	body, err := json.Marshal(RigHoldOutput{Token: lease.Token(), Manifest: lease.Manifest()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tokenFile, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	runtime := &observerCreateRuntime{volume: "freeside-auth-claude-main"}
-	cfg := ClaudeDriverConfig{
-		StateDir: stateRoot, RigTokenFile: tokenFile,
-		ExporterImage: "ghcr.io/x/exporter@sha256:" + strings.Repeat("b", 64),
-	}
-	if _, err := ProductionCredentialIntegrityObservers(cfg, runtime).SetupToken(t.Context(), runtime.volume); err == nil {
-		t.Fatal("observation succeeded against a runtime that refuses every create")
-	}
-	if len(runtime.created) != 1 {
-		t.Fatalf("observer creates = %v, want one", runtime.created)
-	}
-	manifest, err := daemonlock.ReadRigManifest(stateRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(manifest.Resources.Containers, runtime.created[0]) {
-		t.Fatalf("bound containers = %v, want the integrity observer %q", manifest.Resources.Containers, runtime.created[0])
-	}
-}
-
 func TestCodexIntegrityObservationFailsWithNoReviewRoot(t *testing.T) {
 	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -130,12 +68,12 @@ func TestCodexIntegrityObservationFailsWithNoReviewRoot(t *testing.T) {
 		t.Fatalf("store under the review root: %v", err)
 	}
 	_, err = ProductionCredentialIntegrityObservers(ClaudeDriverConfig{}, nil).codexStore(path)
-	if err == nil || errors.Is(err, ward.ErrCredentialStoreAbsent) {
+	if err == nil || errors.Is(err, runnerio.ErrCredentialStoreAbsent) {
 		t.Fatalf("observation with no review root = %v, want a failure that is not absence", err)
 	}
 }
 
-func TestADamagedHostTokenIsFoundWithContainersOff(t *testing.T) {
+func TestADamagedHostTokenIsFound(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	at := time.Now().UTC().Add(-time.Hour)
@@ -148,7 +86,7 @@ func TestADamagedHostTokenIsFoundWithContainersOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := NewCredentialIntegrityProbe(st,
-		productionCredentialIntegrityObservers(ClaudeDriverConfig{containersOff: true}, nil, "", hostTokens),
+		ProductionCredentialIntegrityObservers(ClaudeDriverConfig{}, hostTokens),
 		time.Now, slog.New(slog.DiscardHandler))
 	outcomes, err := probe(t.Context())
 	if err != nil || len(outcomes) != 1 || outcomes[0].NotChecked != "" || !outcomes[0].CorruptionChecked || outcomes[0].CorruptionUnconfirmed {
@@ -158,6 +96,56 @@ func TestADamagedHostTokenIsFoundWithContainersOff(t *testing.T) {
 		marks, err := tx.GenerationIntegrityMarks(t.Context(), "enroll-claude", 1)
 		if err == nil && len(marks) != 1 {
 			err = fmt.Errorf("integrity marks = %+v, want one", marks)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAVolumeOnlyTokenStopsOnlyItsOwnEnrollment(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	at := time.Now().UTC().Add(-time.Hour)
+	for _, enrollment := range []string{"volume", "host"} {
+		seedUsageStore(t, st, domain.AuthIdentityID("auth-"+enrollment), domain.ClientEnrollmentID("enroll-"+enrollment),
+			domain.UsagePoolID("pool-"+enrollment), domain.HarnessClientClaudeCode, domain.AuthMethodSetupToken, at,
+			"store-"+enrollment, domain.Digest(contentaddr.Sum([]byte(authAddTestToken))))
+	}
+	hostTokens, err := openClaudeTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hostTokens.Write("store-host", []byte(authAddTestToken), nil); err != nil {
+		t.Fatal(err)
+	}
+	reader := hostTokenReader(st, hostTokens, time.Now, nil)
+	if _, err := reader.Read(ctx, "enroll-host", 1); err != nil {
+		t.Fatalf("the enrollment with a host token = %v, want it to launch", err)
+	}
+	if _, err := reader.Read(ctx, "enroll-volume", 1); !errors.Is(err, runnerio.ErrCredentialStoreAbsent) ||
+		!strings.Contains(err.Error(), "enroll-volume") {
+		t.Fatalf("the enrollment with only a volume = %v, want a refusal naming it", err)
+	}
+
+	var logs bytes.Buffer
+	if err := warnOfUnusableSetupTokens(ctx, st, hostTokens, time.Now, slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
+		t.Fatalf("the start = %v, want it to go on", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "enroll-volume") || strings.Contains(got, "enroll-host") {
+		t.Fatalf("logs = %s, want only the enrollment with no host token", got)
+	}
+
+	probe := NewCredentialIntegrityProbe(st,
+		ProductionCredentialIntegrityObservers(ClaudeDriverConfig{}, hostTokens), time.Now, slog.New(slog.DiscardHandler))
+	if _, err := probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		marks, err := tx.GenerationIntegrityMarks(ctx, "enroll-volume", 1)
+		if err == nil && len(marks) != 0 {
+			err = fmt.Errorf("integrity marks = %+v, want none", marks)
 		}
 		return err
 	}); err != nil {

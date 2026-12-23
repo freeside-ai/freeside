@@ -49,17 +49,6 @@ func TestScheduledExternalFailureThresholdRecordsTheRun(t *testing.T) {
 	}
 }
 
-func TestScheduledRuntimeCommandReproveFailureIsTransient(t *testing.T) {
-	t.Parallel()
-	tracker := newScheduledFailureTracker(time.Now, nil)
-	failure := fmt.Errorf("scheduled doctor pass: %w", errors.Join(fmt.Errorf("re-prove image %s: %w", "image",
-		&reproveRuntimeFailure{err: fmt.Errorf("container inspect: %w", &osexec.ExitError{})})))
-	consumption, err := tracker.consumption(domain.ScheduleDoctor, failure)
-	if err != nil || consumption.Outcome != domain.OutcomeObserveFailed {
-		t.Fatalf("consumption = outcome %s, err %v; want observe_failed", consumption.Outcome, err)
-	}
-}
-
 func TestScheduledFailureClassificationFailsClosed(t *testing.T) {
 	t.Parallel()
 	for name, failure := range map[string]error{
@@ -76,11 +65,6 @@ func TestScheduledFailureClassificationFailsClosed(t *testing.T) {
 				Backend: runnerio.BackendName, Check: runnerio.CheckCredentialContainment,
 				Reason: "credential seed did not stop", Err: &osexec.ExitError{},
 			})),
-		"runtime-command re-prove joined with an unclassified failure": fmt.Errorf("scheduled doctor pass: %w",
-			errors.Join(
-				fmt.Errorf("re-prove image %s: %w", "image", &reproveRuntimeFailure{err: &osexec.ExitError{}}),
-				errors.New("doctor check unreadable"),
-			)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			tracker := newScheduledFailureTracker(time.Now, nil)

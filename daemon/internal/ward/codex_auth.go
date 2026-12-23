@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type (
@@ -13,7 +14,7 @@ type (
 )
 
 func codexAuthRefreshThreshold(cfg CodexReviewConfig) time.Duration {
-	return credential.CodexAuthRefreshThreshold(cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold)
+	return runnerio.CodexAuthRefreshThreshold(cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold)
 }
 
 func codexAuthLaunch(launch CodexReviewLaunchSpec) credential.CodexAuthLaunch {

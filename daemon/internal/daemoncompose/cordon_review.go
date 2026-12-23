@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type cordonReviewer interface {
@@ -707,7 +706,19 @@ type noWardedReview struct {
 }
 
 type wardedReviewIntents interface {
-	GetCodexReviewIntent(context.Context, string) (ward.CodexReviewLaunchIntent, error)
+	GetCodexReviewIntent(context.Context, string) (store.CodexReviewOpaqueRecord, error)
+}
+
+type storedReviewIntents struct{ store *store.Store }
+
+func (s storedReviewIntents) GetCodexReviewIntent(ctx context.Context, id string) (store.CodexReviewOpaqueRecord, error) {
+	var record store.CodexReviewOpaqueRecord
+	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		record, err = tx.GetCodexReviewIntent(ctx, id)
+		return err
+	})
+	return record, err
 }
 
 var _ exec.ReviewSource = noWardedReview{}
@@ -730,7 +741,7 @@ func (r noWardedReview) RequestReview(context.Context, domain.InvocationID, exec
 }
 
 func (r noWardedReview) Inspect(ctx context.Context, id domain.InvocationID) (exec.Status, error) {
-	if _, err := r.intents.GetCodexReviewIntent(ctx, string(id)); errors.Is(err, ward.ErrCodexReviewIntentNotFound) {
+	if _, err := r.intents.GetCodexReviewIntent(ctx, string(id)); errors.Is(err, store.ErrNotFound) {
 		return "", r.launchRefusal()
 	}
 	return "", r.refusal()
@@ -758,12 +769,12 @@ func (r noWardedReview) AbortRecoveredReview(ctx context.Context, id domain.Invo
 
 func (r noWardedReview) requireNoOpenWardReview(ctx context.Context, id domain.InvocationID) error {
 	intent, err := r.intents.GetCodexReviewIntent(ctx, string(id))
-	if errors.Is(err, ward.ErrCodexReviewIntentNotFound) ||
-		(err == nil && intent.State == ward.CodexReviewIntentClosed) {
+	if errors.Is(err, store.ErrNotFound) ||
+		(err == nil && intent.State == closedReviewIntent) {
 		return nil
 	}
 	if err == nil {
-		err = fmt.Errorf("ward review %s from before this build hasn't ended; the daemon ends it at its next start", id)
+		err = fmt.Errorf("ward review %s from before this build hasn't ended; finish or stop it with the previous Freeside build", id)
 	}
 	return &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}
 }

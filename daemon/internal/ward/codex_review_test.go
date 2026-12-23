@@ -3647,8 +3647,8 @@ func TestCodexReviewProviderConstants(t *testing.T) {
 		{"topologyVersion", p.TopologyVersion(), "codex_review_read_only_v3"},
 		{"completionEvidenceVersion", p.CompletionEvidenceVersion(), "codex-review-completion-v1"},
 		{"resultEvidenceVersion", p.ResultEvidenceVersion(), "codex-review-result-v5"},
-		{"configurationVersion", p.configurationVersion(), "codex-review-configuration-v4"},
-		{"promptProtocol", p.promptProtocol(), "codex-production-review-prompt-v6"},
+		{"configurationVersion", p.ConfigurationVersion(), "codex-review-configuration-v4"},
+		{"promptProtocol", p.PromptProtocol(), "codex-production-review-prompt-v6"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
@@ -4193,62 +4193,6 @@ func TestCodexReviewLaunchAdmissionRefusesBeforeTheIntentIsRead(t *testing.T) {
 	}
 }
 
-func TestLookupRoutedReviewProviderRegistersEachHarnessProvider(t *testing.T) {
-	t.Parallel()
-	for _, want := range []struct {
-		client domain.HarnessClientKind
-		vendor domain.AgentVendor
-		cli    string
-		mode   CodexAuthMode
-		other  CodexAuthMode
-	}{
-		{domain.HarnessClientCodexCLI, domain.AgentVendorCodex, "codex", CodexAuthAPIKey, CodexAuthSetupToken},
-		{domain.HarnessClientClaudeCode, domain.AgentVendorClaude, "claude", CodexAuthSetupToken, CodexAuthSubscription},
-		{domain.HarnessClientAntigravityCLI, domain.AgentVendorAntigravity, "agy", CodexAuthCLIHeld, CodexAuthAPIKey},
-	} {
-		got, ok := LookupRoutedReviewProvider(want.client)
-		if !ok || got.HarnessClient != want.client || got.Vendor != want.vendor || got.CLI != want.cli ||
-			!got.AcceptsAuthMode(want.mode) || got.AcceptsAuthMode(want.other) {
-			t.Errorf("LookupRoutedReviewProvider(%q) = %+v, %t", want.client, got, ok)
-		}
-	}
-	if _, ok := LookupRoutedReviewProvider(""); ok {
-		t.Error("an unknown harness has a routed review provider")
-	}
-	if (RoutedReviewProvider{}).AcceptsAuthMode(CodexAuthAPIKey) {
-		t.Error("a zero routed provider accepts an auth mode")
-	}
-}
-
-func TestRoutedReviewConfigurationDigestMatchesEachProvidersDigest(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		client domain.HarnessClientKind
-		build  func(*testing.T) (CodexReviewConfig, CodexReviewSpec)
-		digest func(CodexReviewConfig, int64, CodexAuthMode, domain.AuthIdentityID, string) (domain.Digest, error)
-	}{
-		{domain.HarnessClientCodexCLI, testCodexReview, CodexReviewConfigurationDigest},
-		{domain.HarnessClientClaudeCode, testClaudeReview, ClaudeReviewConfigurationDigest},
-	} {
-		cfg, req := c.build(t)
-		routed, _ := LookupRoutedReviewProvider(c.client)
-		got, err := routed.ConfigurationDigest(cfg, 64, req.AuthMode, req.AuthIdentityID, "subscription:owner")
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := c.digest(cfg, 64, req.AuthMode, req.AuthIdentityID, "subscription:owner")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("%s routed digest = %s, want %s", c.client, got, want)
-		}
-	}
-	if _, err := (RoutedReviewProvider{}).ConfigurationDigest(CodexReviewConfig{}, 64, CodexAuthAPIKey, "", ""); err == nil {
-		t.Error("a zero routed provider produced a configuration digest")
-	}
-}
-
 func TestCodexReviewBindingRefusesHomeTargetsTheProviderDoesNotDerive(t *testing.T) {
 	t.Parallel()
 	cfg, req := testCodexReview(t)
@@ -4279,7 +4223,7 @@ func TestCodexReviewProviderPinsVendorSnapshotNamesAndExpiringCredential(t *test
 	if p.snapshotCredentialName() != "auth.json" || p.snapshotInstructionName() != "AGENTS.md" {
 		t.Errorf("snapshot names = (%q, %q), want (auth.json, AGENTS.md)", p.snapshotCredentialName(), p.snapshotInstructionName())
 	}
-	if !p.requiresExpiringCredential() || (claudeReviewProvider{}).requiresExpiringCredential() {
+	if !p.RequiresExpiringCredential() || (claudeReviewProvider{}).RequiresExpiringCredential() {
 		t.Error("only the Codex credential carries an access-token lifetime")
 	}
 }

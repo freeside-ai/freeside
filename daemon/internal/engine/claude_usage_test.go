@@ -17,9 +17,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var claudeUsageObservedAt = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
@@ -195,7 +195,7 @@ func TestClaudeUsageReachesWeeklyRouting(t *testing.T) {
 	engine, run, attempt := usageEngineFixtureWith(t, usageFixtureConfig{bound: true, claude: true, claudeUsage: capture})
 	now := claudeUsageObservedAt.Add(time.Minute)
 	collector := credential.NewClaudeUsageCollector()
-	coord := usagecollect.New(engine.store, map[domain.HarnessClientKind]ward.UsageCollector{
+	coord := usagecollect.New(engine.store, map[domain.HarnessClientKind]runnerio.UsageCollector{
 		domain.HarnessClientClaudeCode: collector,
 	}, usagecollect.Config{Now: func() time.Time { return now }})
 	ctx, cancel := context.WithCancel(t.Context())

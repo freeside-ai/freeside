@@ -1,0 +1,30 @@
+[
+  {
+    "reviewer": "claude",
+    "digest": "sha256:184738d47ccfe3b90ad7f4ef966e938aa7ab28c11db9e99102204dc2f92ad93d"
+  },
+  {
+    "reviewer": "codex image subscription",
+    "digest": "sha256:91a9f41dd1258717657c92df92a2eb1826a159779f5962ecc00adfd497294be9"
+  },
+  {
+    "reviewer": "codex image API key",
+    "digest": "sha256:23ba31d83873aee0f6d04f7433d10831507ed4f29a47b36328a623a80710e02e"
+  },
+  {
+    "reviewer": "codex native",
+    "digest": "sha256:cfa32ef0cb8f189e637b9ea94b9ff1b244814c8988e891a0cf942ec3207889b3"
+  },
+  {
+    "reviewer": "antigravity",
+    "digest": "sha256:2707ee468d76401a776e61d4f66f05446f55eb6a41bc2562d420a7b6a9f6f843"
+  },
+  {
+    "reviewer": "shadow runtime",
+    "digest": "sha256:973b62613460ab7c807b53d1f105e13c66303c009c8d18958713c66db0a66bf6"
+  },
+  {
+    "reviewer": "shadow approval",
+    "digest": "sha256:7fb5afdd9c3efe8cb05e87f05933270a7791ab2dc661aa04e3e6194c959b0923"
+  }
+]

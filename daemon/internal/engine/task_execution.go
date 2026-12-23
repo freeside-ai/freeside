@@ -7,8 +7,8 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
+	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func (e *Engine) ResumeTaskInvocation(ctx context.Context, id domain.RunID, launch func(context.Context) error) error {
@@ -185,7 +185,7 @@ func (e *Engine) registerTaskWork(ctx context.Context, run domain.Run, observati
 	}); err != nil {
 		return nil, nil, err
 	}
-	workCtx, cancel := context.WithCancel(ward.WithTaskOwner(ctx, run.TaskID, run.ID))
+	workCtx, cancel := context.WithCancel(inference.WithTaskOwner(ctx, run.TaskID, run.ID))
 	stop := context.AfterFunc(running.ctx, cancel)
 	if running.active == 0 {
 		running.idle = make(chan struct{})

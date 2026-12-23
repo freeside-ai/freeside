@@ -40,10 +40,6 @@
 //     ready, applied at submissions and re-entries
 //   - review_admission.go review roles and the admission snapshot a review
 //     runs under
-//   - host_verification_admission.go gate admitting verification jobs onto the
-//     credential-free macOS executor (§5.7)
-//   - host_verification_slots.go notice and retirement when every macOS
-//     executor slot is quarantined
 //   - lost_host.go dispatch of attempts recorded on a host declared lost,
 //     which the driver ends without launching
 //   - cordoned_check_admission.go port running verification commands as
@@ -71,9 +67,6 @@
 //   - specifier_triage.go one-per-task triage call before the specifier's
 //     first admission and the escalated line it writes (§5.13)
 //   - machine_capacity.go launch bounds under the instance memory budget
-//   - daemon_memory.go, daemon_memory_held.go
-//     memory reservations for daemon-owned work (queued ahead of task launches
-//     and released only on proof) and the daemon_memory_held alert
 //   - quota_park.go hold on a parked attempt after a quota-window refusal
 //   - ward_retirement.go refusal of launches, new or recorded, that resolve to
 //     a retired runner class
@@ -184,10 +177,9 @@
 //   - production_verification.go running verification under an approved recipe
 //     and checkpointing its verdict. Earlier reports can carry build-cache
 //     evidence, which does not affect reuse
+//   - cleanup_timeout.go the bound on verification cleanup
 //   - verification_progress.go the step a running verification started most
 //     recently, kept in memory for display
-//   - verification_memory_held.go end-of-task proof for held verification
-//     reservations, its alert, and operator release
 //   - production_remediation_source.go authenticating a remediation source tree
 //   - production_publication_holds.go publication task run holds and retry
 //     pacing
@@ -217,7 +209,7 @@
 //   - backup_payloads.go outbox blob extractors read by the backup checkpoint
 //
 // See docs/plan.md §3.2 (interruption budget), §5.3 (execution), §5.4
-// (credentials, egress, and concurrency), §5.7 (the ward), §5.12 (workflow
+// (credentials, egress, and concurrency), §5.7 (the runners), §5.12 (workflow
 // definition), §5.13 (judgment calls), §5.14 (conversations and
 // effectively-once acceptance), and §7 (review policy). See
 // devlog/2026-11-07-1119-keep-signet-hooks.md for the engine-signet hook
@@ -305,12 +297,11 @@
 // detached from the first holder so it survives if that holder finishes first.
 //
 // Automatic daemon re-runs stay safe because the stage driver records a loss
-// only after ward proves every runtime object absent and releases the
-// auth-store lease, preventing a second writer alongside a live first one.
-// Cancellations do not count toward the re-run limit so routine updates never
-// exhaust it for healthy work. Remediation rounds and operator-feedback
-// invocations never re-run, because restarting from the run's base would
-// discard reviewed work.
+// only after the run's own backend proves its end, preventing a second writer
+// alongside a live first one. Cancellations do not count toward the re-run
+// limit so routine updates never exhaust it for healthy work. Remediation
+// rounds and operator-feedback invocations never re-run, because restarting
+// from the run's base would discard reviewed work.
 //
 // Hold classification and notices follow four rules:
 //
@@ -449,8 +440,8 @@
 // without requiring the optional source to be composed. Store and
 // trust-boundary failures fail loudly because losing a completed shadow result
 // would invalidate the classifier ceiling. Releasing an abandoned shadow
-// review's slot never outranks ward: a launched review keeps its slot until
-// ward proves it gone.
+// review's slot never outranks its review source: a launched review keeps its
+// slot until that source proves it gone.
 //
 // External review cycles, readiness re-entry, and adjudication enforce these
 // invariants:
@@ -499,13 +490,11 @@
 // effect, and a replacement candidate reads only the scope decision bound to
 // its own head.
 //
-// When macOS host verification meets every slot quarantined, it raises a
-// notice, whereas a busy executor retries quietly. The host room cannot
-// distinguish a served command from a pre-lease check failure, so both count
-// as served and retire the notice (which returns if the next pass meets every
-// slot quarantined again). Retirement runs at the verification site on the
-// host room's record because a pass that exits before asking the executor says
-// nothing about slots.
+// The macOS slot executor is retired. A candidate routed to it is refused
+// before any of its checks is admitted, and the refusal is recorded as a failed
+// verification, so later passes read it instead of trying again. It never moves
+// to cordoned checks by itself, because the setting that routed it is an
+// operator's choice of where the work runs.
 //
 // Publication authoring and metadata follow these boundaries:
 //
@@ -545,7 +534,7 @@
 // (ward_retirement.go), and a stored rebuild record is read only to
 // authenticate a checkpoint that names the image it built.
 //
-// # Closure, Cancellation, and Memory Proof
+// # Closure and Cancellation
 //
 // Closure-card settlement keys on recorded PR and issue facts rather than task
 // completion so it still settles units whose completion is foreclosed. The
@@ -594,19 +583,9 @@
 // clear their hold when their intent settles, so settled passes write nothing
 // for other closed runs.
 //
-// Verification memory reservations release only on ward's strict proof that
-// every container the job started is absent and every command joined. Because
-// a crash-interrupted command can never prove it joined and runtimes can
-// refuse container deletion, end-of-task proof and its alert keep the budget
-// from leaking silently; rooms with no ownership records need no later proof.
-// Operator release re-reads reservations and pending tasks after holding the
-// task's runs so a reservation already released by a lane proof is not
-// released twice.
-//
-// Both the daemon-memory (daemon_memory_held) and verification-memory
-// (verification_memory_held) alert paths read raw attention rows rather than
-// decoded items so an undecodable row still counts as an existing alert and
-// prevents duplicates.
+// Only a composition with a simulated ward reserves container memory. Its
+// verification gives the reservation back when the room returns, through a
+// context detached from the pass, so a canceled pass can't leak it.
 //
 // # External and Cross-Component Contracts
 //

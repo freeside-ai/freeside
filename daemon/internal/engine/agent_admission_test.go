@@ -14,12 +14,12 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -41,7 +41,7 @@ type agentAdmissionFixture struct {
 	engine     *Engine
 	store      *store.Store
 	storePath  string
-	adapters   *wardstore.Adapters
+	leaser     *credential.StoreLeaser
 	selection  AgentSelection
 	identity   domain.AuthIdentity
 	enrollment domain.ClientEnrollment
@@ -127,15 +127,11 @@ func newAgentAdmissionFixtureProving(t *testing.T, proofs ...domain.AdapterConfo
 		},
 		ApprovedCredentialModes: []domain.CredentialMode{domain.CredentialSubscriptionContained},
 	})
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
 	blobs, err := signet.NewBlobStore(filepath.Join(t.TempDir(), "blobs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &agentAdmissionFixture{store: st, storePath: storePath, adapters: adapters}
+	f := &agentAdmissionFixture{store: st, storePath: storePath, leaser: credential.NewStoreLeaser(st)}
 	f.identity = domain.AuthIdentity{
 		ID: "claude-main", Provider: "claude", AccountBinding: "acct-fixture-0001",
 		AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
@@ -345,15 +341,15 @@ func TestLineupAdmissionBindsTheRolesAgent(t *testing.T) {
 	}
 
 	f.record(t, admission)
-	volume, err := f.adapters.Leaser.AuthStoreVolume(ctx, f.identity.ID, admission.InvocationID)
+	volume, err := f.leaser.AuthStoreVolume(ctx, f.identity.ID, admission.InvocationID)
 	if err != nil || volume != agentTestGenerationVolume {
 		t.Fatalf("agent-bound volume = %q, %v; want %q", volume, err, agentTestGenerationVolume)
 	}
-	if _, err := f.adapters.Leaser.AuthStoreVolume(ctx, "another-identity", admission.InvocationID); !errors.Is(
+	if _, err := f.leaser.AuthStoreVolume(ctx, "another-identity", admission.InvocationID); !errors.Is(
 		err, domain.ErrAdmissionDerivationMismatch) {
 		t.Fatalf("volume under another identity = %v, want a derivation mismatch", err)
 	}
-	volume, err = f.adapters.Leaser.AuthStoreVolume(ctx, f.identity.ID, "inv-refresh")
+	volume, err = f.leaser.AuthStoreVolume(ctx, f.identity.ID, "inv-refresh")
 	if err != nil || volume != agentTestInterimVolume {
 		t.Fatalf("unadmitted holder volume = %q, %v; want %q", volume, err, agentTestInterimVolume)
 	}
@@ -374,7 +370,7 @@ func TestFlagSelectedAdmissionStillAdmitsAnAdoptedIdentity(t *testing.T) {
 		t.Fatalf("flag-selected admission = binding %v identity %v", admission.AgentBinding, admission.AuthIdentityID)
 	}
 	f.record(t, admission)
-	volume, err := f.adapters.Leaser.AuthStoreVolume(ctx, identity, admission.InvocationID)
+	volume, err := f.leaser.AuthStoreVolume(ctx, identity, admission.InvocationID)
 	if err != nil || volume != agentTestInterimVolume {
 		t.Fatalf("legacy volume = %q, %v; want %q", volume, err, agentTestInterimVolume)
 	}
@@ -822,7 +818,7 @@ func TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns(t *testing.T) {
 	if stored.AgentBinding != nil || stored.AuthIdentityID == nil || *stored.AuthIdentityID != identity {
 		t.Fatalf("legacy admission after the cutover = binding %v identity %v", stored.AgentBinding, stored.AuthIdentityID)
 	}
-	volume, err := f.adapters.Leaser.AuthStoreVolume(ctx, identity, legacy.InvocationID)
+	volume, err := f.leaser.AuthStoreVolume(ctx, identity, legacy.InvocationID)
 	if err != nil || volume != agentTestInterimVolume {
 		t.Fatalf("legacy volume after the cutover = %q, %v; want %q", volume, err, agentTestInterimVolume)
 	}
@@ -853,7 +849,7 @@ func TestCutoverLeavesLegacyAdmissionsAndBindsQueuedRuns(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record the queued run's admission: %v", err)
 	}
-	volume, err = f.adapters.Leaser.AuthStoreVolume(ctx, identity, admission.InvocationID)
+	volume, err = f.leaser.AuthStoreVolume(ctx, identity, admission.InvocationID)
 	if err != nil || volume != agentTestGenerationVolume {
 		t.Fatalf("queued run volume = %q, %v; want %q", volume, err, agentTestGenerationVolume)
 	}

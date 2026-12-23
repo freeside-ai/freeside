@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func nativeCodexDiscovery(t *testing.T) (*store.Store, *ClaudeDriverConfig) {
@@ -32,13 +31,9 @@ func nativeCodexDiscovery(t *testing.T) (*store.Store, *ClaudeDriverConfig) {
 func TestNativeCodexDiscoveryReadsARenewedStoreWithoutAContainer(t *testing.T) {
 	t.Parallel()
 	st, cfg := nativeCodexDiscovery(t)
-	refresh := newModelCatalogRefresh(st, *cfg, filepath.Join(t.TempDir(), "absent-container"), "", nil, nil,
-		func(context.Context, string, ward.LineupProbeCredential) (ward.ModelReport, error) {
-			t.Error("a native reviewer's discovery ran the review image")
-			return ward.ModelReport{}, errors.New("no container")
-		}, nil, slog.New(slog.DiscardHandler))
-	if refresh.discoverCodexOnHost == nil || refresh.codexImage != "" || refresh.readCodex != nil {
-		t.Fatal("a pinned subscription reviewer still discovers through its image")
+	refresh := newModelCatalogRefresh(st, *cfg, nil, nil, nil, slog.New(slog.DiscardHandler))
+	if refresh.discoverCodexOnHost == nil {
+		t.Fatal("a pinned subscription reviewer has no host discovery")
 	}
 	root, err := os.OpenRoot(cfg.ReviewInputRoot)
 	if err != nil {

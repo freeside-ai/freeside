@@ -225,12 +225,7 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 			return recordRunHold(ctx, tx, task.RunID, invocationID, reason, holdDetailFor(err), w.now().UTC())
 		}))
 	}
-	var noticeErr error
-	if refused, quarantined := hostSlotsQuarantined(err); quarantined && ctx.Err() == nil {
-		noticeErr = recordProductionQuarantine(ctx, w.store, w.attention, hostSlotsQuarantinedPrefix,
-			task.RunID, task.ProjectID, hostSlotsQuarantinedReason(refused))
-	}
-	return errors.Join(noticeErr, w.recordPublicationEnvironmentHold(ctx, task))
+	return w.recordPublicationEnvironmentHold(ctx, task)
 }
 
 func imageUpkeepClearKey(task productionPublicationTask) string {

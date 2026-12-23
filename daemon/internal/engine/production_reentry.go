@@ -473,7 +473,6 @@ func reentryVerificationStopReason(task productionPublicationTask, baseSHA strin
 	for _, classify := range []func(productionPublicationTask, string, error) (string, bool){
 		reentryUnverifiableTreeReason, reentryImageRefusedReason,
 		reentryHostVerificationRefusedReason, reentryHistoryRefusedReason,
-		reentryMemoryLimitReason,
 	} {
 		if reason, stop := classify(task, baseSHA, err); stop {
 			return reason, true
@@ -507,17 +506,6 @@ func unverifiableTreeCause(err error) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func reentryMemoryLimitReason(
-	task productionPublicationTask, baseSHA string, err error,
-) (string, bool) {
-	if !verificationMemoryLimit(err) {
-		return "", false
-	}
-	return fmt.Sprintf(
-		"Readiness re-entry stopped because the verification container was killed at its declared memory limit while verifying pull request head %s against base %s. Raise execution.verification_memory_mib and rerun the work.",
-		task.HeadSHA, baseSHA), true
 }
 
 func (w *productionPublicationWorkflow) stopReentryCycle(
@@ -681,14 +669,14 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	defer end()
 	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding, checkoutDir)
 	if err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, err))
+		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task))
 	}
 	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, changes, workspaceSHA)
 	if err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil))
+		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task))
 	}
 	if err := w.recordVerificationStarted(ctx, task); err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil),
+		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task),
 			w.releaseRoomChecks(ctx, rooms))
 	}
 	reportStep, endStep := w.verificationProgress.begin(task.RunID, w.clock())
@@ -706,15 +694,12 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		Progress: reportStep,
 	})
 	endStep()
-	if releaseErr := errors.Join(w.releaseVerification(ctx, task, binding.run, err),
+	if releaseErr := errors.Join(w.releaseVerification(ctx, task),
 		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, releaseErr)
 	}
-	if retireErr := w.retireHostSlotsNotice(ctx, task, rooms.rooms, err); retireErr != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, retireErr)
-	}
 	if err != nil {
-		if !productionVerificationStateContradiction(err) && !verificationMemoryLimit(err) {
+		if !productionVerificationStateContradiction(err) {
 			err = productionPublicationRetryableError(err)
 		}
 		return productionReentryCheckpoint{}, fmt.Errorf("clean re-entry verification: %w", err)

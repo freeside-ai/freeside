@@ -473,10 +473,7 @@ func writerClassRemedy(class domain.RunnerBackendClass) string {
 
 func WithAdmission(backend exec.RunnerBackend, floor []exec.Capability, env AdmissionEnvironment, now func() time.Time) Option {
 	return func(e *Engine) error {
-		if backend == nil {
-			return errors.New("with admission: nil runner backend")
-		}
-		if backend.Name() == string(domain.BackendCredentialFreeHostVerification) {
+		if backend != nil && backend.Name() == string(domain.BackendCredentialFreeHostVerification) {
 			return errors.New("with admission: host verification backend cannot admit ward stages")
 		}
 		if now == nil {
@@ -484,15 +481,17 @@ func WithAdmission(backend exec.RunnerBackend, floor []exec.Capability, env Admi
 		}
 		var backendConfigurationDigest domain.Digest
 		if env.OperatingMode == domain.ModeUnattended {
-			bound, ok := backend.(exec.ConfigurationBoundBackend)
-			if !ok {
-				return errors.New("with admission: unattended backend has no configuration digest")
-			}
-			backendConfigurationDigest = bound.ConfigurationDigest()
-			if !contentaddr.Valid(string(backendConfigurationDigest)) ||
-				backendConfigurationDigest == domain.UnboundBackendConfigurationDigest {
-				return fmt.Errorf("with admission: unattended backend configuration digest %q is not bound",
-					backendConfigurationDigest)
+			if backend != nil {
+				bound, ok := backend.(exec.ConfigurationBoundBackend)
+				if !ok {
+					return errors.New("with admission: unattended backend has no configuration digest")
+				}
+				backendConfigurationDigest = bound.ConfigurationDigest()
+				if !contentaddr.Valid(string(backendConfigurationDigest)) ||
+					backendConfigurationDigest == domain.UnboundBackendConfigurationDigest {
+					return fmt.Errorf("with admission: unattended backend configuration digest %q is not bound",
+						backendConfigurationDigest)
+				}
 			}
 			if env.ReviewConfigurationDigest == "" {
 				return errors.New("with admission: unattended review configuration digest is empty")
@@ -821,6 +820,9 @@ func (e *Engine) admitAttemptIn(
 				errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant, refusals))
 		}
 	} else {
+		if e.admission.backend == nil {
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, domain.ErrWardRetired)
+		}
 		backendConfigurationDigest := e.admission.backendConfigurationDigest
 		var (
 			snapshot exec.Admission

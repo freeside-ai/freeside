@@ -87,7 +87,7 @@ func ReviewSnapshotProbeCredential(
 	if err != nil {
 		return LineupProbeCredential{}, err
 	}
-	if !provider.acceptsAuthMode(mode) {
+	if !provider.AcceptsAuthMode(mode) {
 		return LineupProbeCredential{}, fmt.Errorf("%s reviewer does not take auth mode %q", harness, mode)
 	}
 	_, body, err := readCodexReviewInput(inputRoot, snapshot, maxCodexAuthSnapshotBytes)
@@ -98,7 +98,7 @@ func ReviewSnapshotProbeCredential(
 	if err != nil {
 		return LineupProbeCredential{}, fmt.Errorf("review auth snapshot: %w", err)
 	}
-	if provider.requiresExpiringCredential() && (expires == nil || expires.Before(now.Add(lineupProbeCodexExpiryFloor))) {
+	if provider.RequiresExpiringCredential() && (expires == nil || expires.Before(now.Add(lineupProbeCodexExpiryFloor))) {
 		return LineupProbeCredential{}, errors.New(
 			"review auth snapshot's access token expires within ten minutes; run freesided renew-codex first")
 	}
@@ -166,7 +166,7 @@ func (p LineupProbe) validate() error {
 		return errors.New("an initialize probe sends no model or effort")
 	case !lineupProbeValue(p.Model) || !lineupProbeValue(p.NativeEffort):
 		return errors.New("lineup probe model or effort is not a single option value")
-	case len(p.Credential.body) == 0 || !provider.acceptsAuthMode(p.Credential.mode):
+	case len(p.Credential.body) == 0 || !provider.AcceptsAuthMode(p.Credential.mode):
 		return fmt.Errorf("lineup probe credential does not fit the %s harness", p.Harness)
 	case p.ScratchParent != "" && !cleanAbs(p.ScratchParent):
 		return fmt.Errorf("lineup probe scratch parent %q is not a clean absolute non-root path", p.ScratchParent)
@@ -214,7 +214,7 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 			lineupProbeOption("--model", p.Model) + lineupProbeOption("--effort", p.NativeEffort)
 		extract := ""
 		if p.Shape == LineupProbeReviewFindings {
-			extract = "jq -n -e " + shellQuote(claudeReviewSingleTerminalAnswer) + " " + shellQuote(lineupProbeStdout) +
+			extract = "jq -n -e " + shellQuote(reviewjournal.ClaudeReviewSingleTerminalAnswer) + " " + shellQuote(lineupProbeStdout) +
 				" > " + shellQuote(lineupProbeResult) + " 2>/dev/null; "
 		}
 		call = "token=\"$(cat " + stagedCredential + ")\"; rm -rf " + shellQuote(lineupProbeStageDir) + "; set +e; " +

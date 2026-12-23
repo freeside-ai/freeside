@@ -17,7 +17,6 @@ import (
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type workflowClosurePreparationStore struct {
@@ -45,7 +44,7 @@ func TestWorkflowClosureDuringAdjudicationPreparationPreventsProviderDispatch(t 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ownedDriver, err := ward.NewTaskJudgments(filepath.Join(t.TempDir(), "judgments"), f.driver)
+	ownedDriver, err := inference.NewTaskJudgments(filepath.Join(t.TempDir(), "judgments"), f.driver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +150,7 @@ func TestWorkflowClosureAfterDiscussionClaimAllowsPrivatePreparation(t *testing.
 	driver.Script(inference.AttentionDiscussionSiteID, inferencefake.Script{
 		Response: inference.Response{Output: []byte(`{"reply":"The claimed reply is history."}`), ComputeUnits: 1},
 	})
-	ownedDriver, err := ward.NewTaskJudgments(filepath.Join(t.TempDir(), "judgments"), driver)
+	ownedDriver, err := inference.NewTaskJudgments(filepath.Join(t.TempDir(), "judgments"), driver)
 	if err != nil {
 		t.Fatal(err)
 	}

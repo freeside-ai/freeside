@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -199,65 +197,6 @@ func TestBindStartupProject(t *testing.T) {
 				t.Fatalf("bound project = (%+v, %v), want %+v", got, err, want)
 			}
 		})
-	}
-}
-
-func TestConformanceBaseIsTheImagesRepositoryTip(t *testing.T) {
-	t.Parallel()
-	recorded := func(repo string, repositoryID int64, name string) domain.ProjectImage {
-		image, err := domain.NewProjectImage(domain.ProjectImageInput{
-			Repository: repo, RepositoryID: repositoryID, CommitSHA: strings.Repeat("a", 40),
-			RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("1", 64)),
-			PreparationCommand: []string{"/usr/local/bin/freeside-project-prepare"},
-			BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("c", 64)),
-			ImageRef:           domain.ImageRef("ghcr.io/owner/" + name + "@sha256:" + strings.Repeat("d", 64)),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return image
-	}
-	served, other := recorded(selectorRepo, selectorRepositoryID, "project"), recorded("owner/other", 43, "other")
-	selectorRevision := domain.BaseRevision{
-		Repo: selectorRepo, RepositoryID: selectorRepositoryID, BaseRef: "main", BaseSHA: selectorBase,
-	}
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-		return errors.Join(tx.RecordProjectImage(t.Context(), served), tx.RecordProjectImage(t.Context(), other))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	cfg := ClaudeDriverConfig{Repo: selectorRepo, RepositoryID: selectorRepositoryID, BaseRef: "main"}
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	recordTipObservation(t, st, domain.RepositoryTipObservation{
-		RepositoryID: selectorRepositoryID, Repository: selectorRepo, Branch: "main", TipSHA: selectorBase, ObservedAt: now,
-	})
-	if _, err := conformanceBase(t.Context(), st, cfg, other.ImageRef); !errors.Is(err, exec.ErrInputUnavailable) {
-		t.Fatalf("another repository with no stored tip = %v, want input_unavailable", err)
-	}
-	otherTip := strings.Repeat("9", 40)
-	recordTipObservation(t, st, domain.RepositoryTipObservation{
-		RepositoryID: 43, Repository: "owner/renamed", Branch: "trunk", TipSHA: otherTip, ObservedAt: now,
-	})
-	if _, err := conformanceBase(t.Context(), st, cfg, other.ImageRef); !errors.Is(err, domain.ErrRepositoryIdentityMismatch) {
-		t.Fatalf("another repository's tip stored under another name = %v, want ErrRepositoryIdentityMismatch", err)
-	}
-	recordTipObservation(t, st, domain.RepositoryTipObservation{
-		RepositoryID: 43, Repository: "owner/other", Branch: "trunk", TipSHA: otherTip, ObservedAt: now.Add(time.Minute),
-	})
-	for name, test := range map[string]struct {
-		image domain.ImageRef
-		want  domain.BaseRevision
-	}{
-		"the configured repository's image": {image: served.ImageRef, want: selectorRevision},
-		"an image with no record":           {image: "ghcr.io/owner/agent:latest", want: selectorRevision},
-		"another repository's image": {image: other.ImageRef, want: domain.BaseRevision{
-			Repo: "owner/other", RepositoryID: 43, BaseRef: "trunk", BaseSHA: otherTip,
-		}},
-	} {
-		if base, err := conformanceBase(t.Context(), st, cfg, test.image); err != nil || base != test.want {
-			t.Fatalf("%s seeds at %+v, %v; want %+v", name, base, err, test.want)
-		}
 	}
 }
 
