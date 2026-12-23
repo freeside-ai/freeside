@@ -11,9 +11,9 @@ public enum SettingsFixtures {
     ]
 
     public static let projectSectionNames: [String] = [
-        "repository", "allowed_paths", "approved_recipe", "agent_image",
-        "recipe_binding", "hand_back_label", "writer_class", "enabled",
-        "simulator", "desktop_control",
+        "repository", "allowed_paths", "approved_recipe", "retained_recipes",
+        "agent_image", "recipe_binding", "hand_back_label", "execution_mode",
+        "enabled", "simulator", "desktop_control", "slot_verification",
     ]
 
     public static func defaultInstanceRecord() -> Components.Schemas.SettingsRecord {
