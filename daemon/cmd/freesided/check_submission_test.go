@@ -11,6 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type checkSubmissionRoot struct {
@@ -63,7 +66,7 @@ func (r checkSubmissionRoot) run(t *testing.T) (string, string, error) {
 	t.Helper()
 	before := r.files(t)
 	var stdout, stderr bytes.Buffer
-	err := runCheckSubmissionCommand(t.Context(), []string{
+	err := runCheckSubmissionCommand([]string{
 		"-root", r.root, "-task", r.task, "-policy", r.policy,
 		"-publication", r.publication, "-work-unit", r.workUnit,
 	}, &stdout, &stderr)
@@ -81,32 +84,103 @@ func TestCheckSubmissionPassesValidInputs(t *testing.T) {
 	}
 }
 
-func TestCheckSubmissionRefusesThePolicyThatReachedTheCheckpoint(t *testing.T) {
-	t.Parallel()
-	r := newCheckSubmissionRoot(t)
+func (r checkSubmissionRoot) requireRefusal(t *testing.T, want string) {
+	t.Helper()
+	stdout, stderr, err := r.run(t)
+	if !errors.Is(err, errCheckSubmissionFailed) || stdout != "" ||
+		!strings.HasPrefix(stderr, "inputs submission: "+want) ||
+		!strings.HasSuffix(stderr, "; fix: correct the task, policy, publication, or work-unit file before submission\n") {
+		t.Fatalf("err %v, want a refusal starting %q\nstdout %s\nstderr %s", err, want, stdout, stderr)
+	}
+}
+
+func (r checkSubmissionRoot) editPolicy(t *testing.T, edit func([]domain.PolicyKey) []domain.PolicyKey) {
+	t.Helper()
 	body, err := os.ReadFile(r.policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var keys []map[string]any
+	var keys []domain.PolicyKey
 	if err := json.Unmarshal(body, &keys); err != nil {
 		t.Fatal(err)
 	}
-	keys = slices.DeleteFunc(keys, func(key map[string]any) bool {
-		return key["key"] == "specification.max_iterations" || key["key"] == "budgets.stage_active_time"
-	})
-	if body, err = json.Marshal(keys); err != nil {
+	if body, err = json.Marshal(edit(keys)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(r.policy, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stdout, stderr, err := r.run(t)
-	if !errors.Is(err, errCheckSubmissionFailed) || stdout != "" ||
-		!strings.Contains(stderr, "inputs submission: validate specification policy: "+
-			"specification policy key is missing: specification.max_iterations") {
-		t.Fatalf("err %v\nstdout %s\nstderr %s", err, stdout, stderr)
+}
+
+func TestCheckSubmissionAppliesSubmitsPolicyChecks(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		set    map[string]string
+		remove []string
+		want   string
+	}{
+		"missing specification key": {
+			remove: []string{"specification.max_iterations", "budgets.stage_active_time"},
+			want:   "validate specification policy: specification policy key is missing: specification.max_iterations",
+		},
+		"malformed specification key": {
+			set: map[string]string{"specification.max_iterations": "many"}, want: "validate specification policy: ",
+		},
+		"malformed launch size": {set: map[string]string{"execution.writer_cpus": "lots"}, want: runnerio.ErrLaunchSizePolicy.Error()},
+		"unknown egress profile": {
+			set: map[string]string{domain.EgressProfilePolicyKey: "provider_unknown"}, want: `policy execution.egress_profile "provider_unknown": invalid egress profile`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newCheckSubmissionRoot(t)
+			r.editPolicy(t, func(keys []domain.PolicyKey) []domain.PolicyKey {
+				provenance := keys[0].Provenance
+				keys = slices.DeleteFunc(keys, func(key domain.PolicyKey) bool {
+					_, replaced := tc.set[key.Key]
+					return replaced || slices.Contains(tc.remove, key.Key)
+				})
+				for key, value := range tc.set {
+					keys = append(keys, domain.PolicyKey{Key: key, Value: value, Provenance: provenance})
+				}
+				return keys
+			})
+			r.requireRefusal(t, tc.want)
+		})
 	}
+}
+
+func TestCheckSubmissionAppliesSubmitsSourceRule(t *testing.T) {
+	t.Parallel()
+	for _, tc := range submissionSourceCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newCheckSubmissionRoot(t)
+			for path, body := range map[string]string{r.task: tc.task, r.publication: tc.publication} {
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.refused() {
+				_, submitErr := submittedSourceReference([]byte(tc.task), mustDecodePublication(t, tc.publication))
+				if submitErr == nil {
+					t.Fatal("submit accepts the refused case")
+				}
+				r.requireRefusal(t, submitErr.Error())
+				return
+			}
+			if _, stderr, err := r.run(t); err != nil {
+				t.Fatalf("err %v\nstderr %s", err, stderr)
+			}
+		})
+	}
+}
+
+func TestCheckSubmissionRequiresTheWorkUnit(t *testing.T) {
+	t.Parallel()
+	r := newCheckSubmissionRoot(t)
+	r.workUnit = ""
+	r.requireRefusal(t, errWorkUnitRequired.Error())
 }
 
 func TestCheckSubmissionSeparatesUsageErrorsFromRefusals(t *testing.T) {
@@ -131,7 +205,7 @@ func TestCheckSubmissionSeparatesUsageErrorsFromRefusals(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := runCheckSubmissionCommand(t.Context(), tc.args, io.Discard, io.Discard)
+			err := runCheckSubmissionCommand(tc.args, io.Discard, io.Discard)
 			if err == nil || errors.Is(err, errCheckSubmissionUsage) != tc.usage {
 				t.Fatalf("err %v, want usage %t", err, tc.usage)
 			}

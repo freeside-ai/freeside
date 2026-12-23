@@ -6,7 +6,6 @@
   ],
   "prompt_prose_tests": {
     "daemon/cmd/freesided/auth_adopt_test.go": 25,
-    "daemon/cmd/freesided/preflight_test.go": 31,
     "daemon/internal/claudeinference/driver_test.go": 8,
     "daemon/internal/engine/remediation_test.go": 6,
     "daemon/internal/engine/specification_test.go": 9,

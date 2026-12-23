@@ -66,10 +66,8 @@ lists only the names resolved against it. Entries are relative to
   decides which host launchers the daemon treats as its own build).
 - **Rig cleanup namespace:** `internal/wardname/` (the one definition of
   the runtime names rig cleanup and stale recovery may act on),
-  `internal/daemonlock/rig.go` (admits a bound name only through those
-  patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
-  and lineup probe networks a stale or held rig left, and decides which
-  remaining names reach a review journal).
+  and `internal/daemonlock/rig.go` (admits a bound name only through those
+  patterns).
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
   `internal/acp/` (decides which of an Antigravity session's calls run, and
@@ -176,9 +174,8 @@ lists only the names resolved against it. Entries are relative to
   that sets or clears it), `internal/domain/task_slot_verification.go` and
   `internal/store/task_slot_verification.go` (a task's setting that sends
   its cordoned candidates to the retired slot executor, where they are
-  refused, validated on every read),
-  `cmd/freesided/task_slot_verification.go` (the operator command that sets
-  or clears it), `internal/admissionauth/`
+  refused, validated on every read; no command sets it any more),
+  `internal/admissionauth/`
   (the admission and import authority, which re-checks a recorded
   admission, its path policy, its specification or production marker, and
   its commit author before the driver starts or imports, and its trust
@@ -211,9 +208,6 @@ lists only the names resolved against it. Entries are relative to
   `internal/daemoncompose/retired_ward_gate.go` (authenticates a finished
   ward run's export against its journal record, and refuses to cancel or
   recover a ward run),
-  `cmd/freesided/container_probes.go` (reads a setup token from its
-  credential volume and starts the Codex model probe's container for the
-  operator commands that still run one, and binds their names to the rig),
   `internal/exec/claude/spec.go` (the credential mount and a cordoned
   launch's arguments), `internal/exec/claude/conformance.go` (the proof
   launch for each cordoned launch and the judge whose verdict decides
@@ -251,17 +245,15 @@ lists only the names resolved against it. Entries are relative to
   installation token, decide where a token-bearing request may go, open
   the keystore, or choose which token source a component gets.
   `internal/specify/fetcher.go` (sends an issue-read token on in-scope
-  research fetches), `cmd/freesided/prelaunch.go` (builds an
-  issue-inspection token source and sends its token to read one issue),
-  and `internal/gitrun/runner.go` (`TransportBaseline`, which keeps the
-  token-bearing clone and publish git off redirects and credential
-  helpers). The commands that open the keystore and build the minter,
+  research fetches) and `internal/gitrun/runner.go` (`TransportBaseline`,
+  which keeps the token-bearing clone and publish git off redirects and
+  credential helpers). The commands that open the keystore and build the minter,
   janitor, or token source a component gets join them:
   `cmd/freesided/onboard.go`, `cmd/freesided/onboard_control.go` (validates
   in-daemon onboarding requests and serves the onboarding control route over
-  the running daemon's App authority, keystore, and janitor),
+  the running daemon's App authority, keystore, and janitor), and
   `cmd/freesided/setup.go` (also hands the registration code to the exchange
-  for the App key), and `cmd/freesided/preflight.go`.
+  for the App key).
   The App authority's single-writer gate joins them:
   `internal/daemoncompose/app_authority_gate.go` (`prod`'s start order,
   which takes the writer lock before it opens the keystore and runs
@@ -269,7 +261,10 @@ lists only the names resolved against it. Entries are relative to
   (lends an executing `prod`'s live App authority store, keystore, janitor,
   and scheduler to the onboarding control route, and cancels and joins running
   onboarding commands before releasing the writer lock), `internal/daemoncompose/execution_pause.go`
-  (releases a pause, after which `prod` never takes the lock), and
+  (releases a pause, after which `prod` never takes the lock),
+  `cmd/freesided/app_authority.go` (takes the writer lock for a deputy and
+  refuses while another daemon holds it), `cmd/freesided/prod_execution.go`
+  (reads whether `prod` runs a driver, which a deputy must refuse), and
   `cmd/freesided/execution_pause.go` (the operator commands and the
   control route that request and clear the pause). The project readiness
   evaluator joins them: `internal/daemoncompose/project_readiness.go`

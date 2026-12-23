@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -90,54 +89,18 @@ func TestOnboardRefusesWhileAnotherHolderHasTheAppAuthority(t *testing.T) {
 	}
 }
 
-func TestPrelaunchRefusesWhileAnotherHolderHasTheAppAuthority(t *testing.T) {
+func TestAcquireAppAuthorityNamesWhoLikelyHoldsIt(t *testing.T) {
 	t.Parallel()
-	f := newPrelaunchFixture(t)
-	held := t.TempDir()
-	holdAppAuthority(t, held)
-	f.host.authorityLock = func(string) (*publish.AuthorityWriterLock, error) { return acquireAppAuthority(held) }
-	record, body, _, err := f.run(t, f.args())
-	if err == nil || record.Passed {
-		t.Fatalf("prelaunch passed under a held lock\n%s", body)
-	}
-	if check := findPrelaunchCheck(record, prelaunchGroupRig, "app_authority_lock"); check.Status != compositionFailed ||
-		!strings.Contains(check.Fix, "freesided execution pause") {
-		t.Fatalf("app_authority_lock %+v, want failed with the pause named\n%s", check, body)
-	}
-	for _, name := range []string{"installed_daemon"} {
-		if check := findPrelaunchCheck(record, prelaunchGroupRig, name); check.Status != compositionNotRun {
-			t.Fatalf("%s %+v ran without the lock\n%s", name, check, body)
-		}
-	}
-	if check := findPrelaunchCheck(record, prelaunchGroupComposition, "composition"); check.Status != compositionNotRun {
-		t.Fatalf("composition %+v ran without the lock\n%s", check, body)
-	}
-	if record.ManifestDigest != nil {
-		t.Fatalf("a manifest was composed without the lock\n%s", body)
-	}
-}
-
-func TestStandalonePreflightReleasesTheLockItTakes(t *testing.T) {
-	t.Parallel()
-	state := t.TempDir()
-	_, _, _, release, err := selectRepositoryAuthority(t.Context(), preflightConfig{
-		PublicationStateDir: state, PublicationCredentialsDir: t.TempDir(),
-	}, time.Now())
-	if err == nil {
-		release()
-		t.Fatal("an empty keystore selected an App")
-	}
-	lock, err := publish.AcquireAuthorityWriterLock(state)
+	stateDir := t.TempDir()
+	held, err := acquireAppAuthority(stateDir)
 	if err != nil {
-		t.Fatalf("a failed selection kept its lock: %v", err)
+		t.Fatal(err)
 	}
-	_ = lock.Close()
-
-	holdAppAuthority(t, state)
-	_, _, _, _, err = selectRepositoryAuthority(t.Context(), preflightConfig{
-		PublicationStateDir: state, PublicationCredentialsDir: t.TempDir(),
-	}, time.Now())
-	if !errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
-		t.Fatalf("selection under a held lock = %v, want ErrAuthorityWriterLockHeld", err)
+	t.Cleanup(func() { _ = held.Close() })
+	_, err = acquireAppAuthority(stateDir)
+	if !errors.Is(err, publish.ErrAuthorityWriterLockHeld) ||
+		!strings.Contains(err.Error(), "an executing prod or a deputy run") ||
+		!strings.Contains(err.Error(), "freesided execution pause") {
+		t.Fatalf("second acquire = %v, want the held lock naming prod and the deputy", err)
 	}
 }

@@ -13,11 +13,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-func discoveredReport(ids ...string) ward.ModelReport {
-	report := ward.ModelReport{CLIBuild: "2.1.282 (Claude Code)"}
+func discoveredReport(ids ...string) runnerio.ModelReport {
+	report := runnerio.ModelReport{CLIBuild: "2.1.282 (Claude Code)"}
 	for _, id := range ids {
 		report.Models = append(report.Models, domain.DiscoveredModel{ID: id, DisplayName: id, EffortLevels: []string{}})
 	}
@@ -43,13 +42,13 @@ func TestDiscoverAfterEnrollment(t *testing.T) {
 
 	st := storetest.Open(t, dbPath, store.Options{})
 	var stderr bytes.Buffer
-	discoverAfterEnrollment(t.Context(), st, func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
-		return ward.ModelReport{}, errors.New("probe failed")
+	discoverAfterEnrollment(t.Context(), st, func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
+		return runnerio.ModelReport{}, errors.New("probe failed")
 	}, token, enrollment, &stderr)
 	if !strings.Contains(stderr.String(), "warning: model discovery for "+string(enrollment)) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
-	discoverAfterEnrollment(t.Context(), st, func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
+	discoverAfterEnrollment(t.Context(), st, func(context.Context, runnerio.SetupToken) (runnerio.ModelReport, error) {
 		return discoveredReport("opus"), nil
 	}, token, enrollment, &stderr)
 	if err := st.Close(); err != nil {

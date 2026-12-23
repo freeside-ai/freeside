@@ -122,9 +122,6 @@ func main() {
 		case "doctor":
 			runDoctorMain(os.Args[2:])
 			return
-		case "preflight":
-			runPreflightMain(os.Args[2:])
-			return
 		case "submit":
 			runSubmitMain(os.Args[2:])
 			return
@@ -182,9 +179,6 @@ func main() {
 		case "set-pool-limit":
 			runSetPoolLimitMain(os.Args[2:])
 			return
-		case "set-memory-budget":
-			runSetMemoryBudgetMain(os.Args[2:])
-			return
 		case "check-host":
 			runCheckHostMain(os.Args[2:])
 			return
@@ -193,9 +187,6 @@ func main() {
 			return
 		case "task-execution-mode":
 			runTaskExecutionModeMain(os.Args[2:])
-			return
-		case "task-slot-verification":
-			runTaskSlotVerificationMain(os.Args[2:])
 			return
 		case "execution-host":
 			runExecutionHostMain(os.Args[2:])
@@ -209,12 +200,6 @@ func main() {
 		case "settings":
 			runSettingsMain(os.Args[2:])
 			return
-		case "rig":
-			runRigMain(os.Args[2:])
-			return
-		case "macverify":
-			runMacverifyMain(os.Args[2:])
-			return
 		case "cordon":
 			os.Exit(cordonhost.Main(os.Args[2:], launcherBuildName()))
 		case "commit-plan":
@@ -223,14 +208,8 @@ func main() {
 		case "deputy":
 			runDeputyMain(os.Args[2:])
 			return
-		case "prelaunch":
-			runPrelaunchMain(os.Args[2:])
-			return
 		case "check-submission":
 			runCheckSubmissionMain(os.Args[2:])
-			return
-		case "probe-lineup":
-			runProbeLineupMain(os.Args[2:])
 			return
 		case "comprehension":
 			runComprehensionMain(os.Args[2:])
@@ -252,12 +231,6 @@ func main() {
 			return
 		case "publication-formats":
 			runPublicationFormatsMain(os.Args[2:])
-			return
-		case "swift-cache":
-			runSwiftCacheMain(os.Args[2:])
-			return
-		case "go-cache":
-			runGoCacheMain(os.Args[2:])
 			return
 		}
 	}
@@ -350,6 +323,10 @@ func main() {
 	flightRecorderFlag := flags.Bool("flight-recorder", false,
 		"enable runtime/trace.FlightRecorder (default on in dev and ephemeral, off in prod)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "freesided: %q is not a freesided command\n", flags.Arg(0))
 		os.Exit(2)
 	}
 	flightRecorderSet := false

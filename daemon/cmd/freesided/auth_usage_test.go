@@ -14,10 +14,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const usageManifest = domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -154,14 +154,14 @@ func TestAuthRefreshUsageNeedsTheDaemon(t *testing.T) {
 
 type blockingUsageCollector struct {
 	mu       sync.Mutex
-	requests []ward.UsageCollectionRequest
+	requests []runnerio.UsageCollectionRequest
 	called   chan struct{}
 	release  chan struct{}
 }
 
 func (c *blockingUsageCollector) CollectUsage(
-	ctx context.Context, request ward.UsageCollectionRequest,
-) (ward.UsageCollection, error) {
+	ctx context.Context, request runnerio.UsageCollectionRequest,
+) (runnerio.UsageCollection, error) {
 	c.mu.Lock()
 	c.requests = append(c.requests, request)
 	c.mu.Unlock()
@@ -169,9 +169,9 @@ func (c *blockingUsageCollector) CollectUsage(
 	select {
 	case <-c.release:
 	case <-ctx.Done():
-		return ward.UsageCollection{}, ctx.Err()
+		return runnerio.UsageCollection{}, ctx.Err()
 	}
-	return ward.UsageCollection{
+	return runnerio.UsageCollection{
 		Availability: domain.AvailabilitySupported,
 		Windows: []domain.WindowReading{{
 			Window: "five_hour", EnrollmentID: request.Enrollment.ID, Generation: request.Generation,
@@ -208,7 +208,7 @@ func TestAuthUsageCommandsUseTheRunningDaemon(t *testing.T) {
 	h, err := run(t.Context(), nil, config{
 		Environment: environmentEphemeral, DBPath: dbPath, ListenAddr: "127.0.0.1:0",
 		seams: daemoncompose.StartSeams{
-			UsageCollectors: map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientCodexCLI: collector},
+			UsageCollectors: map[domain.HarnessClientKind]runnerio.UsageCollector{domain.HarnessClientCodexCLI: collector},
 		},
 	})
 	if err != nil {

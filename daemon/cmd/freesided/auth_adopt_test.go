@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -23,7 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
@@ -245,22 +243,6 @@ func (f *authAdoptFixture) run(t *testing.T, args []string) (authAdoptReport, []
 		}
 	}
 	return report, stdout.Bytes(), err
-}
-
-func gitForAdoptTest(t *testing.T, dir string, stdin []byte, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...) //nolint:gosec // G204: fixed test arguments
-	cmd.Dir = dir
-	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Env = append(gitenv.Scrubbed(),
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 var (
@@ -1155,13 +1137,10 @@ func TestAuthAdoptClaudeReviewer(t *testing.T) {
 		}
 	}
 
-	revision, err := treeRevision(tree)
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.withStore(t, func(st *store.Store) {
 		now := time.Now().UTC()
-		got, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSetupToken, false, now)
+		cfg := daemoncompose.ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: runnerio.CodexAuthSetupToken}
+		got, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
 		if err != nil {
 			t.Fatalf("resolve the Claude reviewer: %v", err)
 		}
@@ -1170,21 +1149,12 @@ func TestAuthAdoptClaudeReviewer(t *testing.T) {
 			got.ReviewModel != adoptClaudeReviewModel || got.ReviewReasoningEffort != "high" {
 			t.Fatalf("Claude reviewer selection = %+v", got)
 		}
-		cfg := daemoncompose.ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: runnerio.CodexAuthSetupToken}
-		daemon, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
-		if err != nil || daemon.ReviewProvider != got.ReviewProvider ||
-			daemon.ReviewAuthIdentityID != "claude-review" || daemon.ReviewModel != adoptClaudeReviewModel {
-			t.Fatalf("daemon review selection = %+v, %v", daemon, err)
-		}
 		for _, mode := range []runnerio.CodexAuthMode{runnerio.CodexAuthSubscription, runnerio.CodexAuthAPIKey} {
-			_, err := resolvePreflightAgents(ctx, st, tree, revision, mode, false, now)
+			cfg.ReviewAuthMode = mode
+			_, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
 			var mismatch *daemoncompose.ReviewProviderMismatch
 			if !errors.As(err, &mismatch) || !errors.Is(err, engine.ErrAgentNotAdmissible) {
 				t.Fatalf("Claude reviewer under %s = %v", mode, err)
-			}
-			cfg.ReviewAuthMode = mode
-			if _, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now); !errors.As(err, &mismatch) {
-				t.Fatalf("daemon Claude reviewer under %s = %v", mode, err)
 			}
 		}
 	})
@@ -1303,12 +1273,6 @@ func TestAuthAdoptSecondWriter(t *testing.T) {
 	if got, want := lineupRoles(tree), lineupRoles(loadAdoptedPatch(t, onePatch)); !slices.Equal(got, want) {
 		t.Fatalf("lineup = %v, want the one-writer lineup %v", got, want)
 	}
-	f.withStore(t, func(st *store.Store) {
-		if volume, err := resolvePreflightSecondWriter(ctx, st, "claude-second"); err != nil || volume != adoptSecondVolume {
-			t.Fatalf("second writer volume = %q, %v; want %q", volume, err, adoptSecondVolume)
-		}
-	})
-
 	rerun, _, err := f.run(t, f.secondWriterArgs())
 	if err != nil {
 		t.Fatalf("second adopt: %v", err)

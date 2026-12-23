@@ -141,7 +141,7 @@ func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	h = p.start(t)
 	requireOnlyDriverlessCard(t, h, "execution_paused", true)
 	requireLockFree(t, p.stateDir)
-	mode, running, err := newProductionRigHost().ProdExecution(t.Context(), p.dbPath)
+	mode, running, err := probeProdExecution(t.Context(), p.dbPath)
 	if err != nil || !running || mode != executionDisabled {
 		t.Fatalf("probe = %q, running %t, %v; want disabled, running", mode, running, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -641,5 +642,39 @@ func TestMainKeepsTheCheckSubmissionCaseLineThatExitRootGreps(t *testing.T) {
 	}
 	if !strings.Contains(string(source), "\t\tcase \"check-submission\":\n") {
 		t.Fatal(`main.go lacks the exact line case "check-submission": that scripts/exit-root.sh greps for`)
+	}
+}
+
+func TestMainRefusesRemovedCommandsBeforeStartingADaemon(t *testing.T) {
+	t.Parallel()
+	const argumentsEnv = "FREESIDE_TEST_REMOVED_COMMAND"
+	if command := os.Getenv(argumentsEnv); command != "" {
+		os.Args = append(append([]string{"freesided"}, strings.Fields(command)...), "-db", "unopened.db")
+		main()
+		return
+	}
+	for _, command := range []string{
+		"preflight", "prelaunch", "probe-lineup", "rig", "set-memory-budget",
+		"task-slot-verification", "macverify", "swift-cache", "go-cache", "auth check-volume",
+	} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			cmd := exec.Command(os.Args[0], "-test.run=^TestMainRefusesRemovedCommandsBeforeStartingADaemon$") //nolint:gosec // G204: the test reexecutes its own binary with fixed arguments
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), argumentsEnv+"="+command, "HOME="+dir)
+			output, err := cmd.CombinedOutput()
+			want := `"` + command + `" is not a freesided command`
+			if verb, ok := strings.CutPrefix(command, "auth "); ok {
+				want = `unknown auth command "` + verb + `"`
+			}
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(string(output), want) {
+				t.Fatalf("%s = %v, %s; want exit 2 naming the command", command, err, output)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("%s left %v in its home (%v), want nothing", command, entries, err)
+			}
+		})
 	}
 }

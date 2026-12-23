@@ -89,7 +89,7 @@ func TestProdServesDriverlessBesideADeputy(t *testing.T) {
 			if !found {
 				t.Fatalf("cards %v lack %s", codes, tc.wantCode)
 			}
-			mode, running, err := newProductionRigHost().ProdExecution(t.Context(), dbPath)
+			mode, running, err := probeProdExecution(t.Context(), dbPath)
 			if err != nil || !running || mode != executionDisabled {
 				t.Fatalf("probe = %q, running %t, %v; want disabled, running", mode, running, err)
 			}

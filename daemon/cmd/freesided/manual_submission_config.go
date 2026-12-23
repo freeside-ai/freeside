@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -22,14 +21,6 @@ type manualSubmissionProject struct {
 	ProjectID    domain.ProjectID              `json:"project_id"`
 	PolicyKeys   []domain.PolicyKey            `json:"policy_keys"`
 	CommitAuthor engine.ProductionCommitAuthor `json:"commit_author"`
-}
-
-func loadManualSubmissionConfig(path string) (func(domain.ProjectID) (engine.ManualInitiator, bool), error) {
-	projects, err := readManualSubmissionProjects(path, nil)
-	if err != nil {
-		return nil, err
-	}
-	return daemoncompose.ManualInitiatorLookup(projects), nil
 }
 
 func readManualSubmissionProjects(

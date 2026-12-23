@@ -39,11 +39,7 @@
 //
 // The start checks look up git on PATH alone because launchd's default PATH
 // includes /usr/bin, where macOS keeps git once the command line tools are
-// installed. CheckImageInStore, which only operator commands call, runs
-// `container image inspect` against the local container store only, with no
-// rig lease and no registry pull: a
-// pinned digest whose seeding registry is gone fails the check instead of
-// pulling again.
+// installed.
 //
 // Each forward's local socket sits in a short directory of its own,
 // <stateDir>/hosts/, to fit the sun_path limit cordon describes. TCP

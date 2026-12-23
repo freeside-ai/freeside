@@ -309,10 +309,6 @@ func TestControlRefusesHeldLockWithoutSocket(t *testing.T) {
 			t.Fatalf("%s held lock error = %v", name, err)
 		}
 	}
-	inspection := (productionPreflightEnvironment{}).InspectDatabase(ctx, preflightConfig{DBPath: dbPath}, "")
-	if !errors.Is(inspection.OpenError, daemonlock.ErrAlreadyRunning) {
-		t.Fatalf("preflight inspection error = %v", inspection.OpenError)
-	}
 }
 
 func TestControlRejectsAnotherDatabaseAtSocket(t *testing.T) {
@@ -473,9 +469,8 @@ func TestControlSnapshotPreservesRequestedRecipes(t *testing.T) {
 
 func TestProdExecutionProbeFailsClosed(t *testing.T) {
 	t.Parallel()
-	host := newProductionRigHost()
 	t.Run("no advertisement", func(t *testing.T) {
-		mode, running, err := host.ProdExecution(t.Context(), filepath.Join(t.TempDir(), "freeside.db"))
+		mode, running, err := probeProdExecution(t.Context(), filepath.Join(t.TempDir(), "freeside.db"))
 		if err != nil || running || mode != "" {
 			t.Fatalf("probe = %q, running %t, %v; want not running", mode, running, err)
 		}
@@ -486,13 +481,13 @@ func TestProdExecutionProbeFailsClosed(t *testing.T) {
 		if err := os.WriteFile(dbPath+".control.json", []byte(advertisement), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := host.ProdExecution(t.Context(), dbPath); err == nil {
+		if _, _, err := probeProdExecution(t.Context(), dbPath); err == nil {
 			t.Fatal("probe accepted an advertisement whose socket is gone")
 		}
 	})
 	t.Run("daemon without the read", func(t *testing.T) {
 		p, _ := startPairingControlTest(t, nil)
-		if _, _, err := host.ProdExecution(t.Context(), p.dbPath); err == nil {
+		if _, _, err := probeProdExecution(t.Context(), p.dbPath); err == nil {
 			t.Fatal("probe accepted a daemon that does not serve the execution read")
 		}
 	})

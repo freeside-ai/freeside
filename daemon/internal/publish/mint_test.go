@@ -526,15 +526,18 @@ func TestNewMinterTrimsATrailingSlashFromItsBaseURL(t *testing.T) {
 		if r.URL.Path != "/app/installations/777/access_tokens" {
 			t.Errorf("mint path = %q, want no doubled separator", r.URL.Path)
 		}
-		writeFilingTokenResponse(t, w, map[string]string{"issues": "read", "metadata": "read"})
+		fixture, err := os.ReadFile(filepath.Join("testdata", "token-response.json"))
+		if err != nil {
+			t.Errorf("read fixture: %v", err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(fixture)
 	})
 	defer srv.Close()
-	minter := publish.NewMinter(newRegisteredKeystore(t), srv.Client(), srv.URL+"/", &captureRecorder{}, nil, fixedNow)
-	source := publish.NewIssueInspectionTokenSource(
-		minter, &onboardingAuthoritySource{authority: trustedIssueInspectionAuthority()},
-		fixtureAppID, fixtureRepositoryID,
+	minter := newCoveredMinter(
+		newRegisteredKeystore(t), srv.Client(), srv.URL+"/", &captureRecorder{}, conformantTrust(t), fixedNow,
 	)
-	if _, err := source.Token(context.Background(), testTrustRepo); err != nil {
+	if _, err := minter.MintInstallationToken(context.Background(), testTrustRepo); err != nil {
 		t.Fatal(err)
 	}
 }

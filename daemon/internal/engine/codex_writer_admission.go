@@ -16,13 +16,6 @@ func isCodexWriter(agent RoleAgent, launch domain.LaunchSpec) bool {
 	return launch.Writer && agent.Enrollment.HarnessClient == domain.HarnessClientCodexCLI
 }
 
-func ValidateWriterJoin(
-	role domain.RoleName, agent RoleAgent, adapter domain.AdapterFragment, launch domain.LaunchSpec,
-) error {
-	_, err := checkCodexWriterJoin(role, agent, adapter, launch)
-	return err
-}
-
 func checkCodexWriterJoin(
 	role domain.RoleName, agent RoleAgent, adapter domain.AdapterFragment, launch domain.LaunchSpec,
 ) (domain.AdmissionCheck, error) {

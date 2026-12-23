@@ -74,27 +74,6 @@ type validatedInstallationAuthority struct {
 	quarantined   map[int64]struct{}
 }
 
-func InstallationAuthorityAllowsRepository(
-	app AppCredentials,
-	snapshot InstallationAuthority,
-	repositoryID int64,
-	now time.Time,
-) (bool, error) {
-	if repositoryID <= 0 {
-		return false, errors.New("repository id is not positive")
-	}
-	validated, err := validateInstallationAuthority(app, snapshot, now.UTC())
-	if err != nil {
-		return false, err
-	}
-	for _, binding := range validated.trusted {
-		if slices.Contains(binding.repositoryIDs, repositoryID) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func validateInstallationAuthority(
 	app AppCredentials,
 	snapshot InstallationAuthority,

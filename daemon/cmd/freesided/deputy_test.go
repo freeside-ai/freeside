@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
@@ -288,6 +289,41 @@ func TestRunDeputyStartsWithoutSettingsJSONHoldsLockAndServesDriverless(t *testi
 	}
 }
 
+func putLegacyDeputyPreflightCard(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		state, err := tx.ServerState(ctx)
+		if err != nil {
+			return err
+		}
+		subject := domain.Subject{Type: domain.SubjectSystem, ID: "daemon"}
+		names, err := tx.DisplayNamesFor(ctx, "project-system", subject)
+		if err != nil {
+			return err
+		}
+		createdAt := deputyTestNow().UTC()
+		posture := domain.HealthPostureBlocking
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID:        domain.ItemID(fmt.Sprintf("%s%d", deputyPreflightItemPrefix, state.Revision+1)),
+			ProjectID: "project-system", Subject: subject,
+			Type: domain.AttentionSystemHealth, Priority: domain.PriorityNormal,
+			Reason:            "The deputy's start-up checks failed, so agent execution stays disabled: images. pull the images. This card closes on the next deputy start whose start-up checks pass; Acknowledge leaves it open.",
+			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+			HealthDiagnostic:  &domain.HealthDiagnostic{Code: "deputy_preflight_failed", Impairs: domain.ImpairedCapabilityUnattendedAdmission},
+			DisplayNames:      names, ItemVersion: 1,
+			InterruptionClass: domain.InterruptionExceptional,
+			CreatedAt:         &createdAt, Posture: &posture, Status: domain.StatusOpen,
+		}, nil)
+		if err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, item)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 //nolint:paralleltest // Serial: newDeputyRunFixture sets HOME with t.Setenv.
 func TestRunDeputyConcludesLegacyPreflightCardsAtStart(t *testing.T) {
 	f := newDeputyRunFixture(t)
@@ -469,181 +505,6 @@ func TestRecordDeputyIdentitiesRefusesAStrayClaudeIdentity(t *testing.T) {
 			t.Fatalf("a Claude reviewer the settings name: %v", err)
 		}
 	})
-}
-
-func TestDeputyDaemonSettingsMatchesDownstreamRefusals(t *testing.T) {
-	t.Parallel()
-	noTailscale := func() ([]netip.Addr, error) { return nil, nil }
-	manual := func(s loadedDeputySettings, _ deputyPaths) error {
-		_, err := loadManualSubmissionConfig(s.ManualSubmissionConfig)
-		return err
-	}
-	listener := func(s loadedDeputySettings, _ deputyPaths) error {
-		_, err := daemonshell.ResolveListenAddress(s.Listen, noTailscale)
-		return err
-	}
-	claudeConfig := func(s loadedDeputySettings, paths deputyPaths) error {
-		return deputyClaudeDriverConfig(s, paths, "").Validate()
-	}
-	prompts := func(s loadedDeputySettings, paths deputyPaths) error {
-		_, err := daemoncompose.ReadPromptPackages(deputyClaudeDriverConfig(s, paths, ""))
-		return err
-	}
-	type refusal struct {
-		name       string
-		edit       func(*testing.T, *loadedDeputySettings)
-		downstream func(loadedDeputySettings, deputyPaths) error
-		want       string
-	}
-	cases := []refusal{
-		{"malformed manual config", func(t *testing.T, s *loadedDeputySettings) {
-			s.ManualSubmissionConfig = filepath.Join(t.TempDir(), "manual.json")
-			if err := os.WriteFile(s.ManualSubmissionConfig, []byte("{"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}, manual, "manual submission config: unexpected end of JSON input"},
-		{"missing manual config", func(t *testing.T, s *loadedDeputySettings) {
-			s.ManualSubmissionConfig = filepath.Join(t.TempDir(), "missing.json")
-		}, manual, "no such file"},
-		{"unsupported listener", func(_ *testing.T, s *loadedDeputySettings) {
-			s.Listen = "192.0.2.10:7340"
-		}, listener, "non-loopback, non-Tailscale"},
-		{"unclean agent tree", func(_ *testing.T, s *loadedDeputySettings) {
-			s.AgentTree.Checkout = "/src/../tree"
-		}, claudeConfig, "-agent-tree must be a clean absolute path"},
-		{"unclean review input", func(_ *testing.T, s *loadedDeputySettings) {
-			s.Review.InputRoot = "/review/../inputs"
-		}, claudeConfig, "-review-input-root must be a clean absolute path"},
-		{"qualified base ref", func(_ *testing.T, s *loadedDeputySettings) {
-			s.Repository.BaseRef = "refs/heads/main"
-		}, claudeConfig, "-base-ref is not a valid transport branch"},
-	}
-	for _, field := range []struct {
-		name string
-		path func(*loadedDeputySettings) *string
-	}{
-		{"implementation", func(s *loadedDeputySettings) *string { return &s.Prompts.PromptPackage }},
-		{"specification", func(s *loadedDeputySettings) *string { return &s.Prompts.SpecificationPromptPackage }},
-		{"remediation", func(s *loadedDeputySettings) *string { return &s.Prompts.RemediationPromptPackage }},
-	} {
-		for _, failure := range []string{"missing", "unreadable", "empty", "wrong role"} {
-			want := field.name + " prompt package"
-			switch failure {
-			case "missing":
-				want = "no such file"
-			case "unreadable":
-				want = "is a directory"
-			case "empty":
-				want = "is empty"
-			case "wrong role":
-				switch field.name {
-				case "implementation":
-					want = "implementation prompt package enables"
-				case "specification":
-					want = "prompt package roles: specification prompt package does not enable"
-				default:
-					want = "remediation prompt package roles: specification prompt package does not enable"
-				}
-			}
-			cases = append(cases, refusal{
-				name: field.name + " " + failure, downstream: prompts, want: want,
-				edit: func(t *testing.T, s *loadedDeputySettings) {
-					path := field.path(s)
-					switch failure {
-					case "missing":
-						*path = filepath.Join(t.TempDir(), "missing.md")
-					case "unreadable":
-						*path = t.TempDir()
-					case "empty", "wrong role":
-						body := []byte{}
-						if failure == "wrong role" {
-							body = []byte("No prior artifacts.\n")
-							if field.name == "implementation" {
-								body = []byte(priorArtifactsTestDirective + "Wrong role.\n")
-							}
-						}
-						if err := os.WriteFile(*path, body, 0o600); err != nil {
-							t.Fatal(err)
-						}
-					}
-				},
-			})
-		}
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			settings := deputyDaemonSettingsFixture(t)
-			paths := newDeputyPaths(filepath.Join(t.TempDir(), "daemon"))
-			if err := checkDeputyDaemonSettings(settings, paths, noTailscale); err != nil {
-				t.Fatalf("valid fixture refused: %v", err)
-			}
-			tc.edit(t, &settings)
-			early := checkDeputyDaemonSettings(settings, paths, noTailscale)
-			downstream := tc.downstream(settings, paths)
-			for name, err := range map[string]error{"early": early, "downstream": downstream} {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("%s error %v, want %q", name, err, tc.want)
-				}
-			}
-			if !strings.HasPrefix(early.Error(), "settings: ") || !strings.Contains(early.Error(), downstream.Error()) {
-				t.Fatalf("early refusal %v lost downstream reason %v", early, downstream)
-			}
-		})
-	}
-}
-
-func TestDeputyDaemonSettingsRefusesAnUnbackedExecutionMode(t *testing.T) {
-	t.Parallel()
-	cordon := &domain.CordonSettings{
-		AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("c", 64), Projects: "/Users/run/projects",
-	}
-	launcher := &domain.ExecutionHostLauncherSettings{Socket: "/var/run/freeside/launcher.sock"}
-	cases := []struct {
-		name     string
-		mode     domain.ExecutionMode
-		cordon   *domain.CordonSettings
-		launcher *domain.ExecutionHostLauncherSettings
-		refused  bool
-	}{
-		{name: "unset mode, no backend", refused: true},
-		{name: "cordoned mode, no backend", mode: domain.ExecutionModeCordoned, refused: true},
-		{name: "cordoned mode, local cordon", mode: domain.ExecutionModeCordoned, cordon: cordon},
-		{name: "cordoned mode, launcher only", mode: domain.ExecutionModeCordoned, launcher: launcher},
-		{name: "unset mode, local cordon", cordon: cordon},
-		{name: "ward mode, no backend", mode: domain.ExecutionModeWard},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			settings := deputyDaemonSettingsFixture(t)
-			settings.Repository.ExecutionMode = tc.mode
-			settings.Cordon = tc.cordon
-			settings.ExecutionHostLauncher = tc.launcher
-			paths := newDeputyPaths(filepath.Join(t.TempDir(), "daemon"))
-			err := checkDeputyDaemonSettings(settings, paths, func() ([]netip.Addr, error) { return nil, nil })
-			if !tc.refused {
-				if err != nil {
-					t.Fatalf("backed execution mode refused: %v", err)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatal("unbacked execution mode accepted")
-			}
-			if !strings.HasPrefix(err.Error(), "settings: ") {
-				t.Fatalf("refusal %q lacks the settings prefix", err)
-			}
-			for _, want := range []string{
-				"no cordoned backend is configured", "repository.execution_mode",
-				string(domain.ExecutionModeWard), "cordon", "execution_host_launcher",
-			} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("refusal %q does not name %q", err, want)
-				}
-			}
-		})
-	}
 }
 
 func TestDeputyDaemonConfigUsesStoredExecutionAndHeldLock(t *testing.T) {

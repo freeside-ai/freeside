@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -25,6 +24,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
+
+func mustRoutedReviewProvider(client domain.HarnessClientKind) reviewjournal.RoutedReviewProvider {
+	provider, ok := reviewjournal.LookupRoutedReviewProvider(client)
+	if !ok {
+		panic("no routed review provider for " + string(client))
+	}
+	return provider
+}
 
 func flagEraReviewConfig() daemoncompose.ClaudeDriverConfig {
 	return daemoncompose.ClaudeDriverConfig{
@@ -92,41 +99,6 @@ func TestLineupResolvedReviewDigestsEqualTheFlagEraDigests(t *testing.T) {
 		[]byte(string(gotReview)+"\n"+string(gotShadow.Runtime)+"\n"+string(gotShadow.Approval)+"\n"))
 }
 
-func TestPreflightResolvesTheAdoptedLineup(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAuthAdoptFixture(t)
-	_, patch, err := f.run(t, f.args())
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	tree := loadAdoptedPatch(t, patch)
-	revision := domain.Digest("sha256:" + strings.Repeat("4", 64))
-	f.withStore(t, func(st *store.Store) {
-		now := time.Now().UTC()
-		got, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, false, now)
-		want := preflightAgentSelection{
-			LineupRevision: revision, AuthIdentityID: "claude-main", AuthVolume: adoptClaudeVolume,
-			ReviewProvider:       mustRoutedReviewProvider(domain.HarnessClientCodexCLI),
-			ReviewAuthIdentityID: "codex-review", ReviewCostOwner: "review-operator",
-			ReviewModel: "gpt-fixture-1", ReviewReasoningEffort: "high",
-		}
-		if err != nil || got != want {
-			t.Fatalf("preflight agents = %+v, %v; want %+v", got, err, want)
-		}
-		_, err = resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSetupToken, false, now)
-		var mismatch *daemoncompose.ReviewProviderMismatch
-		if !errors.As(err, &mismatch) || !errors.Is(err, engine.ErrAgentNotAdmissible) {
-			t.Fatalf("Codex reviewer under setup_token = %v", err)
-		}
-		_, err = resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, true, now)
-		var failure *daemoncompose.RoleAdmissionError
-		if !errors.As(err, &failure) || failure.Role != domain.RoleShadowReviewer {
-			t.Fatalf("preflight agents with the shadow arm on = %v", err)
-		}
-	})
-}
-
 func TestReviewLaunchSendsTheHarnessNativeEffort(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -147,11 +119,6 @@ func TestReviewLaunchSendsTheHarnessNativeEffort(t *testing.T) {
 		got, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("lineup-resolved configuration = %+v, %v; want %+v", got, err, want)
-		}
-		agents, err := resolvePreflightAgents(ctx, st, tree, domain.Digest("sha256:"+strings.Repeat("4", 64)), runnerio.CodexAuthSubscription, true, now)
-		if err != nil || agents.ReviewModel != want.ReviewModel || agents.ReviewReasoningEffort != "xhigh" ||
-			agents.ShadowReviewModel != want.ShadowReviewModel || agents.ShadowReviewReasoningEffort != "max" {
-			t.Fatalf("preflight agents = %+v, %v", agents, err)
 		}
 	})
 }
@@ -202,35 +169,6 @@ func TestReviewRoleNeedsAModelAndAnEffort(t *testing.T) {
 		if _, err := daemoncompose.ResolveReviewSelection(ctx, st, old, flagEraReviewConfig(), now); !errors.As(err, &failure) ||
 			failure.Role != domain.RoleReviewer {
 			t.Fatalf("startup selection on the edited tree = %v", err)
-		}
-		_, err := resolvePreflightAgents(ctx, st, old, domain.Digest("sha256:"+strings.Repeat("4", 64)), runnerio.CodexAuthSubscription, true, now)
-		if !errors.As(err, &failure) || failure.Role != domain.RoleReviewer {
-			t.Fatalf("preflight agents on the edited tree = %v", err)
-		}
-	})
-}
-
-func TestPreflightResolvesAWriterLinesSelection(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAuthAdoptFixture(t)
-	_, patch, err := f.run(t, f.args())
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	tree := loadAdoptedPatch(t, patch)
-	tree.Lineup = slices.Clone(tree.Lineup)
-	for i := range tree.Lineup {
-		if domain.RoleName(tree.Lineup[i].Key) == domain.RoleRemediator {
-			tree.Lineup[i].Selection.Names.Effort = "no-such-effort"
-		}
-	}
-	f.withStore(t, func(st *store.Store) {
-		_, err := resolvePreflightAgents(ctx, st, tree, domain.Digest("sha256:"+strings.Repeat("4", 64)),
-			runnerio.CodexAuthSubscription, false, time.Now().UTC())
-		var failure *daemoncompose.RoleAdmissionError
-		if !errors.As(err, &failure) || failure.Role != domain.RoleRemediator || !strings.Contains(err.Error(), "no-such-effort") {
-			t.Fatalf("preflight agents with an unsendable remediator effort = %v", err)
 		}
 	})
 }
@@ -296,6 +234,24 @@ func TestReviewSelectionFailsClosed(t *testing.T) {
 			cfg.OperatingMode = domain.ModeAttendedDev
 			if got, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now); err != nil || !reflect.DeepEqual(got, cfg) {
 				t.Fatalf("attended daemon resolved a review role: %+v, %v", got, err)
+			}
+		})
+	})
+
+	t.Run("a Codex reviewer under setup_token", func(t *testing.T) {
+		f := newAuthAdoptFixture(t)
+		_, patch, err := f.run(t, f.args())
+		if err != nil {
+			t.Fatalf("auth adopt: %v", err)
+		}
+		tree := loadAdoptedPatch(t, patch)
+		f.withStore(t, func(st *store.Store) {
+			cfg := flagEraReviewConfig()
+			cfg.ReviewAuthMode = runnerio.CodexAuthSetupToken
+			_, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
+			var mismatch *daemoncompose.ReviewProviderMismatch
+			if !errors.As(err, &mismatch) || !errors.Is(err, engine.ErrAgentNotAdmissible) {
+				t.Fatalf("Codex reviewer under setup_token = %v", err)
 			}
 		})
 	})
@@ -986,10 +942,6 @@ func TestReviewSelectionOnAMarkedGeneration(t *testing.T) {
 				if !errors.Is(err, domain.ErrGenerationIntegrityMarked) || !reflect.DeepEqual(refused, domain.ReviewAdmission{}) {
 					t.Fatalf("marked review admission = %+v, %v", refused, err)
 				}
-				_, err = resolvePreflightAgents(ctx, st, tree, req.Admission.AgentBinding.LineupRevision, runnerio.CodexAuthSubscription, true, at)
-				if !errors.As(err, &marked) || marked.Mark != mark {
-					t.Fatalf("marked preflight resolution = %v", err)
-				}
 				broken := tree
 				broken.Lineup = slices.Clone(tree.Lineup)
 				for i := range broken.Lineup {
@@ -1149,21 +1101,6 @@ func TestReviewFlags(t *testing.T) {
 	}
 	for _, removed := range removedReviewFlags {
 		if _, err := parse(append(slices.Clone(args), removed, "value")); err == nil ||
-			!strings.Contains(err.Error(), "flag provided but not defined") {
-			t.Fatalf("removed flag %s: err = %v, want it unknown", removed, err)
-		}
-	}
-}
-
-func TestPreflightRefusesTheRemovedReviewFlags(t *testing.T) {
-	t.Parallel()
-	args, _ := preflightFixture(t)
-	if _, err := parsePreflightConfig(args, &bytes.Buffer{}); err != nil {
-		t.Fatalf("fixture command line: %v", err)
-	}
-	for _, removed := range removedReviewFlags {
-		var stderr bytes.Buffer
-		if _, err := parsePreflightConfig(append(slices.Clone(args), removed, "value"), &stderr); err == nil ||
 			!strings.Contains(err.Error(), "flag provided but not defined") {
 			t.Fatalf("removed flag %s: err = %v, want it unknown", removed, err)
 		}

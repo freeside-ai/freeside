@@ -589,20 +589,3 @@ func storeRevision(t *testing.T, st *store.Store) int64 {
 	}
 	return revision
 }
-
-func callLinesNamingNoModel(t *testing.T, tree agenttree.Tree) agenttree.Tree {
-	t.Helper()
-	tree.Lineup = slices.Clone(tree.Lineup)
-	moved := false
-	for i, line := range tree.Lineup {
-		if slices.Contains(agentbaseline.JudgmentRoles(), domain.RoleName(line.Key)) {
-			names := &tree.Lineup[i].Selection.Names
-			names.Model, names.Effort = domain.ClaudeCodeNativeDefaultRouteModelID, string(domain.EffortHarnessDefault)
-			moved = true
-		}
-	}
-	if !moved {
-		t.Fatal("the adopted lineup has no judgment line")
-	}
-	return tree
-}

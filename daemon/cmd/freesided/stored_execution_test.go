@@ -171,7 +171,7 @@ func TestInstalledDaemonServesDriverlessWhenItsSettingsStopIt(t *testing.T) {
 				}
 			}
 			requireLockFree(t, f.appState)
-			mode, running, err := newProductionRigHost().ProdExecution(t.Context(), f.dbPath)
+			mode, running, err := probeProdExecution(t.Context(), f.dbPath)
 			if err != nil || !running || mode != executionDisabled {
 				t.Fatalf("probe = %q, running %t, %v; want disabled, running", mode, running, err)
 			}
@@ -222,7 +222,7 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 			if !tc.lockHeld {
 				requireLockFree(t, f.appState)
 			}
-			mode, running, err := newProductionRigHost().ProdExecution(t.Context(), f.dbPath)
+			mode, running, err := probeProdExecution(t.Context(), f.dbPath)
 			if err != nil || !running || mode != executionDisabled {
 				t.Fatalf("probe = %q, running %t, %v; want disabled, running", mode, running, err)
 			}
@@ -487,28 +487,22 @@ func TestInstalledDaemonAdvertisesExecutionOnlyWhileItsDriverRuns(t *testing.T) 
 				t.Fatal(err)
 			}
 
-			probe := newProductionRigHost().ProdExecution
 			want := executionDisabled
 			if state.Runs() {
 				want = executionClaude
 			}
-			if mode, running, err := probe(t.Context(), f.dbPath); err != nil || !running || mode != want {
+			if mode, running, err := probeProdExecution(t.Context(), f.dbPath); err != nil || !running || mode != want {
 				t.Fatalf("probe = %q, running %t, %v; want %q, running", mode, running, err, want)
 			}
-			err = checkProdDriverless(t.Context(), probe, f.appState)
-			manifest := compositionManifest{Checks: []compositionCheck{{Name: "prod_execution", Status: compositionNotRun}}}
-			passed := evaluateProdExecution(t.Context(), &manifest, preflightConfig{PublicationStateDir: f.appState},
-				newProductionPreflightEnvironment())
+			err = checkProdDriverless(t.Context(), probeProdExecution, f.appState)
 			if state.Runs() {
-				if err == nil || !strings.Contains(err.Error(), "-driver claude") || passed {
-					t.Fatalf("beside an executing installed daemon: checkProdDriverless %v, prod_execution passed %t",
-						err, passed)
+				if err == nil || !strings.Contains(err.Error(), "-driver claude") {
+					t.Fatalf("beside an executing installed daemon: checkProdDriverless %v", err)
 				}
 				return
 			}
-			if err != nil || !passed {
-				t.Fatalf("beside a driverless installed daemon: checkProdDriverless %v, prod_execution passed %t",
-					err, passed)
+			if err != nil {
+				t.Fatalf("beside a driverless installed daemon: checkProdDriverless %v", err)
 			}
 		})
 	}

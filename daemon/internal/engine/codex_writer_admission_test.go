@@ -326,23 +326,16 @@ func TestCodexImplementerRefusesAnAdapterOtherThanThePin(t *testing.T) {
 
 func TestCodexWriterRunsOnlyTheImplementerRole(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	f := newCodexWriterFixture(t, agentTestAt.Add(48*time.Hour), codexWriterPass(t))
 	implementer, err := lineupLine(f.selection.Tree, domain.RoleImplementer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	codex := implementer.TaskLineSelection()
-	if err := CheckTaskLineSelection(ctx, f.store, f.selection.Tree, f.selection.Launch,
-		domain.RoleImplementer, codex); err != nil {
-		t.Fatalf("task line on the implementer = %v, want it accepted", err)
+	if _, err := f.resolveCodex(t, domain.RoleImplementer, domain.BackendCordonedHostProcess); err != nil {
+		t.Fatalf("the implementer's Codex writer = %v, want it accepted", err)
 	}
 	for _, role := range []domain.RoleName{domain.RoleSpecifier, domain.RoleRemediator} {
 		t.Run(string(role), func(t *testing.T) {
-			if err := CheckTaskLineSelection(ctx, f.store, f.selection.Tree, f.selection.Launch,
-				role, codex); !errors.Is(err, errCodexWriterRefused) {
-				t.Fatalf("task line on the %s = %v, want the Codex writer refusal", role, err)
-			}
 			moved := f.clone()
 			tree := moved.selection.Tree
 			tree.Lineup = slices.Clone(tree.Lineup)
