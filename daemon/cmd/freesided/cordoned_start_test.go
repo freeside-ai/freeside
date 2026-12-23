@@ -192,6 +192,11 @@ func (f cordonedInstallation) approveRepository(
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.approveDigest(t, digest, repo, repositoryID)
+}
+
+func (f cordonedInstallation) approveDigest(t *testing.T, digest domain.Digest, repo string, repositoryID int64) {
+	t.Helper()
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo: repo, RepositoryID: repositoryID,
 		PRExecution:                domain.PRExecutionAuditedSameRepo,

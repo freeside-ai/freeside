@@ -3283,11 +3283,14 @@ launch defaults. It then requires every active trust profile, including one
 whose project is disabled, to approve that review configuration digest, and
 requires a served repository's profile to name its repository ID. It starts no
 driver, probes no credential, and calls no model or network service. A
-mismatch exits nonzero with fixed guidance to approve the new configuration
-(Prepare A Reviewer Change Before An Update); any other failure, such as an
-agent tree that doesn't read or settings that compose no driver, says only
-that the check could not complete. Neither prints a stored value or the
-underlying error. An update, from the source installer or a release update,
+missing approval exits nonzero and prints this build's review configuration
+digest with the `freesided onboard -review-config-digest` step that approves
+it (Prepare A Reviewer Change Before An Update). The digest is a content hash,
+not a secret. A served repository whose profile doesn't read or names another
+repository ID gets its own refusal, which offers no digest because approving
+one wouldn't fix it. Any other failure, such as an agent tree that doesn't
+read or settings that compose no driver, says only that the check could not
+complete. None of them prints a stored value or the underlying error. An update, from the source installer or a release update,
 passes the flag only when a changed `prod` daemon replaces one that executes
 (app/README.md, Installing the Operator Client). A pass covers only the moment of the copy: start still runs its own
 check, so an approval, setting, or agent-tree change after the check can
@@ -3304,10 +3307,10 @@ replace an executing `prod` daemon this way before it drains anything
 
 1. Set the settings the new build reads, such as the cordon's Codex CLI pin,
    with `freesided settings set`.
-2. Run the new build's `freesided preflight` with the deployment's flags
-   (for the cordoned Codex reviewer, `-cordon-codex-cli` and
-   `-cordon-codex-cli-sha256` with the intended pin), and read the
-   manifest's `review_configuration_digest`.
+2. Run the new build's `freesided check-database` with
+   `-require-review-approval`, and read the review configuration digest its
+   refusal prints. A refused update runs the same check and prints the same
+   digest.
 3. Review that digest for every repository with an active trust profile,
    since each profile pins one digest and every profile must match, then
    approve it with `freesided onboard -review-config-digest`.

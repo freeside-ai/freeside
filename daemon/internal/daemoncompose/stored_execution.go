@@ -259,7 +259,8 @@ func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverC
 }
 
 type StoredReviewUnapprovedError struct {
-	Err error
+	ApprovableDigest domain.Digest
+	Err              error
 }
 
 func (e *StoredReviewUnapprovedError) Error() string {
@@ -295,11 +296,17 @@ func CheckStoredReviewApproval(ctx context.Context, st *store.Store, launch RunL
 	if cfg, err = ResolveReviewSelection(ctx, st, agents.Tree, cfg, now.UTC()); err != nil {
 		return err
 	}
-	if _, err := requireApprovedReviewConfiguration(ctx, st, cfg); err != nil {
-		if errors.Is(err, domain.ErrReviewConfigurationUnapproved) || errors.Is(err, domain.ErrRepositoryIdentityMismatch) {
-			return &StoredReviewUnapprovedError{Err: err}
-		}
+	digest, err := ClaudeReviewConfigurationDigest(cfg)
+	if err != nil {
 		return err
 	}
-	return nil
+	_, err = requireApprovedReviewConfiguration(ctx, st, cfg)
+	switch {
+	case errors.Is(err, domain.ErrRepositoryIdentityMismatch):
+		return &StoredReviewUnapprovedError{Err: err}
+	case errors.Is(err, domain.ErrReviewConfigurationUnapproved):
+		return &StoredReviewUnapprovedError{ApprovableDigest: digest, Err: err}
+	default:
+		return err
+	}
 }

@@ -387,6 +387,13 @@ func TestRemoveCheckDatabaseDirReportsACopyItCannotRemove(t *testing.T) {
 	}
 }
 
+func approvableDigest(err error) domain.Digest {
+	const flag = "-review-config-digest "
+	_, rest, _ := strings.Cut(err.Error(), flag)
+	digest, _, _ := strings.Cut(rest, ",")
+	return domain.Digest(digest)
+}
+
 func (f cordonedInstallation) checkDatabase(t *testing.T, extra ...string) (string, string, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -407,11 +414,18 @@ func TestCheckDatabaseRequiresTheCandidateReviewerApproval(t *testing.T) {
 		f.approve(t, warded)
 	}
 	for _, tc := range []struct {
-		name   string
-		change func(*testing.T, cordonedInstallation)
-		want   error
+		name        string
+		change      func(*testing.T, cordonedInstallation)
+		want        error
+		alsoApprove string
 	}{
 		{name: "the cordoned launch is approved"},
+		{
+			name: "the profile names another repository", want: errReviewRepositoryMismatch,
+			change: func(t *testing.T, f cordonedInstallation) {
+				f.approveRepository(t, f.reviewConfiguration(), "acme/widgets", 77)
+			},
+		},
 		{name: "only the image reviewer is approved", change: imageOnly, want: errReviewApprovalMissing},
 		{
 			name: "another CLI build is approved", want: errReviewApprovalMissing,
@@ -423,6 +437,7 @@ func TestCheckDatabaseRequiresTheCandidateReviewerApproval(t *testing.T) {
 		},
 		{
 			name: "a disabled project's profile approves the image reviewer", want: errReviewApprovalMissing,
+			alsoApprove: "acme/gadgets",
 			change: func(t *testing.T, f cordonedInstallation) {
 				now := time.Now().UTC()
 				f.write(t, func(tx *store.WriteTx) error {
@@ -478,7 +493,14 @@ func TestCheckDatabaseRequiresTheCandidateReviewerApproval(t *testing.T) {
 			if !errors.Is(err, tc.want) || out != "" {
 				t.Fatalf("the reviewer check = %q, %v; want %v", out, err, tc.want)
 			}
+			digest := approvableDigest(err)
+			if (digest != "") != errors.Is(tc.want, errReviewApprovalMissing) {
+				t.Fatalf("the refusal offers digest %q to approve: %v", digest, err)
+			}
 			for _, text := range []string{err.Error(), stderr} {
+				if digest != "" {
+					text = strings.ReplaceAll(text, string(digest), "")
+				}
 				for _, stored := range []string{"acme/", "sha256", f.prod.root, "codex-review", "no-agent-tree"} {
 					if strings.Contains(text, stored) {
 						t.Fatalf("the refusal quotes %q: %q", stored, text)
@@ -491,6 +513,16 @@ func TestCheckDatabaseRequiresTheCandidateReviewerApproval(t *testing.T) {
 			}
 			if !bytes.Equal(live, after) {
 				t.Fatal("the reviewer check changed the live database")
+			}
+			if digest == "" {
+				return
+			}
+			f.approveDigest(t, digest, "acme/widgets", 42)
+			if tc.alsoApprove != "" {
+				f.approveDigest(t, digest, tc.alsoApprove, 43)
+			}
+			if out, _, err := f.checkDatabase(t, requireApproval); err != nil || !strings.Contains(out, "reviewer configuration approved") {
+				t.Fatalf("the reviewer check after approving the printed digest = %q, %v; want it to pass", out, err)
 			}
 		})
 	}
