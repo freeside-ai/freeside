@@ -423,7 +423,8 @@ unit, never a fix in passing (Monorepo Scope Discipline).
   current state (for example the approved-recipe set). The decoded or
   caller-supplied bit is never trusted, and the re-gate fails closed. The
   re-gate guards against a bit gone stale under current policy, not against
-  tampering with the daemon's own database. Other rows decode with plain
+  tampering with the daemon's own database (Assurance Tiers, Tiers, has the
+  Tier A ratchet on tests and checks for that). Other rows decode with plain
   validation (Tier B) or skip and log a bad row (Tier C); see Assurance
   Tiers. Detail: `daemon/internal/store/artifact_boundary_test.go`.
 - **Timer-dependent tests:** a test whose behavior depends on real stdlib
@@ -500,6 +501,29 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
   mandatory note, a re-check of stored authority against current policy on
   read (a staleness guard, kept wherever a stored bit grants authority),
   and tamper tests where the input is untrusted.
+  Tier A store code trusts the daemon's own tables, so it adds no test
+  that edits them with raw SQL to simulate tampering, and no
+  column-versus-body cross-check, which compares a stored column with the
+  same fact in that row's own body, even when the column names another
+  record. A unit that changes a row's decode, or what that row's tests
+  assert, removes that row's existing ones; no unit opens a file only to
+  drain it. These stay, and so do their tests, even when raw SQL sets the
+  test up:
+  - A re-check of stored authority against current policy.
+  - A check of untrusted input, with its tamper tests.
+  - A check that rebuilds an id or digest, follows a chain, or binds one
+    record to another, with its existing tests.
+  - A trigger, CHECK, or unique constraint that refuses a write, which
+    guards against the daemon's own bugs.
+
+  For any other raw-SQL test, ask whether the daemon could have left the row
+  in that state itself: in ordinary running, under an older policy, under an
+  older or newer build, or because another record changed since. If so, the
+  test stays, as `TestTrustProfileStaleEncodingRowFailsClosed`, a staleness
+  test, does. If only an edit from outside the daemon could, it simulates
+  tampering. Removing a gate test under this ratchet is still Tier A work,
+  with the ratchet as its stated reason. Decision record:
+  `devlog/2026-12-22-1407-tier-a-trusted-database-ratchet.md`.
 - **Tier B, ordinary state.** Task lines, routing, pools and holds, the
   quota park, schedules, timelines, sync projections, and operator
   commands. Validate on write and test the behavior. Rows decode with
@@ -509,8 +533,11 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
   A unit that changes a Tier B row's decode or its tests removes that
   row's existing column-versus-body cross-checks and tamper cases
   instead of extending or reshaping them, unless a Tier A gate relies on
-  them; trace the read's Tier A callers first. A tamper test of a Tier A
-  gate stays Tier A (Classification). Decision record:
+  them; trace the read's Tier A callers first. Adding, removing, or
+  changing a tamper test of a Tier A gate stays Tier A work
+  (Classification), and the Tier A ratchet above decides whether a Tier A
+  row's test goes. A Tier B row's check that stays for a Tier A gate keeps
+  its tests. Decision record:
   `devlog/2026-11-07-1119-tier-b-tamper-ratchet.md`.
 - **Tier C, advisory.** Usage readings shown to the operator,
   comprehension events, and metrics. Best effort: skip and log a bad row
