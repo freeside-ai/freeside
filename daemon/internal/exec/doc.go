@@ -7,8 +7,7 @@
 //
 //   - review_instruction.go: ComposeCodexReviewInstructions (provider code),
 //     kept here so the review contract carries ReviewInstructionBinding and
-//     the engine, ward, and freesided preflight produce identical bytes and
-//     digests.
+//     the engine and ward produce identical bytes and digests.
 //   - usage_claude.go: ExtractClaudeUsage (provider code), parsing Claude's
 //     transcript result envelope or summing assistant-message usage when
 //     absent; shared by exec/claude and the ward's review sources.
