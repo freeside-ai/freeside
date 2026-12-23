@@ -120,7 +120,7 @@ func (e *Engine) offerPublicationContinuation(ctx context.Context, recheck domai
 		item.ItemVersion++
 		return tx.PutAttentionItem(ctx, item)
 	})
-	if errors.Is(err, errPublicationContinuationOfferUnchanged) || errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
+	if errors.Is(err, errPublicationContinuationOfferUnchanged) || errors.Is(err, store.ErrTaskWorkflowClosed) || errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
 		return nil
 	}
 	return err

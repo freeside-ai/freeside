@@ -1617,12 +1617,17 @@ func specificationQuestionFacts(invocationID domain.InvocationID) *domain.AgentQ
 
 func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 	t.Parallel()
-	for _, stopped := range []bool{true, false} {
-		name := "without stop"
-		if stopped {
-			name = "with stop"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(*testing.T, *store.Store, domain.RunID)
+	}{
+		{name: "without stop"},
+		{name: "with stop", end: stopRunTask},
+		{name: "closed", end: func(t *testing.T, st *store.Store, runID domain.RunID) {
+			closeWorkflowForTest(t, st, runID, false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			f := newSpecificationFixture(t, false, 4)
@@ -1874,8 +1879,8 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if stopped {
-				stopRunTask(t, f.store, runID)
+			if tc.end != nil {
+				tc.end(t, f.store, runID)
 			}
 			var byType, byRun []domain.AttentionItem
 			if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1915,7 +1920,7 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 				t.Fatalf("ServerState after reconcile: %v", err)
 			}
 			got, _ := f.item(t, failureCard.ID)
-			if stopped {
+			if tc.end != nil {
 				want := []domain.Action{domain.ActionDiscuss, domain.ActionStop}
 				if !slices.Equal(got.RequestedDecision, want) || got.ItemVersion != 1 {
 					t.Fatalf("stopped feedback card = actions %v version %d, want %v version 1",

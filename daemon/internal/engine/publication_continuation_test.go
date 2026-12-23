@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -498,6 +499,26 @@ func TestStoppedLegacyDisputeIsNotOfferedAgain(t *testing.T) {
 		t.Fatalf("stopped legacy dispute became %#v, want it unchanged", after)
 	}
 	f.assertNoRemediation(t)
+}
+
+func TestLegacyDisputeOfAClosedTaskIsNotOffered(t *testing.T) {
+	t.Parallel()
+	f := newPublicationContinuationFixture(t, true)
+	before, err := f.signet.GetAttentionItem(f.ctx, f.itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeWorkflowForTest(t, f.store, f.task.RunID, false)
+	if queued := f.reconcile(t); queued != 0 {
+		t.Fatalf("closed task's dispute queued %d continuations, want none", queued)
+	}
+	after, err := f.signet.GetAttentionItem(f.ctx, f.itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after.Item, before.Item) {
+		t.Fatalf("closed task's dispute became %#v, want %#v", after.Item, before.Item)
+	}
 }
 
 func TestCompletedPublicationRefusesItsContinuation(t *testing.T) {

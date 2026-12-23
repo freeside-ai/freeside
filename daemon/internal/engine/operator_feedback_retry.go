@@ -76,7 +76,7 @@ func (e *Engine) offerOperatorFeedbackRetry(ctx context.Context, id domain.ItemI
 		item.ItemVersion++
 		return tx.PutAttentionItem(ctx, item)
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return nil
 	}
 	return err
