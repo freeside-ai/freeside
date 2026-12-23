@@ -176,14 +176,7 @@ func classifyCodexAuthRefreshFailure(body []byte) (string, bool) {
 }
 
 func codexAuthRefreshThreshold(cfg CodexAuthConfig) time.Duration {
-	return CodexAuthRefreshThreshold(cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold)
-}
-
-func CodexAuthRefreshThreshold(lifetimeFloor, refreshThreshold time.Duration) time.Duration {
-	if refreshThreshold != 0 {
-		return refreshThreshold
-	}
-	return 2 * lifetimeFloor
+	return runnerio.CodexAuthRefreshThreshold(cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold)
 }
 
 type CodexAuthLease struct {

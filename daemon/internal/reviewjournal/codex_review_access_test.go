@@ -1,4 +1,4 @@
-package ward
+package reviewjournal
 
 import (
 	"os"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
+	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 )
 
 func TestCodexReviewAccessProbeBindsTheWorkspaceCommit(t *testing.T) {
@@ -17,7 +18,7 @@ func TestCodexReviewAccessProbeBindsTheWorkspaceCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	git := func(args ...string) string {
-		return strings.TrimSpace(rungitLive(t, root, args...))
+		return strings.TrimSpace(rungitFixture(t, root, args...))
 	}
 	write := func(name, body string) {
 		t.Helper()
@@ -60,7 +61,7 @@ func TestCodexReviewAccessProbeBindsTheWorkspaceCommit(t *testing.T) {
 			cmd := osexec.Command( //nolint:gosec // generated probe, test-owned checkout
 				"sh", "-c", codexReviewAccessProbe(root, tc.base, tc.head))
 			cmd.Dir = root
-			cmd.Env = append(scrubbedLiveGitEnv(),
+			cmd.Env = append(gitenv.Scrubbed(),
 				"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
 			out, err := cmd.CombinedOutput()
 			if tc.wantReport == "" {
@@ -83,7 +84,7 @@ func TestCodexReviewAccessProbeFailsWhenTheDiffCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	git := func(args ...string) string {
-		return strings.TrimSpace(rungitLive(t, root, args...))
+		return strings.TrimSpace(rungitFixture(t, root, args...))
 	}
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("start\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -109,10 +110,36 @@ func TestCodexReviewAccessProbeFailsWhenTheDiffCannotBeRead(t *testing.T) {
 	cmd := osexec.Command( //nolint:gosec // generated probe, test-owned checkout
 		"sh", "-c", codexReviewAccessProbe(root, base, head))
 	cmd.Dir = root
-	cmd.Env = append(scrubbedLiveGitEnv(),
+	cmd.Env = append(gitenv.Scrubbed(),
 		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull,
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("probe passed although the reviewed diff could not be read:\n%s", out)
 	}
+}
+
+func rungitFixture(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := osexec.Command("git", args...) //nolint:gosec // fixed args, test-owned dir
+	cmd.Dir = dir
+	cmd.Env = append(
+		gitenv.Scrubbed(),
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CONFIG_SYSTEM="+os.DevNull,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.excludesFile",
+		"GIT_CONFIG_VALUE_0="+os.DevNull,
+		"GIT_AUTHOR_NAME=fixture",
+		"GIT_AUTHOR_EMAIL=fixture@test.invalid",
+		"GIT_AUTHOR_DATE=1700000000 +0000",
+		"GIT_COMMITTER_NAME=fixture",
+		"GIT_COMMITTER_EMAIL=fixture@test.invalid",
+		"GIT_COMMITTER_DATE=1700000000 +0000",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
 }

@@ -441,8 +441,6 @@
 //     set, and its cleanup
 //   - codex_review_inputs.go the task's attachments seeded into a ward-owned
 //     input volume for the reviewer, and its listing proof
-//   - codex_review_access.go the sandboxed probe that the review can read the
-//     candidate
 //   - codex_review_volume_lease.go serialized review-volume attachment leases
 //   - codex_review_collection.go inspect, collect, clean up, and abort a
 //     stopped review

@@ -27,8 +27,8 @@
 //
 // A ReviewReading is the half of a review provider that interprets a
 // finished run: where the findings document sits, what a failed run says,
-// what it used, and the version strings its evidence is bound to. The half
-// that builds a container is Ward's reviewProvider, which embeds a reading.
+// what it used, and the version strings its evidence is bound to. A
+// RoutedReview adds what a configuration digest covers.
 // The Codex names on shared records (CodexReviewCollection and its kind)
 // predate the other providers and cover all of them.
 //
@@ -57,6 +57,12 @@
 //   - codex_review_usage.go usage measurements from a Codex transcript
 //   - cordoned_review.go the prompt, parsing, usage, and evidence checks by
 //     provider, for a review that ran outside Ward
+//   - routed_review.go which review provider answers for each harness
+//   - review_configuration.go the digest a review's approval names: its image
+//     settings, model, credential, and command template
+//   - review_command.go the container command that template hashes. No
+//     container runs it, but it stays an input, so the digests that approvals
+//     already name stay the same
 //   - review_evidence.go decoding a kept review for the read-only client
 //     API, and withholding output that matches a credential pattern
 package reviewjournal

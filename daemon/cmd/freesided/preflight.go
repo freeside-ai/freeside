@@ -258,7 +258,7 @@ type preflightAgentSelection struct {
 	CodexWriterAuthVolume       string
 	SecondAuthVolume            string
 	SecondAuthError             error
-	ReviewProvider              ward.RoutedReviewProvider
+	ReviewProvider              reviewjournal.RoutedReviewProvider
 	ReviewAuthIdentityID        domain.AuthIdentityID
 	ReviewCostOwner             string
 	ReviewModel                 string
@@ -1482,7 +1482,7 @@ func reviewDriverConfig(cfg preflightConfig) daemoncompose.ClaudeDriverConfig {
 
 const claudeReviewCredentialCheck = "claude_review_credentials"
 
-func useReviewCredentialCheck(manifest *compositionManifest, provider ward.RoutedReviewProvider) {
+func useReviewCredentialCheck(manifest *compositionManifest, provider reviewjournal.RoutedReviewProvider) {
 	if provider.Vendor != domain.AgentVendorClaude {
 		return
 	}
@@ -1518,8 +1518,8 @@ func preflightShadowReviewConfigurationDigest(cfg preflightConfig) (domain.Diges
 	if cfg.ShadowReviewImage == "" {
 		return "", nil
 	}
-	runtimeDigest, err := ward.ClaudeReviewConfigurationDigest(ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
+	runtimeDigest, err := reviewjournal.ClaudeReviewConfigurationDigest(reviewjournal.ReviewConfiguration{
+		WorkspaceTarget:   "/workspace/project",
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
 		Model: cfg.Agents.ShadowReviewModel, ReasoningEffort: cfg.Agents.ShadowReviewReasoningEffort,

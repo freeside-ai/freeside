@@ -10,7 +10,6 @@ import (
 	"path"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,26 +22,13 @@ import (
 )
 
 const (
-	CodexHomeTarget                   = "/var/lib/freeside/codex-home"
 	CodexContainerHomeTarget          = "/var/lib/freeside/home"
-	CodexAuthFileTarget               = CodexHomeTarget + "/auth.json"
-	CodexInstructionTarget            = CodexHomeTarget + "/AGENTS.md"
-	codexReviewSnapshotTarget         = "/var/lib/freeside/codex-snapshot"
-	codexReviewSnapshotAuthName       = "auth.json"
-	codexReviewSnapshotInstrName      = "AGENTS.md"
-	codexReviewSnapshotAuthSource     = codexReviewSnapshotTarget + "/" + codexReviewSnapshotAuthName
-	codexReviewSnapshotInstrSource    = codexReviewSnapshotTarget + "/" + codexReviewSnapshotInstrName
 	codexReviewSnapshotSeedTarget     = "/freeside-codex-snapshot-seed"
 	codexReviewSnapshotObserverTarget = "/freeside-codex-snapshot"
 	codexReviewSnapshotProofPath      = "/freeside-codex-snapshot-proof.txt"
 	codexShadowObserverTarget         = "/freeside-agents-shadow"
 	codexShadowProofPath              = "/freeside-agents-shadow-proof.txt"
 	codexWorkspaceProofPath           = "/freeside-review-workspace-proof.txt"
-	codexReviewOutputDir              = "/freeside-review-output"
-	codexReviewResultPath             = codexReviewOutputDir + "/result.json"
-	codexReviewEventsPath             = codexReviewOutputDir + "/events.jsonl"
-	codexReviewStatusPath             = codexReviewOutputDir + "/status"
-	codexReviewSchemaPath             = codexReviewOutputDir + "/schema.json"
 
 	emptyCodexShadowDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
@@ -886,7 +872,7 @@ func buildReviewAgentSpec(
 
 	shadowTargets := codexAgentsShadowTargets(cfg.WorkspaceTarget, req.Workspace.agentsEntry)
 	env := append(provider.containerEnv(), proxyEnvironment(cfg.ProxyURL)...)
-	command := provider.reviewCommand(
+	command := provider.ReviewCommand(
 		cfg.WorkspaceTarget, cfg.Model, cfg.ReasoningEffort, req.Prompt, req.BaseSHA, req.Workspace.head,
 	)
 	mounts := []Mount{
@@ -1150,7 +1136,7 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 		return fmt.Errorf("%w: unsupported boundary %q", ErrInvalidCodexReviewSpec, req.Boundary)
 	case req.Boundary != CodexReviewFreshStart:
 		return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, ErrCodexReviewContinuityRefused)
-	case !req.AuthMode.Valid() || !provider.acceptsAuthMode(req.AuthMode):
+	case !req.AuthMode.Valid() || !provider.AcceptsAuthMode(req.AuthMode):
 		return fmt.Errorf("%w: unsupported auth mode %q", ErrInvalidCodexReviewSpec, req.AuthMode)
 	case req.AuthIdentityID == "":
 		return fmt.Errorf("%w: AuthIdentityID is required", ErrInvalidCodexReviewSpec)
@@ -1171,9 +1157,9 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 			ErrInvalidCodexReviewSpec)
 	case !cleanAbs(cfg.InputRoot):
 		return fmt.Errorf("%w: InputRoot must be a clean absolute non-root path", ErrInvalidCodexReviewSpec)
-	case provider.requiresExpiringCredential() && cfg.AccessTokenLifetimeFloor <= 0:
+	case provider.RequiresExpiringCredential() && cfg.AccessTokenLifetimeFloor <= 0:
 		return fmt.Errorf("%w: AccessTokenLifetimeFloor must be positive", ErrInvalidCodexReviewSpec)
-	case provider.requiresExpiringCredential() &&
+	case provider.RequiresExpiringCredential() &&
 		codexAuthRefreshThreshold(cfg) <= cfg.AccessTokenLifetimeFloor:
 		return fmt.Errorf("%w: AccessTokenRefreshThreshold must exceed AccessTokenLifetimeFloor", ErrInvalidCodexReviewSpec)
 	case cfg.Now == nil:
@@ -1259,27 +1245,6 @@ func codexReviewAgentAuthSnapshot(
 	mode CodexAuthMode, body []byte,
 ) ([]byte, *time.Time, error) {
 	return credential.CodexAgentAuthSnapshot(mode, body)
-}
-
-func codexReviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string) []string {
-	schema := reviewFindingsJSONSchema
-	command := "set -e; mkdir -p " + shellQuote(CodexHomeTarget) + "; " +
-		"ln -s " + shellQuote(codexReviewSnapshotAuthSource) + " " + shellQuote(CodexAuthFileTarget) + "; " +
-		"ln -s " + shellQuote(codexReviewSnapshotInstrSource) + " " + shellQuote(CodexInstructionTarget) + "; " +
-		"mkdir -p " + shellQuote(codexReviewOutputDir) + "; " +
-		"printf '%s' " + shellQuote(schema) + " > " + shellQuote(codexReviewSchemaPath) + "; " +
-		"set +e; ( " + codexReviewAccessCommand(workspaceTarget, baseSHA, headSHA) +
-		" || exit " + strconv.Itoa(codexReviewAccessFailureExitStatus) + "; " +
-		"codex exec --json --ephemeral --skip-git-repo-check -s read-only -C " + shellQuote(workspaceTarget) +
-		" -m " + shellQuote(model) + " -c " + shellQuote("model_reasoning_effort=\""+reasoningEffort+"\"") +
-		" -c project_doc_max_bytes=0 --ignore-user-config --ignore-rules" +
-		" --disable apps -c " + shellQuote("web_search=\"disabled\"") +
-		" --output-schema " + shellQuote(codexReviewSchemaPath) +
-		" --output-last-message " + shellQuote(codexReviewResultPath) +
-		" -- \"$1\" ) > " + shellQuote(codexReviewEventsPath) + " 2>&1; " +
-		"review_status=$?; printf '%s\\n' \"$review_status\" > " + shellQuote(codexReviewStatusPath) +
-		"; exit \"$review_status\""
-	return []string{"sh", "-c", command, "freeside-codex-review", prompt}
 }
 
 type codexReviewResourceNames struct {
@@ -1608,7 +1573,7 @@ func validateReviewAgentSpec(
 	if req.Snapshot.authDigest != wantAuthDigest || req.Snapshot.instructionDigest != wantInstructionDigest {
 		return failf(CheckCredentialSeparation, "Codex review snapshot volume diverged from the admitted bytes")
 	}
-	wantCommand := provider.reviewCommand(
+	wantCommand := provider.ReviewCommand(
 		cfg.WorkspaceTarget, cfg.Model, cfg.ReasoningEffort, req.Prompt, req.BaseSHA, req.Workspace.head,
 	)
 	wantEnv := append(provider.containerEnv(), proxyEnvironment(cfg.ProxyURL)...)

@@ -9,13 +9,14 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-func antigravityReviewProvider(t *testing.T) ward.RoutedReviewProvider {
+func antigravityReviewProvider(t *testing.T) reviewjournal.RoutedReviewProvider {
 	t.Helper()
-	provider, ok := ward.LookupRoutedReviewProvider(domain.HarnessClientAntigravityCLI)
+	provider, ok := reviewjournal.LookupRoutedReviewProvider(domain.HarnessClientAntigravityCLI)
 	if !ok || provider.Vendor != domain.AgentVendorAntigravity || !provider.AcceptsAuthMode(runnerio.CodexAuthCLIHeld) {
 		t.Fatalf("Antigravity routed provider = %+v, %v", provider, ok)
 	}

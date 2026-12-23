@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
@@ -401,7 +402,7 @@ func TestLiveCodexReviewSnapshotPreambleFailsClosedWhenImageShadowsCredential(t 
 		t.Fatal(err)
 	}
 
-	prod := codexReviewCommand("/workspace/project", "gpt-5.2-codex", "high", "unused", "base", "head")
+	prod := reviewjournal.CodexReviewCommand("/workspace/project", "gpt-5.2-codex", "high", "unused", "base", "head")
 	command := "mkdir -p " + shellQuote(CodexHomeTarget) + "; " +
 		"printf 'image-shadow' > " + shellQuote(CodexAuthFileTarget) + "; " + prod[2]
 

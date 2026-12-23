@@ -37,6 +37,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -92,7 +93,7 @@ type ClaudeDriverConfig struct {
 	ShadowReviewWorkspaceSizeMB        int64
 	ShadowReviewRate                   float64
 
-	ReviewProvider              ward.RoutedReviewProvider
+	ReviewProvider              reviewjournal.RoutedReviewProvider
 	ReviewAuthIdentityID        domain.AuthIdentityID
 	ReviewCostOwner             string
 	ReviewModel                 string
@@ -1522,7 +1523,7 @@ func reviewerCodexAccess(cfg ClaudeDriverConfig, st *store.Store, reviewConfig w
 
 const codexAccessReleaseTimeout = 2 * time.Minute
 
-func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuthRefresher {
+func routedCodexAuthRefresher(provider reviewjournal.RoutedReviewProvider) ward.CodexAuthRefresher {
 	if provider.Vendor != domain.AgentVendorCodex {
 		return nil
 	}
@@ -1615,7 +1616,7 @@ func ClaudeReviewConfigurationDigest(cfg ClaudeDriverConfig) (domain.Digest, err
 		ProviderEndpoints: RoutedReviewEndpoints(provider, cfg.ReviewAuthMode), ApprovedImage: cfg.ReviewImage,
 		ObserverImage: cfg.ExporterImage, Model: cfg.ReviewModel,
 		ReasoningEffort: cfg.ReviewReasoningEffort,
-	}), cfg.ReviewWorkspaceSizeMB, cfg.ReviewAuthMode, cfg.ReviewAuthIdentityID, cfg.ReviewCostOwner)
+	}).Configuration(), cfg.ReviewWorkspaceSizeMB, cfg.ReviewAuthMode, cfg.ReviewAuthIdentityID, cfg.ReviewCostOwner)
 	if err != nil {
 		return "", fmt.Errorf("digest %s review configuration: %w", provider.HarnessClient, err)
 	}
@@ -1659,8 +1660,8 @@ type shadowReviewDigests struct {
 const shadowReviewCompositionDigestVersion = "freeside-shadow-review-composition/v1"
 
 func ShadowReviewConfigurationDigests(cfg ClaudeDriverConfig) (shadowReviewDigests, error) {
-	runtimeDigest, err := ward.ClaudeReviewConfigurationDigest(ward.CodexReviewConfig{
-		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
+	runtimeDigest, err := reviewjournal.ClaudeReviewConfigurationDigest(reviewjournal.ReviewConfiguration{
+		WorkspaceTarget:   "/workspace/project",
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
 		Model: cfg.ShadowReviewModel, ReasoningEffort: cfg.ShadowReviewReasoningEffort,

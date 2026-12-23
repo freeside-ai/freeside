@@ -14,6 +14,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
@@ -98,7 +99,7 @@ func TestLiveCodexReviewSandboxWorkspaceAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := osexec.CommandContext(ctx, bin, "run", "--rm", "--name", id+"-gate", //nolint:gosec // resolved CLI, pinned image, fixture-owned volume
 				"--network", "none", "--volume", binding.Volume+":/workspace/project:ro", image,
-				"sh", "-c", codexReviewAccessCommand(tc.workspace, tc.base, tc.head)).CombinedOutput()
+				"sh", "-c", reviewjournal.CodexReviewAccessCommand(tc.workspace, tc.base, tc.head)).CombinedOutput()
 			if (err == nil) != tc.wantSuccess {
 				t.Fatalf("sandbox access gate: %v\n%s", err, out)
 			}

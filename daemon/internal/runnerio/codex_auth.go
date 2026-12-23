@@ -235,3 +235,10 @@ func JWTExpiry(token string) (time.Time, error) {
 	}
 	return time.Unix(seconds, 0).UTC(), nil
 }
+
+func CodexAuthRefreshThreshold(lifetimeFloor, refreshThreshold time.Duration) time.Duration {
+	if refreshThreshold != 0 {
+		return refreshThreshold
+	}
+	return 2 * lifetimeFloor
+}

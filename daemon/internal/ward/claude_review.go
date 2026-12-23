@@ -12,36 +12,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-const (
-	claudeReviewConfigTarget = "/var/lib/freeside/claude-review-config"
-	claudeReviewHome         = "/var/lib/freeside/claude-review-home"
-
-	claudeReviewSnapshotTokenName = "token"
-	claudeReviewSnapshotInstrName = "CLAUDE.md"
-
-	claudeReviewSnapshotTokenSource = codexReviewSnapshotTarget + "/" + claudeReviewSnapshotTokenName
-	claudeReviewSnapshotInstrSource = codexReviewSnapshotTarget + "/" + claudeReviewSnapshotInstrName
-
-	claudeReviewStderrPath = codexReviewOutputDir + "/stderr.log"
-
-	claudeReviewSingleTerminalAnswer = `[inputs | select(.type == "result")] | if length == 1 then .[0].structured_output else empty end`
-)
-
 type claudeReviewProvider struct {
-	reviewjournal.ClaudeReviewReading
+	reviewjournal.ClaudeRoutedReview
 }
 
 var _ reviewProvider = claudeReviewProvider{}
-
-func (claudeReviewProvider) configurationVersion() string { return "claude-review-configuration-v1" }
-
-func (claudeReviewProvider) promptProtocol() string { return "claude-production-review-prompt-v4" }
-
-func (claudeReviewProvider) reviewCommand(
-	workspaceTarget, model, reasoningEffort, prompt, _, _ string,
-) []string {
-	return claudeReviewCommand(workspaceTarget, model, reasoningEffort, prompt)
-}
 
 func (claudeReviewProvider) vendor() domain.AgentVendor { return domain.AgentVendorClaude }
 
@@ -69,12 +44,6 @@ func (claudeReviewProvider) containerEnv() []string {
 func (claudeReviewProvider) snapshotCredentialName() string { return claudeReviewSnapshotTokenName }
 
 func (claudeReviewProvider) snapshotInstructionName() string { return claudeReviewSnapshotInstrName }
-
-func (claudeReviewProvider) requiresExpiringCredential() bool { return false }
-
-func (claudeReviewProvider) acceptsAuthMode(mode CodexAuthMode) bool {
-	return mode == CodexAuthSetupToken
-}
 
 func (claudeReviewProvider) inspectAgentAuthSnapshot(
 	mode CodexAuthMode, body []byte,
@@ -143,33 +112,6 @@ func (claudeAuthLease) reserveStartAdmission(
 
 func (claudeAuthLease) release(context.Context) error { return nil }
 
-func claudeReviewCommand(workspaceTarget, model, reasoningEffort, prompt string) []string {
-	command := "set -e; mkdir -p " + shellQuote(claudeReviewHome) + "; " +
-		"mkdir -p " + shellQuote(claudeReviewConfigTarget) + "; " +
-		"mkdir -p " + shellQuote(codexReviewOutputDir) + "; " +
-		"cd " + shellQuote(workspaceTarget) + "; " +
-		"set +e; token=\"$(cat " + shellQuote(claudeReviewSnapshotTokenSource) + ")\"; " +
-		"CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p \"$1\"" +
-		" --output-format stream-json --verbose" +
-		" --json-schema " + shellQuote(reviewFindingsJSONSchema) +
-		" --model " + shellQuote(model) +
-		" --effort " + shellQuote(reasoningEffort) +
-		" --no-session-persistence" +
-		" --append-system-prompt-file " + shellQuote(claudeReviewSnapshotInstrSource) +
-		" --safe-mode" +
-		" --dangerously-skip-permissions" +
-		" --allowedTools Read Grep Glob" +
-		" > " + shellQuote(codexReviewEventsPath) + " 2> " + shellQuote(claudeReviewStderrPath) + "; " +
-		"review_status=$?; unset token; " +
-		"jq -n -e " + shellQuote(claudeReviewSingleTerminalAnswer) + " " + shellQuote(codexReviewEventsPath) +
-		" > " + shellQuote(codexReviewResultPath) + " 2>/dev/null; " +
-		"cat " + shellQuote(claudeReviewStderrPath) + " >> " + shellQuote(codexReviewEventsPath) + "; " +
-		"rm -f " + shellQuote(claudeReviewStderrPath) + "; " +
-		"printf '%s\\n' \"$review_status\" > " + shellQuote(codexReviewStatusPath) +
-		"; exit \"$review_status\""
-	return []string{"sh", "-c", command, "freeside-claude-review", prompt}
-}
-
 func NewClaudeReviewLifecycle(
 	rt Runtime, cfg Config, authorizeRuntimeResources RuntimeResourceAuthorizer,
 ) (*CodexReviewLifecycle, error) {
@@ -179,16 +121,4 @@ func NewClaudeReviewLifecycle(
 func NewClaudeReviewSource(cfg CodexReviewSourceConfig) (*CodexReviewSource, error) {
 	cfg.provider = claudeReviewProvider{}
 	return NewCodexReviewSource(cfg)
-}
-
-func ClaudeReviewConfigurationDigest(
-	cfg CodexReviewConfig,
-	workspaceSizeMB int64,
-	authMode CodexAuthMode,
-	authIdentityID domain.AuthIdentityID,
-	costOwner string,
-) (domain.Digest, error) {
-	return reviewConfigurationDigest(
-		claudeReviewProvider{}, cfg, workspaceSizeMB, authMode, authIdentityID, costOwner,
-	)
 }

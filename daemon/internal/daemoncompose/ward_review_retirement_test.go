@@ -11,6 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -58,7 +59,7 @@ func TestWardedReviewSourcesNeverLaunch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			provider, ok := ward.LookupRoutedReviewProvider(tc.harness)
+			provider, ok := reviewjournal.LookupRoutedReviewProvider(tc.harness)
 			if !ok {
 				t.Fatalf("no review provider for %s", tc.harness)
 			}
