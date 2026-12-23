@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
@@ -33,11 +32,9 @@ type ImageUpkeep struct {
 	Health             func(ctx context.Context, fault string) error
 	Now                func() time.Time
 	Logger             *slog.Logger
-	AdoptionPending    func(context.Context, domain.ImageUpkeepRefusal) (domain.ItemID, bool, error)
 	MaintenancePending func(context.Context, domain.ImageUpkeepRefusal) (domain.Digest, domain.TaskID, bool, error)
 	SubmitMaintenance  func(context.Context, domain.ImageUpkeepRefusal) error
 	Projects           []domain.ProjectID
-	Blobs              signet.EvidenceBlobWriter
 	Running            *RunningWork
 	AgentBase          *AgentBaseUpkeep
 
@@ -123,9 +120,6 @@ func (u *ImageUpkeep) run(ctx context.Context, tipSHA string, reuseVerdict bool)
 		u.settledMu.Lock()
 		u.settled = &outcome
 		u.settledMu.Unlock()
-		if err := u.withdrawAdoptions(ctx, outcome.refusal); err != nil {
-			return outcome, err
-		}
 	}
 	u.settledMu.Lock()
 	baseFault := u.baseFault
@@ -168,23 +162,10 @@ func (u *ImageUpkeep) PendingResolution(ctx context.Context) (*domain.ImageUpkee
 	if refusal == nil {
 		return nil, nil
 	}
-	refusalID := refusal.ID
-	if u.AdoptionPending != nil {
-		item, ok, err := u.AdoptionPending(ctx, *refusal)
-		if err != nil {
-			return nil, fmt.Errorf("find the adoption proposal for refusal %s: %w", refusalID, err)
-		}
-		if ok {
-			return &domain.ImageUpkeepHold{
-				Pending: domain.ImageUpkeepPendingAdoptionProposal, RefusalRecordID: &refusalID,
-				ProposalItemID: &item,
-			}, nil
-		}
-	}
 	if u.MaintenancePending != nil {
 		answered, task, ok, err := u.MaintenancePending(ctx, *refusal)
 		if err != nil {
-			return nil, fmt.Errorf("find the maintenance task for refusal %s: %w", refusalID, err)
+			return nil, fmt.Errorf("find the maintenance task for refusal %s: %w", refusal.ID, err)
 		}
 		if ok {
 			return &domain.ImageUpkeepHold{
@@ -262,11 +243,7 @@ func (u *ImageUpkeep) pass(ctx context.Context, tipSHA string, reuseVerdict bool
 		if err != nil {
 			return imageUpkeepOutcome{}, err
 		}
-		outcome, err := u.refuse(ctx, image, tipSHA, class, decision.Findings, "")
-		if err != nil || !adoptionMayAnswer(class) {
-			return outcome, err
-		}
-		return outcome, u.proposeAdoption(ctx, dir, image, *outcome.refusal)
+		return u.refuse(ctx, image, tipSHA, class, decision.Findings, "")
 	}
 	target, found, err := u.recordedServing(ctx, dir, keeps(image, adopted, base), decision.Head)
 	if err != nil {

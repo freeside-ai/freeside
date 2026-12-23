@@ -500,21 +500,50 @@ func TestWriterEgressRefusalRequiresADeclaredSetForTheRegistryProfile(t *testing
 
 func TestWriterAdmissionRequiresDeclaredRegistriesEvenAfterAdoption(t *testing.T) {
 	t.Parallel()
-	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
-	h.advanceTip(map[string]string{
-		"package.json": upkeepHeadJSON, "package-lock.json": upkeepUndeclaredLock,
+	const (
+		projectID    domain.ProjectID = "project-adopt"
+		repositoryID int64            = 42
+		adoptedHost                   = "registry.yarnpkg.com"
+	)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	at := time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC)
+	project, err := domain.NewProject(projectID, "owner/repo", repositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal, err := domain.NewImageUpkeepRefusal(domain.ImageUpkeepRefusalInput{
+		RepositoryID: repositoryID, Repository: "owner/repo", Harness: domain.HarnessClientClaudeCode,
+		TipSHA: strings.Repeat("e", 40), MeasuredFromImageID: agentTestDigest("a"),
+		Class: domain.ImageUpkeepRefusalPolicy,
+		Findings: []domain.ImageUpkeepClauseFinding{
+			{Clause: domain.RebuildRefusalUndeclaredAuthority, Detail: adoptedHost},
+		},
+		RecordedAt: at,
 	})
-	card, _ := h.onlyCard()
-	h.decide(card, domain.ActionApprove)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		if err := tx.RegisterProject(t.Context(), project); err != nil {
+			return err
+		}
+		_, err := tx.RecordImageUpkeepRefusal(t.Context(), refusal)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedImagePolicyAdoption(t, st, domain.ImagePolicyAdoptionParameters{
+		ProjectID: projectID, RefusalRecordID: refusal.ID, RegistryAuthorities: []string{adoptedHost},
+	}, at)
 	var adopted []string
-	if err := h.st.Read(t.Context(), func(tx *store.ReadTx) error {
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
 		adopted, err = tx.AdoptedRegistryHosts(t.Context(), 42)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(adopted) != 1 || adopted[0] != adoptionUndeclaredAt {
+	if len(adopted) != 1 || adopted[0] != adoptedHost {
 		t.Fatalf("adopted hosts = %v", adopted)
 	}
 	manifest, err := domain.NewCapabilityManifest("Package registries", domain.EgressProviderRegistry)
@@ -525,12 +554,12 @@ func TestWriterAdmissionRequiresDeclaredRegistriesEvenAfterAdoption(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := seedRunPolicy(t, h.st, domain.Run{
-		ID: "run-adopted-egress", ProjectID: adoptionProject, SpecDigest: agentTestDigest("1"),
+	run := seedRunPolicy(t, st, domain.Run{
+		ID: "run-adopted-egress", ProjectID: projectID, SpecDigest: agentTestDigest("1"),
 	}, map[string]string{
 		domain.CapabilityManifestPolicyKey: string(body),
 	})
-	e := &Engine{store: h.st, admission: &admitter{environment: AdmissionEnvironment{
+	e := &Engine{store: st, admission: &admitter{environment: AdmissionEnvironment{
 		EnforceableEgressProfiles: []domain.EgressProfile{domain.EgressProviderOnly, domain.EgressProviderRegistry},
 	}}}
 	selected, err := e.capabilityManifestForRun(t.Context(), run, manifest.Digest)

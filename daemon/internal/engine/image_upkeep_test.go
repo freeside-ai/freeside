@@ -796,13 +796,6 @@ func TestImageUpkeepPendingResolution(t *testing.T) {
 		*hold.RefusalRecordID != answered || *hold.MaintenanceTaskID != "task-1" {
 		t.Fatalf("a refusal a maintenance task answers = %+v", hold)
 	}
-	h.upkeep.AdoptionPending = func(_ context.Context, refusal domain.ImageUpkeepRefusal) (domain.ItemID, bool, error) {
-		return "card-1", refusal.ID == refusals[0].ID, nil
-	}
-	if hold := pending(); hold == nil || hold.Pending != domain.ImageUpkeepPendingAdoptionProposal ||
-		*hold.RefusalRecordID != refusals[0].ID || *hold.ProposalItemID != "card-1" {
-		t.Fatalf("a refusal an adoption card answers = %+v", hold)
-	}
 }
 
 func TestImageUpkeepSubmitsMaintenanceForARepairRefusal(t *testing.T) {

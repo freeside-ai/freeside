@@ -10,7 +10,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -136,45 +135,8 @@ func seedProjectImages(t *testing.T, st *store.Store) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	adoptRecipe(t, st, beta.ID, answered.ID, imagesDigest("f"), at)
-}
-
-func adoptRecipe(t *testing.T, st *store.Store, project domain.ProjectID, refusal, recipe domain.Digest, at time.Time) {
-	t.Helper()
-	ctx := t.Context()
-	blobs, err := signet.NewBlobStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	proposal, err := domain.NewImagePolicyAdoptionProposal(domain.ImagePolicyAdoptionParameters{
-		ProjectID: project, RefusalRecordID: refusal, RecipeDigest: &recipe, RegistryAuthorities: []string{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var card domain.AttentionItem
-	device := domain.DeviceID("device-adopt")
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		instance, _, err := tx.AllocateProposalInstance(ctx,
-			domain.ProposalAdmissionKey{Source: domain.ProposalSourceUpkeepRefusal, RefusalRecordID: refusal},
-			"batch-adopt", proposal, at)
-		if err != nil {
-			return err
-		}
-		if card, err = signet.OpenImagePolicyAdoptionItem(ctx, tx, blobs, instance.ID, at); err != nil {
-			return err
-		}
-		return tx.PutDevice(ctx, domain.Device{ID: device, DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: at, Scope: domain.DeviceScopeOperator})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := signet.NewService(st).Submit(ctx, signet.ClientCommand{
-		CommandID: "adopt", DeviceID: device, ExpectedEntityVersion: int64(card.ItemVersion),
-		Payload: signet.DecisionPayload{
-			ItemID: card.ID, Action: domain.ActionApprove, ItemVersion: card.ItemVersion,
-			ArtifactDigests: card.ArtifactDigests,
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedImagePolicyAdoption(t, st, domain.ImagePolicyAdoptionParameters{
+		ProjectID: beta.ID, RefusalRecordID: answered.ID,
+		RecipeDigest: new(imagesDigest("f")), RegistryAuthorities: []string{},
+	}, at)
 }

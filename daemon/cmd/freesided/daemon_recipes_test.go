@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -25,10 +24,6 @@ func TestRunningDaemonApprovesAdoptedRecipes(t *testing.T) {
 	stored := domain.Digest("sha256:" + strings.Repeat("b", 64))
 	unknown := domain.Digest("sha256:" + strings.Repeat("f", 64))
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	blobs, err := signet.NewBlobStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	project, err := domain.NewProject("proj-adopt", "owner/repo", repositoryID)
 	if err != nil {
@@ -79,37 +74,9 @@ func TestRunningDaemonApprovesAdoptedRecipes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	proposal, err := domain.NewImagePolicyAdoptionProposal(domain.ImagePolicyAdoptionParameters{
+	seedImagePolicyAdoption(t, st, domain.ImagePolicyAdoptionParameters{
 		ProjectID: project.ID, RefusalRecordID: refusal.ID, RecipeDigest: &adopted, RegistryAuthorities: []string{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var card domain.AttentionItem
-	device := domain.DeviceID("device-adopt")
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		instance, _, err := tx.AllocateProposalInstance(ctx,
-			domain.ProposalAdmissionKey{Source: domain.ProposalSourceUpkeepRefusal, RefusalRecordID: refusal.ID},
-			"batch-adopt", proposal, at)
-		if err != nil {
-			return err
-		}
-		if card, err = signet.OpenImagePolicyAdoptionItem(ctx, tx, blobs, instance.ID, at); err != nil {
-			return err
-		}
-		return tx.PutDevice(ctx, domain.Device{ID: device, DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: at, Scope: domain.DeviceScopeOperator})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := signet.NewService(st).Submit(ctx, signet.ClientCommand{
-		CommandID: "adopt", DeviceID: device, ExpectedEntityVersion: int64(card.ItemVersion),
-		Payload: signet.DecisionPayload{
-			ItemID: card.ID, Action: domain.ActionApprove, ItemVersion: card.ItemVersion,
-			ArtifactDigests: card.ArtifactDigests,
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}, at)
 
 	tests := []struct {
 		name          string

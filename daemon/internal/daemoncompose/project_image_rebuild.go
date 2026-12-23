@@ -169,7 +169,7 @@ func composeImageUpkeep(
 	cardProject := loop.cardProject()
 	upkeep := &engine.ImageUpkeep{
 		Store: st, Rebuild: rebuild, RepositoryID: loop.RepositoryID,
-		Projects: loop.Projects, Blobs: blobs,
+		Projects: loop.Projects,
 		ReadTip: func(ctx context.Context) (string, error) {
 			return wiring.observeRepositoryTip(ctx, loop.Repo, loop.BaseRef)
 		},
@@ -196,7 +196,6 @@ func composeImageUpkeep(
 		Now:    cfg.Now,
 		Logger: logger.With("subsystem", "image_upkeep", "repository", loop.Repo),
 	}
-	upkeep.AdoptionPending = upkeep.PendingAdoption
 	if rebuild != nil {
 		if builder, ok := rebuild.Builder.(engine.AgentBaseBuilder); ok {
 			upkeep.AgentBase = &engine.AgentBaseUpkeep{

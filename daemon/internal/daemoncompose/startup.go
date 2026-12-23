@@ -224,12 +224,6 @@ func (b *StartupBindings) writerMessages() signet.WriterMessageSender {
 	return writerMessageSender{driver: claude.driver, noRun: domain.OperatorMessageRefusalRunEnded}
 }
 
-func (b *StartupBindings) wakeImageUpkeep() {
-	if trigger := b.upkeepTrigger.Load(); trigger != nil {
-		trigger.Wake()
-	}
-}
-
 const reviewConfigurationUnknownWhileChecking domain.Digest = "unknown-while-start-checks-run"
 
 func (b *StartupBindings) reviewConfiguration() domain.Digest {

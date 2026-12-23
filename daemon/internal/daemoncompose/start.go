@@ -806,7 +806,6 @@ func newAttentionService(
 		signet.WithInvocationPrompts(late.invocationPrompts),
 		signet.WithLiveTranscripts(late.liveTranscripts),
 		signet.WithWriterMessages(late.writerMessages),
-		signet.WithImageUpkeepWake(late.wakeImageUpkeep),
 		signet.WithPairingKey(pairingKey),
 		signet.WithHostFacts(signet.HostFacts{DisplayName: hostName, ConnectionMode: connectionMode}),
 		signet.WithClock(cfg.Now),

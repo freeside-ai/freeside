@@ -210,9 +210,8 @@
 //     re-earning readiness against a new base: cycles, rebase proofs, and
 //     ready-item re-entry
 //   - verification_report.go reading immutable verifier report bytes
-//   - image_selection.go, image_upkeep.go, image_upkeep_adoption.go, image_repair_task.go
-//     project image selection, tip upkeep, policy adoption cards, and repair
-//     runs (§5.7)
+//   - image_selection.go, image_upkeep.go, image_repair_task.go
+//     project image selection, tip upkeep, and repair runs (§5.7)
 //   - agent_base_upkeep.go keeping the Claude agent base current at the tip
 //     inside image upkeep (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go

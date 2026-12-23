@@ -1100,11 +1100,11 @@ lists only the names resolved against it. Entries are relative to
   the profile it activates),
   `internal/store/effect_proposal.go`,
   `internal/store/image_policy_adoption.go`,
-  `internal/signet/image_policy_adoption.go`,
+  `internal/signet/proposal.go` (refuses to approve an image-policy card,
+  since nothing builds project images any more),
   `internal/domain/host_loss.go` and `internal/signet/host_loss.go` (what
   declaring a host lost covers, and the accepting write that compares it
   with the launches the host holds),
-  `internal/engine/image_upkeep_adoption.go`,
   `internal/projectimage/rebuild_gate.go` (repository manifests gate image
   rebuilds), `internal/projectimage/base_inputs.go` (reads the manifests
   and recipe those gates decide from, one listing per commit),
