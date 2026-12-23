@@ -98,15 +98,6 @@ var AllWorkflowPolicyOrigins = []WorkflowPolicyOrigin{
 	WorkflowPolicyOriginProject, WorkflowPolicyOriginGeneral, WorkflowPolicyOriginDefault,
 }
 
-func (o WorkflowPolicyOrigin) valid() bool {
-	switch o {
-	case WorkflowPolicyOriginProject, WorkflowPolicyOriginGeneral, WorkflowPolicyOriginDefault:
-		return true
-	default:
-		return false
-	}
-}
-
 func (o WorkflowPolicyOrigin) provenance() ProvenanceSource {
 	switch o {
 	case WorkflowPolicyOriginProject:

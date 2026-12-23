@@ -65,15 +65,6 @@ const (
 
 var AllTaskRunRoles = []TaskRunRole{TaskRunSpecification, TaskRunImplementation}
 
-func (r TaskRunRole) valid() bool {
-	switch r {
-	case TaskRunSpecification, TaskRunImplementation:
-		return true
-	default:
-		return false
-	}
-}
-
 type TaskEventReview struct {
 	InvocationID InvocationID        `json:"invocation_id"`
 	Round        int                 `json:"round"`

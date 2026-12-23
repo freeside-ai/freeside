@@ -84,16 +84,6 @@ var AllFailureDispositions = []FailureDisposition{
 	FailureDispositionFailLoud,
 }
 
-func (d FailureDisposition) valid() bool {
-	switch d {
-	case FailureDispositionRetrySameAgent, FailureDispositionAlternateAgentEligible,
-		FailureDispositionWait, FailureDispositionAttention, FailureDispositionFailLoud:
-		return true
-	default:
-		return false
-	}
-}
-
 type FailureFacts struct {
 	Route      string
 	UsagePool  string

@@ -166,15 +166,6 @@ const (
 
 var AllSupersessionKinds = []SupersessionKind{SupersessionBackupEncryptionWaiver}
 
-func (k SupersessionKind) valid() bool {
-	switch k {
-	case SupersessionBackupEncryptionWaiver:
-		return true
-	default:
-		return false
-	}
-}
-
 type BlockingSupersession struct {
 	Kind         SupersessionKind `json:"kind"`
 	RepositoryID int64            `json:"repository_id"`

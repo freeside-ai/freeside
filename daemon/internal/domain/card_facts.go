@@ -142,15 +142,6 @@ const (
 
 var AllRetryOutlooks = []RetryOutlook{RetryOutlookWouldRepeat, RetryOutlookMaySucceed}
 
-func (o RetryOutlook) valid() bool {
-	switch o {
-	case RetryOutlookWouldRepeat, RetryOutlookMaySucceed:
-		return true
-	default:
-		return false
-	}
-}
-
 func DecideRetryOutlook(
 	stage StageName, outcome ExecutionOutcomeStatus, cause FailureCause, check *HandoffCheckFailure,
 ) RetryOutlook {

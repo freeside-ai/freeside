@@ -91,15 +91,6 @@ var AllUnattendedAdmissions = []UnattendedAdmission{
 	UnattendedAdmissionStopped,
 }
 
-func (a UnattendedAdmission) valid() bool {
-	switch a {
-	case UnattendedAdmissionOpen, UnattendedAdmissionStopped:
-		return true
-	default:
-		return false
-	}
-}
-
 type UnattendedStopKind string
 
 const (
@@ -112,13 +103,4 @@ var AllUnattendedStopKinds = []UnattendedStopKind{
 	UnattendedStopOperator,
 	UnattendedStopBlockingSystemHealth,
 	UnattendedStopUpdateDrain,
-}
-
-func (k UnattendedStopKind) valid() bool {
-	switch k {
-	case UnattendedStopOperator, UnattendedStopBlockingSystemHealth, UnattendedStopUpdateDrain:
-		return true
-	default:
-		return false
-	}
 }

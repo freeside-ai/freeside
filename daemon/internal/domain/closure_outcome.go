@@ -14,15 +14,6 @@ var AllClosureReferences = []ClosureReference{
 	ClosureReferenceCloses, ClosureReferenceRefs, ClosureReferenceDescriptiveLink,
 }
 
-func (r ClosureReference) valid() bool {
-	switch r {
-	case ClosureReferenceCloses, ClosureReferenceRefs, ClosureReferenceDescriptiveLink:
-		return true
-	default:
-		return false
-	}
-}
-
 type ClosureHold string
 
 const (
@@ -31,15 +22,6 @@ const (
 )
 
 var AllClosureHolds = []ClosureHold{ClosureHoldNone, ClosureHoldDraft}
-
-func (h ClosureHold) valid() bool {
-	switch h {
-	case ClosureHoldNone, ClosureHoldDraft:
-		return true
-	default:
-		return false
-	}
-}
 
 type ClosureItem string
 
@@ -50,15 +32,6 @@ const (
 )
 
 var AllClosureItems = []ClosureItem{ClosureItemNone, ClosureItemFallbackNotice, ClosureItemPlannedGate}
-
-func (i ClosureItem) valid() bool {
-	switch i {
-	case ClosureItemNone, ClosureItemFallbackNotice, ClosureItemPlannedGate:
-		return true
-	default:
-		return false
-	}
-}
 
 type ClosureApprovalState string
 
