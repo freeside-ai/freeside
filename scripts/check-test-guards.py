@@ -20,6 +20,7 @@ BASELINE_KEYS = frozenset({
     "claims_clauses_files",
     "store_raw_mutation_tests",
     "store_row_inconsistent",
+    "store_test_subjects",
     "prompt_prose_tests",
     "screenshot_digests",
 })
@@ -35,6 +36,16 @@ def production_sibling(rel_path):
     if rel_path.endswith("_test.go"):
         return rel_path[: -len("_test.go")] + ".go"
     return rel_path
+
+
+def production_subject(root, rel_path, declared_subjects):
+    sibling = production_sibling(rel_path)
+    if (root / sibling).is_file():
+        return sibling
+    declared = declared_subjects.get(rel_path)
+    if declared is not None and (root / declared).is_file():
+        return declared
+    return None
 
 
 def parse_tier_a_paths(output):
@@ -116,7 +127,7 @@ def scan_tree(root):
     )
 
 
-def measure_state(root, script_dir):
+def measure_state(root, script_dir, declared_subjects):
     (
         claims_clauses,
         raw_mutation_candidates,
@@ -125,15 +136,24 @@ def measure_state(root, script_dir):
         screenshot_digests,
     ) = scan_tree(root)
 
+    subjects = {
+        p: production_subject(root, p, declared_subjects)
+        for p in raw_mutation_candidates
+    }
     lookup_paths = sorted(
-        {production_sibling(p) for p in raw_mutation_candidates}
+        {subject for subject in subjects.values() if subject is not None}
         | set(row_inconsistent_candidates)
     )
     tier_a = lookup_tier_a(root, script_dir, lookup_paths)
 
     store_raw_mutation_tests = sorted(
-        p for p in raw_mutation_candidates if production_sibling(p) not in tier_a
+        p for p, subject in subjects.items() if subject not in tier_a
     )
+    store_test_subjects = {
+        p: subject
+        for p, subject in subjects.items()
+        if subject is not None and subject != production_sibling(p)
+    }
     store_row_inconsistent = {
         p: c for p, c in row_inconsistent_candidates.items() if p not in tier_a
     }
@@ -144,6 +164,7 @@ def measure_state(root, script_dir):
         "screenshot_digests": screenshot_digests,
         "store_raw_mutation_tests": store_raw_mutation_tests,
         "store_row_inconsistent": store_row_inconsistent,
+        "store_test_subjects": store_test_subjects,
     }
 
 
@@ -164,6 +185,11 @@ def validate_baseline(data):
             isinstance(k, str) and is_plain_int(v) and v >= 0 for k, v in value.items()
         ):
             raise ValueError(f"baseline {map_key} must map strings to non-negative integers")
+    subjects = data["store_test_subjects"]
+    if not isinstance(subjects, dict) or not all(
+        isinstance(v, str) for v in subjects.values()
+    ):
+        raise ValueError("baseline store_test_subjects must map strings to strings")
     digests = data["screenshot_digests"]
     if not is_plain_int(digests) or digests < 0:
         raise ValueError("baseline screenshot_digests must be a non-negative integer")
@@ -230,10 +256,17 @@ def compare_state(baseline, current):
         "store_raw_mutation_tests",
         baseline["store_raw_mutation_tests"],
         current["store_raw_mutation_tests"],
-        "test non-Tier-A store behavior through the store API without raw UPDATE/DELETE mutations; see daemon/README.md Testing conventions",
+        "test non-Tier-A store behavior through the store API without raw UPDATE/DELETE mutations, or, for a suite of a Tier A gate with no same-named production file, declare the file it covers in store_test_subjects; see daemon/README.md Testing conventions",
     )
     violations.extend(v)
     notices.extend(n)
+
+    notices.extend(
+        f"stale baseline entry: store_test_subjects: {path}"
+        for path in sorted(
+            set(baseline["store_test_subjects"]) - set(current["store_test_subjects"])
+        )
+    )
 
     v, n = compare_count_map(
         "store_row_inconsistent",
@@ -311,7 +344,7 @@ def main(argv):
             )
             return 2
         try:
-            current = measure_state(root, script_dir)
+            current = measure_state(root, script_dir, {})
             baseline_path.parent.mkdir(parents=True, exist_ok=True)
             baseline_path.write_text(format_state(current), encoding="utf-8")
         except (OSError, ValueError, RuntimeError) as err:
@@ -322,7 +355,7 @@ def main(argv):
 
     try:
         baseline = load_baseline(baseline_path)
-        current = measure_state(root, script_dir)
+        current = measure_state(root, script_dir, baseline["store_test_subjects"])
     except (OSError, ValueError, RuntimeError) as err:
         print(f"check-test-guards: {err}", file=sys.stderr)
         return 2

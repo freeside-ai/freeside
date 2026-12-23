@@ -38,7 +38,7 @@ begin_case() {
 
 All under `daemon/`:
 
-- **Gate:** `internal/store/gate.go`.
+- **Gate:** `internal/store/gate.go`, `internal/store/vault*.go`.
 MD
   cat >"$ROOT/daemon/internal/store/existing_claims_test.go" <<'GO'
 package store
@@ -111,6 +111,29 @@ assert_not_contains() {
   fi
 }
 
+declare_subjects() {
+  python3 - "$ROOT/scripts/test-guards-baseline.json" "$@" <<'PY'
+import json
+import sys
+
+path, *pairs = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    baseline = json.load(handle)
+baseline["store_test_subjects"].update(pair.split("=", 1) for pair in pairs)
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(baseline, handle)
+PY
+}
+
+write_store_file() {
+  printf 'package store\n' >"$ROOT/daemon/internal/store/$1"
+}
+
+write_raw_mutation_test() {
+  printf 'package store\n\nconst q = "DELETE FROM some_rows"\n' \
+    >"$ROOT/daemon/internal/store/$1"
+}
+
 assert_files_equal() {
   if cmp -s "$1" "$2"; then
     pass=$((pass + 1))
@@ -144,6 +167,7 @@ assert_contains 'claims_clauses_files: daemon/internal/prompt/rule_clauses2_test
 begin_case "guard 2 fails on new non-Tier-A store raw mutation and exempts Tier A sibling"
 run_check --init
 assert_rc 0
+write_store_file gate.go
 cat >"$ROOT/daemon/internal/store/gate_test.go" <<'GO'
 package store
 
@@ -166,6 +190,111 @@ assert_rc 1
 assert_contains 'store_raw_mutation_tests: daemon/internal/store/other_test.go'
 assert_not_contains 'gate_test.go'
 assert_not_contains 'gate_internal_test.go'
+
+begin_case "guard 2 fails on a name that matches a Tier A pattern with no production file"
+run_check --init
+assert_rc 0
+write_raw_mutation_test vault_extra_test.go
+run_check
+assert_rc 1
+assert_contains 'store_raw_mutation_tests: daemon/internal/store/vault_extra_test.go'
+
+begin_case "guard 2 exempts a no-sibling suite once it declares a Tier A subject"
+run_check --init
+assert_rc 0
+write_store_file gate.go
+write_raw_mutation_test gate_chain_internal_test.go
+run_check
+assert_rc 1
+assert_contains 'store_raw_mutation_tests: daemon/internal/store/gate_chain_internal_test.go'
+assert_contains 'store_test_subjects'
+declare_subjects \
+  daemon/internal/store/gate_chain_internal_test.go=daemon/internal/store/gate.go
+run_check
+assert_rc 0
+assert_not_contains 'notice:'
+
+begin_case "guard 2 fails on a no-sibling Tier B test, declared or not"
+run_check --init
+assert_rc 0
+write_raw_mutation_test ordinary_listing_test.go
+run_check
+assert_rc 1
+assert_contains 'store_raw_mutation_tests: daemon/internal/store/ordinary_listing_test.go'
+declare_subjects \
+  daemon/internal/store/ordinary_listing_test.go=daemon/internal/store/ordinary.go
+run_check
+assert_rc 1
+assert_contains 'store_raw_mutation_tests: daemon/internal/store/ordinary_listing_test.go'
+
+begin_case "guard 2 ignores a declared subject that does not exist"
+run_check --init
+assert_rc 0
+write_raw_mutation_test chain_test.go
+declare_subjects \
+  daemon/internal/store/chain_test.go=daemon/internal/store/vault_missing.go
+run_check
+assert_rc 1
+assert_contains 'store_raw_mutation_tests: daemon/internal/store/chain_test.go'
+assert_contains 'stale baseline entry: store_test_subjects: daemon/internal/store/chain_test.go'
+
+begin_case "guard 2 classifies by an existing sibling over a declared subject"
+run_check --init
+assert_rc 0
+write_store_file gate.go
+write_store_file plain.go
+write_raw_mutation_test plain_test.go
+declare_subjects \
+  daemon/internal/store/plain_test.go=daemon/internal/store/gate.go
+run_check
+assert_rc 1
+assert_contains 'store_raw_mutation_tests: daemon/internal/store/plain_test.go'
+assert_contains 'stale baseline entry: store_test_subjects: daemon/internal/store/plain_test.go'
+
+begin_case "update drops declarations that no longer apply and keeps live ones"
+run_check --init
+assert_rc 0
+write_store_file gate.go
+for suite in gone clean sibling live; do
+  write_raw_mutation_test "gate_${suite}_test.go"
+  declare_subjects \
+    "daemon/internal/store/gate_${suite}_test.go=daemon/internal/store/gate.go"
+done
+run_check
+assert_rc 0
+assert_not_contains 'notice:'
+rm "$ROOT/daemon/internal/store/gate_gone_test.go"
+write_store_file gate_clean_test.go
+write_store_file vault_sibling.go
+mv "$ROOT/daemon/internal/store/gate_sibling_test.go" \
+  "$ROOT/daemon/internal/store/vault_sibling_test.go"
+declare_subjects \
+  daemon/internal/store/vault_sibling_test.go=daemon/internal/store/gate.go
+run_check
+assert_rc 0
+for stale in gate_gone gate_clean vault_sibling; do
+  assert_contains "stale baseline entry: store_test_subjects: daemon/internal/store/${stale}_test.go"
+done
+assert_not_contains 'gate_live_test.go'
+run_check --update
+assert_rc 0
+run_check
+assert_rc 0
+assert_not_contains 'notice:'
+OUT=$(cat "$ROOT/scripts/test-guards-baseline.json")
+assert_contains '"daemon/internal/store/gate_live_test.go": "daemon/internal/store/gate.go"'
+for stale in gate_gone gate_clean vault_sibling; do
+  assert_not_contains "${stale}_test.go"
+done
+
+begin_case "a malformed store_test_subjects map exits 2"
+run_check --init
+assert_rc 0
+sed 's/"store_test_subjects": {}/"store_test_subjects": {"a_test.go": 1}/' \
+  "$ROOT/scripts/test-guards-baseline.json" >"$TMP/malformed.json"
+run_check --baseline "$TMP/malformed.json"
+assert_rc 2
+assert_contains 'store_test_subjects must map strings to strings'
 
 begin_case "guard 3 fails on higher errRowInconsistent count and exempts Tier A file"
 run_check --init
