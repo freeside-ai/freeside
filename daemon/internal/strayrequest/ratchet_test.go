@@ -130,20 +130,6 @@ func TestUnwrappedServerDetection(t *testing.T) {
 	}
 }
 
-type exemptServer struct {
-	path     string
-	function string
-	reason   string
-}
-
-var exemptServers = []exemptServer{
-	{
-		path:     "internal/daemoncompose/agent_base_test.go",
-		function: "TestReadLatestClaudeCode",
-		reason:   "readLatestClaudeCode requests the URL it is given, and the test passes server.URL",
-	},
-}
-
 func TestLoopbackServersIgnoreStrayRequests(t *testing.T) {
 	t.Parallel()
 	strayrequestDir, err := os.Getwd()
@@ -152,7 +138,6 @@ func TestLoopbackServersIgnoreStrayRequests(t *testing.T) {
 	}
 	daemonRoot := filepath.Clean(filepath.Join(strayrequestDir, "..", ".."))
 
-	exemptionUses := make(map[exemptServer]int)
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(daemonRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -180,24 +165,12 @@ func TestLoopbackServersIgnoreStrayRequests(t *testing.T) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-	calls:
 		for _, call := range calls {
-			for _, exemption := range exemptServers {
-				if exemption.path == rel && exemption.function == call.function {
-					exemptionUses[exemption]++
-					continue calls
-				}
-			}
-			t.Errorf("%s:%d: httptest server doesn't wrap its handler inline in strayrequest.Ignore; wrap it, or exempt it in this test with a reason if the code under test requests /", rel, call.line)
+			t.Errorf("%s:%d: httptest server in %s doesn't wrap its handler inline in strayrequest.Ignore; wrap it", rel, call.line, call.function)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("scan daemon source: %v", err)
-	}
-	for _, exemption := range exemptServers {
-		if exemptionUses[exemption] == 0 {
-			t.Errorf("exemption %s %s matches no unwrapped httptest server; remove it", exemption.path, exemption.function)
-		}
 	}
 }

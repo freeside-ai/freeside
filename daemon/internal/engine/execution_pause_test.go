@@ -180,30 +180,6 @@ func TestExecutionPauseHoldsAVerificationJob(t *testing.T) {
 	end()
 }
 
-func TestImageUpkeepSkipsARebuildWhilePaused(t *testing.T) {
-	t.Parallel()
-	repo := newUpkeepRepo(t)
-	built := repo.npmBase()
-	tip := repo.commit(map[string]string{"src/index.js": "export const a = 1;\n"})
-	st := openUpkeepStore(t)
-	h := newUpkeepHarness(t, st, repo, "")
-	h.upkeep.Running = NewRunningWork()
-	h.seed(upkeepImage(t, built, nil))
-	h.observeTip(tip)
-	setExecutionPause(t, st, domain.ExecutionPauseRequested)
-
-	if err := h.upkeep.RunAll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if len(h.builder.requests) != 0 || h.pointer().CommitSHA != built || len(h.refusals()) != 0 {
-		t.Fatalf("paused pass: builds = %d, pointer at %s, refusals = %v; want nothing done",
-			len(h.builder.requests), h.pointer().CommitSHA, h.refusals())
-	}
-	if got := h.upkeepTip(); got == tip {
-		t.Fatal("a paused pass recorded the tip as handled")
-	}
-}
-
 func TestExecutionPauseHoldsAReviewAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -81,18 +81,6 @@ func observedStatus(s exec.Status) (domain.ObservedInvocationStatus, bool) {
 	return "", false
 }
 
-var ErrImageUpkeepPending = errors.New("image upkeep is pending for the run's base")
-
-type ImageUpkeepPendingError struct {
-	Hold domain.ImageUpkeepHold
-}
-
-func (e *ImageUpkeepPendingError) Error() string {
-	return fmt.Sprintf("%s: waiting on %s", ErrImageUpkeepPending, e.Hold.Pending)
-}
-
-func (e *ImageUpkeepPendingError) Is(target error) bool { return target == ErrImageUpkeepPending }
-
 var ErrQuotaWindowExhausted = errors.New("the refused quota window has not reset")
 
 type QuotaWindowExhaustedError struct {
@@ -108,7 +96,6 @@ func (e *QuotaWindowExhaustedError) Is(target error) bool { return target == Err
 
 type holdDetail struct {
 	refusal         *domain.AdmissionRefusal
-	imageUpkeep     *domain.ImageUpkeepHold
 	usagePool       *domain.UsagePoolID
 	quotaWindow     *domain.QuotaWindowHold
 	machineCapacity *domain.MachineCapacityHold
@@ -117,11 +104,6 @@ type holdDetail struct {
 
 func holdDetailFor(err error) holdDetail {
 	detail := holdDetail{refusal: admissionRefusalDetail(err)}
-	var pending *ImageUpkeepPendingError
-	if errors.As(err, &pending) {
-		hold := pending.Hold
-		detail.imageUpkeep = &hold
-	}
 	var exhausted *domain.UsagePoolExhaustedError
 	if errors.As(err, &exhausted) {
 		pool := exhausted.Pool
@@ -208,9 +190,6 @@ func (e *Engine) observeRunHold(
 		if detail.refusal != nil {
 			attrs = append(attrs, "check", string(detail.refusal.Check))
 		}
-		if detail.imageUpkeep != nil {
-			attrs = append(attrs, "pending", string(detail.imageUpkeep.Pending))
-		}
 		if detail.usagePool != nil {
 			attrs = append(attrs, "usage_pool", string(*detail.usagePool))
 		}
@@ -247,18 +226,6 @@ func holdPaceState(reason domain.RunHoldReason, detail holdDetail) string {
 			}
 		}
 	}
-	if upkeep := detail.imageUpkeep; upkeep != nil {
-		state += "+" + string(upkeep.Pending)
-		if upkeep.RefusalRecordID != nil {
-			state += "+" + string(*upkeep.RefusalRecordID)
-		}
-		if upkeep.ProposalItemID != nil {
-			state += "+" + string(*upkeep.ProposalItemID)
-		}
-		if upkeep.MaintenanceTaskID != nil {
-			state += "+" + string(*upkeep.MaintenanceTaskID)
-		}
-	}
 	if pool := detail.usagePool; pool != nil {
 		state += "+" + string(*pool)
 	}
@@ -282,7 +249,7 @@ func recordRunHold(
 	detail holdDetail, now time.Time,
 ) error {
 	hold := domain.RunHoldObservation{
-		RunID: runID, Reason: reason, Detail: detail.refusal, ImageUpkeep: detail.imageUpkeep,
+		RunID: runID, Reason: reason, Detail: detail.refusal,
 		UsagePool: detail.usagePool, QuotaWindow: detail.quotaWindow, MachineCapacity: detail.machineCapacity,
 		CordonedLaunch: detail.cordonedLaunch, FirstObservedAt: now, LastObservedAt: now,
 	}

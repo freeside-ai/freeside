@@ -95,7 +95,7 @@ type ProductionPublicationConfig struct {
 	NewBoundRoom                      func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
 	ProveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
 	ProveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
-	RebuildProjectImage               *ProjectImageRebuild
+	ProveReservationAbsent            func(context.Context, domain.InvocationID) error
 	OpenIssues                        *publish.OpenIssueLister
 	ReviewSource                      exec.ReviewSource
 	ReviewLiveTranscripts             ReviewLiveTranscripts
@@ -200,7 +200,7 @@ type productionPublicationWorkflow struct {
 	verificationMu                    sync.Mutex
 	verificationReproved              map[domain.InvocationID]bool
 	verificationHeldAlerts            map[domain.InvocationID]bool
-	rebuild                           *ProjectImageRebuild
+	proveReservationAbsent            func(context.Context, domain.InvocationID) error
 	readinessGate                     ProjectReadinessGate
 	projectAuthority                  ProjectAuthoritySource
 	hostVerificationRoom              func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
@@ -329,17 +329,6 @@ func newProductionPublicationWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	if cfg.RebuildProjectImage != nil {
-		if cfg.RebuildProjectImage.Builder == nil {
-			return nil, errors.New("project-image rebuild needs a builder")
-		}
-		if err := cfg.RebuildProjectImage.Inputs.Validate(); err != nil {
-			return nil, fmt.Errorf("project-image rebuild inputs: %w", err)
-		}
-		if cfg.RebuildProjectImage.Timeout < 0 {
-			return nil, errors.New("project-image rebuild timeout is negative")
-		}
-	}
 	if cfg.RecipeReadTimeout < 0 {
 		return nil, errors.New("negative recipe-read timeout")
 	}
@@ -365,7 +354,7 @@ func newProductionPublicationWorkflow(
 		newBoundRoom:                      cfg.NewBoundRoom,
 		proveVerificationAbsent:           cfg.ProveVerificationAbsent,
 		proveVerificationContainersAbsent: cfg.ProveVerificationContainersAbsent,
-		rebuild:                           cfg.RebuildProjectImage,
+		proveReservationAbsent:            cfg.ProveReservationAbsent,
 		openIssues:                        cfg.OpenIssues,
 		remediationPromptPackage:          cfg.RemediationPromptPackageDigest,
 		shadowReviewSource:                cfg.ShadowReviewSource,

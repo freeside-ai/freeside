@@ -501,7 +501,7 @@ func newLiveFixture(
 	}
 	f.ward = newWardUse(st, StoredProjectAuthority, cfg.served(), slog.New(slog.DiscardHandler))
 	f.live = newLiveServedProjects(st, cfg, f.readiness, f.moves,
-		newRepositorySet(cfg.noImageRepositoryIDs()), f.ward, f.observeTip, &sync.Mutex{},
+		f.ward, f.observeTip, &sync.Mutex{},
 		func() time.Time { return servedNow }, slog.New(slog.DiscardHandler))
 	f.live.servingRepositories(func(id int64) { f.guarded = append(f.guarded, id) })
 	return f

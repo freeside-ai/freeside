@@ -96,14 +96,14 @@ func readScheduleRow(t *testing.T, st *store.Store, id domain.ScheduleID) domain
 	return got
 }
 
-func TestClaudeSchedulerRegistersEveryKind(t *testing.T) {
+func TestClaudeSchedulerRegistersEveryKindButTheRetiredImageOnes(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
 	wiring := &ClaudeComposition{
 		janitor: &janitorSession{janitor: &stubJanitorRunner{}},
 	}
 	cfg := ClaudeStartupConfig{Claude: &ClaudeDriverConfig{OperatingMode: domain.ModeAttendedDev}}
-	sched, err := newClaudeScheduler(st, cfg, wiring, func(context.Context) error { return nil }, func(context.Context) error { return nil }, nil)
+	sched, err := newClaudeScheduler(st, cfg, wiring, func(context.Context) error { return nil }, func(context.Context) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,45 +111,11 @@ func TestClaudeSchedulerRegistersEveryKind(t *testing.T) {
 	for _, kind := range sched.RegisteredKinds() {
 		registered[kind] = true
 	}
+	retired := map[domain.ScheduleKind]bool{domain.ScheduleImageUpkeep: true, domain.ScheduleAgentBaseBump: true}
 	for _, kind := range domain.AllScheduleKinds {
-		if !registered[kind] {
-			t.Errorf("kind %s has no registration in the production composition", kind)
+		if registered[kind] == retired[kind] {
+			t.Errorf("kind %s registered = %t, want %t", kind, registered[kind], !retired[kind])
 		}
-	}
-	if len(registered) != len(domain.AllScheduleKinds) {
-		t.Errorf("registered %d kinds, union has %d", len(registered), len(domain.AllScheduleKinds))
-	}
-}
-
-func TestArmTrustedConfigJobsArmsImageUpkeepAndKeepsItsClock(t *testing.T) {
-	t.Parallel()
-	st := schedTestStore(t)
-	cfg := ClaudeStartupConfig{
-		Claude:         &ClaudeDriverConfig{OperatingMode: domain.ModeAttendedDev},
-		DoctorInterval: 15 * time.Minute,
-	}
-	arm := func() domain.Schedule {
-		t.Helper()
-		wiring := &ClaudeComposition{
-			janitor: &janitorSession{janitor: &stubJanitorRunner{}},
-		}
-		sched, err := newClaudeScheduler(st, cfg, wiring, func(context.Context) error { return nil }, func(context.Context) error { return nil }, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := armTrustedConfigJobs(context.Background(), sched, cfg, nil); err != nil {
-			t.Fatal(err)
-		}
-		return readScheduleRow(t, st, imageUpkeepScheduleID)
-	}
-	first := arm()
-	if first.Kind != domain.ScheduleImageUpkeep || first.IntervalSeconds == nil ||
-		*first.IntervalSeconds != int64(cfg.DoctorInterval/time.Second) ||
-		first.Subject.Type != domain.ScheduleSubjectTrustedConfig {
-		t.Fatalf("image upkeep schedule = %+v, want a trusted-config job at the doctor's interval", first)
-	}
-	if again := arm(); !reflect.DeepEqual(again, first) {
-		t.Fatalf("re-armed schedule = %+v, want the first one kept: %+v", again, first)
 	}
 }
 
@@ -167,7 +133,7 @@ func TestScheduledDoctorPassStartsUsageCollection(t *testing.T) {
 		func(context.Context) error {
 			collections++
 			return errors.New("usage pools unreadable")
-		}, nil)
+		})
 	if err != nil {
 		t.Fatal(err)
 	}

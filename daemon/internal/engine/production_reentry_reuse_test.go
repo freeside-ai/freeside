@@ -30,7 +30,7 @@ type predecessorVerification struct {
 }
 
 type reentryReuseFixture struct {
-	repo     upkeepRepo
+	repo     gitRepo
 	st       *store.Store
 	blobs    *findingAdjudicationArtifactStore
 	lane     *productionPublicationWorkflow
@@ -44,7 +44,7 @@ type reentryReuseFixture struct {
 func newReentryReuseFixture(t *testing.T, edit func(*predecessorVerification)) reentryReuseFixture {
 	t.Helper()
 	ctx := t.Context()
-	repo := newUpkeepRepo(t)
+	repo := newGitRepo(t)
 	base := repo.commit(map[string]string{"README.md": "base\n"})
 	head := repo.commit(map[string]string{"README.md": "base\nhead\n"})
 	predecessor := predecessorVerification{head: head, base: base, outcome: verify.OutcomePassed}

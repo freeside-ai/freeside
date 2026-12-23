@@ -101,43 +101,6 @@ func (c ClaudeDriverConfig) hasNoImageProject() bool {
 	return false
 }
 
-func (c ClaudeDriverConfig) noImageRepositoryIDs() map[int64]bool {
-	ids := map[int64]bool{}
-	for _, project := range c.served() {
-		if !project.hasImage() {
-			ids[project.RepositoryID] = true
-		}
-	}
-	return ids
-}
-
-type repositorySet struct {
-	mu  sync.Mutex
-	ids map[int64]bool
-}
-
-func newRepositorySet(ids map[int64]bool) *repositorySet {
-	return &repositorySet{ids: maps.Clone(ids)}
-}
-
-func (s *repositorySet) add(id int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ids == nil {
-		s.ids = map[int64]bool{}
-	}
-	s.ids[id] = true
-}
-
-func (s *repositorySet) has(id int64) bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ids[id]
-}
-
 type wardUse struct {
 	store     *store.Store
 	authority engine.ProjectAuthoritySource
@@ -441,7 +404,6 @@ type liveServedProjects struct {
 	instanceRevision int
 	readiness        *projectReadinessSet
 	moves            *cordonedModeMoves
-	noImageRepos     *repositorySet
 	ward             *wardUse
 	observeTip       func(ctx context.Context, repo, branch string) (string, error)
 	lock             sync.Locker
@@ -455,13 +417,13 @@ type liveServedProjects struct {
 
 func newLiveServedProjects(
 	st *store.Store, cfg ClaudeDriverConfig, readiness *projectReadinessSet,
-	moves *cordonedModeMoves, noImageRepos *repositorySet, ward *wardUse,
+	moves *cordonedModeMoves, ward *wardUse,
 	observeTip func(ctx context.Context, repo, branch string) (string, error),
 	lock sync.Locker, now func() time.Time, logger *slog.Logger,
 ) *liveServedProjects {
 	live := &liveServedProjects{
 		store: st, instanceRevision: cfg.SettingsRevisions.Instance,
-		readiness: readiness, moves: moves, noImageRepos: noImageRepos, ward: ward, observeTip: observeTip,
+		readiness: readiness, moves: moves, ward: ward, observeTip: observeTip,
 		lock: lock, now: now, logger: logger, served: map[domain.ProjectID]ServedProject{},
 	}
 	for _, project := range cfg.served() {
@@ -579,7 +541,6 @@ func (l *liveServedProjects) serve(ctx context.Context, project ServedProject) (
 	if addServedRepository != nil {
 		addServedRepository(project.RepositoryID)
 	}
-	l.noImageRepos.add(project.RepositoryID)
 	if err := bindStartupProject(ctx, l.store, project); err != nil {
 		if !errors.Is(err, store.ErrImmutableConflict) {
 			return nil, err

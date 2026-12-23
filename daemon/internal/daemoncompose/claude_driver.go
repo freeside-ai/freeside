@@ -645,8 +645,6 @@ type ClaudeComposition struct {
 	remediationPromptPackage        domain.Digest
 	derive                          engine.AdmissionDerivation
 	projectAuthority                engine.ProjectAuthoritySource
-	loops                           []repositoryLoop
-	agentBaseBumps                  agentBaseBumps
 	runConformance                  func(context.Context) error
 	ward                            *wardUse
 	hostVerification                *macverify.Backend
@@ -672,7 +670,6 @@ type ClaudeComposition struct {
 	appBotIdentity                  appBotIdentitySource
 	evictConcluded                  func(domain.ReadyItemPRBinding, *int)
 	readiness                       *projectReadinessSet
-	noImageRepos                    *repositorySet
 	issueReadTokens                 publish.TokenSource
 	openIssues                      *publish.OpenIssueLister
 }
@@ -1222,10 +1219,9 @@ func composeClaudeDriver(
 	if startOverran || cordonProofRetry {
 		follower.retryAdapterProof(startImage, startOverran)
 	}
-	noImageRepos := newRepositorySet(cfg.noImageRepositoryIDs())
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
-		served: cfg, leftOut: started.leftOut, noImageRepos: noImageRepos, ward: wardInUse,
+		served: cfg, leftOut: started.leftOut, ward: wardInUse,
 		work:       work,
 		hostTokens: hostTokens,
 		driver:     driver, Backend: backend, authority: authority,
@@ -1960,8 +1956,7 @@ func startupRepositoryTip(
 	}
 	watch := repositoryTipWatch{Repo: served.Repo, RepositoryID: served.RepositoryID, Branch: served.BaseRef}
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		_, err := recordRepositoryTip(ctx, tx, watch, sha, now)
-		return err
+		return recordRepositoryTip(ctx, tx, watch, sha, now)
 	}); err != nil {
 		return domain.BaseRevision{}, fmt.Errorf("record the tip of %s@%s: %w", served.Repo, served.BaseRef, err)
 	}

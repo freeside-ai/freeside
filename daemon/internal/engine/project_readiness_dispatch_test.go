@@ -103,7 +103,7 @@ func newReadinessDispatchEngine(
 		configuration: "A",
 	}
 	h.engine.selectImage = func(
-		context.Context, domain.InvocationID, domain.BaseRevision, *domain.ImageUpkeepRefusal,
+		context.Context, domain.InvocationID, domain.BaseRevision,
 	) (domain.ImageRef, error) {
 		return h.selected, nil
 	}

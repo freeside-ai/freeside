@@ -19,7 +19,6 @@ const (
 	SchedulerSystemProjectID = domain.ProjectID("project-system")
 	DoctorScheduleID         = domain.ScheduleID("schedule-doctor")
 	janitorScheduleID        = domain.ScheduleID("schedule-janitor")
-	imageUpkeepScheduleID    = domain.ScheduleID("schedule-image-upkeep")
 )
 
 type (
@@ -165,13 +164,12 @@ func newClaudeScheduler(
 	wiring *ClaudeComposition,
 	runDoctor func(context.Context) error,
 	collectUsage func(context.Context) error,
-	upkeeps imageUpkeeps,
 ) (*scheduler.Scheduler, error) {
 	now := func() time.Time { return time.Now().UTC() }
 	failures := newScheduledFailureTracker(now, cfg.Logger)
-	upkeepLogger := cfg.Logger
-	if upkeepLogger == nil {
-		upkeepLogger = slog.New(slog.DiscardHandler)
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
 	}
 	kinds := map[domain.ScheduleKind]scheduler.Registration{
 		domain.ScheduleDoctor: {Handle: func(
@@ -182,7 +180,7 @@ func newClaudeScheduler(
 				err = fmt.Errorf("scheduled doctor pass: %w", err)
 			}
 			if collectErr := collectUsage(ctx); collectErr != nil && ctx.Err() == nil {
-				upkeepLogger.Warn("scheduled usage collection did not start", "error", collectErr)
+				logger.Warn("scheduled usage collection did not start", "error", collectErr)
 			}
 			return failures.consumption(domain.ScheduleDoctor, err)
 		}},
@@ -198,35 +196,7 @@ func newClaudeScheduler(
 			}
 			return failures.consumption(domain.ScheduleJanitor, err)
 		}},
-		domain.ScheduleImageUpkeep: {Handle: func(
-			ctx context.Context, _ domain.ScheduleEvent, _ domain.Schedule,
-		) (scheduler.Consumption, error) {
-			if err := upkeeps.runScheduled(ctx, upkeepLogger); err != nil {
-				if ctx.Err() != nil {
-					return scheduler.Consumption{}, err
-				}
-				return scheduler.Consumption{Outcome: domain.OutcomeObserveFailed}, nil
-			}
-			return failures.consumption(domain.ScheduleImageUpkeep, nil)
-		}},
 	}
-	bumps := wiring.agentBaseBumps
-	kinds[domain.ScheduleAgentBaseBump] = scheduler.Registration{Handle: func(
-		ctx context.Context, event domain.ScheduleEvent, _ domain.Schedule,
-	) (scheduler.Consumption, error) {
-		if len(bumps) == 0 {
-			upkeepLogger.Info("agent base bump: this start composed no bump; opened no task")
-			return failures.consumption(domain.ScheduleAgentBaseBump, nil)
-		}
-		if err := bumps.handle(ctx, event); err != nil {
-			if ctx.Err() != nil {
-				return scheduler.Consumption{}, err
-			}
-			upkeepLogger.Warn("scheduled agent base bump failed", "error", err)
-			return scheduler.Consumption{Outcome: domain.OutcomeObserveFailed}, nil
-		}
-		return failures.consumption(domain.ScheduleAgentBaseBump, nil)
-	}}
 	kinds[domain.ScheduleInstallationPoll] = InstallPollRegistration(wiring.authority, wiring.janitor)
 	for kind, reg := range PublicationWatchRegistrations(st) {
 		kinds[kind] = reg
@@ -235,7 +205,7 @@ func newClaudeScheduler(
 }
 
 func armTrustedConfigJobs(
-	ctx context.Context, sched *scheduler.Scheduler, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
+	ctx context.Context, sched *scheduler.Scheduler, cfg ClaudeStartupConfig,
 ) error {
 	now := time.Now().UTC()
 	type trustedJob struct {
@@ -246,10 +216,6 @@ func armTrustedConfigJobs(
 	jobs := []trustedJob{
 		{DoctorScheduleID, domain.ScheduleDoctor, cfg.DoctorInterval},
 		{janitorScheduleID, domain.ScheduleJanitor, defaultJanitorInterval},
-		{imageUpkeepScheduleID, domain.ScheduleImageUpkeep, cfg.DoctorInterval},
-	}
-	if wiring != nil && len(wiring.agentBaseBumps) != 0 {
-		jobs = append(jobs, trustedJob{agentBaseBumpScheduleID, domain.ScheduleAgentBaseBump, agentBaseBumpInterval})
 	}
 	for _, job := range jobs {
 		seconds := int64(job.interval / time.Second)

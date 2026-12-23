@@ -152,54 +152,6 @@ func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 	}
 }
 
-func TestImageUpkeepSkipsARebuildWhileDraining(t *testing.T) {
-	t.Parallel()
-	repo := newUpkeepRepo(t)
-	built := repo.npmBase()
-	tip := repo.commit(map[string]string{"src/index.js": "export const a = 1;\n"})
-	st := openUpkeepStore(t)
-	h := newUpkeepHarness(t, st, repo, "")
-	running := NewRunningWork()
-	h.upkeep.Running = running
-	h.seed(upkeepImage(t, built, nil))
-	h.observeTip(tip)
-	now := drainEpoch
-	drain := newDrain(st, drainOldBuild, &now)
-	if _, err := drain.Request(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := h.upkeep.RunAll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if len(h.builder.requests) != 0 || h.pointer().CommitSHA != built || len(h.refusals()) != 0 {
-		t.Fatalf("drained pass: builds = %d, pointer at %s, refusals = %v; want nothing done",
-			len(h.builder.requests), h.pointer().CommitSHA, h.refusals())
-	}
-	if got := h.upkeepTip(); got == tip {
-		t.Fatal("a drained pass recorded the tip as handled")
-	}
-
-	if _, err := drain.Cancel(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var countedDuringBuild map[domain.RestartBlockerKind]int
-	h.builder.during = func() { countedDuringBuild = running.Counts() }
-	if err := h.upkeep.RunAll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if len(h.builder.requests) != 1 || h.pointer().CommitSHA != tip {
-		t.Fatalf("pass after the lift: builds = %d, pointer at %s; want one build at %s",
-			len(h.builder.requests), h.pointer().CommitSHA, tip)
-	}
-	if countedDuringBuild[domain.RestartBlockerImageBuild] != 1 {
-		t.Fatalf("counts during the build = %v, want one image build", countedDuringBuild)
-	}
-	if got := running.Counts(); len(got) != 0 {
-		t.Fatalf("counts after the pass = %v, want none", got)
-	}
-}
-
 func TestUpdateDrainHoldsAReviewAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

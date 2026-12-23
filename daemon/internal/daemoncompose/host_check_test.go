@@ -19,17 +19,7 @@ import (
 
 func TestHostCheckRunsTheTipsRecipeOnCleanTreesOfTheTip(t *testing.T) {
 	t.Parallel()
-	dir, _ := newComposedRepo(t)
-	recipePath := filepath.Join(dir, filepath.FromSlash(verify.DefaultRecipePath))
-	if err := os.MkdirAll(filepath.Dir(recipePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(recipePath, []byte(composedRecipe), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runSweepGit(t, dir, "add", "-A")
-	runSweepGit(t, dir, "commit", "-q", "-m", "recipe")
-	tip := runSweepGit(t, dir, "rev-parse", "HEAD")
+	dir, tip := newRecipeRepo(t)
 	authority := engine.ProjectAuthority{Repo: "acme/widgets", RepositoryID: 42, BaseRef: "main", MovedToCordoned: true}
 	var roots []string
 	checks := hostChecksServing(t, authority, func(ctx context.Context, check engine.HostCheck) (int, error) {
@@ -48,7 +38,7 @@ func TestHostCheckRunsTheTipsRecipeOnCleanTreesOfTheTip(t *testing.T) {
 				return 0, err
 			}
 			roots = append(roots, filepath.Dir(tree))
-			if body, err := fs.ReadFile(os.DirFS(tree), "package.json"); err != nil || string(body) != composedPackageJSON {
+			if body, err := fs.ReadFile(os.DirFS(tree), "package.json"); err != nil || string(body) != testPackageJSON {
 				t.Errorf("package.json in the tip's tree = %q, %v", body, err)
 			}
 			if err := os.WriteFile(filepath.Join(tree, "package.json"), []byte("changed"), 0o600); err != nil {
@@ -68,8 +58,8 @@ func TestHostCheckRunsTheTipsRecipeOnCleanTreesOfTheTip(t *testing.T) {
 	}
 	checks.tips.fetchTip = func(_ context.Context, _, _, _, into string) (int64, error) {
 		roots = append(roots, filepath.Dir(into))
-		_, err := composedGit(filepath.Dir(into), "clone", "--quiet", "--no-checkout", dir, into)
-		return 42, err
+		runTestGit(t, filepath.Dir(into), "clone", "--quiet", "--no-checkout", dir, into)
+		return 42, nil
 	}
 	var told HostCheckTip
 	tally, err := checks.Run(t.Context(), HostCheckRequest{Host: "mini"}, HostCheckReport{
@@ -80,7 +70,7 @@ func TestHostCheckRunsTheTipsRecipeOnCleanTreesOfTheTip(t *testing.T) {
 	}
 	if want := (HostCheckTip{
 		Project: "widgets", Repository: "acme/widgets", BaseRef: "main", SHA: tip,
-		Recipe: verify.RecipeDigest([]byte(composedRecipe)), Commands: 1,
+		Recipe: verify.RecipeDigest([]byte(testRecipe)), Commands: 1,
 	}); told != want {
 		t.Fatalf("tip = %+v, want %+v", told, want)
 	}

@@ -82,10 +82,6 @@ var holdClasses = []holdClass{
 		reason: domain.HoldCordonedLaunchCap, clearsOnStart: true,
 	},
 	{
-		sentinel: ErrImageUpkeepPending, action: holdActionInvocation,
-		reason: domain.HoldImageUpkeepPending, clearsOnStart: true,
-	},
-	{
 		sentinel: ErrQuotaWindowExhausted, action: holdActionInvocation,
 		reason: domain.HoldQuotaWindowExhausted, clearsOnStart: true,
 	},
@@ -152,10 +148,6 @@ var holdClasses = []holdClass{
 	{
 		sentinel: publish.ErrJanitorInactive, action: holdActionPassMutablePolicy,
 		reason: domain.HoldProviderAuthorityUnavailable,
-	},
-	{
-		sentinel: ErrProjectImageUnserved, action: holdActionInvocation,
-		reason: domain.HoldAdmissionPolicyRefused,
 	},
 	{
 		sentinel: domain.ErrWardRetired, action: holdActionInvocation,
@@ -302,7 +294,7 @@ func holdReasonsWhere(keep func(holdClass) bool) []domain.RunHoldReason {
 
 var clearOnStartHoldReasons = append(
 	holdReasonsWhere(func(class holdClass) bool { return class.clearsOnStart }),
-	domain.HoldIdentityParallelism,
+	domain.HoldIdentityParallelism, domain.HoldImageUpkeepPending,
 )
 
 var refusalHoldReasons = holdReasonsWhere(func(class holdClass) bool {

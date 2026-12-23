@@ -8,7 +8,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -78,36 +77,14 @@ func (cfg StartOptions) launchBound(ctx context.Context) (runnerio.LaunchBound, 
 }
 
 func daemonWorkFits(bound runnerio.LaunchBound) error {
-	build, err := engine.BuildReservationSize(nil)
-	if err != nil {
+	pass, ok, err := bound.DaemonReservation("start-check", domain.ReservationProofPass, proofPassSize, proofPassVMs)
+	if err != nil || !ok {
 		return err
 	}
-	for _, together := range []struct {
-		name string
-		work []engine.DaemonWork
-	}{
-		{"proof pass", []engine.DaemonWork{
-			{Kind: domain.ReservationProofPass, ID: "start-check", Size: proofPassSize, VMs: proofPassVMs},
-		}},
-		{"image build beside its loopback registry", []engine.DaemonWork{
-			{Kind: domain.ReservationImageBuild, ID: "start-check", Size: build, VMs: 1},
-			{Kind: domain.ReservationImageRegistry, ID: "start-check-registry", Size: projectimage.RegistrySize, VMs: 1},
-		}},
-	} {
-		var sizeMiB, overheadMiB int
-		for _, work := range together.work {
-			reservation, ok, err := bound.DaemonReservation(work.ID, work.Kind, work.Size, work.VMs)
-			if err != nil || !ok {
-				return err
-			}
-			sizeMiB += reservation.MemoryMiB
-			overheadMiB += reservation.OverheadMiB
-		}
-		if sizeMiB+overheadMiB > bound.BudgetMiB {
-			return fmt.Errorf("a default %s: %w", together.name, &domain.LaunchNeverFitsError{
-				SizeMiB: sizeMiB, OverheadMiB: overheadMiB, BudgetMiB: bound.BudgetMiB,
-			})
-		}
+	if pass.TotalMiB() > bound.BudgetMiB {
+		return fmt.Errorf("a default proof pass: %w", &domain.LaunchNeverFitsError{
+			SizeMiB: pass.MemoryMiB, OverheadMiB: pass.OverheadMiB, BudgetMiB: bound.BudgetMiB,
+		})
 	}
 	return nil
 }

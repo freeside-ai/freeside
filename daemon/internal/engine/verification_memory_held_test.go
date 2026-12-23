@@ -432,26 +432,29 @@ func TestEndOfTaskProofSkipsAShutdownAndRetriesLater(t *testing.T) {
 	}
 }
 
-func TestEndOfTaskProofRetriesAfterABusyBuilder(t *testing.T) {
+func TestHeldVerificationNeedsItsLeftBuildContainersGone(t *testing.T) {
 	t.Parallel()
 	hf := newHeldFixture(t)
-	hf.w.rebuild = &ProjectImageRebuild{RecoverBuild: func(context.Context, domain.InvocationID) error { return nil }}
-	if err := hf.w.rebuild.MarkLeftLaneBuilds(t.Context(), hf.w.store); err != nil {
-		t.Fatal(err)
-	}
-	if !hf.w.rebuild.gate.tryAcquire(hf.w.rebuild.BuildLimit) {
-		t.Fatal("gate busy")
-	}
-	hf.pass(t)
-	hf.w.rebuild.gate.release()
-	if len(hf.asked) != 1 || !hf.held(t) || len(hf.alerts(t)) != 0 {
-		t.Fatalf("proof beside another build: proofs %d, held = %v, alerts %d; want held with no alert",
-			len(hf.asked), hf.held(t), len(hf.alerts(t)))
+	running := errors.New("container left-build is running")
+	hf.w.proveReservationAbsent = func(_ context.Context, invocation domain.InvocationID) error {
+		if invocation != hf.task.verificationInvocationID() {
+			t.Errorf("asked for invocation %q", invocation)
+		}
+		return running
 	}
 	hf.pass(t)
-	if len(hf.asked) != 2 || hf.held(t) {
-		t.Fatalf("pass after the builder freed: proofs %d, held = %v; want a second proof that releases", len(hf.asked), hf.held(t))
+	if !hf.held(t) {
+		t.Fatal("a reservation whose left build still runs was released")
 	}
+	hf.wantOneAlert(t, domain.StatusOpen, "left-build")
+	if report := hf.release(t, true); report.Invocations[0].Released || !hf.held(t) {
+		t.Fatalf("release while the left build runs = %+v, held = %v", report, hf.held(t))
+	}
+	running = nil
+	if report := hf.release(t, false); !report.Invocations[0].Released || hf.held(t) {
+		t.Fatalf("release once the left build is gone = %+v, held = %v", report, hf.held(t))
+	}
+	hf.wantOneAlert(t, domain.StatusResolved)
 }
 
 func TestHeldVerificationProofOutlivesItsCaller(t *testing.T) {

@@ -16,9 +16,9 @@ func TestACordonedWriterWithNoCordonHoldsOnItBeforeItsImage(t *testing.T) {
 	f := newInputFilesFixture(t)
 	f.setProjectExecutionMode(nil)
 	f.engine.selectImage = func(
-		context.Context, domain.InvocationID, domain.BaseRevision, *domain.ImageUpkeepRefusal,
+		context.Context, domain.InvocationID, domain.BaseRevision,
 	) (domain.ImageRef, error) {
-		return "", &ImageUpkeepPendingError{Hold: domain.ImageUpkeepHold{Pending: domain.ImageUpkeepPendingRebuild}}
+		return "", ErrBaseInputsPending
 	}
 	_, admitted, err := f.admitAs(t, domain.RoleImplementer)
 	if admitted || !errors.Is(err, ErrCordonNotConformant) {

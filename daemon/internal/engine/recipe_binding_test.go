@@ -166,7 +166,7 @@ func TestReadDefaultBranchRecipeReadsAndRecordsTheCycleBase(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}` + "\n")
 	changedRecipe := []byte(`{"commands":[["/usr/bin/echo","updated"]],"capture":"none"}` + "\n")
-	repo := newUpkeepRepo(t)
+	repo := newGitRepo(t)
 	reviewed := repo.commit(map[string]string{verify.DefaultRecipePath: string(recipe)})
 	updated := repo.commit(map[string]string{verify.DefaultRecipePath: string(changedRecipe)})
 	repo.git("rm", "-q", verify.DefaultRecipePath)

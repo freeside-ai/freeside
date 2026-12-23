@@ -582,7 +582,6 @@ func WithAdmissionDerivation(derive AdmissionDerivation) Option {
 
 type ImageSelection func(
 	ctx context.Context, invocationID domain.InvocationID, base domain.BaseRevision,
-	repair *domain.ImageUpkeepRefusal,
 ) (domain.ImageRef, error)
 
 func WithAdmissionImageSelection(selectImage ImageSelection) Option {
@@ -746,19 +745,10 @@ func (e *Engine) admitAttemptIn(
 		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 	}
 	withoutImage := domain.LaunchesWithoutImage(class, project.RecipeBinding)
-	var repair *domain.ImageUpkeepRefusal
-	if e.selectImage != nil {
-		var err error
-		repair, err = readRepairTaskRefusal(ctx, e.store, binding.run)
-		if err != nil {
-			return store.AdmissionOffers{}, false, fmt.Errorf(
-				"admit invocation %q: read repair refusal: %w", invocationID, err)
-		}
-	}
 	var imageRef *domain.ImageRef
 	if !withoutImage {
 		if e.selectImage != nil {
-			image, err := e.selectImage(ctx, invocationID, env.Base, repair)
+			image, err := e.selectImage(ctx, invocationID, env.Base)
 			if err != nil {
 				return store.AdmissionOffers{}, false, fmt.Errorf(
 					"admit invocation %q: select image: %w", invocationID, err)
@@ -865,17 +855,6 @@ func (e *Engine) admitAttemptIn(
 	inputDigest, err := binding.invocation.ComputeInputDigest()
 	if err != nil {
 		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
-	}
-	var hydration domain.WorkspaceHydration
-	if repair != nil {
-		if env.Base.RepositoryID != repair.RepositoryID {
-			return store.AdmissionOffers{}, false, fmt.Errorf(
-				"admit invocation %q: base repository %d, repair refusal %s names %d: %w",
-				invocationID, env.Base.RepositoryID, repair.ID, repair.RepositoryID,
-				domain.ErrRepositoryIdentityMismatch)
-		}
-		env.Base.BaseSHA = repair.TipSHA
-		hydration = domain.WorkspaceHydrationNone
 	}
 	tip, atTip, err := handoffConflictAdmission(ctx, e.store, binding.run.ID, invocationID)
 	if err != nil {
@@ -1098,7 +1077,6 @@ func (e *Engine) admitAttemptIn(
 			TrustProfileDigest:         profileDigest,
 			BackupEncryptionWaiver:     env.BackupEncryptionWaiver,
 			AgentBinding:               agentBinding,
-			WorkspaceHydration:         hydration,
 			SettingsRevisions:          settings,
 			RecipeBinding:              project.RecipeBinding,
 			ExecutionMode:              answer.mode,

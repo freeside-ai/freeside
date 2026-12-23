@@ -632,16 +632,15 @@ lists only the names resolved against it. Entries are relative to
   port, which that decision reads), and
   `internal/projectimage/builder_vm.go` (stops the image builder and
   force-deletes the containers a build's reservation label marks),
-  `internal/engine/project_image_build_gate.go` (its exclusive hold guards
-  destructive build recovery and registry re-proofs against concurrent
-  builds), `internal/engine/daemon_memory.go` (its `ListLeft`,
-  `ListReleasable`, and `held` set decide which reservation ids reach
-  `RecoverBuild` and the operator release),
-  `internal/daemoncompose/daemon_memory.go` (wires `RecoverBuild`
-  into start recovery and sweeps left daemon reservations),
+  `internal/engine/daemon_memory.go` (its `ListLeft` and `held` set
+  decide which reservation ids reach the start sweep and the operator
+  release),
+  `internal/daemoncompose/daemon_memory.go` (sweeps left daemon
+  reservations, and releases one only when no running container belongs to
+  it),
   `internal/daemoncompose/daemon_memory_release.go` (admits only open
-  releasable daemon reservations to the operator release and dispatches
-  each kind's proof), `cmd/freesided/release_daemon_memory.go` (parses
+  left daemon reservations to the operator release, under that same
+  proof), `cmd/freesided/release_daemon_memory.go` (parses
   the operator release flags without a force flag and forwards only to
   the running daemon's release hook),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
@@ -694,11 +693,6 @@ lists only the names resolved against it. Entries are relative to
   patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
   and lineup probe networks a stale or held rig left, and decides which
   remaining names reach a review journal).
-- **Image scratch cleanup:**
-  `internal/daemoncompose/image_scratch_sweep.go` (deletes leftover per-pass
-  project-image rebuild and image-upkeep scratch directories under the seed
-  root, and decides which entries match the name prefix, are real
-  directories, and sit inside the seed root).
 - **Ward scratch cleanup:** `internal/daemoncompose/ward_scratch.go`
   (chooses the ward scratch parent under the state directory whose leftover
   entries the ward's start-up sweep deletes, and runs that sweep).
@@ -1113,9 +1107,7 @@ lists only the names resolved against it. Entries are relative to
   digests an adoption card proposes),
   `internal/domain/image_policy_adoption.go` (`GateImagePolicyAdoption`,
   which decides which refusal a card may answer and what its approval
-  records), `internal/daemoncompose/project_loops.go` (chooses the
-  registry set that gate bounds each repository's upkeep rebuild with),
-  and `internal/projectimage/preparation_gate.go` (re-gates a decoded
+  records), and `internal/projectimage/preparation_gate.go` (re-gates a decoded
   preparation command before it reaches the root launch argv).
   The Antigravity call approval joins them, since it decides which calls
   the daemon starts on the owner's Google plan with no person behind them:
@@ -1190,8 +1182,8 @@ lists only the names resolved against it. Entries are relative to
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).
-- **Agent bases and daemon-opened tasks:** the admitted agent base
-  decides what every project image builds FROM, and a daemon-origin
+- **Agent bases and daemon-opened tasks:** the stored admitted agent base
+  says what an earlier project image was built FROM, and a daemon-origin
   submission opens a task with no device behind it.
   `internal/domain/admitted_agent_base.go` and
   `internal/store/admitted_agent_base.go` (the write-once base record,
@@ -1199,17 +1191,11 @@ lists only the names resolved against it. Entries are relative to
   advances only to a recorded base of its harness),
   `internal/projectimage/agent_base.go` (refuses a Containerfile whose
   images aren't digest pinned and proves the built base before it is
-  published and tagged), `internal/engine/agent_base_upkeep.go` (builds
-  only from the repository the setting names and only a tip whose pin
-  equals the daemon's, and admits only a proven base),
-  `internal/daemoncompose/agent_base.go` (re-checks the stored
-  `agent_base` setting against the settings gate on every read),
-  `internal/domain/agent_base_bump.go` (the fixed bump task text and its
-  submission identity), `internal/store/task_submission.go` (the
+  published and tagged), `internal/domain/agent_base_bump.go` (the fixed bump task text and its
+  submission identity), and `internal/store/task_submission.go` (the
   daemon-origin gate, which accepts a submission only against a recorded
   repair refusal, or a recorded bump occurrence and, on write, the fixed
-  text), and `internal/engine/task_submission.go` (lets only the
-  image-repair task past the writer-image readiness check).
+  text).
 - **Control-plane seat:** `internal/domain/control_plane_seat.go`
   (validates the untrusted remote head and decides whether this host holds
   the control plane's one seat, at which epoch, and what is durable:

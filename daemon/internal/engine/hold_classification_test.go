@@ -26,8 +26,8 @@ func joinedHoldClassificationCases() []holdClassificationCase {
 			errors.Join(store.ErrTaskWorkflowClosed, domain.ErrMachineCapacity),
 		},
 		{
-			"agent not admissible joined with project image unserved",
-			errors.Join(ErrAgentNotAdmissible, ErrProjectImageUnserved),
+			"agent not admissible joined with retired ward",
+			errors.Join(ErrAgentNotAdmissible, domain.ErrWardRetired),
 		},
 		{
 			"agent not admissible joined with generation integrity marked",

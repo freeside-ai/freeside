@@ -23,7 +23,6 @@ type selectionHoldFixture struct {
 	invocationID domain.InvocationID
 	selected     domain.ImageRef
 	selectErr    error
-	repairs      []*domain.ImageUpkeepRefusal
 	bases        []domain.BaseRevision
 }
 
@@ -47,9 +46,8 @@ func newSelectionHoldFixtureSubmitting(
 	submit(f, t)
 	h := &selectionHoldFixture{fixture: f, engine: f.newEngine(t, driver), invocationID: invocationID}
 	h.engine.selectImage = func(
-		_ context.Context, _ domain.InvocationID, base domain.BaseRevision, repair *domain.ImageUpkeepRefusal,
+		_ context.Context, _ domain.InvocationID, base domain.BaseRevision,
 	) (domain.ImageRef, error) {
-		h.repairs = append(h.repairs, repair)
 		h.bases = append(h.bases, base)
 		return h.selected, h.selectErr
 	}
@@ -94,35 +92,6 @@ func (h *selectionHoldFixture) admission(t *testing.T) (domain.ExecutionAdmissio
 
 var selectionTestImage = domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("e", 64))
 
-func TestImageUpkeepHoldClearsWhenTheAttemptDispatches(t *testing.T) {
-	t.Parallel()
-	h := newSelectionHoldFixture(t)
-	h.selectErr = &ImageUpkeepPendingError{Hold: domain.ImageUpkeepHold{Pending: domain.ImageUpkeepPendingRebuild}}
-	if started := h.dispatch(t); started != 0 {
-		t.Fatalf("started %d while upkeep was pending", started)
-	}
-	hold, found := h.hold(t)
-	if !found || hold.Reason != domain.HoldImageUpkeepPending || hold.ImageUpkeep == nil ||
-		hold.ImageUpkeep.Pending != domain.ImageUpkeepPendingRebuild {
-		t.Fatalf("hold = %+v, found %t; want an image_upkeep_pending rebuild", hold, found)
-	}
-	if _, err := h.admission(t); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("admission = %v, want none recorded while held", err)
-	}
-
-	h.selectErr, h.selected = nil, selectionTestImage
-	if started := h.dispatch(t); started != 1 {
-		t.Fatalf("started %d once an image served the base, want 1", started)
-	}
-	if hold, found := h.hold(t); found {
-		t.Fatalf("hold = %+v after dispatch, want it cleared", hold)
-	}
-	admission, err := h.admission(t)
-	if err != nil || *admission.ImageRef != selectionTestImage {
-		t.Fatalf("admission image = %q, %v; want the selected image", *admission.ImageRef, err)
-	}
-}
-
 func TestPendingBaseFetchHoldsWithoutAReason(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -147,27 +116,6 @@ func TestPendingBaseFetchHoldsWithoutAReason(t *testing.T) {
 	}
 	if len(h.bases) != 2 || h.bases[0].BaseSHA == "" || h.bases[1] != h.bases[0] {
 		t.Fatalf("selection bases = %+v, want the run's base on both passes", h.bases)
-	}
-	if len(h.repairs) != 2 || h.repairs[0] != nil || h.repairs[1] != nil {
-		t.Fatalf("selection repairs = %v, want the run's (nil) refusal read on both passes", h.repairs)
-	}
-}
-
-func TestUnservedBaseHoldsAndResumes(t *testing.T) {
-	t.Parallel()
-	h := newSelectionHoldFixture(t)
-	h.selectErr = ErrProjectImageUnserved
-	if started := h.dispatch(t); started != 0 {
-		t.Fatalf("started %d with an unserved base", started)
-	}
-	hold, found := h.hold(t)
-	if !found || hold.Reason != domain.HoldAdmissionPolicyRefused || hold.Detail != nil || hold.ImageUpkeep != nil {
-		t.Fatalf("hold = %+v, found %t; want admission_policy_refused with no detail", hold, found)
-	}
-
-	h.selectErr, h.selected = nil, selectionTestImage
-	if started := h.dispatch(t); started != 1 {
-		t.Fatalf("started %d once an image served the base, want 1", started)
 	}
 }
 
@@ -236,6 +184,33 @@ func TestAdmissionRefusesAnImageTheBackendDoesNotProve(t *testing.T) {
 	}
 }
 
+func (h *selectionHoldFixture) storeHold(t *testing.T, hold domain.RunHoldObservation) {
+	t.Helper()
+	observed := h.fixture.now.Add(-time.Minute).UTC()
+	hold.RunID, hold.FirstObservedAt, hold.LastObservedAt = "specification-run", observed, observed
+	if err := h.fixture.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RecordRunHold(t.Context(), hold)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAStoredImageUpkeepHoldClearsWhenTheAttemptDispatches(t *testing.T) {
+	t.Parallel()
+	h := newSelectionHoldFixture(t)
+	h.storeHold(t, domain.RunHoldObservation{
+		Reason:      domain.HoldImageUpkeepPending,
+		ImageUpkeep: &domain.ImageUpkeepHold{Pending: domain.ImageUpkeepPendingRebuild},
+	})
+	h.selected = selectionTestImage
+	if started := h.dispatch(t); started != 1 {
+		t.Fatalf("started %d, want the attempt", started)
+	}
+	if hold, found := h.hold(t); found {
+		t.Fatalf("hold = %+v after dispatch, want the stored image_upkeep_pending hold cleared", hold)
+	}
+}
+
 func TestReplayedStartClearsAStoredIdentityParallelismHold(t *testing.T) {
 	t.Parallel()
 	h := newSelectionHoldFixture(t)
@@ -251,13 +226,11 @@ func TestReplayedStartClearsAStoredIdentityParallelismHold(t *testing.T) {
 				return err
 			}
 		}
-		return tx.RecordRunHold(t.Context(), domain.RunHoldObservation{
-			RunID: "specification-run", Reason: domain.HoldIdentityParallelism,
-			FirstObservedAt: observed, LastObservedAt: observed,
-		})
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
+	h.storeHold(t, domain.RunHoldObservation{Reason: domain.HoldIdentityParallelism})
 	h.selected = selectionTestImage
 	if started := h.dispatch(t); started != 1 {
 		t.Fatalf("started %d, want the attempt", started)

@@ -1,85 +1,36 @@
 package daemoncompose
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var proofPassSize = runnerio.DefaultLaunchSize(runnerio.LaunchConformance)
 
 const proofPassVMs = 2
 
-func recoverDaemonReservations(
-	ctx context.Context, memory *engine.DaemonMemory, rebuild *engine.ProjectImageRebuild,
-	containerPath string,
-) (*engine.ProjectImageRebuild, error) {
+const (
+	imageBuilderContainerID = "buildkit"
+	registryPortLabel       = "ai.freeside.project-image.registry-port"
+	registryReservation     = "image-registry-"
+)
+
+func recoverDaemonReservations(ctx context.Context, memory *engine.DaemonMemory, containerPath string) error {
 	if err := memory.ClearWaits(ctx); err != nil {
-		return nil, fmt.Errorf("clear the daemon's memory waits: %w", err)
+		return fmt.Errorf("clear the daemon's memory waits: %w", err)
 	}
-	if err := sweepLeftReservations(ctx, memory, containerPath, domain.ReservationImageRegistry,
-		domain.ReservationProofPass, domain.ReservationProbe); err != nil {
-		return nil, err
-	}
-	if rebuild != nil {
-		if err := rebuild.MarkLeftLaneBuilds(ctx, memory.Store); err != nil {
-			return nil, err
-		}
-	} else {
-		rebuild = &engine.ProjectImageRebuild{
-			Memory: memory,
-			RecoverBuild: func(ctx context.Context, id domain.InvocationID) error {
-				return projectimage.RecoverBuild(ctx, containerPath, id)
-			},
-		}
-	}
-	logger := memory.Logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
-	ctx = projectimage.WithTurnBusy(ctx, func() (func(), error) {
-		logger.Warn("start is waiting for another build on this host to finish with the image builder, " +
-			"to recover a build an earlier daemon left")
-		return func() { logger.Info("start's wait for the image builder ended") }, nil
-	})
-	if err := rebuild.RecoverLeftBuilds(ctx); err != nil {
-		return nil, err
-	}
-	return rebuild, nil
-}
-
-type leftReservationProof struct {
-	running bool
-	err     error
-}
-
-func proveLeftNonBuildReservation(
-	ctx context.Context, containerPath string, reservation domain.LaunchReservation,
-) (leftReservationProof, bool) {
-	switch reservation.Kind {
-	case domain.ReservationImageRegistry:
-		free, err := registryHoldsNoMemory(ctx, containerPath, reservation.InvocationID)
-		if err == nil && !free {
-			return leftReservationProof{running: true}, true
-		}
-		return leftReservationProof{err: err}, true
-	case domain.ReservationProofPass, domain.ReservationProbe:
-		return leftReservationProof{err: proveHoldsNoMemory(ctx, containerPath, reservation.InvocationID)}, true
-	case domain.ReservationImageBuild,
-		domain.ReservationExecution, domain.ReservationReview, domain.ReservationVerification:
-		return leftReservationProof{}, false
-	}
-	return leftReservationProof{}, false
+	return sweepLeftReservations(ctx, memory, containerPath, domain.ReservationImageBuild,
+		domain.ReservationImageRegistry, domain.ReservationProofPass, domain.ReservationProbe)
 }
 
 func sweepLeftReservations(
@@ -93,23 +44,58 @@ func sweepLeftReservations(
 		if !slices.Contains(kinds, reservation.Kind) {
 			continue
 		}
-		checked, ok := proveLeftNonBuildReservation(ctx, containerPath, reservation)
-		if !ok || checked.running {
-			continue
-		}
-		if err := memory.Recovered(reservation.InvocationID).Release(ctx, checked.err); err != nil {
+		proof := proveHoldsNoMemory(ctx, containerPath, reservation.Kind, reservation.InvocationID)
+		if err := memory.Recovered(reservation.InvocationID).Release(ctx, proof); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func proveHoldsNoMemory(ctx context.Context, containerPath string, reservation domain.InvocationID) error {
-	holding, err := projectimage.ContainersHoldingMemory(ctx, containerPath, reservation)
-	if err == nil && len(holding) > 0 {
-		err = fmt.Errorf("containers %s still run under the reservation", strings.Join(holding, ", "))
+func proveHoldsNoMemory(
+	ctx context.Context, containerPath string, kind domain.LaunchReservationKind, reservation domain.InvocationID,
+) error {
+	containers, err := ward.NewCLIRuntime(cmp.Or(containerPath, "container")).ListContainers(ctx)
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
 	}
-	return err
+	var holding, unread []string
+	for _, container := range containers {
+		switch {
+		case container.State == ward.StateStopped:
+		case holdsReservation(container, kind, reservation):
+			holding = append(holding, container.ID)
+		case !container.LabelsObserved:
+			unread = append(unread, container.ID)
+		}
+	}
+	switch {
+	case len(holding) > 0:
+		return fmt.Errorf("containers %s still run under the reservation", strings.Join(holding, ", "))
+	case len(unread) > 0:
+		return fmt.Errorf("containers %s run with no labels reported", strings.Join(unread, ", "))
+	default:
+		return nil
+	}
+}
+
+func holdsReservation(
+	container ward.ContainerSummary, kind domain.LaunchReservationKind, reservation domain.InvocationID,
+) bool {
+	if slices.Contains(container.Labels, ward.Label{Key: ward.ReservationLabel, Value: string(reservation)}) {
+		return true
+	}
+	switch kind {
+	case domain.ReservationImageBuild, domain.ReservationVerification:
+		return container.ID == imageBuilderContainerID
+	case domain.ReservationImageRegistry:
+		port := strings.TrimPrefix(string(reservation), registryReservation)
+		return slices.Contains(container.Labels, ward.Label{Key: registryPortLabel, Value: port})
+	case domain.ReservationProofPass, domain.ReservationProbe,
+		domain.ReservationExecution, domain.ReservationReview:
+		return false
+	}
+	return false
 }
 
 type daemonWorkRunner struct {
@@ -153,7 +139,7 @@ func (d daemonWorkRunner) reserved(
 		releaseCtx := context.WithoutCancel(ctx)
 		var proof error
 		if reservation.Held() {
-			proof = proveHoldsNoMemory(releaseCtx, d.containerPath, reservation.ID())
+			proof = proveHoldsNoMemory(releaseCtx, d.containerPath, work.Kind, reservation.ID())
 		}
 		if releaseErr := reservation.Release(releaseCtx, proof); releaseErr != nil {
 			err = errors.Join(err, releaseErr)
@@ -164,26 +150,4 @@ func (d daemonWorkRunner) reserved(
 
 func reservationRefusedForGood(err error) bool {
 	return errors.Is(err, domain.ErrLaunchNeverFits) || errors.Is(err, domain.ErrRuntimeOverheadUnknown)
-}
-
-func registryHoldsNoMemory(ctx context.Context, containerPath string, id domain.InvocationID) (bool, error) {
-	port, err := strconv.Atoi(strings.TrimPrefix(string(id), "image-registry-"))
-	if err != nil || projectimage.RegistryReservationID(port) != id {
-		return false, fmt.Errorf("registry reservation %q names no port", id)
-	}
-	return projectimage.RegistryHoldsNoMemory(ctx, containerPath, port)
-}
-
-type registryMemory struct{ memory *engine.DaemonMemory }
-
-func (r registryMemory) Reserve(ctx context.Context, port int) error {
-	_, err := r.memory.TryReserve(ctx, engine.DaemonWork{
-		Kind: domain.ReservationImageRegistry, ID: projectimage.RegistryReservationID(port),
-		Size: projectimage.RegistrySize, VMs: 1,
-	})
-	return err
-}
-
-func (r registryMemory) Release(ctx context.Context, port int) error {
-	return r.memory.Recovered(projectimage.RegistryReservationID(port)).Release(ctx, nil)
 }

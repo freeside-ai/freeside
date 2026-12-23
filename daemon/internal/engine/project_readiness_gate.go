@@ -19,20 +19,6 @@ func requireProjectReady(
 	return gate(ctx, tx, project)
 }
 
-func waiveWriterImage(gate ProjectReadinessGate) ProjectReadinessGate {
-	if gate == nil {
-		return nil
-	}
-	return func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) error {
-		err := gate(ctx, tx, project)
-		var notReady *domain.ProjectNotReadyError
-		if errors.As(err, &notReady) && notReady.OnlyNotPassed(domain.ProjectReadinessWriterImage) {
-			return nil
-		}
-		return err
-	}
-}
-
 func WithProjectReadinessGate(gate ProjectReadinessGate) Option {
 	return func(e *Engine) error {
 		if gate == nil {

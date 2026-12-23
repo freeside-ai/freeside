@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,13 +101,12 @@ func UnprovableTaskStop(ctx context.Context, st *store.Store, coverage ward.Canc
 }
 
 type StartupBindings struct {
-	checks        startChecks
-	taskStops     sync.RWMutex
-	workflow      atomic.Pointer[engine.Engine]
-	claude        atomic.Pointer[ClaudeComposition]
-	agentCatalog  atomic.Pointer[signet.AgentCatalog]
-	upkeepTrigger atomic.Pointer[imageUpkeepTrigger]
-	scenario      atomic.Pointer[ScenarioComposition]
+	checks       startChecks
+	taskStops    sync.RWMutex
+	workflow     atomic.Pointer[engine.Engine]
+	claude       atomic.Pointer[ClaudeComposition]
+	agentCatalog atomic.Pointer[signet.AgentCatalog]
+	scenario     atomic.Pointer[ScenarioComposition]
 }
 
 func (b *StartupBindings) bindWorkflow(workflow *engine.Engine) {
@@ -263,8 +261,6 @@ func (cfg ClaudeStartupConfig) judgmentRoles(roles JudgmentRoles) inference.Role
 type ClaudeWorkflow struct {
 	ClaudeWiring        *ClaudeComposition
 	Workflow            *engine.Engine
-	ImageUpkeeps        imageUpkeeps
-	Rebuild             *engine.ProjectImageRebuild
 	Memory              *engine.DaemonMemory
 	SettleDiscovery     func()
 	ReleaseDaemonMemory func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
@@ -273,26 +269,17 @@ type ClaudeWorkflow struct {
 func ComposeClaudeWorkflow(
 	ctx context.Context, st *store.Store, attention *signet.Service, blobs *signet.BlobStore,
 	lock *daemonlock.Lock, bound runnerio.LaunchBound, cfg ClaudeStartupConfig,
-	manualProjects map[domain.ProjectID]engine.ManualInitiator, claudeUsageCaptures engine.ClaudeUsageSink,
+	claudeUsageCaptures engine.ClaudeUsageSink,
 	doctorConvergenceLock *sync.Mutex, startupSessionCloser *SessionCloser, late *StartupBindings,
 	running *engine.RunningWork, verificationProgress *engine.VerificationProgress,
 ) (_ *ClaudeWorkflow, err error) {
 	var (
 		claudeWiring *ClaudeComposition
 		workflow     *engine.Engine
-		upkeeps      imageUpkeeps
 	)
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: cfg.Now, Logger: cfg.Logger}
-	rebuild, err := newProjectImageRebuild(*cfg.Claude, cfg.DBPath, st, memory)
-	if err != nil {
+	if err := recoverDaemonReservations(ctx, memory, cfg.Claude.ContainerBin); err != nil {
 		return nil, err
-	}
-	buildRecovery, err := recoverDaemonReservations(ctx, memory, rebuild, cfg.Claude.ContainerBin)
-	if err != nil {
-		return nil, err
-	}
-	if err := SweepImageScratch(cfg.Claude.SeedRoot, cfg.Logger); err != nil && cfg.Logger != nil {
-		cfg.Logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
 	}
 	wardScratch, err := prepareWardScratch(cfg.Claude.StateDir, cfg.Logger)
 	if err != nil {
@@ -471,24 +458,11 @@ func ComposeClaudeWorkflow(
 			return UnprovableTaskStop(ctx, st, coverage, task)
 		},
 	}
-	claudeWiring.loops, err = servedLoops(ctx, st, cfg, claudeWiring, manualProjects)
-	if err != nil {
-		return nil, err
-	}
-	upkeeps, err = composeImageUpkeeps(st, attention, blobs, cfg, claudeWiring, rebuild, claudeWiring.loops,
-		doctorConvergenceLock)
-	if err != nil {
-		return nil, err
-	}
-	for _, served := range upkeeps {
-		served.upkeep.Running = running
-	}
 	stateDir, err := filepath.Abs(cfg.StateDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve state directory: %w", err)
 	}
 	verifyScratchDir := filepath.Join(stateDir, "verify-scratch")
-	claudeWiring.agentBaseBumps = composeAgentBaseBumps(st, attention, cfg, claudeWiring, upkeeps)
 	production.Publication = engine.ProductionPublicationConfig{
 		WorkDir:              filepath.Join(cfg.Claude.SeedRoot, "production-publication"),
 		VerifyScratchDir:     verifyScratchDir,
@@ -508,7 +482,6 @@ func ComposeClaudeWorkflow(
 		ShadowReviewFailure:    shadowReviewFailure,
 		ReviewHostInstructions: claudeWiring.reviewHostInstructions,
 		HoldOnly:               cfg.Claude.OperatingMode != domain.ModeUnattended,
-		RebuildProjectImage:    rebuild,
 		OpenIssues:             claudeWiring.openIssues,
 		NewRoom: func(image domain.ProjectImage, size runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 			return ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
@@ -528,6 +501,9 @@ func ComposeClaudeWorkflow(
 		},
 		ProveVerificationContainersAbsent: func(ctx context.Context, run domain.Run, invocation domain.InvocationID) error {
 			return verificationOwnership.ProveInvocationContainersAbsent(ctx, run.TaskID, run.ID, invocation)
+		},
+		ProveReservationAbsent: func(ctx context.Context, invocation domain.InvocationID) error {
+			return proveHoldsNoMemory(ctx, claudeWiring.ContainerBin, domain.ReservationVerification, invocation)
 		},
 	}
 	if claudeWiring.reviewLive != nil {
@@ -600,10 +576,10 @@ func ComposeClaudeWorkflow(
 		return nil, fmt.Errorf("settle operator messages: %w", err)
 	}
 	return &ClaudeWorkflow{
-		ClaudeWiring: claudeWiring, Workflow: workflow, ImageUpkeeps: upkeeps,
-		Rebuild: rebuild, Memory: memory, SettleDiscovery: settleDiscovery,
+		ClaudeWiring: claudeWiring, Workflow: workflow, Memory: memory,
+		SettleDiscovery: settleDiscovery,
 		ReleaseDaemonMemory: func(ctx context.Context, id domain.InvocationID) (DaemonMemoryRelease, error) {
-			return releaseDaemonMemory(ctx, memory, buildRecovery, claudeWiring.ContainerBin, id)
+			return releaseDaemonMemory(ctx, memory, claudeWiring.ContainerBin, id)
 		},
 	}, nil
 }
@@ -622,7 +598,6 @@ type ClaudeLoops struct {
 	ClaudeSched          *scheduler.Scheduler
 	ActiveReconciler     *ActiveResourceReconciler
 	IntakeReconcilerLoop *intakeReconciler
-	UpkeepTrigger        *imageUpkeepTrigger
 	ReadinessLoop        func(context.Context)
 	CordonedModeLoop     func(context.Context)
 	ServedProjectsLoop   func(context.Context)
@@ -643,7 +618,7 @@ func (l *ClaudeLoops) serveHostChecks(checks *HostChecks) {
 
 func ComposeClaudeLoops(
 	parent context.Context, st *store.Store, attention *signet.Service, blobs *signet.BlobStore, cfg ClaudeStartupConfig,
-	claudeWiring *ClaudeComposition, workflow *engine.Engine, upkeeps imageUpkeeps,
+	claudeWiring *ClaudeComposition, workflow *engine.Engine,
 	runDoctor func(context.Context) error, collectUsage func(context.Context) error, late *StartupBindings,
 	doctorConvergenceLock *sync.Mutex,
 ) (_ *ClaudeLoops, err error) {
@@ -651,33 +626,31 @@ func ComposeClaudeLoops(
 		claudeSched          *scheduler.Scheduler
 		activeReconciler     *ActiveResourceReconciler
 		intakeReconcilerLoop *intakeReconciler
-		upkeepTrigger        *imageUpkeepTrigger
 	)
-	claudeSched, err = newClaudeScheduler(st, cfg, claudeWiring, runDoctor, collectUsage, upkeeps)
+	claudeSched, err = newClaudeScheduler(st, cfg, claudeWiring, runDoctor, collectUsage)
 	if err != nil {
 		return nil, err
 	}
 	claudeSched.SetLogger(cfg.Logger)
-	if err := armTrustedConfigJobs(parent, claudeSched, cfg, claudeWiring); err != nil {
+	if err := armTrustedConfigJobs(parent, claudeSched, cfg); err != nil {
 		return nil, err
 	}
-	upkeepTrigger = newImageUpkeepTrigger(upkeeps.all()...)
-	late.upkeepTrigger.Store(upkeepTrigger)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	moves := composeCordonedModeMoves(st, claudeWiring, workflow.CheckCordonedClass, logger)
 	var live *liveServedProjects
-	startWatches := tipWatches(claudeWiring.loops)
+	startWatches, err := startTipWatches(claudeWiring.served.served())
+	if err != nil {
+		return nil, err
+	}
+	tipWatches := func() []repositoryTipWatch { return startWatches }
 	if claudeWiring.readiness != nil && claudeWiring.served.SettingsRevisions != nil {
 		live = newLiveServedProjects(st, claudeWiring.served, claudeWiring.readiness, moves,
-			claudeWiring.noImageRepos, claudeWiring.ward, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
+			claudeWiring.ward, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
 			func() time.Time { return time.Now().UTC() }, logger.With("subsystem", "served_projects"))
-		noImage := claudeWiring.served.noImageRepositoryIDs()
-		startWatches = slices.DeleteFunc(startWatches, func(watch repositoryTipWatch) bool {
-			return noImage[watch.RepositoryID]
-		})
+		tipWatches = live.watches
 	}
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
@@ -693,14 +666,8 @@ func ComposeClaudeLoops(
 		handBackLabels:   claudeWiring.handBackLabels,
 		mergeBase:        claudeWiring.mergeBase,
 		evictConcluded:   claudeWiring.evictConcluded,
-		tipWatches: func() []repositoryTipWatch {
-			if live == nil {
-				return startWatches
-			}
-			return slices.Concat(startWatches, live.watches())
-		},
+		tipWatches:       tipWatches,
 		observeTip:       claudeWiring.observeRepositoryTip,
-		upkeepTipAdvance: upkeepTipAdvance(claudeWiring.noImageRepos, upkeepTrigger),
 		readinessGate:    claudeWiring.ReadinessGate(),
 		Now:              func() time.Time { return time.Now().UTC() },
 	}
@@ -715,7 +682,7 @@ func ComposeClaudeLoops(
 	}
 	loops := &ClaudeLoops{
 		ClaudeSched: claudeSched, ActiveReconciler: activeReconciler,
-		IntakeReconcilerLoop: intakeReconcilerLoop, UpkeepTrigger: upkeepTrigger,
+		IntakeReconcilerLoop: intakeReconcilerLoop,
 	}
 	if readiness := claudeWiring.readiness; readiness != nil {
 		doctor := operations.Doctor{

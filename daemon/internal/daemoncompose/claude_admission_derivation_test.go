@@ -260,3 +260,16 @@ func TestConformanceBaseIsTheImagesRepositoryTip(t *testing.T) {
 		}
 	}
 }
+
+func TestAFixedAuthorityCopiesItsRecipeBinding(t *testing.T) {
+	t.Parallel()
+	cfg := noImageClaudeConfig(ClaudeDriverConfig{Repo: "owner/repo", RepositoryID: 7, OperatingMode: domain.ModeUnattended})
+	authority := fixedProjectAuthority(cfg)
+	if authority.RecipeBinding == nil || *authority.RecipeBinding != *cfg.RecipeBinding {
+		t.Fatalf("authority binding = %+v, want %+v", authority.RecipeBinding, cfg.RecipeBinding)
+	}
+	cfg.RecipeBinding.CommitSHA = "changed"
+	if authority.RecipeBinding.CommitSHA == "changed" {
+		t.Fatal("the authority shares the configuration's binding")
+	}
+}

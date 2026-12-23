@@ -18,7 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -664,9 +663,6 @@ func (w *productionPublicationWorkflow) releaseVerification(
 		return err
 	}
 	invocation := task.verificationInvocationID()
-	if errors.Is(roomErr, projectimage.ErrContainerAbsenceUnproven) && w.rebuild != nil {
-		w.rebuild.markLaneUnproven(invocation)
-	}
 	if w.proveVerificationAbsent != nil {
 		proofCtx, cancel := context.WithTimeout(ctx, ward.VerificationCleanupTimeout)
 		err := w.proveVerificationAbsent(proofCtx, run, invocation)
@@ -680,18 +676,8 @@ func (w *productionPublicationWorkflow) releaseVerification(
 	} else if errors.Is(roomErr, ward.ErrVerificationAbsenceUnproven) {
 		return nil
 	}
-	if errors.Is(roomErr, macverify.ErrAbsenceUnproven) ||
-		errors.Is(roomErr, projectimage.ErrContainerAbsenceUnproven) {
+	if errors.Is(roomErr, macverify.ErrAbsenceUnproven) {
 		return nil
-	}
-	if w.rebuild != nil && w.rebuild.laneBuildUnproven(invocation) {
-		if err := w.rebuild.proveLaneBuildGoneOutsideGate(ctx, invocation); err != nil {
-			if w.logger != nil {
-				w.logger.Warn("verification memory kept: a lane build's containers are not proved gone",
-					"invocation", invocation, "error", err)
-			}
-			return nil
-		}
 	}
 	return w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.ReleaseVerificationReservation(ctx, invocation, w.now().UTC())
