@@ -15,44 +15,6 @@ const freesideAppAccountID = 308829240
 
 const appAccountIDUsage = "freeside App bot account ID; 0 trusts no App"
 
-const contractsUsage = "usage: trackercollect contracts --repo HOST/OWNER/NAME --out DIRECTORY [--cap N] [--app-account-id N]"
-
-// runContracts handles the contracts subcommand. A usage error is a hard
-// failure (exit 1): exit 2 is reserved for ambiguous evidence.
-func runContracts(args []string) int {
-	flags := flag.NewFlagSet("contracts", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	var repo string
-	var out string
-	var limit int
-	flags.StringVar(&repo, "repo", "", "repository as HOST/OWNER/NAME")
-	flags.StringVar(&out, "out", "", "output directory")
-	flags.IntVar(&limit, "cap", collector.DefaultContractCap, "concurrent contract implementation cap")
-	var appAccountID int64
-	flags.Int64Var(&appAccountID, "app-account-id", freesideAppAccountID, appAccountIDUsage)
-	parseErr := flags.Parse(args)
-	ref, err := collector.ParseRepository(repo)
-	if parseErr != nil || err != nil || out == "" || limit <= 0 || appAccountID < 0 || flags.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, contractsUsage)
-		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "flags: %v\n", parseErr)
-		} else if err != nil {
-			fmt.Fprintf(os.Stderr, "repository: %v\n", err)
-		}
-		return 1
-	}
-	code, err := collector.RunContracts(context.Background(), collector.ContractsConfig{
-		Repository:   ref,
-		OutputDir:    out,
-		Cap:          limit,
-		AppAccountID: appAccountID,
-	}, collector.NewGHRunner(ref.Host), time.Now)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "trackercollect: %v\n", err)
-	}
-	return code
-}
-
 const unitUsage = "usage: trackercollect unit --repo HOST/OWNER/NAME --issue NUMBER --out DIRECTORY [--app-account-id N]"
 
 // runUnit handles the unit subcommand. A usage error is a hard failure
@@ -159,9 +121,6 @@ func runClaims(args []string) int {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "contracts" {
-		os.Exit(runContracts(os.Args[2:]))
-	}
 	if len(os.Args) > 1 && os.Args[1] == "unit" {
 		os.Exit(runUnit(os.Args[2:]))
 	}

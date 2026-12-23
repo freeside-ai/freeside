@@ -143,6 +143,17 @@ func writeUnitMember(report *bytes.Buffer, member UnitMember) {
 	}
 }
 
+func issueNumberList(numbers []int) string {
+	if len(numbers) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(numbers))
+	for _, number := range numbers {
+		parts = append(parts, fmt.Sprintf("#%d", number))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // writeRawLines prints issue text word for word, each line as a code span
 // fenced by one backtick more than its longest run, so the text can neither
 // close its span nor add structure to the report.

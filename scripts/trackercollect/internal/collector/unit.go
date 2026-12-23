@@ -223,16 +223,11 @@ func (c *collector) collectMember(ctx context.Context, issue graphIssue, openPul
 		}
 		return markers[i].Stamp.DatabaseID < markers[j].Stamp.DatabaseID
 	})
-	unit, err := deriveContractState(issue, markers, openPullRequests, c.config.AppAccountID, now)
+	member, untrusted, err := deriveContractState(issue, markers, openPullRequests, c.config.AppAccountID, now)
 	if err != nil {
 		return UnitMember{}, err
 	}
-	c.reportUntrustedPullRequests(unit)
-	member := UnitMember{
-		Number: unit.Number, Title: unit.Title, State: unit.State, Milestone: unit.Milestone, Deferral: unit.Deferral,
-		OrderingClaim: unit.OrderingClaim, Claims: unit.Claims, LegacyPullRequests: unit.LegacyPullRequests,
-		Reservations: unit.Reservations, Stamp: unit.Stamp,
-	}
+	c.reportUntrustedPullRequests(issue.Number, untrusted)
 	if !pullRequestsComplete || len(c.ambiguities) > before {
 		member.State = MemberUnknown
 		member.OrderingClaim = nil

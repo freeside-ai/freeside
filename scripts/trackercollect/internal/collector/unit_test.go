@@ -149,19 +149,19 @@ func TestUnitClaimStates(t *testing.T) {
 	fixture := newContractFixture()
 	fixture.issue(10, "", "kind:feature")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
-	fixture.issue(11, "1B", contractLabel)
+	fixture.issue(11, "1B")
 	fixture.claim(11, 1100, 48*time.Hour, "feat/eleven")
-	fixture.issue(12, "1B", contractLabel)
+	fixture.issue(12, "1B")
 	fixture.claim(12, 1200, 72*time.Hour, "feat/twelve")
 	fixture.pullRequest(412, "feat/twelve", canonicalRepository, 12)
-	fixture.issue(13, "1B", contractLabel)
+	fixture.issue(13, "1B")
 	fixture.pullRequest(413, "feat/thirteen", canonicalRepository, 13)
-	fixture.issue(16, "1B", contractLabel)
+	fixture.issue(16, "1B")
 	fixture.reservation(16, 1600, time.Hour)
-	fixture.issue(17, "1B", contractLabel)
+	fixture.issue(17, "1B")
 	fixture.reservation(17, 1700, 48*time.Hour)
-	fixture.issue(18, "", contractLabel, deferralLabel)
-	fixture.issue(19, "1B", contractLabel)
+	fixture.issue(18, "", deferralLabel)
+	fixture.issue(19, "1B")
 
 	members := map[int]UnitMember{}
 	var reports strings.Builder
@@ -360,7 +360,7 @@ func TestUnitTrackersListingTheIssue(t *testing.T) {
 	base := func() *contractFixture {
 		fixture := newContractFixture()
 		fixture.issue(10, "1B", "kind:feature")
-		fixture.tracker(100, "## Units\n- [ ] #10\n- [x] #11\n\n## Notes\n- [ ] #12")
+		fixture.tracker(100, "## Units\n- [ ] #10\n- [ ] #10\n- [x] #11\n\n## Notes\n- [ ] #12")
 		fixture.issues[len(fixture.issues)-1]["milestone"] = map[string]any{"title": "1B"}
 		fixture.tracker(101, "## Units\n- [x] #10")
 		// Listed under Notes only, on another tracker, and on an issue
@@ -406,9 +406,9 @@ func TestUnitTrackersListingTheIssue(t *testing.T) {
 
 func TestUnitContractIssueWithTypedDependenciesExitsZero(t *testing.T) {
 	fixture := newContractFixture()
-	fixture.issue(10, "1B", contractLabel)
+	fixture.issue(10, "1B", "kind:contract")
 	fixture.dependencies(10, "- `starts-after` #5", "- Contract assessment, #11 (spine): independent.")
-	fixture.issue(11, "1B", contractLabel)
+	fixture.issue(11, "1B")
 	fixture.claim(11, 1100, time.Hour, "feat/eleven")
 	exit, err := RunUnit(context.Background(), unitConfig(t.TempDir(), 10), fixture.runner(t), fixedClock)
 	if err != nil || exit != 0 {
@@ -416,12 +416,14 @@ func TestUnitContractIssueWithTypedDependenciesExitsZero(t *testing.T) {
 	}
 
 	t.Run("truncated labels leave the classification unknown", func(t *testing.T) {
-		fixture := newContractFixture()
-		fixture.issue(10, "", "kind:feature")
-		fixture.issues[0]["labels"].(map[string]any)["pageInfo"] = morePages()
-		snapshot := collectUnit(t, fixture, 10)
-		if got := unknownCodes(snapshot); got != "label-truncation(issue #10 labels)" {
-			t.Errorf("unknowns = %s", got)
+		for index, want := range []string{"label-truncation(issue #10 labels)", "label-truncation(issue #11 labels)"} {
+			fixture := newContractFixture()
+			fixture.issue(10, "", "kind:feature")
+			fixture.issue(11, "", "kind:feature")
+			fixture.issues[index]["labels"].(map[string]any)["pageInfo"] = morePages()
+			if got := unknownCodes(collectUnit(t, fixture, 10)); got != want {
+				t.Errorf("unknowns = %s, want %s", got, want)
+			}
 		}
 	})
 }
@@ -467,7 +469,7 @@ func TestUnitExitCodes(t *testing.T) {
 	})
 	t.Run("0 when the only line that is not typed is on another issue", func(t *testing.T) {
 		fixture := typed()
-		fixture.issue(11, "", contractLabel)
+		fixture.issue(11, "", "kind:contract")
 		fixture.dependencies(11, "- exclusive-with every other open `kind:contract` unit", "Refs #10.")
 		run(t, unitConfig(t.TempDir(), 10), fixture.runner(t), 0)
 	})
