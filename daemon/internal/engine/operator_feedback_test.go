@@ -1169,6 +1169,41 @@ func TestOversizedOperatorFeedbackInputParksOnlyItsRun(t *testing.T) {
 	}
 }
 
+func TestOversizedFeedbackOnAClosedTaskWritesNoCard(t *testing.T) {
+	t.Parallel()
+	s := newOversizedFeedbackScenario(t)
+	closeWorkflowForTest(t, s.f.store, s.run.ID, true)
+	created, err := s.engine.persistImplementationFeedback(
+		t.Context(), s.concluded, s.command, s.run, s.root, s.sourceID,
+		strings.Repeat("1", 40), s.head, bytes.Repeat([]byte("x"), int(exec.ProductionMaxInputBytes)),
+	)
+	if err != nil || created {
+		t.Fatalf("oversized feedback on a closed task = %t, %v", created, err)
+	}
+	if err := s.f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		_, err := tx.GetAttentionItem(t.Context(), operatorFeedbackUndeliverableItemID(s.command.CommandID))
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("closed task feedback card = %v, want ErrNotFound", err)
+	}
+}
+
+func TestFeedbackFailureCardOfAnotherRunStillFails(t *testing.T) {
+	t.Parallel()
+	s := newOversizedFeedbackScenario(t)
+	if created, err := s.engine.recordOperatorFeedbackDeliveryFailure(t.Context(), s.concluded, s.command); err != nil || !created {
+		t.Fatalf("recordOperatorFeedbackDeliveryFailure = %t, %v", created, err)
+	}
+	otherRun := domain.RunID("run-other-operator-feedback")
+	other := s.concluded
+	other.Subject = domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(otherRun), RunID: &otherRun}
+	if created, err := s.engine.recordOperatorFeedbackDeliveryFailure(
+		t.Context(), other, s.command,
+	); !errors.Is(err, domain.ErrParentKeyMismatch) || created {
+		t.Fatalf("feedback failure over another run's card = %t, %v, want ErrParentKeyMismatch", created, err)
+	}
+}
+
 func TestProductionPublicationContinuesAfterReturnedFeedbackFailure(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)

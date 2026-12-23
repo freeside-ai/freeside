@@ -1050,7 +1050,7 @@ func (e *Engine) recordOperatorFeedbackFailure(ctx context.Context, source domai
 		created = true
 		return nil
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, nil
 	}
 	return created, err

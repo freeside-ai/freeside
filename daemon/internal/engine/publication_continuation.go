@@ -359,7 +359,12 @@ func (w *productionPublicationWorkflow) refusePublicationContinuation(ctx contex
 	if _, err := e.recordOperatorFeedbackFailure(ctx, item, command, reason); err != nil {
 		return productionTaskOutcome{}, err
 	}
-	err := w.store.Write(ctx, func(tx *store.WriteTx) error { return tx.MarkOutboxDispatched(ctx, task.continuation.Key()) })
+	err := w.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RequireRunWorkflowOpen(ctx, task.RunID); err != nil {
+			return err
+		}
+		return tx.MarkOutboxDispatched(ctx, task.continuation.Key())
+	})
 	return productionTaskOutcome{completed: err == nil}, err
 }
 
