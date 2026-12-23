@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,13 +15,11 @@ import (
 	osexec "os/exec"
 	"os/signal"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
@@ -40,7 +37,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -82,17 +78,6 @@ type compositionCheck struct {
 	Status      compositionStatus `json:"status"`
 	Evidence    string            `json:"evidence"`
 	Remediation string            `json:"remediation,omitempty"`
-}
-
-type compositionIdentity struct {
-	SubmissionID               string                        `json:"submission_id,omitempty"`
-	SourceDigest               domain.Digest                 `json:"source_digest,omitempty"`
-	PolicyDigest               domain.Digest                 `json:"policy_digest,omitempty"`
-	PublicationDigest          domain.Digest                 `json:"publication_digest,omitempty"`
-	WorkUnitDigest             domain.Digest                 `json:"work_unit_digest,omitempty"`
-	ImplementationRunID        domain.RunID                  `json:"implementation_run_id,omitempty"`
-	ImplementationInvocationID domain.InvocationID           `json:"implementation_invocation_id,omitempty"`
-	CommitAuthor               engine.ProductionCommitAuthor `json:"-"`
 }
 
 type compositionImage struct {
@@ -1138,162 +1123,6 @@ func agentSelectionMarkedFix(enrollment domain.ClientEnrollmentID) string {
 	return fmt.Sprintf("re-enroll enrollment %s so it holds an unmarked generation, then rerun preflight", enrollment)
 }
 
-func inspectCompositionIdentity(ctx context.Context, cfg preflightConfig) (compositionIdentity, error) {
-	if cfg.SubmissionID == "" {
-		return compositionIdentity{}, errors.New("-submission-id is required outside -launch")
-	}
-	spec, err := readSubmissionFile(cfg.TaskPath)
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	policyFile, err := readSubmissionFile(cfg.PolicyPath)
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	if err := strictjson.RejectDuplicateJSONKeys(policyFile.body); err != nil {
-		return compositionIdentity{}, err
-	}
-	var keys []domain.PolicyKey
-	if err := strictjson.Decode(
-		policyFile.body, &keys, strictjson.TolerateInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
-	); err != nil {
-		return compositionIdentity{}, err
-	}
-	policyDigest, err := (domain.ResolvedPolicy{Keys: keys}).ComputeDigest()
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	publicationFile, err := readSubmissionFile(cfg.PublicationPath)
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	if err := strictjson.RejectDuplicateJSONKeys(publicationFile.body); err != nil {
-		return compositionIdentity{}, err
-	}
-	var publication engine.ProductionPublication
-	if err := strictjson.Decode(
-		publicationFile.body, &publication,
-		strictjson.TolerateInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
-	); err != nil {
-		return compositionIdentity{}, err
-	}
-	if err := publication.Validate(); err != nil {
-		return compositionIdentity{}, err
-	}
-	if _, err := submittedSourceReference(spec.body, publication); err != nil &&
-		!retainedSubmissionHolds(cfg.DBPath, cfg.SubmissionID, spec.body, publicationFile.body) {
-		return compositionIdentity{}, err
-	}
-	publicationBody, err := json.Marshal(publication)
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	publicationDigest := submissionBytes(publicationBody).digest
-	var (
-		workUnit       *domain.WorkUnitDeclarationInput
-		workUnitDigest domain.Digest
-	)
-	if cfg.WorkUnitPath != "" {
-		workUnitFile, err := readSubmissionFile(cfg.WorkUnitPath)
-		if err != nil {
-			return compositionIdentity{}, err
-		}
-		if err := strictjson.RejectDuplicateJSONKeys(workUnitFile.body); err != nil {
-			return compositionIdentity{}, err
-		}
-		var declared submittedWorkUnit
-		if err := strictjson.Decode(
-			workUnitFile.body, &declared,
-			strictjson.TolerateInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
-		); err != nil {
-			return compositionIdentity{}, err
-		}
-		slices.Sort(declared.DependsOnIssues)
-		declared.DependsOnIssues = slices.Compact(declared.DependsOnIssues)
-		workUnit = &domain.WorkUnitDeclarationInput{
-			CompletionCriterion: declared.CompletionCriterion,
-			BoundIssue:          declared.BoundIssue,
-			DependsOnIssues:     declared.DependsOnIssues,
-			DeclaredPaths:       engine.DeclaredPathScope(keys),
-			ContractSerialized:  declared.ContractSerialized,
-		}
-		canonicalBody, err := json.Marshal(declared)
-		if err != nil {
-			return compositionIdentity{}, err
-		}
-		workUnitDigest = submissionBytes(canonicalBody).digest
-	} else if !retainedUndeclaredSubmissionHolds(cfg.DBPath, cfg.SubmissionID, spec.body, publicationFile.body) {
-		return compositionIdentity{}, errWorkUnitRequired
-	}
-	if !validSubmissionID(cfg.SubmissionID) {
-		return compositionIdentity{}, errors.New("invalid submission identity")
-	}
-	runID := engine.ManualSubmissionRunID("cli:"+cfg.SubmissionID,
-		cfg.ProjectID, spec.digest, policyDigest, publicationDigest, workUnitDigest)
-	specificationRunID, err := engine.SpecificationRunIDForImplementation(runID)
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	resolvedPolicy, err := domain.NewResolvedPolicy(specificationRunID, keys)
-	if err != nil {
-		return compositionIdentity{}, err
-	}
-	if err := engine.SubmittedPathBoundary(resolvedPolicy); err != nil {
-		return compositionIdentity{}, err
-	}
-	if err := engine.SubmittedEgressPolicy(resolvedPolicy); err != nil {
-		if !retainedPreflightPolicyMatches(ctx, cfg, resolvedPolicy) {
-			return compositionIdentity{}, err
-		}
-	}
-	if _, err := admissionauth.ResolvedPathAllowlist(resolvedPolicy, resolvedPolicy.Digest, cfg.AllowedPaths); err != nil {
-		return compositionIdentity{}, err
-	}
-	if workUnit != nil {
-		if _, err := domain.NewWorkUnitDeclaration(
-			*workUnit, runID, cfg.ProjectID, time.Unix(0, 0).UTC(),
-		); err != nil {
-			return compositionIdentity{}, err
-		}
-	}
-	return compositionIdentity{
-		SourceDigest: spec.digest, PolicyDigest: policyDigest,
-		SubmissionID:      cfg.SubmissionID,
-		PublicationDigest: publicationDigest, WorkUnitDigest: workUnitDigest,
-		ImplementationRunID:        runID,
-		ImplementationInvocationID: domain.InvocationID("inv-implement-" + string(runID)),
-		CommitAuthor:               publication.CommitAuthor,
-	}, nil
-}
-
-func retainedPreflightPolicyMatches(ctx context.Context, cfg preflightConfig, policy domain.ResolvedPolicy) bool {
-	if cfg.DBPath == "" {
-		return false
-	}
-	lock, err := daemonlock.Acquire(cfg.DBPath)
-	if err != nil {
-		return false
-	}
-	defer lock.Close() //nolint:errcheck // a failed lookup never exempts validation
-	st, err := store.OpenReadOnly(ctx, cfg.DBPath, store.Options{ApprovedRecipes: cfg.storeRecipes()})
-	if err != nil {
-		return false
-	}
-	defer st.Close() //nolint:errcheck // a failed lookup never exempts validation
-	matched := false
-	if st.Read(ctx, func(tx *store.ReadTx) error {
-		stored, err := tx.GetResolvedPolicy(ctx, policy.RunID)
-		if err != nil {
-			return err
-		}
-		matched = reflect.DeepEqual(stored, policy)
-		return nil
-	}) != nil {
-		return false
-	}
-	return matched
-}
-
 func inspectRepositoryAuthority(
 	ctx context.Context, cfg preflightConfig, now time.Time,
 ) (inspection repositoryAuthorityInspection) {
@@ -1431,15 +1260,6 @@ func selectRepositoryAuthority(
 		return nil, nil, publish.AppCredentials{}, nil, errors.New("no registered GitHub App has authority for the target repository")
 	}
 	return keystore, authorityStore, *selected, release, nil
-}
-
-func acquireAppAuthority(stateDir string) (*publish.AuthorityWriterLock, error) {
-	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
-	if errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
-		return nil, fmt.Errorf("%w; an executing prod or a deputy run is using the App authority: "+
-			"pause prod with freesided execution pause, or wait for the deputy run to end", err)
-	}
-	return lock, err
 }
 
 func inspectLocalRepositoryBase(ctx context.Context, cfg preflightConfig) error {
@@ -2053,42 +1873,8 @@ func (productionPreflightEnvironment) InspectRepositoryAuthority(
 }
 
 func runPreflightGit(ctx context.Context, checkout string, args ...string) ([]byte, error) {
-	return runPreflightGitCommand(ctx, checkout, 64<<10,
+	return runBoundedGit(ctx, checkout, 64<<10,
 		append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1"), args...)
-}
-
-func runPreflightAuthorGit(ctx context.Context, checkout string, limit int, args ...string) ([]byte, error) {
-	env := []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + os.DevNull,
-		"XDG_CONFIG_HOME=" + os.DevNull,
-		"GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"GIT_CONFIG_SYSTEM=" + os.DevNull,
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_NO_REPLACE_OBJECTS=1",
-		"GIT_NO_LAZY_FETCH=1",
-		"LC_ALL=C",
-	}
-	return runPreflightGitCommand(ctx, checkout, limit, env, args...)
-}
-
-func runPreflightGitCommand(ctx context.Context, checkout string, limit int, env []string, args ...string) ([]byte, error) {
-	argv := append([]string{"-C", checkout}, args...)
-	command := osexec.CommandContext(ctx, "git", argv...) //nolint:gosec // G204: fixed git verb argv carries validated repo coordinates as separate opaque arguments
-	command.Env = env
-	stdout := &preflightOutput{max: limit}
-	stderr := &preflightOutput{max: 64 << 10}
-	command.Stdout = stdout
-	command.Stderr = stderr
-	if err := procbound.Run(command, procbound.DefaultWaitDelay); err != nil {
-		return nil, err
-	}
-	if stdout.truncated || stderr.truncated {
-		return nil, errors.New("git observation exceeded limit")
-	}
-	return stdout.buf.Bytes(), nil
 }
 
 func githubRemoteMatchesRepository(remote, repo string) bool {
@@ -2182,8 +1968,8 @@ if [ "$version_tool" != - ]; then "$version_tool" --version 2>/dev/null; fi`
 	}
 	args = append(args, tools...)
 	command := osexec.CommandContext(ctx, containerBin, args...) //nolint:gosec // executable is operator-selected; fixed arguments keep image input opaque
-	stdout := &preflightOutput{max: 64 << 10}
-	stderr := &preflightOutput{max: 64 << 10}
+	stdout := &boundedOutput{max: 64 << 10}
+	stderr := &boundedOutput{max: 64 << 10}
 	command.Stdout = stdout
 	command.Stderr = stderr
 	if err := procbound.Run(command, procbound.DefaultWaitDelay); err != nil {
@@ -2197,40 +1983,6 @@ if [ "$version_tool" != - ]; then "$version_tool" --version 2>/dev/null; fi`
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(stdout.buf.String()), "\n")
 	return strings.TrimSpace(line), nil
-}
-
-type preflightOutput struct {
-	buf       bytes.Buffer
-	max       int
-	truncated bool
-}
-
-func (o *preflightOutput) Write(p []byte) (int, error) {
-	n := len(p)
-	if o.buf.Len() >= o.max {
-		o.truncated = true
-		return n, nil
-	}
-	remaining := o.max - o.buf.Len()
-	if len(p) > remaining {
-		o.truncated = true
-		p = p[:remaining]
-	}
-	_, _ = o.buf.Write(p)
-	return n, nil
-}
-
-func imageDigestFromRef(ref string) string {
-	_, digest, ok := strings.Cut(ref, "@")
-	if !ok || !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
-		return ""
-	}
-	for _, r := range digest[len("sha256:"):] {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return ""
-		}
-	}
-	return digest
 }
 
 func pinnedHarnessBuild(cli string) string {

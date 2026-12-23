@@ -451,7 +451,7 @@ func main() {
 		authorityLock = lock
 	}
 	if *prodAppAuthority {
-		err := checkProdDriverless(context.Background(), newProductionRigHost().ProdExecution, paths.PublicationStateDir)
+		err := checkProdDriverless(context.Background(), probeProdExecution, paths.PublicationStateDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "freesided:", err)
 			os.Exit(2)

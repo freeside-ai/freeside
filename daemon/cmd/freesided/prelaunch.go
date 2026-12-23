@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +31,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -437,77 +434,6 @@ func skipUnderLease(record *prelaunchRecord, why string, noLive bool) {
 	}
 	record.skip(prelaunchGroupLive, "target_issue", why)
 	record.skip(prelaunchGroupLive, "lineup_probe", why)
-}
-
-func checkPrelaunchInputs(
-	ctx context.Context, record *prelaunchRecord, cfg prelaunchConfig, settings loadedDeputySettings,
-) *prelaunchInputs {
-	fix := "correct the task, policy, publication, or work-unit file before submission"
-	if _, err := domain.CanonicalTaskLineChoices(cfg.TaskLines); err != nil {
-		record.fail(prelaunchGroupInputs, "submission", "--task-line: "+err.Error(), "name each role once, as role=enrollment/model/effort")
-		return nil
-	}
-	identity, err := inspectCompositionIdentity(ctx, preflightConfig{
-		SubmissionID: prelaunchSubmissionID,
-		TaskPath:     cfg.TaskPath, PolicyPath: cfg.PolicyPath,
-		PublicationPath: cfg.PublicationPath, WorkUnitPath: cfg.WorkUnitPath,
-		ProjectID: settings.Repository.Project, AllowedPaths: settings.Repository.AllowedPaths,
-	})
-	var policy domain.ResolvedPolicy
-	if err == nil {
-		policy, err = checkSubmittedPolicy(cfg.PolicyPath, identity.ImplementationRunID)
-	}
-	var source domain.Artifact
-	var sourceIssue string
-	if err == nil {
-		source, sourceIssue, err = prelaunchSourceArtifact(cfg.TaskPath, identity.SourceDigest)
-	}
-	if err != nil {
-		record.fail(prelaunchGroupInputs, "submission", err.Error(), fix)
-		return nil
-	}
-	record.pass(prelaunchGroupInputs, "submission", "the inputs pass submit's checks for a new submission to project "+
-		string(settings.Repository.Project))
-	return &prelaunchInputs{identity: identity, policy: policy, source: source.ID, sourceIssue: sourceIssue}
-}
-
-func prelaunchSourceArtifact(taskPath string, digest domain.Digest) (domain.Artifact, string, error) {
-	task, err := readSubmissionFile(taskPath)
-	if err != nil {
-		return domain.Artifact{}, "", err
-	}
-	if task.digest != digest {
-		return domain.Artifact{}, "", errors.New("the task file changed while it was checked")
-	}
-	artifact, err := engine.SubmissionArtifact(
-		domain.ArtifactKindSpecification, task.digest, domain.EvidenceMediaTextMarkdown, int64(len(task.body)))
-	return artifact, engine.TaskSourceIssue(task.body), err
-}
-
-func checkSubmittedPolicy(policyPath string, runID domain.RunID) (domain.ResolvedPolicy, error) {
-	policyFile, err := readSubmissionFile(policyPath)
-	if err != nil {
-		return domain.ResolvedPolicy{}, err
-	}
-	var keys []domain.PolicyKey
-	if err := json.Unmarshal(policyFile.body, &keys); err != nil {
-		return domain.ResolvedPolicy{}, err
-	}
-	specificationRunID, err := engine.SpecificationRunIDForImplementation(runID)
-	if err != nil {
-		return domain.ResolvedPolicy{}, err
-	}
-	policy, err := domain.NewResolvedPolicy(specificationRunID, keys)
-	if err != nil {
-		return domain.ResolvedPolicy{}, err
-	}
-	if _, err := runnerio.ResolveLaunchSizes(policy.Keys, runnerio.LaunchBound{}); err != nil {
-		return domain.ResolvedPolicy{}, err
-	}
-	if _, err := specify.ParsePolicy(policy); err != nil {
-		return domain.ResolvedPolicy{}, fmt.Errorf("validate specification policy: %w", err)
-	}
-	return policy, nil
 }
 
 func checkPrelaunchAgentTree(
@@ -1329,48 +1255,6 @@ func writeDeputyAcquisition(path string, lease *daemonlock.RigLease) error {
 		return err
 	}
 	return atomicfile.WriteFile(path, append(body, '\n'), 0o600)
-}
-
-func removeIfPresent(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-var deputyAgentTreePaths = []string{"policy/agents", "policy/fragments", "policy/lineup", "policy/agents.lock"}
-
-func agentTreeMatches(ctx context.Context, patch, checkout, commit, scratch string) (bool, error) {
-	const limit = 1 << 20
-	format, err := runPreflightAuthorGit(ctx, checkout, limit, "rev-parse", "--show-object-format")
-	if err != nil {
-		return false, fmt.Errorf("read the checkout's object format: %w", err)
-	}
-	if err := os.RemoveAll(scratch); err != nil {
-		return false, err
-	}
-	if _, err := runPreflightAuthorGit(ctx, filepath.Dir(scratch), limit,
-		"init", "-q", "--object-format="+strings.TrimSpace(string(format)), scratch); err != nil {
-		return false, fmt.Errorf("create the scratch repository: %w", err)
-	}
-	if _, err := runPreflightAuthorGit(ctx, scratch, limit, "apply", "--index", patch); err != nil {
-		return false, fmt.Errorf("apply the emitted patch: %w", err)
-	}
-	emitted, err := runPreflightAuthorGit(ctx, scratch, limit, "write-tree")
-	if err != nil {
-		return false, fmt.Errorf("write the emitted tree: %w", err)
-	}
-	want, err := runPreflightAuthorGit(ctx, scratch, limit,
-		append([]string{"ls-tree", strings.TrimSpace(string(emitted)), "--"}, deputyAgentTreePaths...)...)
-	if err != nil {
-		return false, fmt.Errorf("list the emitted tree: %w", err)
-	}
-	have, err := runPreflightAuthorGit(ctx, checkout, limit,
-		append([]string{"ls-tree", commit, "--"}, deputyAgentTreePaths...)...)
-	if err != nil {
-		return false, nil
-	}
-	return bytes.Equal(want, have), nil
 }
 
 func deputyPreflightConfig(

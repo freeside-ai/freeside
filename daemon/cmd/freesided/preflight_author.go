@@ -86,7 +86,7 @@ func checkPreflightAuthorInputs(ctx context.Context, cfg preflightConfig, host e
 }
 
 func preflightBaseTree(ctx context.Context, checkout, baseSHA string) (map[string]string, error) {
-	data, err := runPreflightAuthorGit(ctx, checkout, 64<<20, "ls-tree", "-rz", "--full-tree", baseSHA)
+	data, err := runIsolatedGit(ctx, checkout, 64<<20, "ls-tree", "-rz", "--full-tree", baseSHA)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func preflightBaseBlob(ctx context.Context, checkout, baseSHA, path, mode string
 		return nil, errors.New("selected exact-base source is not a blob file")
 	}
 	object := baseSHA + ":" + path
-	sizeText, err := runPreflightAuthorGit(ctx, checkout, 64<<10, "cat-file", "-s", object)
+	sizeText, err := runIsolatedGit(ctx, checkout, 64<<10, "cat-file", "-s", object)
 	if err != nil {
 		return nil, errors.New("exact-base source size is unavailable")
 	}
@@ -124,7 +124,7 @@ func preflightBaseBlob(ctx context.Context, checkout, baseSHA, path, mode string
 	if size > domain.MaxVendorInstructionBytes {
 		return nil, fmt.Errorf("exact-base source is %d bytes, observation limit %d", size, domain.MaxVendorInstructionBytes)
 	}
-	body, err := runPreflightAuthorGit(ctx, checkout, int(size)+1, "cat-file", "blob", object)
+	body, err := runIsolatedGit(ctx, checkout, int(size)+1, "cat-file", "blob", object)
 	if err != nil || int64(len(body)) != size {
 		return nil, errors.New("exact-base source could not be read consistently")
 	}
