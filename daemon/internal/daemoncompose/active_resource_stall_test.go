@@ -7,7 +7,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
@@ -42,8 +41,7 @@ func TestActiveResourceServesOtherProjectWhileOneStalls(t *testing.T) {
 				servedTips.Add(1)
 				return tipA, nil
 			},
-			upkeepTipAdvance: func(context.Context, domain.RepositoryTipObservation) error { return nil },
-			Now:              func() time.Time { return activeResourceTestTime },
+			Now: func() time.Time { return activeResourceTestTime },
 		}
 		select {
 		case <-st.ReadyItemCreated():

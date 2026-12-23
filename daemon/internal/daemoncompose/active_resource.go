@@ -49,7 +49,6 @@ type ActiveResourceReconciler struct {
 	projects                 *activeResourceProjects
 	tipWatches               func() []repositoryTipWatch
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)
-	upkeepTipAdvance         func(context.Context, domain.RepositoryTipObservation) error
 	Now                      func() time.Time
 }
 
@@ -522,7 +521,7 @@ func (r *ActiveResourceReconciler) Reconcile(
 	if r.tipWatches != nil {
 		watches = r.tipWatches()
 	}
-	if len(watches) != 0 && (r.observeTip == nil || r.upkeepTipAdvance == nil) {
+	if len(watches) != 0 && r.observeTip == nil {
 		return result, errors.New("active resource reconciler tip watch is not fully configured")
 	}
 	if r.projects == nil {
@@ -909,56 +908,28 @@ func (r *ActiveResourceReconciler) observeRepositoryTip(ctx context.Context, wat
 	if err != nil {
 		return fmt.Errorf("read tip: %w", err)
 	}
-	var pending domain.RepositoryTipObservation
 	if err := r.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		pending, err = recordRepositoryTip(ctx, tx, watch, tip, r.Now().UTC())
-		return err
+		return recordRepositoryTip(ctx, tx, watch, tip, r.Now().UTC())
 	}); err != nil {
 		return fmt.Errorf("record tip: %w", err)
-	}
-	if pending.TipSHA == pending.UpkeepTipSHA {
-		return nil
-	}
-	if err := r.upkeepTipAdvance(ctx, pending); err != nil {
-		return fmt.Errorf("hand tip %s to image upkeep: %w", pending.TipSHA, err)
-	}
-	if err := r.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		current, found, err := tx.GetRepositoryTipObservation(ctx, watch.RepositoryID)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return errors.New("tip observation vanished")
-		}
-		if current.UpkeepTipSHA != pending.UpkeepTipSHA {
-			return nil
-		}
-		current.UpkeepTipSHA = pending.TipSHA
-		return tx.RecordRepositoryTipObservation(ctx, current)
-	}); err != nil {
-		return fmt.Errorf("record upkeep tip %s: %w", pending.TipSHA, err)
 	}
 	return nil
 }
 
 func recordRepositoryTip(
 	ctx context.Context, tx *store.InternalTx, watch repositoryTipWatch, tip string, now time.Time,
-) (domain.RepositoryTipObservation, error) {
+) error {
 	stored, found, err := tx.GetRepositoryTipObservation(ctx, watch.RepositoryID)
 	if err != nil {
-		return domain.RepositoryTipObservation{}, err
+		return err
 	}
 	if found && stored.TipSHA == tip && stored.Branch == watch.Branch && stored.Repository == watch.Repo {
-		return stored, nil
+		return nil
 	}
-	stored = domain.RepositoryTipObservation{
+	return tx.RecordRepositoryTipObservation(ctx, domain.RepositoryTipObservation{
 		RepositoryID: watch.RepositoryID, Repository: watch.Repo, Branch: watch.Branch,
 		TipSHA: tip, ObservedAt: now, UpkeepTipSHA: stored.UpkeepTipSHA,
-	}
-	if err := tx.RecordRepositoryTipObservation(ctx, stored); err != nil {
-		return domain.RepositoryTipObservation{}, err
-	}
-	return stored, nil
+	})
 }
 
 func (r ActiveResourceReconciler) startExternalReview(

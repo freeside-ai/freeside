@@ -13,9 +13,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
@@ -27,15 +27,66 @@ var noImageSetAt = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 
 func newNoImageFixture(t *testing.T) *carryFixture {
 	t.Helper()
-	f := newReviewFixture(t)
-	f.req.Image = projectimage.Request{}
-	f.req.NoImage = &operations.NoImageRequest{
-		ProjectID:    noImageProject,
-		AllowedPaths: []string{"src/**"},
+	dbPath := t.TempDir() + "/freeside.db"
+	st := storetest.Open(t, dbPath, store.Options{})
+	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
+		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
+	))
+	if err != nil {
+		t.Fatal(err)
 	}
-	f.onboard.Builder, f.onboard.BaseInputs = nil, nil
-	f.onboard.Bindings = appendProjectSetting
+	f := &carryFixture{
+		st: st, dbPath: dbPath, writes: &bindingWrites{},
+		gate: &mutableInstallationGate{allowed: true}, authority: &authorityStub{},
+		audit: domain.WorkflowAudit{
+			Repo: "example/repo", AuditedCommitSHA: carryCommitA,
+			AuditedAt:           noImageSetAt,
+			WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
+			EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
+		},
+	}
+	f.trustInstallation("example")
+	f.onboard = operations.Onboard{
+		Store: st, Bindings: f.writes.append, Auditor: workflowAuditorStub{audit: f.audit},
+		Authority: f.authority, Gate: f.gate, Recipe: recipeAtAnyCommit,
+		Now: func() time.Time { return noImageSetAt },
+	}
+	f.req = operations.OnboardRequest{
+		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
+		BaseRef: "main",
+		Policy: operations.OnboardPolicy{
+			PRExecution: domain.PRExecutionAuditedSameRepo,
+			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
+			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
+			CandidateAutomationChanges: domain.AutomationChangesBlocked,
+		},
+		NoImage: &operations.NoImageRequest{
+			ProjectID: noImageProject, AllowedPaths: []string{"src/**"},
+		},
+	}
 	return f
+}
+
+func newApprovedFixture(t *testing.T) *carryFixture {
+	t.Helper()
+	f := newNoImageFixture(t)
+	f.approveNoImage(t)
+	f.moveTip(carryCommitB)
+	return f
+}
+
+func (f *carryFixture) trustInstallation(account string) {
+	f.authority.authority = publish.InstallationAuthority{
+		TrustedInstallations: []publish.TrustedInstallation{{
+			RegistrationID: 11, InstallationID: 22,
+			Account: account, AccountID: 33, RepositoryIDs: []int64{44},
+		}},
+	}
+}
+
+func (f *carryFixture) moveTip(commit string) {
+	f.audit.AuditedCommitSHA = commit
+	f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
 }
 
 func appendProjectSetting(
@@ -177,7 +228,7 @@ func TestOnboardNoImageApprovesAtMovedTipWithDifferentRecipe(t *testing.T) {
 	recipeB := []byte(`{"commands":[["npm","run","check"]],"capture":"none"}`)
 	f.onboard.Recipe = func(context.Context, string) ([]byte, error) { return recipeB, nil }
 	complete, err := f.onboard.Run(t.Context(), f.req)
-	if err != nil || complete.Status != "complete" || complete.ProjectImage != nil {
+	if err != nil || complete.Status != "complete" {
 		t.Fatalf("moved-tip approval = %+v, %v", complete, err)
 	}
 	wantDigest := verify.RecipeDigest(recipeB)
@@ -245,23 +296,15 @@ func TestOnboardNoImageApprovesAtMovedTipWithDifferentRecipe(t *testing.T) {
 
 func TestOnboardNoImageAuthorityChangesRequireApproval(t *testing.T) {
 	t.Run("digest kinds remain distinct", func(t *testing.T) {
-		image := newReviewFixture(t)
-		imageReview, err := image.onboard.Run(t.Context(), image.req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if imageReview.ApprovalDigest != pinnedImageApproval {
-			t.Fatalf("image approval digest = %s, want the pinned %s", imageReview.ApprovalDigest, pinnedImageApproval)
-		}
 		f := newNoImageFixture(t)
 		review, err := f.onboard.Run(t.Context(), f.req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if review.ApprovalDigest == imageReview.ApprovalDigest {
+		if review.ApprovalDigest == pinnedImageApproval {
 			t.Fatal("a no-image review has the image review's digest")
 		}
-		f.req.ApprovalDigest = imageReview.ApprovalDigest
+		f.req.ApprovalDigest = pinnedImageApproval
 		if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
 			t.Fatal("an image approval applied to a no-image request")
 		}
@@ -494,7 +537,7 @@ func TestOnboardNoImageFirstApprovalWritesProjectSettings(t *testing.T) {
 	if afterApprove.Revision <= beforeApprove.Revision {
 		t.Fatalf("server revision = %d, want > %d", afterApprove.Revision, beforeApprove.Revision)
 	}
-	if complete.ProjectImage != nil || complete.Project == nil || complete.RecipeBinding == nil {
+	if complete.Project == nil || complete.RecipeBinding == nil {
 		t.Fatalf("complete = %+v", complete)
 	}
 	body, err := json.Marshal(complete)

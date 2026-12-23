@@ -92,34 +92,31 @@ func headRepo(t *testing.T, transport *fakeforge.Transport) string {
 }
 
 type publicationHarness struct {
-	t                 *testing.T
-	ctx               context.Context
-	dbPath            string
-	blobDir           string
-	workDir           string
-	baseDir           string
-	baseSHA           string
-	baseFiles         map[string]string
-	projectImageInput func(*domain.ProjectImageInput)
-	cliSubmission     *cliPublicationSubmission
-	recipe            []byte
-	recipeD           domain.Digest
-	profile           domain.AutomationTrustProfile
-	audit             domain.WorkflowAudit
-	store             *store.Store
-	attention         *signet.Service
-	blobs             *signet.BlobStore
-	transport         *fakeforge.Transport
-	forge             *fakeforge.Forge
-	server            *httptest.Server
-	tokens            publish.TokenSource
-	now               time.Time
+	t             *testing.T
+	ctx           context.Context
+	dbPath        string
+	blobDir       string
+	workDir       string
+	baseDir       string
+	baseSHA       string
+	baseFiles     map[string]string
+	cliSubmission *cliPublicationSubmission
+	recipe        []byte
+	recipeD       domain.Digest
+	profile       domain.AutomationTrustProfile
+	audit         domain.WorkflowAudit
+	store         *store.Store
+	attention     *signet.Service
+	blobs         *signet.BlobStore
+	transport     *fakeforge.Transport
+	forge         *fakeforge.Forge
+	server        *httptest.Server
+	tokens        publish.TokenSource
+	now           time.Time
 
 	replayStanceClaim domain.AutomationChangePolicy
 
 	exportMaxBlobs int
-
-	repairRefusal func(domain.ProjectImage) domain.ImageUpkeepRefusalInput
 }
 
 var publicationBaseTemplates repotemplate.Cache[string]

@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
@@ -43,6 +42,18 @@ func (r *reservationProbingPort) Check(ctx context.Context, check engine.Cordone
 	return r.checkPort.Check(ctx, check)
 }
 
+const (
+	dependencyBasePackageJSON = `{"name":"fixture","private":true,"dependencies":{"left":"^1.0.0"}}` + "\n"
+	dependencyBasePackageLock = `{"name":"fixture","lockfileVersion":3,"packages":{"":{"name":"fixture","dependencies":{"left":"^1.0.0"}}}}` + "\n"
+)
+
+func dependencyChangeCandidate() map[string]string {
+	return map[string]string{
+		"package.json":      `{"name":"fixture","private":true,"dependencies":{"left":"^1.0.0","right":"^2.0.0"}}` + "\n",
+		"package-lock.json": `{"name":"fixture","lockfileVersion":3,"packages":{"":{"name":"fixture","dependencies":{"left":"^1.0.0","right":"^2.0.0"}}}}` + "\n",
+	}
+}
+
 type movedProject struct {
 	mode                *domain.ExecutionMode
 	slots               bool
@@ -51,31 +62,18 @@ type movedProject struct {
 
 func newMovedProjectHarness(
 	t *testing.T, recipe []byte, project movedProject,
-) (*productionPublicationHarness, *reservationProbingPort, *recordingImageBuilder) {
+) (*productionPublicationHarness, *reservationProbingPort) {
 	t.Helper()
 	files := map[string]string{
-		"package.json": rebuildBasePackageJSON, "package-lock.json": rebuildBasePackageLock,
+		"package.json": dependencyBasePackageJSON, "package-lock.json": dependencyBasePackageLock,
 		verify.DefaultRecipePath: string(recipe),
 	}
-	keys := []domain.PolicyKey{{
-		Key: domain.RegistrySetPolicyKey, Value: rebuildDeclaredSet,
-		Provenance: domain.KeyProvenance{
-			Source: domain.ProvenanceOverride,
-			Digest: submissionDigest("run-production-publication", "registry-set-source"),
-		},
-	}}
-	candidate := rebuildCandidate("registry.npmjs.org")
+	candidate := dependencyChangeCandidate()
 	if project.readmeOnlyCandidate {
 		candidate = nil
 	}
 	p := newProductionPublicationHarnessFromBase(t, newPublicationHarnessWithBaseFiles(t, recipe, files),
-		"", keys, nil, candidate)
-	builder := &recordingImageBuilder{p: p}
-	p.rebuiltImages = map[domain.Digest]bool{}
-	p.rebuild = &engine.ProjectImageRebuild{
-		Builder: builder,
-		Inputs:  projectimage.BuildInputs{BaseBuildRef: "freeside-agent-claude:local"},
-	}
+		"", nil, nil, candidate)
 	p.budgetMemory(t, 64*1024)
 	cordon := fake.RunnerBackend{
 		BackendName: string(domain.BackendCordonedHostProcess),
@@ -106,17 +104,14 @@ func newMovedProjectHarness(
 		engine.WithCordonedChecks(engine.CordonedCheckPorts{domain.DaemonHostID: port}),
 	)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
-	return p, port, builder
+	return p, port
 }
 
-func assertNoWardVerification(t *testing.T, p *productionPublicationHarness, port *reservationProbingPort, builder *recordingImageBuilder) {
+func assertNoWardVerification(t *testing.T, p *productionPublicationHarness, port *reservationProbingPort) {
 	t.Helper()
 	if len(p.room.sizes) != 0 || p.room.reads != 0 || p.room.runs != 0 {
 		t.Fatalf("a moved cordoned-mode run used the ward: %d rooms built, %d recipe reads, %d runs",
 			len(p.room.sizes), p.room.reads, p.room.runs)
-	}
-	if len(builder.requests) != 0 {
-		t.Fatalf("a moved cordoned-mode run started the image builder %d times", len(builder.requests))
 	}
 	port.mu.Lock()
 	defer port.mu.Unlock()
@@ -183,9 +178,9 @@ func blockedReport(t *testing.T, p *productionPublicationHarness) verify.Report 
 
 func TestMovedCordonedModeVerifiesEveryCommandAsACheck(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, mixedRecipe, movedProject{})
+	p, port := newMovedProjectHarness(t, mixedRecipe, movedProject{})
 	p.publishReady(t)
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() != 2 {
 		t.Fatalf("ran %d checks, want one per command", port.count())
 	}
@@ -195,14 +190,14 @@ func TestMovedCordonedModeVerifiesEveryCommandAsACheck(t *testing.T) {
 func TestMovedCordonedModeFailedCheckNamesTheCommand(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/make","image-only"]],"capture":"none"}`)
-	p, port, builder := newMovedProjectHarness(t, recipe, movedProject{})
+	p, port := newMovedProjectHarness(t, recipe, movedProject{})
 	port.exitCode = 1
 	p.startAndRecordExport(t)
 	result, err := p.reconcileLanes()
 	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 {
 		t.Fatalf("failed cycle = %#v, %v", result, err)
 	}
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	report := blockedReport(t, p)
 	if report.Outcome != verify.OutcomeFailed || len(report.Steps) != 1 ||
 		!slices.Equal(report.Steps[0].Argv, []string{"/usr/bin/make", "image-only"}) || report.Steps[0].ExitCode != 1 ||
@@ -213,10 +208,10 @@ func TestMovedCordonedModeFailedCheckNamesTheCommand(t *testing.T) {
 
 func TestMovedCordonedModeSlotSettingSendsOnlyMacOSHostCommandsToSlots(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, mixedRecipe, movedProject{slots: true})
+	p, port := newMovedProjectHarness(t, mixedRecipe, movedProject{slots: true})
 	host := newHostExecutor(t, p)
 	p.publishReady(t)
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() != 1 || host.room.runs != 1 {
 		t.Fatalf("ran %d checks and %d slot commands, want one of each", port.count(), host.room.runs)
 	}
@@ -226,19 +221,19 @@ func TestMovedCordonedModeSlotSettingSendsOnlyMacOSHostCommandsToSlots(t *testin
 
 func TestMovedWardModeVerifiesInTheWardRoom(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`),
+	p, port := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`),
 		movedProject{mode: new(domain.ExecutionModeWard)})
 	p.publishReady(t)
-	if port.count() != 0 || p.room.runs != 1 || len(builder.requests) != 1 {
-		t.Fatalf("ran %d checks, %d ward commands, %d image builds; want the ward path with its rebuild",
-			port.count(), p.room.runs, len(builder.requests))
+	if port.count() != 0 || p.room.runs != 1 {
+		t.Fatalf("ran %d checks and %d ward commands, want the ward path",
+			port.count(), p.room.runs)
 	}
 }
 
 func TestMovedCordonedModeHistoryCommandIsRefused(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[{"argv":["/usr/bin/git","log"],"room":"project_image","history":true}],"capture":"none"}`)
-	p, port, builder := newMovedProjectHarness(t, recipe, movedProject{})
+	p, port := newMovedProjectHarness(t, recipe, movedProject{})
 	p.startAndRecordExport(t)
 	result, err := p.reconcileLanes()
 	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 {
@@ -250,7 +245,7 @@ func TestMovedCordonedModeHistoryCommandIsRefused(t *testing.T) {
 		strings.Contains(text, "freesided task-execution-mode") || strings.Contains(text, "give the project a project image") {
 		t.Fatalf("evidence does not give the image project's cause and remedy:\n%s", text)
 	}
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() != 0 {
 		t.Fatalf("a refused recipe ran %d checks", port.count())
 	}
@@ -258,10 +253,10 @@ func TestMovedCordonedModeHistoryCommandIsRefused(t *testing.T) {
 
 func TestMovedCordonedModeRemediationRoundVerifiesAsChecks(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`),
+	p, port := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`),
 		movedProject{readmeOnlyCandidate: true})
 	testProductionAdjudicatedRemediation(t, p, false, false)
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() < 2 {
 		t.Fatalf("ran %d checks, want one for each verified head", port.count())
 	}
@@ -269,7 +264,7 @@ func TestMovedCordonedModeRemediationRoundVerifiesAsChecks(t *testing.T) {
 
 func TestMovedCordonedModeReentryVerifiesAsChecks(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, mixedRecipe, movedProject{})
+	p, port := newMovedProjectHarness(t, mixedRecipe, movedProject{})
 	p.publishReady(t)
 	head := p.pushToPullRequest(t, "FOLLOWUP.md", "pushed after readiness\n")
 	superseded, started := p.invalidateReady(t, domain.ReadinessInvalidation{
@@ -284,7 +279,7 @@ func TestMovedCordonedModeReentryVerifiesAsChecks(t *testing.T) {
 		t.Fatalf("re-entry result = %#v, %v", result, err)
 	}
 	p.assertReentered(t, superseded, 2, p.baseSHA, head)
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() != 4 {
 		t.Fatalf("ran %d checks, want two per verified head", port.count())
 	}
@@ -292,7 +287,7 @@ func TestMovedCordonedModeReentryVerifiesAsChecks(t *testing.T) {
 
 func TestMovedCordonedModeHandBackHeadVerifiesAsChecks(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, mixedRecipe, movedProject{})
+	p, port := newMovedProjectHarness(t, mixedRecipe, movedProject{})
 	driver := p.configureAdjudicator(t)
 	first := p.publishReady(t)
 	maintainer := externalMaintainer()
@@ -308,7 +303,7 @@ func TestMovedCordonedModeHandBackHeadVerifiesAsChecks(t *testing.T) {
 	if err != nil || result.ReadyItemsCreated != 1 || result.BlockedItemsCreated != 0 {
 		t.Fatalf("hand-back cycle result = %#v, %v", result, err)
 	}
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() != 4 {
 		t.Fatalf("ran %d checks, want two per verified head", port.count())
 	}
@@ -370,10 +365,10 @@ func storeImageProjectAuthority(t *testing.T, p *productionPublicationHarness, m
 
 func TestAStoredMoveVerifiesAndReviewsWithNoWard(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, mixedRecipe, movedProject{})
+	p, port := newMovedProjectHarness(t, mixedRecipe, movedProject{})
 	reviews := storeImageProjectAuthority(t, p, true)
 	p.publishReady(t)
-	assertNoWardVerification(t, p, port, builder)
+	assertNoWardVerification(t, p, port)
 	if port.count() != 2 {
 		t.Fatalf("ran %d checks, want one per command", port.count())
 	}
@@ -386,12 +381,12 @@ func TestAStoredMoveVerifiesAndReviewsWithNoWard(t *testing.T) {
 
 func TestAnImageProjectWithNoStoredMoveRunsAsToday(t *testing.T) {
 	t.Parallel()
-	p, port, builder := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), movedProject{})
+	p, port := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), movedProject{})
 	reviews := storeImageProjectAuthority(t, p, false)
 	p.publishReady(t)
-	if port.count() != 0 || p.room.runs != 1 || len(builder.requests) != 1 {
-		t.Fatalf("ran %d checks, %d ward commands, %d image builds; want today's ward verification",
-			port.count(), p.room.runs, len(builder.requests))
+	if port.count() != 0 || p.room.runs != 1 {
+		t.Fatalf("ran %d checks and %d ward commands, want the ward verification",
+			port.count(), p.room.runs)
 	}
 	if len(*reviews) == 0 || slices.Contains(*reviews, domain.BackendCordonedHostProcess) {
 		t.Fatalf("review admitted as %v, want no cordoned review", *reviews)

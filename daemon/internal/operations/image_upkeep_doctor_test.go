@@ -2,8 +2,9 @@ package operations_test
 
 import (
 	"context"
-	"strings"
+	"maps"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
@@ -12,47 +13,49 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-func TestDoctorConvergesTheImageUpkeepHostFaultAsAdvisory(t *testing.T) {
+func TestDoctorConcludesEveryLeftoverImageUpkeepCard(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	attention := signet.NewService(st)
-	doctor := operations.Doctor{Store: st, Attention: attention, ProjectID: "project-system"}
-	openItems := func() []domain.AttentionItem {
-		t.Helper()
-		snapshots, err := attention.ListAttentionItems(ctx)
+	attention := signet.NewService(storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{}))
+	cards := map[domain.ItemID]domain.ProjectID{
+		"system-health-doctor-image_upkeep_host_fault-1": "project-a",
+		"system-health-doctor-image_upkeep_host_fault-2": "project-b",
+		"system-health-doctor-project_not_ready-3":       "project-a",
+	}
+	for id, project := range cards {
+		posture := domain.HealthPostureAdvisory
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: id, ProjectID: project, Subject: domain.Subject{Type: domain.SubjectSystem, ID: "daemon"},
+			Type: domain.AttentionSystemHealth, Priority: domain.PriorityHigh, Reason: "seeded",
+			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+			HealthDiagnostic: &domain.HealthDiagnostic{
+				Code: "seeded", Impairs: domain.ImpairedCapabilityUnattendedAdmission,
+			},
+			InterruptionClass: domain.InterruptionExceptional, Posture: &posture,
+			ItemVersion: 1, Status: domain.StatusOpen,
+		}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var open []domain.AttentionItem
-		for _, snapshot := range snapshots {
-			if snapshot.Item.Type == domain.AttentionSystemHealth && snapshot.Item.Status == domain.StatusOpen {
-				open = append(open, snapshot.Item)
-			}
-		}
-		return open
-	}
-
-	for _, fault := range []string{"the project-image build failed", "the project-image build failed", "the room failed"} {
-		if err := doctor.ConvergeImageUpkeep(ctx, fault); err != nil {
+		if err := attention.PutItem(ctx, item); err != nil {
 			t.Fatal(err)
 		}
 	}
-	open := openItems()
-	if len(open) != 1 {
-		t.Fatalf("open items = %d, want 1", len(open))
-	}
-	item := open[0]
-	if !strings.HasPrefix(string(item.ID), "system-health-doctor-image_upkeep_host_fault-") ||
-		item.Posture == nil || *item.Posture != domain.HealthPostureAdvisory ||
-		item.HealthDiagnostic == nil || item.HealthDiagnostic.Code != "image_upkeep_host_fault" ||
-		!strings.Contains(item.Reason, "the room failed") {
-		t.Fatalf("item = %+v, want one advisory image_upkeep_host_fault item naming the latest fault", item)
-	}
-
-	if err := doctor.ConvergeImageUpkeep(ctx, ""); err != nil {
+	if err := (operations.Doctor{Attention: attention, Now: time.Now}).ConcludeImageUpkeep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if open := openItems(); len(open) != 0 {
-		t.Fatalf("open items after a verdict = %+v, want none", open)
+	snapshots, err := attention.ListAttentionItems(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := map[domain.ItemID]domain.ProjectID{}
+	for _, snapshot := range snapshots {
+		if snapshot.Item.Status == domain.StatusOpen {
+			open[snapshot.Item.ID] = snapshot.Item.ProjectID
+		}
+	}
+	want := map[domain.ItemID]domain.ProjectID{"system-health-doctor-project_not_ready-3": "project-a"}
+	if !maps.Equal(open, want) {
+		t.Fatalf("open cards = %v, want only the other check's", open)
 	}
 }

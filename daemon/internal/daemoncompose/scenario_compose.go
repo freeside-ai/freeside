@@ -2,7 +2,6 @@ package daemoncompose
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,23 +32,23 @@ import (
 )
 
 type ScenarioComposition struct {
-	Workflow   *engine.Engine
-	Scheduler  *scheduler.Scheduler
-	forge      *http.Server
-	Listener   net.Listener
-	Agents     *engine.AgentSelection
-	Catalog    signet.AgentCatalog
-	baseInputs *baseInputsMemo
+	Workflow  *engine.Engine
+	Scheduler *scheduler.Scheduler
+	forge     *http.Server
+	Listener  net.Listener
+	Agents    *engine.AgentSelection
+	Catalog   signet.AgentCatalog
+	bases     *scenarioBaseFetches
 
 	LiveTranscripts signet.LiveTranscriptReader
 	WriterMessages  signet.WriterMessageSender
 }
 
 func (c *ScenarioComposition) Close(ctx context.Context) error {
-	if c.baseInputs == nil {
+	if c.bases == nil {
 		return nil
 	}
-	return c.baseInputs.Close(ctx)
+	return c.bases.Close(ctx)
 }
 
 var (
@@ -197,18 +196,14 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		return nil, err
 	}
 	var (
-		baseInputs     *baseInputsMemo
+		bases          *scenarioBaseFetches
 		startAuthority func(context.Context, domain.InvocationID, exec.StartSpec) error
 	)
 	selectImage := world.image
 	if sc.Outbound != nil {
-		baseInputs = newBaseInputsMemo(world.fetchBaseInputs(transports), cmp.Or(parts.Logger, slog.New(slog.DiscardHandler)))
+		bases = newScenarioBaseFetches(world, transports)
 		selectImage = func(base domain.BaseRevision) (domain.ImageRef, error) {
-			_, err := baseInputs.lookup(base.RepositoryID, base.BaseSHA, domain.ProjectImageInputLayout{})
-			if err != nil && !errors.Is(err, engine.ErrBaseInputsPending) {
-				err = errors.Join(exec.ErrInputUnavailable, err)
-			}
-			if err != nil {
+			if err := bases.fetched(base); err != nil {
 				return "", fmt.Errorf("read scenario base %s: %w", base.BaseSHA, err)
 			}
 			return world.image(base)
@@ -295,8 +290,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			ShadowReviewFailure:             nil,
 			ReviewHostInstructions:          engine.ReviewHostInstructions{},
 			HoldOnly:                        false,
-			RebuildProjectImage:             nil,
-			ImageUpkeepPending:              nil,
+			ProveReservationAbsent:          nil,
 			Now:                             now,
 			TransitionHook:                  sc.PublicationTransitionHook,
 			NewRoom: func(image domain.ProjectImage, _ runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
@@ -316,9 +310,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			},
 			NewBoundRoom: nil,
 		},
-		SelectImage: func(
-			_ context.Context, _ domain.InvocationID, base domain.BaseRevision, _ *domain.ImageUpkeepRefusal,
-		) (domain.ImageRef, error) {
+		SelectImage: func(_ context.Context, _ domain.InvocationID, base domain.BaseRevision) (domain.ImageRef, error) {
 			return selectImage(base)
 		},
 		StartAuthority: startAuthority,
@@ -355,7 +347,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	composition := &ScenarioComposition{
 		Workflow: workflow, Scheduler: sched, Listener: listener,
 		forge:  &http.Server{Handler: forges, ReadHeaderTimeout: 5 * time.Second},
-		Agents: &agents, Catalog: catalog, baseInputs: baseInputs,
+		Agents: &agents, Catalog: catalog, bases: bases,
 	}
 	if driver.live != nil {
 		composition.LiveTranscripts = liveTranscriptReader{reviews: driver.live.tails}
@@ -364,24 +356,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		}
 	}
 	return composition, nil
-}
-
-func (w scenarioWorld) fetchBaseInputs(transport engine.PublicationTransport) observeBaseInputs {
-	return func(
-		ctx context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
-	) (_ domain.ProjectImageBaseInputs, err error) {
-		project, err := w.repository(repositoryID)
-		if err != nil {
-			return domain.ProjectImageBaseInputs{}, err
-		}
-		dir, err := os.MkdirTemp(w.Dir, "base-inputs-")
-		if err != nil {
-			return domain.ProjectImageBaseInputs{}, err
-		}
-		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-		_, err = transport.FetchBase(ctx, project.Repo, scenarioBaseRef, baseSHA, filepath.Join(dir, "checkout"))
-		return domain.ProjectImageBaseInputs{}, err
-	}
 }
 
 func scenarioStartAuthority(

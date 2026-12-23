@@ -72,18 +72,7 @@ func (d Doctor) ConvergeReviewConfiguration(ctx context.Context) error {
 
 const imageUpkeepHostFaultCode = "image_upkeep_host_fault"
 
-func (d Doctor) ConvergeImageUpkeep(ctx context.Context, fault string) error {
-	if d.Store == nil || d.Attention == nil || d.ProjectID == "" {
-		return fmt.Errorf("doctor image upkeep: nil or invalid dependency")
-	}
-	finding := DoctorFinding{Code: imageUpkeepHostFaultCode, Healthy: fault == "", Detail: fault}
-	if err := d.converge(ctx, []DoctorFinding{finding}, domain.HealthPostureAdvisory); err != nil {
-		return fmt.Errorf("doctor image upkeep: %w", err)
-	}
-	return nil
-}
-
-func (d Doctor) ConcludeImageUpkeepExcept(ctx context.Context, keep []domain.ProjectID) error {
+func (d Doctor) ConcludeImageUpkeep(ctx context.Context) error {
 	if d.Attention == nil {
 		return fmt.Errorf("doctor image upkeep: nil dependency")
 	}
@@ -95,12 +84,12 @@ func (d Doctor) ConcludeImageUpkeepExcept(ctx context.Context, keep []domain.Pro
 	for _, snapshot := range snapshots {
 		item := snapshot.Item
 		if item.Type != domain.AttentionSystemHealth || item.Status != domain.StatusOpen ||
-			slices.Contains(keep, item.ProjectID) || !strings.HasPrefix(string(item.ID), prefix) {
+			!strings.HasPrefix(string(item.ID), prefix) {
 			continue
 		}
 		item.ItemVersion++
 		item, err = item.ConcludeByDaemon(domain.ConcludedByDaemon, d.now(),
-			"Resolved when the daemon started without keeping this project's image.", nil)
+			"Resolved when the daemon started: it no longer keeps project images.", nil)
 		if err != nil {
 			return fmt.Errorf("doctor image upkeep: clear item %s: %w", item.ID, err)
 		}

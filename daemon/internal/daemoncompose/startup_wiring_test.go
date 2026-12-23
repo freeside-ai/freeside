@@ -2,31 +2,22 @@ package daemoncompose
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 const (
@@ -73,6 +64,10 @@ func composeWiredDaemon(
 			return publish.LabelIssuesObservation{Issues: labeledOpen(wiringIssue), RepositoryID: tipWatchRepositoryID}, nil
 		},
 	}
+	wiring.served = ClaudeDriverConfig{
+		Repo: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID, BaseRef: testTipWatch.Branch,
+	}
+	wiring.observeRepositoryTip = func(context.Context, string, string) (string, error) { return tipA, nil }
 	d.late.claude.Store(wiring)
 
 	var err error
@@ -128,7 +123,7 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 		Claude:           &ClaudeDriverConfig{OperatingMode: domain.ModeAttendedDev},
 		DoctorInterval:   time.Hour,
 		IntakeInitiators: []IntakeInitiator{f.initiator},
-	}, wiring, intake.engine, nil, noop, noop, f.late, &sync.Mutex{})
+	}, wiring, intake.engine, noop, noop, f.late, &sync.Mutex{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,176 +293,6 @@ func TestComposedDaemonAppliesTheReadinessGateWhereWorkStarts(t *testing.T) {
 		domain.ReadinessInvalidationHeadChanged, reentryTestBase, reentryTestNewHead)
 }
 
-const (
-	wiringUpkeepRecipe = `{"commands":[["npm","test"]],"capture":"none"}`
-	wiringManifest     = `{"name":"app","dependencies":{"left":"^1.0.0"}}`
-	wiringNewManifest  = `{"name":"app","dependencies":{"left":"^1.0.0","right":"^2.0.0"}}`
-)
-
-func wiringLock(manifest string, packages ...string) string {
-	lock := `{"lockfileVersion":3,"packages":{"":` + manifest
-	for _, pkg := range packages {
-		name, version, _ := strings.Cut(pkg, "@")
-		lock += fmt.Sprintf(`,"node_modules/%[1]s":{"version":"%[2]s",`+
-			`"resolved":"https://registry.npmjs.org/%[1]s/-/%[1]s-%[2]s.tgz","integrity":"sha512-%[3]s=="}`,
-			name, version, strings.Repeat("A", 86))
-	}
-	return lock + "}}"
-}
-
-func wiringSHA256(content string) string {
-	sum := sha256.Sum256([]byte(content))
-	return hex.EncodeToString(sum[:])
-}
-
-type wiringBuilder struct{ commits []string }
-
-func (b *wiringBuilder) Build(_ context.Context, request projectimage.Request) (domain.ProjectImage, error) {
-	b.commits = append(b.commits, request.CommitSHA)
-	return domain.ProjectImage{}, errors.New("the wiring test builds nothing")
-}
-
-type wiringRoom struct{}
-
-func (wiringRoom) Run(context.Context, string, []string) (verify.StepResult, error) {
-	return verify.StepResult{}, errors.New("the recipe-read room runs nothing")
-}
-
-func (wiringRoom) ReadRecipe(context.Context) ([]byte, error) { return []byte(wiringUpkeepRecipe), nil }
-
-func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
-	t.Parallel()
-	source := t.TempDir()
-	runSweepGit(t, source, "init", "-q", "-b", "main", "--object-format=sha1")
-	commit := func(files map[string]string) string {
-		t.Helper()
-		for path, content := range files {
-			full := filepath.Join(source, path)
-			if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		runSweepGit(t, source, "add", "-A")
-		runSweepGit(t, source, "commit", "-q", "-m", "change")
-		return runSweepGit(t, source, "rev-parse", "HEAD")
-	}
-	lock := wiringLock(wiringManifest, "left@1.0.0")
-	oldTip := commit(map[string]string{
-		"package.json": wiringManifest, "package-lock.json": lock, verify.DefaultRecipePath: wiringUpkeepRecipe,
-	})
-	newTip := commit(map[string]string{
-		"package.json": wiringNewManifest, "package-lock.json": wiringLock(wiringNewManifest, "left@1.0.0", "right@2.0.0"),
-	})
-
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID, CommitSHA: oldTip,
-		RecipeDigest:       verify.RecipeDigest([]byte(wiringUpkeepRecipe)),
-		PreparationCommand: []string{projectimage.PreparationPath},
-		BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("c", 64)),
-		ImageRef:           domain.ImageRef("ghcr.io/owner/project@sha256:" + strings.Repeat("d", 64)),
-		Environment: &domain.ProjectImageEnvironment{
-			PackageJSONSHA256: wiringSHA256(wiringManifest), PackageLockSHA256: wiringSHA256(lock),
-			PreparationDigest: projectimage.PreparationDigest(),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := schedTestStore(t)
-	seedSelectorImages(t, st, image)
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-		return tx.RegisterProject(t.Context(), domain.Project{
-			ID: wiringProject, Repo: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID,
-		})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	blobs, err := signet.NewBlobStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedRoot := t.TempDir()
-
-	synctest.Test(t, func(t *testing.T) {
-		attention := signet.NewService(st)
-		tip := oldTip
-		wiring := &ClaudeComposition{
-			janitor: &janitorSession{janitor: &stubJanitorRunner{}},
-			observePull: func(context.Context, string, int) (publish.PullObservation, error) {
-				return publish.PullObservation{}, errors.New("no pull request is watched")
-			},
-			observeRepositoryTip: func(context.Context, string, string) (string, error) { return tip, nil },
-			fetchTip: func(_ context.Context, _, _, tipSHA, dir string) (int64, error) {
-				runSweepGit(t, source, "clone", "-q", "--no-hardlinks", source, dir)
-				runSweepGit(t, dir, "checkout", "-q", "--detach", tipSHA)
-				return testTipWatch.RepositoryID, nil
-			},
-		}
-		cfg := ClaudeStartupConfig{
-			Claude: &ClaudeDriverConfig{
-				SeedRoot: seedRoot, Repo: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID,
-				BaseRef: testTipWatch.Branch, OperatingMode: domain.ModeUnattended,
-			},
-			DoctorInterval: time.Hour,
-			Now:            func() time.Time { return activeResourceTestTime },
-		}
-		wiring.loops, err = servedLoops(t.Context(), st, cfg, wiring, map[domain.ProjectID]engine.ManualInitiator{
-			wiringProject: {PolicyKeys: []domain.PolicyKey{{
-				Key: domain.RegistrySetPolicyKey, Value: `["registry.npmjs.org"]`,
-			}}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		builder := &wiringBuilder{}
-		var doctorLock sync.Mutex
-		upkeeps, err := composeImageUpkeeps(st, attention, blobs, cfg, wiring, &engine.ProjectImageRebuild{
-			Builder: builder, Inputs: projectimage.BuildInputs{BaseBuildRef: "freeside-agent-claude:local"},
-		}, wiring.loops, &doctorLock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, upkeep := range upkeeps.all() {
-			upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
-				return wiringRoom{}, nil
-			}
-		}
-		noop := func(context.Context) error { return nil }
-		late := &StartupBindings{}
-		late.claude.Store(wiring)
-		loops, err := ComposeClaudeLoops(t.Context(), st, attention, blobs, cfg, wiring, nil, upkeeps,
-			noop, noop, late, &doctorLock)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		var logs lockedBuffer
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			loops.UpkeepTrigger.Run(ctx, slog.New(slog.NewTextHandler(&logs, nil)))
-		}()
-		synctest.Wait()
-		if started := logs.String(); started != "" || len(builder.commits) != 0 {
-			t.Errorf("start pass built %v, logs:\n%s\nwant the image found current at the old tip", builder.commits, started)
-		}
-		tip = newTip
-		if failures := reconcileTipWatch(t, loops.ActiveReconciler); len(failures) != 0 {
-			t.Errorf("reconciler pass at the new tip = %v", failures)
-		}
-		synctest.Wait()
-		cancel()
-		<-done
-		if !slices.Equal(builder.commits, []string{newTip}) {
-			t.Errorf("builder received %v, want one build for the new tip %s; logs:\n%s", builder.commits, newTip, logs.String())
-		}
-	})
-}
-
 type twoProjectWiring struct {
 	*wiredDaemon
 	set    *projectReadinessSet
@@ -482,14 +307,11 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 	var projects []ServedProject
 	repositoryIDs := map[string]int64{}
 	for _, f := range w.served {
-		projects = append(projects, ServedProject{
-			ProjectID: f.authority.ProjectID, Repo: f.authority.Repo, RepositoryID: f.authority.RepositoryID,
-			BaseRef: f.authority.BaseRef, AgentImage: f.agentImage,
-			SettingsRevisions: &domain.SettingsRevisions{Instance: 1, Project: storeReadinessSettings(t, f)},
-		})
+		project := noImageServed(f.authority.ProjectID, f.authority.Repo, f.authority.RepositoryID, f.authority.BaseRef)
+		project.SettingsRevisions = &domain.SettingsRevisions{Instance: 1, Project: storeReadinessSettings(t, f)}
+		projects = append(projects, project)
 		repositoryIDs[f.authority.Repo] = f.authority.RepositoryID
 	}
-	base := selectorBaseInputs("a", nil)
 	w.set = composeProjectReadiness(intake.store, ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving(projects),
 		readinessReviewDigest, projectReadinessGitHub{
 			observeTip: func(_ context.Context, repo, branch string) (string, error) {
@@ -502,7 +324,6 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 				return repositoryIDs[repo], nil
 			},
 			appBotIdentity: &fakeBotIdentity{},
-			baseInputs:     readBase(base),
 		}, func() time.Time { return widgets.now })
 	for _, e := range w.set.evaluators.list() {
 		if readiness := widgets.evaluate(e); !readiness.Ready() {
@@ -519,9 +340,10 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 
 func storeReadinessSettings(t *testing.T, f *readinessFixture) int {
 	t.Helper()
-	sections := storedProject(f.authority.Repo, f.authority.RepositoryID, f.authority.BaseRef)
+	sections := storedProject(f.authority.Repo, f.authority.RepositoryID, "main")
 	sections[domain.ProjectSectionApprovedRecipe] = `"` + string(f.authority.ApprovedRecipe) + `"`
-	sections[domain.ProjectSectionAgentImage] = `"` + string(f.agentImage) + `"`
+	sections[domain.ProjectSectionRecipeBinding] = strings.ReplaceAll(
+		sections[domain.ProjectSectionRecipeBinding], storedTestDigest, string(f.authority.ApprovedRecipe))
 	var record domain.ProjectSettingsRecord
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		for _, section := range domain.AllProjectSettingsSections {

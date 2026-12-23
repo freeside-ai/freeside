@@ -32,8 +32,6 @@ func fixedTipWatches(watches ...repositoryTipWatch) func() []repositoryTipWatch 
 type tipWatchHarness struct {
 	tip      string
 	readErr  error
-	callErr  error
-	handed   []string
 	now      time.Time
 	reads    int
 	readyHit int
@@ -53,10 +51,6 @@ func (h *tipWatchHarness) reconciler(st *store.Store) *ActiveResourceReconciler 
 				return "", errors.New("tip read for the wrong repository or branch")
 			}
 			return h.tip, h.readErr
-		},
-		upkeepTipAdvance: func(_ context.Context, observation domain.RepositoryTipObservation) error {
-			h.handed = append(h.handed, observation.TipSHA)
-			return h.callErr
 		},
 		Now: func() time.Time { return h.now },
 	}
@@ -99,7 +93,7 @@ func reconcileTipWatch(t *testing.T, r *ActiveResourceReconciler) []error {
 	return failures
 }
 
-func TestActiveResourceTipWatchHandsEachNewTipToUpkeepOnce(t *testing.T) {
+func TestActiveResourceTipWatchRecordsEachNewTipOnce(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
 	h := &tipWatchHarness{tip: tipA, now: activeResourceTestTime}
@@ -111,7 +105,7 @@ func TestActiveResourceTipWatchHandsEachNewTipToUpkeepOnce(t *testing.T) {
 	first, found := readTipObservation(t, st)
 	want := domain.RepositoryTipObservation{
 		RepositoryID: tipWatchRepositoryID, Repository: "owner/repo", Branch: "main",
-		TipSHA: tipA, ObservedAt: activeResourceTestTime, UpkeepTipSHA: tipA,
+		TipSHA: tipA, ObservedAt: activeResourceTestTime,
 	}
 	if !found || first != want {
 		t.Fatalf("first observation = %+v (found %v), want %+v", first, found, want)
@@ -131,11 +125,8 @@ func TestActiveResourceTipWatchHandsEachNewTipToUpkeepOnce(t *testing.T) {
 		t.Fatalf("new-tip pass failures = %v", failures)
 	}
 	moved, _ := readTipObservation(t, st)
-	if moved.TipSHA != tipB || moved.UpkeepTipSHA != tipB || !moved.ObservedAt.Equal(h.now) {
+	if moved.TipSHA != tipB || !moved.ObservedAt.Equal(h.now) {
 		t.Fatalf("new-tip observation = %+v", moved)
-	}
-	if got := strings.Join(h.handed, ","); got != tipA+","+tipB {
-		t.Fatalf("handed tips = %v, want each tip once", h.handed)
 	}
 }
 
@@ -189,10 +180,7 @@ func TestActiveResourceTipWatchFiresOnSharedCacheNotModified(t *testing.T) {
 	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
 		t.Fatalf("pass failures = %v", failures)
 	}
-	if len(h.handed) != 1 || h.handed[0] != tipB {
-		t.Fatalf("handed tips = %v, want [%s]", h.handed, tipB)
-	}
-	if got, _ := readTipObservation(t, st); got.TipSHA != tipB || got.UpkeepTipSHA != tipB {
+	if got, _ := readTipObservation(t, st); got.TipSHA != tipB || got.UpkeepTipSHA != tipA {
 		t.Fatalf("observation = %+v", got)
 	}
 }
@@ -211,96 +199,20 @@ func TestActiveResourceTipWatchReadFailureWritesNothing(t *testing.T) {
 	if h.readyHit != 1 {
 		t.Fatalf("ready-item reads = %d, want the pass to continue to its ready item", h.readyHit)
 	}
-	if _, found := readTipObservation(t, st); found || len(h.handed) != 0 {
-		t.Fatalf("a failed read wrote an observation (found %v) or called upkeep %v", found, h.handed)
+	if _, found := readTipObservation(t, st); found {
+		t.Fatal("a failed read wrote an observation")
 	}
 
 	h.readErr, h.tip = nil, tipA
 	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
 		t.Fatalf("retry failures = %v", failures)
 	}
-	if got, found := readTipObservation(t, st); !found || got.UpkeepTipSHA != tipA || len(h.handed) != 1 {
-		t.Fatalf("retry observation = %+v (found %v), handed %v", got, found, h.handed)
+	if got, found := readTipObservation(t, st); !found || got.TipSHA != tipA {
+		t.Fatalf("retry observation = %+v (found %v)", got, found)
 	}
 }
 
-func TestActiveResourceTipWatchUpkeepFailureRetriesNextPass(t *testing.T) {
-	t.Parallel()
-	st := schedTestStore(t)
-	activeReadyItem(t, st)
-	seedTipObservation(t, st, tipA, tipA)
-	h := &tipWatchHarness{tip: tipB, callErr: errors.New("upkeep unavailable"), now: activeResourceTestTime}
-	r := h.reconciler(st)
-
-	failures := reconcileTipWatch(t, r)
-	if len(failures) != 1 || !strings.Contains(failures[0].Error(), "upkeep unavailable") {
-		t.Fatalf("failures = %v, want the upkeep failure", failures)
-	}
-	if h.readyHit != 1 {
-		t.Fatalf("ready-item reads = %d, want the pass to continue to its ready item", h.readyHit)
-	}
-	failed, _ := readTipObservation(t, st)
-	if failed.TipSHA != tipB || failed.UpkeepTipSHA != tipA {
-		t.Fatalf("observation after a failed call = %+v, want tip %s still pending", failed, tipB)
-	}
-
-	h.callErr = nil
-	h.now = activeResourceTestTime.Add(time.Minute)
-	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
-		t.Fatalf("retry failures = %v", failures)
-	}
-	handled, _ := readTipObservation(t, st)
-	if handled.UpkeepTipSHA != tipB || !handled.ObservedAt.Equal(failed.ObservedAt) {
-		t.Fatalf("observation after retry = %+v, want upkeep tip %s and the original observed_at", handled, tipB)
-	}
-	if strings.Join(h.handed, ",") != tipB+","+tipB {
-		t.Fatalf("handed tips = %v, want the failed call and its retry", h.handed)
-	}
-}
-
-func TestActiveResourceTipWatchRecordsOnlyTheHandledTip(t *testing.T) {
-	t.Parallel()
-	st := schedTestStore(t)
-	seedTipObservation(t, st, tipA, "")
-	h := &tipWatchHarness{tip: tipA, now: activeResourceTestTime}
-	r := h.reconciler(st)
-	r.upkeepTipAdvance = func(_ context.Context, observation domain.RepositoryTipObservation) error {
-		h.handed = append(h.handed, observation.TipSHA)
-		seedTipObservation(t, st, tipB, "")
-		return nil
-	}
-
-	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
-		t.Fatalf("failures = %v", failures)
-	}
-	got, _ := readTipObservation(t, st)
-	if got.TipSHA != tipB || got.UpkeepTipSHA != tipA {
-		t.Fatalf("observation = %+v, want tip %s pending over handled %s", got, tipB, tipA)
-	}
-}
-
-func TestActiveResourceTipWatchKeepsAnotherWritersUpkeepTip(t *testing.T) {
-	t.Parallel()
-	st := schedTestStore(t)
-	seedTipObservation(t, st, tipA, "")
-	h := &tipWatchHarness{tip: tipA, now: activeResourceTestTime}
-	r := h.reconciler(st)
-	r.upkeepTipAdvance = func(_ context.Context, observation domain.RepositoryTipObservation) error {
-		h.handed = append(h.handed, observation.TipSHA)
-		seedTipObservation(t, st, tipB, tipB)
-		return nil
-	}
-
-	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
-		t.Fatalf("failures = %v", failures)
-	}
-	got, _ := readTipObservation(t, st)
-	if got.TipSHA != tipB || got.UpkeepTipSHA != tipB {
-		t.Fatalf("observation = %+v, want the other writer's upkeep tip %s kept", got, tipB)
-	}
-}
-
-func TestActiveResourceTipWatchRecordsBranchChangeWithoutRefiring(t *testing.T) {
+func TestActiveResourceTipWatchRecordsABranchChange(t *testing.T) {
 	t.Parallel()
 	st := schedTestStore(t)
 	if err := st.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
@@ -320,9 +232,6 @@ func TestActiveResourceTipWatchRecordsBranchChangeWithoutRefiring(t *testing.T) 
 	if got.Branch != "main" || !got.ObservedAt.Equal(activeResourceTestTime) || got.UpkeepTipSHA != tipA {
 		t.Fatalf("observation = %+v, want branch main recorded with upkeep tip kept", got)
 	}
-	if len(h.handed) != 0 {
-		t.Fatalf("handed tips = %v, want none for an already-handled SHA", h.handed)
-	}
 }
 
 func TestActiveResourceWithoutTipWatchReadsNoTip(t *testing.T) {
@@ -335,12 +244,12 @@ func TestActiveResourceWithoutTipWatchReadsNoTip(t *testing.T) {
 	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
 		t.Fatalf("failures = %v", failures)
 	}
-	if _, found := readTipObservation(t, st); found || h.reads != 0 || len(h.handed) != 0 {
-		t.Fatalf("an unset watch read %d tips, wrote %v, handed %v", h.reads, found, h.handed)
+	if _, found := readTipObservation(t, st); found || h.reads != 0 {
+		t.Fatalf("an unset watch read %d tips, wrote %v", h.reads, found)
 	}
 
-	r.tipWatches, r.upkeepTipAdvance = fixedTipWatches(testTipWatch), nil
+	r.tipWatches, r.observeTip = fixedTipWatches(testTipWatch), nil
 	if _, err := r.Reconcile(context.Background()); err == nil {
-		t.Fatal("a tip watch without an entry point reconciled")
+		t.Fatal("a tip watch with no way to read a tip reconciled")
 	}
 }

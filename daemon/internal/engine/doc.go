@@ -210,13 +210,10 @@
 //     re-earning readiness against a new base: cycles, rebase proofs, and
 //     ready-item re-entry
 //   - verification_report.go reading immutable verifier report bytes
-//   - image_selection.go, image_upkeep.go, image_upkeep_adoption.go, image_repair_task.go
-//     project image selection, tip upkeep, policy adoption cards, and repair
-//     runs (§5.7)
-//   - agent_base_upkeep.go keeping the Claude agent base current at the tip
-//     inside image upkeep (§5.7)
-//   - production_rebuild.go, project_image_build_gate.go
-//     candidate image rebuilds and the project-image build gate
+//   - image_selection.go the refusal of an attempt whose recorded base left
+//     its branch
+//   - production_rebuild_record.go the stored record that names a checkpoint's
+//     rebuilt image
 //   - backup_payloads.go outbox blob extractors read by the backup checkpoint
 //
 // See docs/plan.md §3.2 (interruption budget), §5.3 (execution), §5.4
@@ -491,7 +488,7 @@
 //     is advisory because reversal paths come from the cited finding's
 //     location.
 //
-// # Publication and Project Images
+// # Publication
 //
 // The hold-only publication composition records attended_mode_active for
 // paused tasks and skips malformed task keys, leaving unquarantined rows to
@@ -544,45 +541,9 @@
 //     lane-fatal commands. Separate-work routes are proposed when their
 //     decision lands, so continuations propose only deferred rows.
 //
-// Project-image selection, upkeep, and rebuilds maintain these invariants:
-//
-//   - Maintenance tasks run at the refused tip on the image the refusal was
-//     measured from (the one bounded exception to image-admissibility checks,
-//     docs/plan.md §5.7); qualification is re-read from the store, and the
-//     caller still checks base and image.
-//   - Selection prefers a proved image so new pointers and older bases need no
-//     conformance pass while a proved image serves. Record order keeps the
-//     choice stable and lets earlier write-once records serve older bases. A
-//     selection error means a base-read failure, never a verdict on an image.
-//   - One repository's upkeep passes take turns on its pointer so a second
-//     pass re-checks the pointer the first advanced instead of rebuilding.
-//     Startup passes re-measure the tip because a new binary can change a
-//     verdict, while scheduled passes reuse settled refusals so failing builds
-//     do not repeat (requiring maintenance submission to converge on repeat
-//     calls). A checkout that can't be measured (most often because the
-//     image's build commit is off the default branch) is a host fault, not a
-//     verdict on the tip: it never settles, the next trigger retries it, and
-//     an attempt keeps waiting on a rebuild.
-//   - An image is current only when prepared with this binary's preparation
-//     sources, or an upgraded binary would keep an old image built at the tip.
-//     Upkeep reuses only recorded images built at a commit the checkout holds
-//     because the next pass measures changes from that commit. Rebuilds read
-//     the recipe from the image (changing dependencies, never verification
-//     commands); only an image-policy adoption answers a changed recipe or
-//     Swift manifest, and an adopted refusal is unsettled so the tip is
-//     measured again.
-//   - Rebuilds take three steps in a fixed order: take the pointer turn first
-//     (holding nothing a build slot or release needs), recover leftover builds
-//     under a slot (so memory is not double-counted), and then reserve memory
-//     holding no gate (because releasing a lane build's reservation takes the
-//     gate). Drain checks run after acquiring the slot so a drain requested
-//     while waiting still holds the build without settling.
-//   - Canceled passes and memory refusals are not tip verdicts. The builder's
-//     return is not authoritative: the pass gates the stored record and treats
-//     disagreement as a host fault leaving the pointer unchanged. A recipe
-//     read canceled with the pass keeps an unproven container cleanup's mark
-//     so memory stays held. The served-tip callback runs from overlapping
-//     passes, so it must be concurrency-safe and never block.
+// Project images are retired. Work bound to one is refused before it verifies
+// (ward_retirement.go), and a stored rebuild record is read only to
+// authenticate a checkpoint that names the image it built.
 //
 // # Closure, Cancellation, and Memory Proof
 //

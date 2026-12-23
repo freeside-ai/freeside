@@ -9,8 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -34,6 +32,7 @@ const onboardDaemonPassRetryInterval = 15 * time.Second
 type onboardControlDeps struct {
 	cancelWriteGrace time.Duration
 	setWriteDeadline func(*http.ResponseController, time.Time) error
+	run              func(context.Context, onboardConfig, onboardEnv) error
 }
 
 type onboardStreamEvent struct {
@@ -81,14 +80,6 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 			writeControlError(w, err)
 			return
 		}
-		var recipe []byte
-		if !cfg.NoImage {
-			recipe, err = readOnboardRecipe(r.Context(), cfg)
-			if err != nil {
-				writeControlError(w, err)
-				return
-			}
-		}
 		cmdCtx, done, err := host.Begin(r.Context())
 		if err != nil {
 			if errors.Is(err, daemoncompose.ErrOnboardBusy) {
@@ -99,10 +90,14 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 			return
 		}
 		defer done()
+		run := p.onboardDeps.run
+		if run == nil {
+			run = runOnboardWithEnv
+		}
 
 		p.streamControlRun(w, cmdCtx, func(runCtx context.Context, out *bytes.Buffer, stream io.Writer) error {
 			env := newDaemonOnboardEnv(host, out, stream)
-			return withIntentRecovery(runOnboardWithEnv(runCtx, cfg, args, recipe, env), args, cfg.RepositoryID)
+			return withIntentRecovery(run(runCtx, cfg, env), args, cfg.RepositoryID)
 		})
 	})
 }
@@ -114,36 +109,21 @@ func validateDaemonOnboardRequest(
 	if err != nil || reqDB != dbPath {
 		return onboardConfig{}, errors.New("database path mismatch")
 	}
-	if cfg.NoImage {
-		if cfg.StateDir != "" {
-			if err := matchDaemonDir("-state-dir", cfg.StateDir, host.StateDir); err != nil {
-				return onboardConfig{}, err
-			}
-		}
-		if cfg.CredentialsDir != "" {
-			if err := matchDaemonDir("-credentials-dir", cfg.CredentialsDir, host.CredentialsDir); err != nil {
-				return onboardConfig{}, err
-			}
-		}
-	} else {
+	if cfg.StateDir != "" {
 		if err := matchDaemonDir("-state-dir", cfg.StateDir, host.StateDir); err != nil {
 			return onboardConfig{}, err
 		}
-		credsDir := cfg.CredentialsDir
-		if credsDir == "" {
-			credsDir = filepath.Join(filepath.Dir(cfg.StateDir), "credentials")
-		}
-		if err := matchDaemonDir("-credentials-dir", credsDir, host.CredentialsDir); err != nil {
+	}
+	if cfg.CredentialsDir != "" {
+		if err := matchDaemonDir("-credentials-dir", cfg.CredentialsDir, host.CredentialsDir); err != nil {
 			return onboardConfig{}, err
 		}
 	}
 	cfg.StateDir = host.StateDir
 	cfg.CredentialsDir = host.CredentialsDir
-	if cfg.NoImage {
-		cfg, err = resolveNoImageConfig(ctx, host.Store, host.Authority, host.Keystore, cfg)
-		if err != nil {
-			return onboardConfig{}, err
-		}
+	cfg, err = resolveNoImageConfig(ctx, host.Store, host.Authority, host.Keystore, cfg)
+	if err != nil {
+		return onboardConfig{}, err
 	}
 	if host.ServesRepository(cfg.RepositoryID) {
 		return onboardConfig{}, fmt.Errorf(
@@ -151,42 +131,6 @@ func validateDaemonOnboardRequest(
 				"re-onboarding a served repository needs the stop-and-start procedure "+
 				"(freesided execution pause, stop the daemon, run freesided onboard, start, and freesided execution resume)",
 			cfg.RepositoryID)
-	}
-
-	if cfg.GitPath != "" {
-		if err := matchDaemonTool("-git", cfg.GitPath, host.GitPath); err != nil {
-			return onboardConfig{}, err
-		}
-	}
-	cfg.GitPath = host.GitPath
-
-	if cfg.ContainerPath != "" {
-		daemonContainer := host.ContainerPath
-		if daemonContainer == "" {
-			daemonContainer = "container"
-		}
-		if err := matchDaemonTool("-container", cfg.ContainerPath, daemonContainer); err != nil {
-			return onboardConfig{}, err
-		}
-	}
-	cfg.ContainerPath = host.ContainerPath
-
-	if cfg.TempDir != "" {
-		if host.TempDir == "" {
-			return onboardConfig{}, errors.New(
-				"onboard: -temp-dir names a scratch directory this daemon does not use; " +
-					"omit -temp-dir or use the stop-and-start procedure")
-		}
-		if err := matchDaemonDir("-temp-dir", cfg.TempDir, host.TempDir); err != nil {
-			return onboardConfig{}, err
-		}
-	}
-	cfg.TempDir = host.TempDir
-
-	if cfg.RecipePath != "" {
-		if err := validateDaemonRecipePath(cfg.RecipePath); err != nil {
-			return onboardConfig{}, err
-		}
 	}
 
 	if err := host.Store.Read(ctx, func(tx *store.ReadTx) error {
@@ -198,58 +142,12 @@ func validateDaemonOnboardRequest(
 		}
 		return onboardConfig{}, err
 	}
-	if !cfg.NoImage && cfg.Approval != "" && host.Rebuild == nil {
-		return onboardConfig{}, errors.New(
-			"onboard: this daemon has no image-build wiring configured; " +
-				"use the stop-and-start procedure to onboard with a project image, or configure build settings and restart")
-	}
-	if cfg.NoImage {
-		if err := operations.CheckNoImageProject(
-			ctx, host.Store, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
-		); err != nil {
-			return onboardConfig{}, err
-		}
+	if err := operations.CheckNoImageProject(
+		ctx, host.Store, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
+	); err != nil {
+		return onboardConfig{}, err
 	}
 	return cfg, nil
-}
-
-func validateDaemonRecipePath(path string) error {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return fmt.Errorf("onboard: resolve -recipe %q: %w", path, err)
-	}
-	if isUnderDev(abs) {
-		return fmt.Errorf(
-			"onboard: -recipe %q is under /dev and cannot be read reliably by the running daemon; "+
-				"pass a regular file or use the stop-and-start procedure",
-			path)
-	}
-	resolved, err := canonicalPath(abs)
-	if err != nil {
-		return fmt.Errorf("onboard: resolve -recipe %q: %w", path, err)
-	}
-	if isUnderDev(resolved) {
-		return fmt.Errorf(
-			"onboard: -recipe %q resolves under /dev and cannot be read reliably by the running daemon; "+
-				"pass a regular file or use the stop-and-start procedure",
-			path)
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return fmt.Errorf("onboard: read -recipe %q: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf(
-			"onboard: -recipe %q is not a regular file; "+
-				"pass a regular file or use the stop-and-start procedure",
-			path)
-	}
-	return nil
-}
-
-func isUnderDev(path string) bool {
-	clean := filepath.Clean(path)
-	return clean == "/dev" || strings.HasPrefix(clean, "/dev/")
 }
 
 func matchDaemonDir(flagName, requested, daemonDir string) error {
@@ -295,45 +193,6 @@ func canonicalPath(path string) (string, error) {
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
 	}
-}
-
-func matchDaemonTool(flagName, requested, daemonTool string) error {
-	if requested == daemonTool && !strings.ContainsRune(requested, filepath.Separator) {
-		return nil
-	}
-	want, err := resolveDaemonToolPath(daemonTool)
-	if err != nil {
-		return fmt.Errorf("onboard: resolve daemon %s %q: %w", flagName, daemonTool, err)
-	}
-	got, err := resolveDaemonToolPath(requested)
-	if err != nil {
-		return fmt.Errorf(
-			"onboard: %s %q could not be resolved to match this daemon's %q (%w); "+
-				"omit %s or use the stop-and-start procedure",
-			flagName, requested, daemonTool, err, flagName)
-	}
-	if got != want {
-		return fmt.Errorf(
-			"onboard: %s %q does not match this running daemon's %q; "+
-				"omit %s or use the stop-and-start procedure",
-			flagName, requested, daemonTool, flagName)
-	}
-	return nil
-}
-
-func resolveDaemonToolPath(tool string) (string, error) {
-	if tool == "" {
-		return "", errors.New("empty tool path")
-	}
-	resolved := tool
-	if !strings.ContainsRune(tool, filepath.Separator) {
-		looked, err := exec.LookPath(tool)
-		if err != nil {
-			return "", err
-		}
-		resolved = looked
-	}
-	return canonicalDatabasePath(resolved)
 }
 
 type onboardWriteDeadline struct {
@@ -633,9 +492,6 @@ func newDaemonOnboardEnv(
 			}
 			return run(daemonOnboardJanitor{ctx: ctx, host: host})
 		},
-		newBuilder: func(_ onboardConfig, _ *store.Store, tokens publish.TokenSource, buildStderr io.Writer) (operations.ProjectImageBuilder, error) {
-			return host.NewImageBuilder(tokens, buildStderr)
-		},
 		stdout: stdout,
 		stderr: stderr,
 	}
@@ -694,13 +550,6 @@ func absolutizeOnboardArgs(args []string, canonicalDB string) ([]string, error) 
 	pathFlags := map[string]bool{
 		"state-dir":       true,
 		"credentials-dir": true,
-		"recipe":          true,
-		"source":          true,
-		"temp-dir":        true,
-	}
-	toolFlags := map[string]bool{
-		"git":       true,
-		"container": true,
 	}
 	transform := func(name, value string) (string, error) {
 		if name == "db" {
@@ -709,7 +558,7 @@ func absolutizeOnboardArgs(args []string, canonicalDB string) ([]string, error) 
 		if value == "" {
 			return "", nil
 		}
-		if pathFlags[name] || (toolFlags[name] && strings.ContainsRune(value, filepath.Separator)) {
+		if pathFlags[name] {
 			abs, err := filepath.Abs(value)
 			if err != nil {
 				return "", fmt.Errorf("resolve -%s %q: %w", name, value, err)

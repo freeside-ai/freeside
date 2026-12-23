@@ -10,7 +10,7 @@
 //   - The Claude lane (-driver claude): ComposeClaudeWorkflow builds the
 //     driver, its GitHub wiring, the judgment roles, the agent selection, and
 //     the engine. ComposeClaudeLoops builds the durable scheduler, the intake
-//     and active-resource reconcilers, and the image-upkeep trigger.
+//     and active-resource reconcilers, and one tip watch for each repository.
 //     ClaudeStartupConfig carries the StartOptions inputs both read.
 //     composeHostChecks builds the run behind freesided check-host, and only
 //     for this lane.
@@ -37,10 +37,9 @@
 //
 // # Host and Runtime Facts
 //
-// The agent-base bump reads npm's @anthropic-ai/claude-code package at /latest,
-// which names the latest dist-tag release. The start checks look up git on PATH
-// alone because launchd's default PATH includes /usr/bin, where macOS keeps
-// git once the command line tools are installed. CheckImageInStore runs
+// The start checks look up git on PATH alone because launchd's default PATH
+// includes /usr/bin, where macOS keeps git once the command line tools are
+// installed. CheckImageInStore runs
 // `container image inspect` against the local container store only, with no
 // rig lease and no registry pull: a
 // pinned digest whose seeding registry is gone fails the check instead of
@@ -61,8 +60,11 @@
 //     Its place then stays held until a later daemon proves its end.
 //   - Register the session closer as soon as the driver exists, because
 //     Reconcile can resume credential-bearing sessions before startup ends.
-//   - Recover daemon memory reservations before any site reserves, and sweep
-//     image scratch after builder recovery and before any upkeep or rebuild.
+//   - Recover daemon memory reservations before any site reserves. A
+//     reservation an older daemon left for an image build or registry is
+//     released only once no container it could name is running; the daemon
+//     stops none of them, so one still running keeps its memory held until
+//     the operator stops it.
 //   - Serve HTTP and the control socket before the host checks and driver
 //     composition, so a client can read and decide while they run. Until
 //     startChecks finishes, one open start_checks_running item holds unattended
@@ -90,9 +92,6 @@
 //     reserves each call site's full bound per call, 20 is the call ceiling
 //     when every call uses the largest bound (120 seconds).
 //
-// CheckWriterImage runs selection without a proved image: a restored proof can
-// change which serving image is picked, never whether one serves, because the
-// pointer or record-order rule can pick every image the proved-image rule can.
 // ComposeJudgments commits its digest to configuration only and reads no
 // credentials; each call uses its enrollment generation's token, which is
 // recorded on the call. A held-work notice from freesided raise-item uses an ID
@@ -110,7 +109,7 @@
 // ConvergeStoredState runs the store-only startup steps in Start's order for
 // both Start and freesided check-database.
 //
-// # Supervision, Doctor, and Upkeep
+// # Supervision and Doctor
 //
 // The doctor and janitor run in every mode, attended_dev included. Startup runs
 // each once directly, then arms them on the durable scheduler so a fresh
@@ -148,15 +147,6 @@
 // records its pull request's end. A pull request closed without merging leaves
 // the card open for the owner's Stop.
 //
-// Image upkeep shares the publication lane's project-image rebuild. Without
-// -base-build-ref that rebuild is nil, so upkeep keeps current images and
-// records what it cannot rebuild. The rebuild builder holds no token source;
-// it reads the candidate from the publication lane's checkout and never
-// contacts the forge. A failed image-upkeep or agent-base-bump fire changed
-// nothing, so the daemon logs it and the next fire retries instead of stopping
-// the daemon as a doctor or janitor failure does. A tip handed off but not run
-// when the daemon stops is covered by the next start pass, which reads the tip
-// itself. The agent-base bump is armed only where its handler is registered,
-// and it checks at fire time whether to open a task so a setting change applies
-// without a restart.
+// Schedules an older daemon armed for image upkeep and the agent-base bump
+// stay stored and unrun: the scheduler registers no handler for either kind.
 package daemoncompose

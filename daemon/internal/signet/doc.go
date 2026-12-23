@@ -24,10 +24,9 @@
 // composition registers it with http.Server.RegisterOnShutdown.
 //
 // Injected callbacks run on signet's own paths and must not block:
-// FollowUpFiler.Wake, WithImageUpkeepWake, WithRunningWork, and
-// WithVerificationProgress. The WithTaskStopGuard guard must call commit
-// exactly once and must not wait for provider execution or teardown while
-// accepting a Stop or Complete.
+// FollowUpFiler.Wake, WithRunningWork, and WithVerificationProgress. The
+// WithTaskStopGuard guard must call commit exactly once and must not wait for
+// provider execution or teardown while accepting a Stop or Complete.
 //
 // The freeside:// notification links ntfy.go builds are parsed by
 // app/Sources/FreesideModel/NotificationLink.swift, which rejects every other

@@ -1,7 +1,6 @@
 package daemoncompose
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -60,23 +58,6 @@ func TestEnabledShadowReviewRate(t *testing.T) {
 	if got := enabledShadowReviewRate(fake.NewReviewSource(), 0.2); got != 0.2 {
 		t.Fatalf("enabled shadow rate = %v, want 0.2", got)
 	}
-}
-
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func TestCrashLoopPreservesJudgmentFailuresUntilRolesCanBeChecked(t *testing.T) {

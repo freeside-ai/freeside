@@ -40,27 +40,22 @@ const retiredTakeEffect = "never: nothing reads this retired section"
 
 const nextGateTakeEffect = "at each task's next gate"
 
-const repositoryTakeEffect = nextGateTakeEffect + "; the tip watch and readiness follow within a minute " +
-	"for a project without a project image, and at the daemon's next start otherwise"
+const repositoryTakeEffect = nextGateTakeEffect + "; the tip watch and readiness follow within a minute"
 
-const enabledTakeEffect = "within a minute on a daemon that executes, for a project without a project image; " +
-	"otherwise at the daemon's next start"
+const enabledTakeEffect = "within a minute on a daemon that executes; " +
+	"a project that names a project image stays left out"
 
-const recipeTakeEffect = nextGateTakeEffect + "; work on an image built from the old recipe blocks at publication, " +
-	"and readiness follows at the daemon's next start"
+const recipeTakeEffect = nextGateTakeEffect + "; readiness follows at the daemon's next start"
 
 const retainedRecipesTakeEffect = "at once for stored evidence a newly retained recipe approves; " +
 	"a recipe dropped from the list stays approved until the daemon's next start"
 
-const nextUpkeepTakeEffect = "at the next image upkeep pass"
-
 func settingsSetTakesEffect(project domain.ProjectID, section string) string {
 	if project == "" {
 		switch section {
-		case string(domain.InstanceSectionCordonedLaunches):
+		case string(domain.InstanceSectionCordonedLaunches), string(domain.InstanceSectionBuild),
+			string(domain.InstanceSectionImageBuilds), string(domain.InstanceSectionAgentBase):
 			return retiredTakeEffect
-		case string(domain.InstanceSectionAgentBase):
-			return nextUpkeepTakeEffect
 		}
 		return settingsTakeEffect
 	}

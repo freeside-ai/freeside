@@ -615,7 +615,7 @@ lists only the names resolved against it. Entries are relative to
 `daemon/`, so one outside it starts with `../`:
 
 - **Runner containment, egress, and credential volumes:**
-  `internal/ward/`, `internal/wardstore/`, `internal/buildproxy/`,
+  `internal/ward/`, `internal/wardstore/`,
   `internal/daemonshell/tailscale_cli.go` (chooses the only Tailscale CLI
   the daemon starts, and refuses one a cordoned run on its host could
   replace), `internal/daemonshell/tailscaled_socket.go` and
@@ -623,25 +623,15 @@ lists only the names resolved against it. Entries are relative to
   and `internal/daemonshell/peer_uid_linux.go` (ask tailscaled for the
   listen addresses only when its socket's peer and file are both root, so
   a cordoned run can't answer in its place),
-  `internal/projectimage/apple.go` (the host-side image provenance and
-  allowlist gates), `internal/projectimage/oci_evidence.go` (decodes
-  and verifies the untrusted image archive),
-  `internal/projectimage/registry_retire.go` (decides whether a retained
-  registry may be deleted, and deletes it),
-  `internal/projectimage/registry_builds.go` (the record of who built on a
-  port, which that decision reads), and
-  `internal/projectimage/builder_vm.go` (stops the image builder and
-  force-deletes the containers a build's reservation label marks),
-  `internal/engine/project_image_build_gate.go` (its exclusive hold guards
-  destructive build recovery and registry re-proofs against concurrent
-  builds), `internal/engine/daemon_memory.go` (its `ListLeft`,
-  `ListReleasable`, and `held` set decide which reservation ids reach
-  `RecoverBuild` and the operator release),
-  `internal/daemoncompose/daemon_memory.go` (wires `RecoverBuild`
-  into start recovery and sweeps left daemon reservations),
+  `internal/engine/daemon_memory.go` (its `ListLeft` and `held` set
+  decide which reservation ids reach the start sweep and the operator
+  release),
+  `internal/daemoncompose/daemon_memory.go` (sweeps left daemon
+  reservations, and releases one only when no running container belongs to
+  it),
   `internal/daemoncompose/daemon_memory_release.go` (admits only open
-  releasable daemon reservations to the operator release and dispatches
-  each kind's proof), `cmd/freesided/release_daemon_memory.go` (parses
+  left daemon reservations to the operator release, under that same
+  proof), `cmd/freesided/release_daemon_memory.go` (parses
   the operator release flags without a force flag and forwards only to
   the running daemon's release hook),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
@@ -691,16 +681,9 @@ lists only the names resolved against it. Entries are relative to
 - **Rig cleanup namespace:** `internal/wardname/` (the one definition of
   the runtime names rig cleanup and stale recovery may act on),
   `internal/daemonlock/rig.go` (admits a bound name only through those
-  patterns), `cmd/freesided/rig.go` (deletes the recorded containers
+  patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
   and lineup probe networks a stale or held rig left, and decides which
-  remaining names reach a review journal), and
-  `cmd/freesided/project_image_registry.go` (reads each listed database for
-  references and runs the retirement).
-- **Image scratch cleanup:**
-  `internal/daemoncompose/image_scratch_sweep.go` (deletes leftover per-pass
-  project-image rebuild and image-upkeep scratch directories under the seed
-  root, and decides which entries match the name prefix, are real
-  directories, and sit inside the seed root).
+  remaining names reach a review journal).
 - **Ward scratch cleanup:** `internal/daemoncompose/ward_scratch.go`
   (chooses the ward scratch parent under the state directory whose leftover
   entries the ward's start-up sweep deletes, and runs that sweep).
@@ -718,7 +701,8 @@ lists only the names resolved against it. Entries are relative to
   (decides which egress a recorded specification or discussion admission
   may start under, for its runner class), `internal/engine/ward_retirement.go`
   (refuses a launch that resolves to a retired class, a stored admission
-  that never started among them), `internal/domain/capability.go`,
+  that never started among them, and a verification bound to a project
+  image), `internal/domain/capability.go`,
   `internal/domain/execution.go` (`RequiredCapabilities`, the per-class
   unattended minimum), `internal/domain/conformance.go`
   (`ProvableCapabilities`, the class ceiling the store refuses over-claims
@@ -883,12 +867,6 @@ lists only the names resolved against it. Entries are relative to
 - **GitHub tokens outside `publish`:** files that reveal or send an
   installation token, decide where a token-bearing request may go, open
   the keystore, or choose which token source a component gets.
-  `internal/projectimage/source.go` (sends the clone token in
-  `http.extraHeader`), `internal/projectimage/identity.go` (sends it to
-  read the repository's identity, redirects refused),
-  `internal/projectimage/auth.go` (refuses any token but the exact
-  read-only set for the repository), `internal/projectimage/builder.go`
-  (`Options.Tokens`, the source clone and identity requests use),
   `internal/specify/fetcher.go` (sends an issue-read token on in-scope
   research fetches), `cmd/freesided/prelaunch.go` (builds an
   issue-inspection token source and sends its token to read one issue),
@@ -898,7 +876,7 @@ lists only the names resolved against it. Entries are relative to
   janitor, or token source a component gets join them:
   `cmd/freesided/onboard.go`, `cmd/freesided/onboard_control.go` (validates
   in-daemon onboarding requests and serves the onboarding control route over
-  the running daemon's App authority, keystore, janitor, and build gate),
+  the running daemon's App authority, keystore, and janitor),
   `cmd/freesided/setup.go` (also hands the registration code to the exchange
   for the App key), and `cmd/freesided/preflight.go`.
   The App authority's single-writer gate joins them:
@@ -906,9 +884,8 @@ lists only the names resolved against it. Entries are relative to
   which takes the writer lock before it opens the keystore and runs
   without a driver when it can't), `internal/daemoncompose/onboard_host.go`
   (lends an executing `prod`'s live App authority store, keystore, janitor,
-  scheduler, and `ProjectImageRebuild.RunBuild` gate to the onboarding control
-  route, and cancels and joins running onboarding commands before releasing the
-  writer lock), `internal/daemoncompose/execution_pause.go`
+  and scheduler to the onboarding control route, and cancels and joins running
+  onboarding commands before releasing the writer lock), `internal/daemoncompose/execution_pause.go`
   (releases a pause, after which `prod` never takes the lock), and
   `cmd/freesided/execution_pause.go` (the operator commands and the
   control route that request and clear the pause). The project readiness
@@ -929,8 +906,8 @@ lists only the names resolved against it. Entries are relative to
   `internal/engine/production_publication_outcome.go` (authorizes a
   committed publication outcome),
   `internal/engine/production_verification.go` (resolves the cycle's
-  default-branch recipe for cordoned checks or binds the approved image recipe
-  for ward mode, runs verification, and stores its verdict),
+  default-branch recipe for cordoned checks, records a candidate bound to a
+  project image as refused, runs verification, and stores its verdict),
   `internal/engine/production_remediation_source.go` (authenticates the
   remediation source tree),
   `internal/engine/production_review_gate.go` (decides whether a reviewed
@@ -945,8 +922,8 @@ lists only the names resolved against it. Entries are relative to
   that hands the failed jobs' log excerpts to a remediator),
   `internal/engine/production_handoff.go` (verifies
   the merge into a moved tip and decides whether the handoff may publish),
-  `internal/engine/production_rebuild.go` (binds the image that verifies a
-  candidate and writes a refused rebuild's failed verification),
+  `internal/engine/production_rebuild_record.go` (resolves the rebuilt image
+  a stored record binds a candidate to),
   `internal/engine/publication_closure*.go` (the
   source-issue closure gate), `internal/engine/publication_render_v2.go`
   (screens agent prose before it reaches GitHub),
@@ -1053,8 +1030,6 @@ lists only the names resolved against it. Entries are relative to
   read the pre-update database check walks proofs with),
   `internal/domain/artifact.go`, and `internal/procbound/killgroup*.go`
   (decides whether a canceled step's group reads as done).
-- **Stored build caches:** `internal/buildcache/` (seals cache directories,
-  checks records and bytes on unpack, and deletes caches during retention).
 - **Approvals, decision binding, and trust records:**
   `internal/store/decision_surface.go`, `internal/store/trust.go`,
   `internal/domain/publication_successor.go` and
@@ -1102,23 +1077,14 @@ lists only the names resolved against it. Entries are relative to
   the profile it activates),
   `internal/store/effect_proposal.go`,
   `internal/store/image_policy_adoption.go`,
-  `internal/signet/image_policy_adoption.go`,
+  `internal/signet/proposal.go` (refuses to approve an image-policy card,
+  since nothing builds project images any more),
   `internal/domain/host_loss.go` and `internal/signet/host_loss.go` (what
   declaring a host lost covers, and the accepting write that compares it
-  with the launches the host holds),
-  `internal/engine/image_upkeep_adoption.go`,
-  `internal/projectimage/rebuild_gate.go` (repository manifests gate image
-  rebuilds), `internal/projectimage/base_inputs.go` (reads the manifests
-  and recipe those gates decide from, one listing per commit),
-  `internal/projectimage/adoption_params.go` (re-derives from
-  the tip's tree the recipe digest, registry hosts, and Swift manifest
-  digests an adoption card proposes),
+  with the launches the host holds), and
   `internal/domain/image_policy_adoption.go` (`GateImagePolicyAdoption`,
   which decides which refusal a card may answer and what its approval
-  records), `internal/daemoncompose/project_loops.go` (chooses the
-  registry set that gate bounds each repository's upkeep rebuild with),
-  and `internal/projectimage/preparation_gate.go` (re-gates a decoded
-  preparation command before it reaches the root launch argv).
+  records).
   The Antigravity call approval joins them, since it decides which calls
   the daemon starts on the owner's Google plan with no person behind them:
   `internal/domain/antigravity_call_approval.go` (the call kinds and the
@@ -1184,36 +1150,26 @@ lists only the names resolved against it. Entries are relative to
   switches whether the installed daemon composes a driver, and which
   recipes and admission floor its store opens under),
   `internal/daemoncompose/served_projects.go` (chooses each served
-  project's repository, branch, and image or no-image recipe source, checks
-  the record of each project image, refuses serving one repository both with
-  and without an image, leaves out a project whose own checks fail, and
-  decides when no project uses the ward, after which the daemon runs no ward
-  proof), `internal/daemoncompose/containers_off.go` (decides from the
+  project's repository, branch, and recipe source, leaves out a project that
+  runs on a project image or whose own checks fail, and decides when no
+  project uses the ward, after which the daemon runs no ward proof), `internal/daemoncompose/containers_off.go` (decides from the
   settings and the database that no ward work is left, after which a start
   skips the container checks), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).
-- **Agent bases and daemon-opened tasks:** the admitted agent base
-  decides what every project image builds FROM, and a daemon-origin
+- **Agent bases and daemon-opened tasks:** the stored admitted agent base
+  says what an earlier project image was built FROM, and a daemon-origin
   submission opens a task with no device behind it.
   `internal/domain/admitted_agent_base.go` and
   `internal/store/admitted_agent_base.go` (the write-once base record,
   whose content address is re-derived on read, and the pointer that
   advances only to a recorded base of its harness),
-  `internal/projectimage/agent_base.go` (refuses a Containerfile whose
-  images aren't digest pinned and proves the built base before it is
-  published and tagged), `internal/engine/agent_base_upkeep.go` (builds
-  only from the repository the setting names and only a tip whose pin
-  equals the daemon's, and admits only a proven base),
-  `internal/daemoncompose/agent_base.go` (re-checks the stored
-  `agent_base` setting against the settings gate on every read),
   `internal/domain/agent_base_bump.go` (the fixed bump task text and its
-  submission identity), `internal/store/task_submission.go` (the
+  submission identity), and `internal/store/task_submission.go` (the
   daemon-origin gate, which accepts a submission only against a recorded
   repair refusal, or a recorded bump occurrence and, on write, the fixed
-  text), and `internal/engine/task_submission.go` (lets only the
-  image-repair task past the writer-image readiness check).
+  text).
 - **Control-plane seat:** `internal/domain/control_plane_seat.go`
   (validates the untrusted remote head and decides whether this host holds
   the control plane's one seat, at which epoch, and what is durable:

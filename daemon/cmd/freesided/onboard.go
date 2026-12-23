@@ -21,10 +21,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 func runOnboardMain(args []string) {
@@ -54,37 +52,15 @@ type onboardConfig struct {
 	ReplaceIntent         bool
 	InstallWait           time.Duration
 	CredentialsDir        string
-	Commit                string
 	BaseRef               string
-	RecipePath            string
-	SourceDir             string
-	BaseImage             string
-	BaseBuildRef          string
 	ReviewConfig          string
 	CommitPlan            domain.CommitPlanMode
 	AutomationChanges     domain.AutomationChangePolicy
 	ExternalReviewers     []domain.ExternalReviewer
 	ProtectedPaths        domain.ProtectedPathConfig
 	Approval              string
-	Registry              string
-	LocalRegistryPort     int
-	ImageName             string
-	RefTag                string
-	GitPath               string
-	ContainerPath         string
-	TempDir               string
-	DNS                   []string
-	BuildProxy            string
-	GoModuleDir           string
-	SwiftPackageDir       string
-	NoImage               bool
 	Project               domain.ProjectID
 	AllowedPaths          []string
-}
-
-var onboardImageFlags = []string{
-	"base-image", "base-build-ref", "registry", "local-registry-port", "image-name", "ref-tag",
-	"dns", "build-proxy", "go-module-dir", "swift-package-dir", "container", "temp-dir",
 }
 
 type stringList []string
@@ -193,28 +169,8 @@ type onboardEnv struct {
 	armPoll     func(ctx context.Context, registrationID, activeEpoch, durableIntentRevision int64, expiresAt time.Time) error
 	withTrusted func(ctx context.Context, cfg onboardConfig, installationID int64, run func(onboardJanitor) error) error
 	withPending func(ctx context.Context, cfg onboardConfig, run func(onboardJanitor) error) error
-	newBuilder  func(cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error)
 	stdout      io.Writer
 	stderr      io.Writer
-}
-
-func readOnboardRecipe(ctx context.Context, cfg onboardConfig) ([]byte, error) {
-	var (
-		recipe []byte
-		err    error
-	)
-	if cfg.RecipePath == "" {
-		recipe, err = detectRecipe(ctx, cfg.GitPath, cfg.SourceDir, cfg.Commit)
-	} else {
-		recipe, err = os.ReadFile(cfg.RecipePath)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err := verify.ParseRecipe(recipe); err != nil {
-		return nil, fmt.Errorf("detected recipe: %w", err)
-	}
-	return recipe, nil
 }
 
 func runOnboardCommand(
@@ -235,13 +191,6 @@ func runOnboardCommand(
 	defer func() { err = withIntentRecovery(err, args, cfg.RepositoryID) }()
 	if cfg.StateDir == "" {
 		return errors.New("-state-dir is required")
-	}
-	var recipe []byte
-	if !cfg.NoImage {
-		recipe, err = readOnboardRecipe(ctx, cfg)
-		if err != nil {
-			return err
-		}
 	}
 	st, _, err := openStoreWithTopicKey(ctx, cfg.DBPath, store.Options{})
 	if err != nil {
@@ -264,16 +213,14 @@ func runOnboardCommand(
 	if err != nil {
 		return err
 	}
-	if cfg.NoImage {
-		cfg, err = resolveNoImageConfig(ctx, st, authority, keystore, cfg)
-		if err != nil {
-			return err
-		}
-		if err := operations.CheckNoImageProject(
-			ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
-		); err != nil {
-			return err
-		}
+	cfg, err = resolveNoImageConfig(ctx, st, authority, keystore, cfg)
+	if err != nil {
+		return err
+	}
+	if err := operations.CheckNoImageProject(
+		ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
+	); err != nil {
+		return err
 	}
 	env := newStoppedDaemonOnboardEnv(
 		st, authority, keystore,
@@ -282,7 +229,7 @@ func runOnboardCommand(
 		daemoncompose.DefaultGitHubRemoteBase,
 		stdout, stderr,
 	)
-	return runOnboardWithEnv(ctx, cfg, args, recipe, env)
+	return runOnboardWithEnv(ctx, cfg, env)
 }
 
 func newStoppedDaemonOnboardEnv(
@@ -326,17 +273,12 @@ func newStoppedDaemonOnboardEnv(
 				func(janitor *publish.InstallationJanitor) error { return run(janitor) },
 			)
 		},
-		newBuilder: func(cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error) {
-			return newOnboardBuilder(cfg, st, tokens, stderr)
-		},
 		stdout: stdout,
 		stderr: stderr,
 	}
 }
 
-func runOnboardWithEnv(
-	ctx context.Context, cfg onboardConfig, args []string, recipe []byte, env onboardEnv,
-) error {
+func runOnboardWithEnv(ctx context.Context, cfg onboardConfig, env onboardEnv) error {
 	apps, err := env.keystore.ListApps()
 	if err != nil {
 		return err
@@ -455,7 +397,7 @@ func runOnboardWithEnv(
 			return auditorErr
 		}
 		baseRef := cfg.BaseRef
-		if cfg.NoImage && baseRef == "" {
+		if baseRef == "" {
 			repoID, defaultBranch, branchErr := auditor.DefaultBranch(ctx, cfg.Repository)
 			if branchErr != nil {
 				return branchErr
@@ -470,6 +412,10 @@ func runOnboardWithEnv(
 		onboard := operations.Onboard{
 			Store: env.store, Auditor: auditor, Authority: env.authority,
 			Documents: env.authority, Gate: gate, Now: time.Now,
+			Recipe: func(recipeCtx context.Context, commitSHA string) ([]byte, error) {
+				return auditor.RepositoryFile(recipeCtx, cfg.Repository, ".freeside/verify.json", commitSHA)
+			},
+			Bindings: writeProjectSetting,
 		}
 		request := operations.OnboardRequest{
 			Repository: cfg.Repository, RepositoryID: cfg.RepositoryID,
@@ -477,38 +423,11 @@ func runOnboardWithEnv(
 			BaseRef:        baseRef,
 			ApprovalDigest: domain.Digest(cfg.Approval),
 			Policy:         onboardPolicy(cfg),
-		}
-		if cfg.NoImage {
-			onboard.Recipe = func(recipeCtx context.Context, commitSHA string) ([]byte, error) {
-				return auditor.RepositoryFile(recipeCtx, cfg.Repository, ".freeside/verify.json", commitSHA)
-			}
-			onboard.Bindings = writeProjectSetting
-			request.NoImage = &operations.NoImageRequest{
+			NoImage: &operations.NoImageRequest{
 				ProjectID: cfg.Project, AllowedPaths: cfg.AllowedPaths,
-			}
-		} else {
-			builder, builderErr := env.newBuilder(cfg, env.store, tokens, env.stderr)
-			if builderErr != nil {
-				return builderErr
-			}
-			onboard.Recipe = onboardRecipe(cfg, recipe)
-			onboard.Builder, onboard.BaseInputs = builder, onboardBaseInputs(cfg.GitPath, cfg.SourceDir)
-			request.Image = projectimage.Request{
-				Repository: cfg.Repository, RepositoryID: cfg.RepositoryID,
-				CommitSHA: cfg.Commit, Recipe: recipe,
-				BaseImageRef: domain.ImageRef(cfg.BaseImage), BaseBuildRef: cfg.BaseBuildRef,
-				Registry: cfg.Registry, LocalRegistryPort: cfg.LocalRegistryPort,
-				ImageName: cfg.ImageName, RefTag: cfg.RefTag,
-				DNS: cfg.DNS, BuildProxy: cfg.BuildProxy, GoModuleDir: cfg.GoModuleDir,
-				SwiftPackageDir: cfg.SwiftPackageDir,
-			}
+			},
 		}
 		result, runErr := onboard.Run(ctx, request)
-		var moved *operations.MovedTipError
-		if errors.As(runErr, &moved) {
-			printOnboardChanges(env.stderr, moved.Changes)
-			return fmt.Errorf("%w; review the tip with: %s", runErr, movedTipCommand(args, moved.Tip))
-		}
 		var authorityChanged *operations.AuthorityChangedError
 		if errors.As(runErr, &authorityChanged) {
 			printOnboardChanges(env.stderr, authorityChanged.Changes)
@@ -530,36 +449,6 @@ func runOnboardWithEnv(
 		return env.withTrusted(ctx, cfg, trusted.InstallationID, runOnboard)
 	}
 	return env.withPending(ctx, cfg, runOnboard)
-}
-
-func newOnboardBuilder(
-	cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer,
-) (*projectimage.Builder, error) {
-	return projectimage.New(projectimage.Options{
-		GitPath: cfg.GitPath, ContainerPath: cfg.ContainerPath,
-		TempDir: cfg.TempDir, Log: stderr, Tokens: tokens,
-		DatabasePath:  cfg.DBPath,
-		CredentialDir: daemoncompose.GitCredentialDir(cfg.CredentialsDir),
-		LogDir:        filepath.Join(cfg.StateDir, "project-image-logs"),
-		Heartbeat:     time.Minute,
-		Record: func(recordCtx context.Context, image domain.ProjectImage) error {
-			return st.WriteInternal(recordCtx, func(tx *store.InternalTx) error {
-				return tx.RecordProjectImage(recordCtx, image)
-			})
-		},
-		LookupRecordedRef: func(
-			lookupCtx context.Context, ref string,
-		) (bool, error) {
-			recorded := false
-			err := st.Read(lookupCtx, func(tx *store.ReadTx) error {
-				var lookupErr error
-				recorded, lookupErr = tx.ProjectImageRefRecorded(
-					lookupCtx, domain.ImageRef(ref))
-				return lookupErr
-			})
-			return recorded, err
-		},
-	})
 }
 
 func writeProjectSetting(
@@ -748,42 +637,13 @@ func withIntentRecovery(err error, args []string, repositoryID int64) error {
 		err, replaceIntentCommand(args, repositoryID))
 }
 
-func onboardBaseInputs(gitPath, sourceDir string) operations.BaseInputsReader {
-	return func(
-		ctx context.Context, commitSHA string, layout domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error) {
-		if sourceDir == "" {
-			return domain.ProjectImageBaseInputs{}, errors.New("no -source checkout to read the commit from")
-		}
-		return projectimage.ObserveBaseInputs(ctx, gitPath, sourceDir, commitSHA, layout)
-	}
-}
-
-func onboardRecipe(cfg onboardConfig, fileRecipe []byte) operations.RecipeReader {
-	return func(ctx context.Context, commitSHA string) ([]byte, error) {
-		if cfg.RecipePath != "" {
-			return slices.Clone(fileRecipe), nil
-		}
-		recipe, err := verify.ReadRecipeAtCommit(ctx, cfg.GitPath, cfg.SourceDir, commitSHA)
-		if err != nil {
-			return nil, fmt.Errorf("%w; fetch %s into the -source checkout %s and approve again",
-				err, cfg.BaseRef, cfg.SourceDir)
-		}
-		return recipe, nil
-	}
-}
-
-func movedTipCommand(args []string, tip string) string {
-	return onboardCommand(args, map[string]bool{"approve": true}, map[string]string{"commit": tip})
-}
-
 func replaceIntentCommand(args []string, repositoryID int64) string {
 	extra := []string{"-replace-intent"}
 	if repositoryID > 0 && !argsHaveFlag(args, "repository-id") {
 		extra = append(extra, "-repository-id", strconv.FormatInt(repositoryID, 10))
 	}
 	return onboardCommand(args,
-		map[string]bool{"resume": false, "approve": true, "replace-intent": false}, nil,
+		map[string]bool{"resume": false, "approve": true, "replace-intent": false},
 		extra...)
 }
 
@@ -806,23 +666,17 @@ func argsHaveFlag(args []string, target string) bool {
 	return false
 }
 
-func onboardCommand(
-	args []string, drop map[string]bool, set map[string]string, extra ...string,
-) string {
+func onboardCommand(args []string, drop map[string]bool, extra ...string) string {
 	command := []string{"freesided", "onboard"}
 	for i := 0; i < len(args); i++ {
 		name, _, hasValue := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
 		takesValue, dropped := drop[name]
-		value, replaced := set[name]
-		if !strings.HasPrefix(args[i], "-") || (!dropped && !replaced) {
+		if !strings.HasPrefix(args[i], "-") || !dropped {
 			command = append(command, args[i])
 			continue
 		}
-		if !hasValue && (replaced || takesValue) {
+		if !hasValue && takesValue {
 			i++
-		}
-		if replaced {
-			command = append(command, "-"+name, value)
 		}
 	}
 	at := 2
@@ -906,18 +760,22 @@ func configureOnboardUsage(flags *flag.FlagSet) {
 }
 
 func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) {
+	if !argsHaveFlag(args, "no-image") && !argsHaveFlag(args, "h") && !argsHaveFlag(args, "help") {
+		return onboardConfig{}, operations.ErrImageOnboardingRetired
+	}
 	flags := flag.NewFlagSet("freesided onboard", flag.ContinueOnError)
 	flags.SetOutput(output)
 	configureOnboardUsage(flags)
 	var cfg onboardConfig
 	var commitPlan, automationChanges, project string
-	var dns, allowedPaths stringList
+	var noImage bool
+	var allowedPaths stringList
 	var externalReviewers externalReviewerList
 	var protectedPaths protectedPathList
 	flags.StringVar(&cfg.DBPath, "db", "", "SQLite database path (required)")
-	flags.StringVar(&cfg.StateDir, "state-dir", "", "GitHub App authority state directory (required when stopped; defaults to the running daemon's with -no-image)")
-	flags.Int64Var(&cfg.RegistrationID, "registration-id", 0, "selected numeric GitHub App ID (required without -no-image; defaults to the keystore's only App with -no-image)")
-	flags.Int64Var(&cfg.RepositoryID, "repository-id", 0, "canonical numeric repository ID (required without -no-image, and with -no-image when opening an intent for a new project)")
+	flags.StringVar(&cfg.StateDir, "state-dir", "", "GitHub App authority state directory (required when stopped; defaults to the running daemon's)")
+	flags.Int64Var(&cfg.RegistrationID, "registration-id", 0, "selected numeric GitHub App ID (defaults to the keystore's only App)")
+	flags.Int64Var(&cfg.RepositoryID, "repository-id", 0, "canonical numeric repository ID (required when opening an intent for a new project)")
 	flags.StringVar(&cfg.Account, "account", "", "canonical repository-owning account login")
 	flags.Int64Var(&cfg.AccountID, "account-id", 0, "canonical numeric repository-owning account ID")
 	flags.Int64Var(&cfg.InstallationID, "installation-id", 0, "selected installation ID; zero before GitHub assigns one")
@@ -930,13 +788,7 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 			"an organization approval needs a longer value")
 	flags.StringVar(&cfg.CredentialsDir, "credentials-dir", "",
 		"GitHub App credentials directory (defaults beside the state directory)")
-	flags.StringVar(&cfg.Commit, "commit", "", "exact full lowercase repository commit (required without -no-image; refused with -no-image)")
-	flags.StringVar(&cfg.BaseRef, "base-ref", "", "branch whose live workflow authority is reviewed (required without -no-image; defaults to stored base ref or repository default branch with -no-image)")
-	flags.StringVar(&cfg.RecipePath, "recipe", "", "detected trusted verification recipe (required without -source; refused with -no-image)")
-	flags.StringVar(&cfg.SourceDir, "source", "",
-		"repository checkout used to detect .freeside/verify.json when -recipe is omitted (refused with -no-image)")
-	flags.StringVar(&cfg.BaseImage, "base-image", "", "digest-pinned approved agent base (required without -no-image)")
-	flags.StringVar(&cfg.BaseBuildRef, "base-build-ref", "", "local base tag matching -base-image (required without -no-image)")
+	flags.StringVar(&cfg.BaseRef, "base-ref", "", "branch whose live workflow authority is reviewed (defaults to stored base ref or repository default branch)")
 	flags.StringVar(&cfg.ReviewConfig, "review-config-digest", "", "digest of the reviewed automated-review configuration (required)")
 	flags.StringVar(&commitPlan,
 		"commit-plan", string(domain.CommitPlanSingleCommit),
@@ -953,30 +805,11 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 		"<class>=<pattern> widening a protected-path class; repeatable, patterns sorted "+
 			"and unique per class. Classes: "+protectedPathClasses)
 	flags.StringVar(&cfg.Approval, "approve", "", "exact proposed review digest; omit for the one-time review")
-	flags.StringVar(&cfg.Registry, "registry", "",
-		"shared registry host/path destination; a loopback host is refused, use -local-registry-port")
-	flags.IntVar(&cfg.LocalRegistryPort, "local-registry-port", 0, "managed loopback registry port")
-	flags.StringVar(&cfg.ImageName, "image-name", "", "project image name")
-	flags.StringVar(&cfg.RefTag, "ref-tag", "v1", "one-shot image tag prefix")
-	flags.StringVar(&cfg.GitPath, "git", "", "git executable (default from PATH)")
-	flags.StringVar(&cfg.ContainerPath, "container", "", "Apple container executable (default from PATH)")
-	flags.StringVar(&cfg.TempDir, "temp-dir", "", "bindable scratch parent")
-	flags.Var(&dns, "dns", "build DNS server; repeatable")
-	flags.StringVar(&cfg.BuildProxy, "build-proxy", "",
-		"build-only HTTP proxy URL without credentials, overriding the managed build proxy")
-	flags.StringVar(&cfg.GoModuleDir, "go-module-dir", "",
-		"repository-relative Go module directory to build a Go image for; with -swift-package-dir, "+
-			"one image bakes both toolchains "+
-			"(default: Go at the root when it holds go.mod and no package.json, npm otherwise)")
-	flags.StringVar(&cfg.SwiftPackageDir, "swift-package-dir", "",
-		"repository-relative Swift package directory to build a Swift image for; with -go-module-dir, "+
-			"one image bakes both toolchains "+
-			"(default: Swift at the root when it holds Package.swift and no package.json or go.mod)")
-	flags.BoolVar(&cfg.NoImage, "no-image", false,
-		"onboard a project with no project image: approve authority at the live tip and write unset project settings")
-	flags.StringVar(&project, "project", "", "project whose settings -no-image writes (defaults to repository name with -no-image)")
+	flags.BoolVar(&noImage, "no-image", false,
+		"onboard a project with no project image: approve authority at the live tip and write unset project settings (required; project images are retired)")
+	flags.StringVar(&project, "project", "", "project whose settings to write (defaults to repository name)")
 	flags.Var(&allowedPaths, "allowed-path",
-		"explicit repository path pattern the project allows, such as src/**; repeatable (only with -no-image)")
+		"explicit repository path pattern the project allows, such as src/**; repeatable")
 	flagArgs := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cfg.Repository, flagArgs = args[0], args[1:]
@@ -991,6 +824,9 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	if len(positional) != 0 {
 		return onboardConfig{}, fmt.Errorf("unexpected positional arguments: %v", positional)
 	}
+	if !noImage {
+		return onboardConfig{}, operations.ErrImageOnboardingRetired
+	}
 	if cfg.Repository == "" {
 		return onboardConfig{}, errors.New("repository owner/name is required (run freesided onboard -h for usage)")
 	}
@@ -999,7 +835,6 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 			cfg.InstallationIDSet = true
 		}
 	})
-	cfg.DNS = append([]string(nil), dns...)
 	cfg.AllowedPaths = append([]string(nil), allowedPaths...)
 	cfg.Project = domain.ProjectID(project)
 	cfg.ExternalReviewers = slices.Clone([]domain.ExternalReviewer(externalReviewers))
@@ -1007,70 +842,27 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	if err := cfg.ProtectedPaths.Validate(); err != nil {
 		return onboardConfig{}, fmt.Errorf("-protected-path: %w", err)
 	}
-	if !cfg.NoImage && project != "" {
-		return onboardConfig{}, errors.New(
-			"-project names the project -no-image binds; pass both, or neither to build a project image")
+	owner, name, ok := strings.Cut(cfg.Repository, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return onboardConfig{}, fmt.Errorf("repository %q must be owner/name", cfg.Repository)
 	}
-	if !cfg.NoImage && len(cfg.AllowedPaths) != 0 {
-		return onboardConfig{}, errors.New(
-			"-allowed-path names the project's allowed_paths -no-image writes; pass both, or neither to build a project image")
+	if cfg.Project == "" {
+		cfg.Project = domain.ProjectID(name)
 	}
-	type requiredFlag struct{ name, value string }
-	var modeFlags []requiredFlag
-	if cfg.NoImage {
-		owner, name, ok := strings.Cut(cfg.Repository, "/")
-		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-			return onboardConfig{}, fmt.Errorf("repository %q must be owner/name", cfg.Repository)
-		}
-		if cfg.Project == "" {
-			cfg.Project = domain.ProjectID(name)
-		}
-		var refusedNoImage []string
-		var refusedImage []string
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "commit" || f.Name == "source" || f.Name == "recipe" {
-				refusedNoImage = append(refusedNoImage, "-"+f.Name)
-			}
-			if slices.Contains(onboardImageFlags, f.Name) {
-				refusedImage = append(refusedImage, "-"+f.Name)
-			}
-		})
-		if len(refusedNoImage) != 0 {
-			return onboardConfig{}, fmt.Errorf(
-				"-no-image audits the live tip and reads .freeside/verify.json from GitHub; drop %s",
-				strings.Join(refusedNoImage, ", "))
-		}
-		if len(refusedImage) != 0 {
-			return onboardConfig{}, fmt.Errorf("-no-image builds no project image; drop %s", strings.Join(refusedImage, ", "))
-		}
-		if len(cfg.AllowedPaths) != 0 {
-			if err := daemoncompose.CheckProjectSettingsSection(
-				domain.ProjectSettings{AllowedPaths: cfg.AllowedPaths},
-				domain.ProjectSectionAllowedPaths,
-			); err != nil {
-				return onboardConfig{}, fmt.Errorf("-allowed-path: %w", err)
-			}
-		}
-	} else {
-		modeFlags = []requiredFlag{
-			{"-state-dir", cfg.StateDir},
-			{"-commit", cfg.Commit},
-			{"-base-ref", cfg.BaseRef},
-			{"-base-image", cfg.BaseImage},
-			{"-base-build-ref", cfg.BaseBuildRef},
+	if len(cfg.AllowedPaths) != 0 {
+		if err := daemoncompose.CheckProjectSettingsSection(
+			domain.ProjectSettings{AllowedPaths: cfg.AllowedPaths},
+			domain.ProjectSectionAllowedPaths,
+		); err != nil {
+			return onboardConfig{}, fmt.Errorf("-allowed-path: %w", err)
 		}
 	}
-	for _, required := range append([]requiredFlag{
+	for _, required := range []struct{ name, value string }{
 		{"-db", cfg.DBPath},
 		{"-review-config-digest", cfg.ReviewConfig},
-	}, modeFlags...) {
+	} {
 		if required.value == "" {
 			return onboardConfig{}, fmt.Errorf("%s is required", required.name)
-		}
-	}
-	if cfg.Registry != "" {
-		if err := projectimage.ValidateRegistry(cfg.Registry); err != nil {
-			return onboardConfig{}, fmt.Errorf("-registry: %w", err)
 		}
 	}
 	cfg.CommitPlan = domain.CommitPlanMode(commitPlan)
@@ -1087,11 +879,7 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 			automationChanges, domain.AllAutomationChangePolicies,
 		)
 	}
-	if cfg.NoImage {
-		if cfg.RegistrationID < 0 || cfg.RepositoryID < 0 {
-			return onboardConfig{}, errors.New("-registration-id and -repository-id must be positive")
-		}
-	} else if cfg.RegistrationID <= 0 || cfg.RepositoryID <= 0 {
+	if cfg.RegistrationID < 0 || cfg.RepositoryID < 0 {
 		return onboardConfig{}, errors.New("-registration-id and -repository-id must be positive")
 	}
 	if cfg.InstallWait <= 0 {
@@ -1105,9 +893,6 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	if cfg.ReplaceIntent && (cfg.Resume || cfg.Approval != "") {
 		return onboardConfig{}, errors.New(
 			"-replace-intent opens a new intent with a new approval digest; it takes no -resume or -approve")
-	}
-	if !cfg.NoImage && cfg.RecipePath == "" && cfg.SourceDir == "" {
-		return onboardConfig{}, errors.New("-recipe or -source is required")
 	}
 	return cfg, nil
 }
@@ -1320,14 +1105,6 @@ func installationURLForKeystore(
 		nil,
 	)
 	return onboarder.InstallationURL(*registration)
-}
-
-func detectRecipe(ctx context.Context, gitPath, sourceDir, commit string) ([]byte, error) {
-	recipe, err := verify.ReadRecipeAtCommit(ctx, gitPath, sourceDir, commit)
-	if err != nil {
-		return nil, fmt.Errorf("detect recipe: %w", err)
-	}
-	return recipe, nil
 }
 
 func trustedInstallation(

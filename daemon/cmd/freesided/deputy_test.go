@@ -208,11 +208,7 @@ func TestRunDeputyStartsWithoutSettingsJSONHoldsLockAndServesDriverless(t *testi
 		}, wantCode: string(daemoncompose.ExecutionSettingsRefused), wantText: "host_tools"},
 		{name: "stored composition reaches host check and retries driverless", seed: func(t *testing.T, f deputyRunFixture) {
 			seedTemplateStore(t, f.dbPath)
-			settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
-			if _, err := runSettings(t, t.Context(), "import", "-db", f.dbPath, "-settings", settingsPath,
-				"-container-bin", settingsTestContainer); err != nil {
-				t.Fatal(err)
-			}
+			importNoImageRunSettings(t, f.dbPath)
 			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "execution", "-value", `{"enabled":true}`); err != nil {
 				t.Fatal(err)
 			}

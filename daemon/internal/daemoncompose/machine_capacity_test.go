@@ -11,7 +11,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -95,12 +94,7 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 
 func TestDaemonWorkFitsRefusesABudgetTooSmallForTheDaemonsOwnWork(t *testing.T) {
 	t.Parallel()
-	pass := proofPassSize.MemoryMiB * proofPassVMs
-	build, err := engine.BuildReservationSize(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	need := max(pass, build.MemoryMiB+projectimage.RegistrySize.MemoryMiB)
+	need := proofPassSize.MemoryMiB * proofPassVMs
 	for budget, fits := range map[int]bool{0: true, need - 1: false, need: true} {
 		err := daemonWorkFits(runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone})
 		if fits != (err == nil) || (!fits && !errors.Is(err, domain.ErrLaunchNeverFits)) {

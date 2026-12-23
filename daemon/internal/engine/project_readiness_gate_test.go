@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -19,47 +18,6 @@ func notReadyGate(checks ...domain.ProjectReadinessCheck) ProjectReadinessGate {
 			})
 		}
 		return refusal
-	}
-}
-
-func TestImageRepairTaskWaivesOnlyWriterImage(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		failed []domain.ProjectReadinessCheck
-		opened bool
-	}{
-		"writer_image alone": {[]domain.ProjectReadinessCheck{domain.ProjectReadinessWriterImage}, true},
-		"writer_image and trust_profile": {[]domain.ProjectReadinessCheck{
-			domain.ProjectReadinessTrustProfile, domain.ProjectReadinessWriterImage,
-		}, false},
-		"repository_base alone": {[]domain.ProjectReadinessCheck{domain.ProjectReadinessRepositoryBase}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			refusal := repairTestRefusal(t, domain.ImageUpkeepRefusalRepair, repairTestRepositoryID, strings.Repeat("a", 40))
-			service, st := newGatedImageRepairHarness(
-				t, notReadyGate(tc.failed...), []domain.ProjectID{repairTestProject}, refusal)
-			_, err := service.SubmitImageRepairTask(ctx, repairTestProject, refusal.ID)
-			if tc.opened {
-				if err != nil {
-					t.Fatalf("submit: %v", err)
-				}
-				return
-			}
-			if !errors.Is(err, domain.ErrProjectNotReady) {
-				t.Fatalf("submit = %v, want ErrProjectNotReady", err)
-			}
-			if err := st.Read(ctx, func(tx *store.ReadTx) error {
-				_, err := tx.GetTaskSubmission(ctx, domain.ImageUpkeepSubmissionIdentity(refusal.ID))
-				if !errors.Is(err, store.ErrNotFound) {
-					t.Fatalf("refused submission recorded: %v", err)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
 	}
 }
 

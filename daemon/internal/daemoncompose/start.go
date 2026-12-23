@@ -400,9 +400,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	var (
 		workflow              *engine.Engine
 		claudeWiring          *ClaudeComposition
-		upkeeps               imageUpkeeps
-		claudeRebuild         *engine.ProjectImageRebuild
-		claudeMemory          *engine.DaemonMemory
 		scenarioWiring        *ScenarioComposition
 		settleDiscovery       func()
 		releaseDaemon         func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
@@ -489,9 +486,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		}
 	}
 	if storedProceeds && cfg.Claude != nil {
-		if err := SweepImageScratch(cfg.Claude.SeedRoot, logger); err != nil {
-			logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
-		}
 		decideContainersOff(parent, st, cfg.Claude, nowOrWallClock(cfg.Now)(), logger)
 		if err := checkHost(parent, *cfg.Claude, productionHostProbes()); err != nil {
 			return nil, composeErr(err)
@@ -516,13 +510,12 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		}
 	} else if cfg.Claude != nil {
 		var claude *ClaudeWorkflow
-		claude, err = ComposeClaudeWorkflow(ctx, st, attention, blobs, lock, bound, claudeStartup, cfg.ManualProjects,
+		claude, err = ComposeClaudeWorkflow(ctx, st, attention, blobs, lock, bound, claudeStartup,
 			claudeUsageCaptures, &doctorConvergenceLock, &startupSessionCloser, late, running, verificationProgress)
 		if err != nil {
 			return nil, composeErr(err)
 		}
-		claudeWiring, workflow, upkeeps = claude.ClaudeWiring, claude.Workflow, claude.ImageUpkeeps
-		claudeRebuild, claudeMemory = claude.Rebuild, claude.Memory
+		claudeWiring, workflow = claude.ClaudeWiring, claude.Workflow
 		served := claudeWiring.served
 		cfg.Claude, claudeStartup.Claude = &served, &served
 		settleDiscovery = claude.SettleDiscovery
@@ -548,6 +541,9 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			productionCredentialIntegrityObservers(
 				*cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.wardScratch, claudeWiring.hostTokens),
 			cfg.Now, cfg.Logger)
+	}
+	if err := (operations.Doctor{Attention: attention, Now: cfg.Now}).ConcludeImageUpkeep(parent); err != nil {
+		return nil, composeErr(fmt.Errorf("conclude leftover image upkeep cards: %w", err))
 	}
 	if err := newDoctorPass(cfg, st, attention, claudeWiring, &doctorConvergenceLock, running, nil)(parent); err != nil {
 		return nil, composeErr(fmt.Errorf("initial doctor pass: %w", err))
@@ -579,7 +575,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		}
 	}
 	onboardHost, sessions := composeOnboardSessions(
-		ctx, cfg.DBPath, st, execution, claudeWiring, claudeRebuild, claudeMemory, running, cfg.Now,
+		ctx, st, execution, claudeWiring, cfg.Now,
 	)
 	hostChecks := composeHostChecks(ctx, st, execution, claudeWiring, workflow)
 	if hostChecks != nil {
@@ -640,7 +636,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		}
 		fakeSched.SetLogger(cfg.Logger)
 	} else if claudeWiring != nil && !crashLoop {
-		loops, err = ComposeClaudeLoops(parent, st, attention, blobs, claudeStartup, claudeWiring, workflow, upkeeps,
+		loops, err = ComposeClaudeLoops(parent, st, attention, blobs, claudeStartup, claudeWiring, workflow,
 			runDoctor, d.Usage.CollectAll, late, &doctorConvergenceLock)
 		if err != nil {
 			return nil, composeErr(err)
@@ -809,7 +805,6 @@ func newAttentionService(
 		signet.WithInvocationPrompts(late.invocationPrompts),
 		signet.WithLiveTranscripts(late.liveTranscripts),
 		signet.WithWriterMessages(late.writerMessages),
-		signet.WithImageUpkeepWake(late.wakeImageUpkeep),
 		signet.WithPairingKey(pairingKey),
 		signet.WithHostFacts(signet.HostFacts{DisplayName: hostName, ConnectionMode: connectionMode}),
 		signet.WithClock(cfg.Now),
@@ -1042,7 +1037,6 @@ func (d *Daemon) startClaudeLoops(
 	claudeSched := loops.ClaudeSched
 	activeReconciler := loops.ActiveReconciler
 	intakeReconcilerLoop := loops.IntakeReconcilerLoop
-	upkeepTrigger := loops.UpkeepTrigger
 	d.Go(func() {
 		err := claudeWiring.FollowUpFiler.Run(ctx, defaultFollowUpFilingInterval, func(err error) {
 			if cfg.Logger != nil {
@@ -1106,9 +1100,6 @@ func (d *Daemon) startClaudeLoops(
 	d.Go(func() {
 		err := intakeReconcilerLoop.Run(ctx, DefaultIntakeInterval, cfg.Logger)
 		d.ComponentExited(parent, ctx, daemonshell.ComponentLabelIntake, err)
-	})
-	d.Go(func() {
-		upkeepTrigger.Run(ctx, logger)
 	})
 	if loops.ReadinessLoop != nil {
 		d.Go(func() {

@@ -11,7 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 )
 
 func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
@@ -62,14 +61,12 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 		ReviewImage:   image("review"), ReviewInputRoot: "/review", ReviewAuthMode: "subscription",
 		ReviewAuthSnapshot: "/review/auth.json", ReviewInstructions: "/review/AGENTS.md",
 		ReviewWorkspaceSizeMB: 8192,
-		ImageBuildLimit:       1,
 	}
 	everyOption := base
 	everyOption.Judgments = daemoncompose.JudgmentConfig{
 		CLI:                     claudeinference.Config{Binary: "/bin/claude", SHA256: strings.Repeat("a", 64)},
 		PublicationAuthorPrompt: "/prompts/author.md", ExpectedDigest: "judgment-digest",
 	}
-	everyOption.Rebuild = projectimage.BuildInputs{BaseBuildRef: "base:local", DNS: []string{"1.1.1.1"}}
 	everyOption.AgentBaseImage = deputyAgentBaseFixture
 	everyOption.HandBackLabel = "needs-rework"
 	everyOption.ExecutionMode = new(domain.ExecutionModeWard)

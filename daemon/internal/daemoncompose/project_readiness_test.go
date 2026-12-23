@@ -20,7 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -51,10 +50,8 @@ type readinessFixture struct {
 	fetchID     int64
 	fetches     int
 	bot         *fakeBotIdentity
-	base        *baseInputsMemo
 	authority   engine.ProjectAuthority
 	settingsErr error
-	agentImage  domain.ImageRef
 }
 
 func newReadinessFixture(t *testing.T) *readinessFixture {
@@ -64,18 +61,14 @@ func newReadinessFixture(t *testing.T) *readinessFixture {
 
 func readinessFixtureOn(t *testing.T, st *store.Store) *readinessFixture {
 	t.Helper()
-	image := selectorImage(t, selectorBase, "a", "e")
-	seedSelectorImages(t, st, image)
 	f := &readinessFixture{
 		t: t, store: st,
 		now:     time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC),
 		fetchID: selectorRepositoryID, bot: &fakeBotIdentity{},
-		base: selectorBaseInputs("a", nil),
 		authority: engine.ProjectAuthority{
 			ProjectID: readinessProject, Repo: selectorRepo, RepositoryID: selectorRepositoryID,
 			BaseRef: "main", ApprovedRecipe: readinessRecipe,
 		},
-		agentImage: image.ImageRef,
 	}
 	f.attention = signet.NewService(f.store)
 	f.trust(readinessReviewDigest, selectorRepositoryID)
@@ -122,7 +115,7 @@ func (f *readinessFixture) evaluator(composed *domain.SettingsRevisions) *projec
 			}
 			return f.authority, nil
 		},
-		agentImage: f.agentImage, reviewConfigurationDigest: readinessReviewDigest,
+		reviewConfigurationDigest: readinessReviewDigest,
 		github: projectReadinessGitHub{
 			observeTip: func(ctx context.Context, _, branch string) (string, error) {
 				f.tipReads++
@@ -146,19 +139,8 @@ func (f *readinessFixture) evaluator(composed *domain.SettingsRevisions) *projec
 				return f.fetchID, nil
 			},
 			appBotIdentity: f.bot,
-			baseInputs:     readBase(f.base),
 		},
 		now: func() time.Time { return f.now },
-	}
-}
-
-func readBase(memo *baseInputsMemo) func(
-	context.Context, readinessRepository, string, domain.ProjectImageInputLayout,
-) (domain.ProjectImageBaseInputs, error) {
-	return func(
-		ctx context.Context, repository readinessRepository, baseSHA string, layout domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error) {
-		return memo.read(ctx, repository.repositoryID, baseSHA, layout)
 	}
 }
 
@@ -448,46 +430,6 @@ func TestProjectReadinessRepositoryIdentity(t *testing.T) {
 	}
 }
 
-func TestProjectReadinessWriterImage(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		setup func(*readinessFixture, *projectReadinessEvaluator)
-		want  domain.ProjectReadinessStatus
-	}{
-		{"serving image", func(*readinessFixture, *projectReadinessEvaluator) {}, domain.ProjectReadinessPassed},
-		{"no image serves the base", func(f *readinessFixture, e *projectReadinessEvaluator) {
-			e.github.baseInputs = readBase(selectorBaseInputs("z", nil))
-		}, domain.ProjectReadinessPassed},
-		{"another recipe", func(f *readinessFixture, _ *projectReadinessEvaluator) {
-			f.authority.ApprovedRecipe = domain.Digest("sha256:" + strings.Repeat("2", 64))
-		}, domain.ProjectReadinessFailed},
-		{"unrecorded agent image", func(_ *readinessFixture, e *projectReadinessEvaluator) {
-			e.agentImage = selectorImage(t, selectorBase, "a", "f").ImageRef
-		}, domain.ProjectReadinessFailed},
-		{"unreadable base", func(f *readinessFixture, e *projectReadinessEvaluator) {
-			e.github.observeTip = func(context.Context, string, string) (string, error) {
-				return strings.Repeat("c", 40), nil
-			}
-			e.github.baseInputs = readBase(selectorBaseInputs("a", errors.New("fetch exact base: unreachable")))
-		}, domain.ProjectReadinessUnavailable},
-		{"no project image", func(f *readinessFixture, e *projectReadinessEvaluator) {
-			f.authority.ApprovedRecipe = domain.Digest("sha256:" + strings.Repeat("2", 64))
-			e.agentImage = ""
-		}, domain.ProjectReadinessPassed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newReadinessFixture(t)
-			e := f.evaluator(nil)
-			tc.setup(f, e)
-			got := status(t, f.evaluate(e), domain.ProjectReadinessWriterImage)
-			if got.Status != tc.want {
-				t.Fatalf("writer_image = %+v, want %s", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestProjectReadinessObservesWhenDue(t *testing.T) {
 	t.Parallel()
 	for name, tipErr := range map[string]error{
@@ -732,36 +674,13 @@ const (
 
 func (f *readinessFixture) secondProject() *readinessFixture {
 	f.t.Helper()
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: otherReadinessRepo, RepositoryID: otherReadinessRepositoryID, CommitSHA: selectorBase,
-		RecipeDigest:       readinessRecipe,
-		PreparationCommand: []string{projectimage.PreparationPath},
-		BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("c", 64)),
-		ImageRef:           domain.ImageRef("ghcr.io/owner/gadgets@sha256:" + strings.Repeat("e", 64)),
-		Environment: &domain.ProjectImageEnvironment{
-			PackageJSONSHA256: strings.Repeat("a", 64), PackageLockSHA256: strings.Repeat("a", 64),
-			PreparationDigest: projectimage.PreparationDigest(),
-		},
-	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err := f.store.WriteInternal(f.t.Context(), func(tx *store.InternalTx) error {
-		return tx.RecordProjectImage(f.t.Context(), image)
-	}); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := seedAdmittedImagePointer(f.t.Context(), f.store, image, f.now, slog.New(slog.DiscardHandler)); err != nil {
-		f.t.Fatal(err)
-	}
 	g := &readinessFixture{
 		t: f.t, store: f.store, attention: f.attention, now: f.now,
-		fetchID: otherReadinessRepositoryID, bot: &fakeBotIdentity{}, base: selectorBaseInputs("a", nil),
+		fetchID: otherReadinessRepositoryID, bot: &fakeBotIdentity{},
 		authority: engine.ProjectAuthority{
 			ProjectID: otherReadinessProject, Repo: otherReadinessRepo, RepositoryID: otherReadinessRepositoryID,
 			BaseRef: "main", ApprovedRecipe: readinessRecipe,
 		},
-		agentImage: image.ImageRef,
 	}
 	g.trust(readinessReviewDigest, otherReadinessRepositoryID)
 	return g
@@ -955,10 +874,7 @@ func TestProjectReadinessDropsAnObservationOfLeftSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation, err := e.observeChecks(t.Context(), in, prior, found)
-	if err != nil {
-		t.Fatal(err)
-	}
+	observation := e.observeChecks(t.Context(), in, prior, found)
 	f.authority.SettingsRevision = 2
 	if readiness, err := e.commit(t.Context(), observation, f.doctor()); err != nil || len(readiness.Results) != 0 {
 		t.Fatalf("commit = %+v, %v; want nothing written", readiness, err)
@@ -1063,34 +979,6 @@ func TestReadinessDetailStaysWithinTheRecordBoundOnARuneBoundary(t *testing.T) {
 	got := boundDetail("a" + strings.Repeat("é", 600))
 	if !utf8.ValidString(got) || !strings.HasSuffix(got, "...") || len(got) > maxReadinessDetail+len("...") {
 		t.Fatalf("bounded detail of %d bytes, valid UTF-8 %t", len(got), utf8.ValidString(got))
-	}
-}
-
-func TestProjectReadinessWriterImageFallsBackToTheStoredTip(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		branch string
-		want   domain.ProjectReadinessStatus
-	}{
-		"stored tip of the base":    {"main", domain.ProjectReadinessPassed},
-		"stored tip of another ref": {"release", domain.ProjectReadinessUnavailable},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newReadinessFixture(t)
-			if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-				return tx.RecordRepositoryTipObservation(t.Context(), domain.RepositoryTipObservation{
-					RepositoryID: selectorRepositoryID, Repository: selectorRepo, Branch: tc.branch,
-					TipSHA: selectorBase, ObservedAt: f.now, UpkeepTipSHA: selectorBase,
-				})
-			}); err != nil {
-				t.Fatal(err)
-			}
-			f.tipErr = &url.Error{Op: "Get", URL: "https://api.github.com", Err: errors.New("refused")}
-			if got := status(t, f.evaluate(f.evaluator(nil)), domain.ProjectReadinessWriterImage); got.Status != tc.want {
-				t.Fatalf("writer_image = %+v, want %s", got, tc.want)
-			}
-		})
 	}
 }
 

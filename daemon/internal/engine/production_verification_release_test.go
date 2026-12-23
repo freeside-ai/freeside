@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -323,20 +322,6 @@ func TestUnbudgetedVerificationLeavesAMachineCapacityHoldInPlace(t *testing.T) {
 	}
 	if open := productionVerificationClaimsOpenReservations(t, w.store); len(open) != 0 {
 		t.Fatalf("an unbudgeted job reserved %+v", open)
-	}
-}
-
-func TestUnprovenRebuildContainerKeepsTheVerificationReservation(t *testing.T) {
-	t.Parallel()
-	for name, bound := range map[string]bool{"bound": true, "unbound": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			rf := newReleaseFixture(t, bound)
-			roomErr := fmt.Errorf("builder vm: %w", projectimage.ErrContainerAbsenceUnproven)
-			if err := rf.release(t, roomErr); err != nil || !rf.held(t) {
-				t.Fatalf("unproven builder: release = %v, held = %v", err, rf.held(t))
-			}
-		})
 	}
 }
 

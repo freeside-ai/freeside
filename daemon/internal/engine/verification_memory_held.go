@@ -133,11 +133,6 @@ func (w *productionPublicationWorkflow) reproveEndedVerification(
 	case proof == nil:
 		return w.releaseHeldVerification(ctx, reservation.InvocationID,
 			"Resolved when the end-of-task proof showed every container gone and every command joined.")
-	case errors.Is(proof, ErrProjectImageBuilderBusy):
-		w.verificationMu.Lock()
-		delete(w.verificationReproved, reservation.InvocationID)
-		w.verificationMu.Unlock()
-		return nil
 	case errors.Is(proof, ward.ErrVerificationAbsenceUnproven):
 		return w.fileVerificationMemoryHeld(ctx, run, reservation, proof)
 	default:
@@ -233,14 +228,13 @@ func (w *productionPublicationWorkflow) proveHeldVerification(
 	if err := prove(proofCtx, run, invocation); err != nil {
 		return err
 	}
-	if w.rebuild == nil || !w.rebuild.laneBuildUnproven(invocation) {
+	if w.proveReservationAbsent == nil {
 		return nil
 	}
-	err := w.rebuild.proveLaneBuildGoneOutsideGate(proofCtx, invocation)
-	if err == nil || errors.Is(err, ErrProjectImageBuilderBusy) {
-		return err
+	if err := w.proveReservationAbsent(proofCtx, invocation); err != nil {
+		return errors.Join(ward.ErrVerificationAbsenceUnproven, err)
 	}
-	return errors.Join(ward.ErrVerificationAbsenceUnproven, err)
+	return nil
 }
 
 func (w *productionPublicationWorkflow) releaseHeldVerification(
@@ -353,7 +347,9 @@ func verificationMemoryHeldReason(run domain.Run, reservation domain.LaunchReser
 				"still running, then run `%s -command-gone`.", command)
 	} else {
 		cause = fmt.Sprintf(
-			"An owned verification container could not be removed or proved absent. Remove it, then run `%s`.",
+			"A container that may hold that memory could not be removed or proved absent: one the verification "+
+				"owns, or a running builder VM. "+
+				"Stop or remove what the proof names, then run `%s`.",
 			command)
 	}
 	return fmt.Sprintf(

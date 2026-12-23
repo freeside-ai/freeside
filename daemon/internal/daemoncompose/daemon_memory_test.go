@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -25,15 +24,20 @@ import (
 
 const leftContainerRuntime = `#!/bin/sh
 case "$1 $2" in
-"list --all") printf '%s' '[{"id":"probe-left","configuration":{"id":"probe-left"}},{"id":"probe-done","configuration":{"id":"probe-done"}},{"id":"registry-stopped","configuration":{"id":"registry-stopped"}},{"id":"registry-running","configuration":{"id":"registry-running"}}]' ;;
-"inspect probe-left") printf '%s' '[{"id":"probe-left","configuration":{"id":"probe-left","labels":{"ai.freeside.reservation":"probe-kept"}},"status":{"state":"running"}}]' ;;
-"inspect probe-done") printf '%s' '[{"id":"probe-done","configuration":{"id":"probe-done","labels":{"ai.freeside.reservation":"probe-gone"}},"status":{"state":"stopped"}}]' ;;
-"inspect registry-stopped") printf '%s' '[{"id":"registry-stopped","configuration":{"id":"registry-stopped","labels":{"ai.freeside.project-image.registry-port":"5104"}},"status":{"state":"stopped"}}]' ;;
-"inspect registry-running") printf '%s' '[{"id":"registry-running","configuration":{"id":"registry-running","labels":{"ai.freeside.project-image.registry-port":"5105"}},"status":{"state":"running"}}]' ;;
-"inspect "*) echo "Error: container not found: $2"; exit 1 ;;
-*) exit 0 ;;
+"list --all") printf '%s' '[
+{"id":"probe-left","configuration":{"id":"probe-left","labels":{"ai.freeside.reservation":"probe-kept"}},"status":{"state":"running"}},
+{"id":"probe-done","configuration":{"id":"probe-done","labels":{"ai.freeside.reservation":"probe-gone"}},"status":{"state":"stopped"}},
+{"id":"registry-stopped","configuration":{"id":"registry-stopped","labels":{"ai.freeside.project-image.registry-port":"5104"}},"status":{"state":"stopped"}},
+{"id":"registry-running","configuration":{"id":"registry-running","labels":{"ai.freeside.project-image.registry-port":"5105"}},"status":{"state":"running"}}]' ;;
+*) echo "unexpected container command: $*" >&2; exit 1 ;;
 esac
 `
+
+const (
+	leftRegistry    = domain.InvocationID("image-registry-5103")
+	stoppedRegistry = domain.InvocationID("image-registry-5104")
+	runningRegistry = domain.InvocationID("image-registry-5105")
+)
 
 func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	t.Parallel()
@@ -44,12 +48,12 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
-		"image-build-left":                       domain.ReservationImageBuild,
-		projectimage.RegistryReservationID(5103): domain.ReservationImageRegistry,
-		projectimage.RegistryReservationID(5104): domain.ReservationImageRegistry,
-		projectimage.RegistryReservationID(5105): domain.ReservationImageRegistry,
-		"probe-kept":                             domain.ReservationProofPass,
-		"probe-gone":                             domain.ReservationProbe,
+		"image-build-left": domain.ReservationImageBuild,
+		leftRegistry:       domain.ReservationImageRegistry,
+		stoppedRegistry:    domain.ReservationImageRegistry,
+		runningRegistry:    domain.ReservationImageRegistry,
+		"probe-kept":       domain.ReservationProofPass,
+		"probe-gone":       domain.ReservationProbe,
 	} {
 		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
 			Kind: kind, ID: id, Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
@@ -63,7 +67,7 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := recoverDaemonReservations(t.Context(), memory, nil, runtime); err != nil {
+	if err := recoverDaemonReservations(t.Context(), memory, runtime); err != nil {
 		t.Fatal(err)
 	}
 	open, err := memory.ListLeft(t.Context())
@@ -75,8 +79,13 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 		ids = append(ids, r.InvocationID)
 	}
 	slices.Sort(ids)
-	if !slices.Equal(ids, []domain.InvocationID{projectimage.RegistryReservationID(5105), "probe-kept"}) {
+	if !slices.Equal(ids, []domain.InvocationID{runningRegistry, "probe-kept"}) {
 		t.Fatalf("open after recovery = %q, want only the running registry and the proof pass with a running container", ids)
+	}
+	for _, id := range []domain.InvocationID{runningRegistry, "probe-kept"} {
+		if held := heldItems(t, st, id); len(held) != 1 || held[0].Status != domain.StatusOpen {
+			t.Fatalf("daemon_memory_held items for %q = %+v, want one open item", id, held)
+		}
 	}
 	var waiting bool
 	if err := memory.Store.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -90,51 +99,46 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	}
 }
 
-func TestRecoverDaemonReservationsKeepsABuildItCannotProve(t *testing.T) {
+func TestALeftReservationIsProvedFreeOnlyWhenNothingRunsUnderIt(t *testing.T) {
 	t.Parallel()
-	runtime := filepath.Join(t.TempDir(), "container")
-	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	bound := runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}
-	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
-	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
-	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
-		"image-build-left": domain.ReservationImageBuild,
-		"probe-gone":       domain.ReservationProbe,
+	container := func(id, state, labels string) string {
+		return fmt.Sprintf(`{"id":%[1]q,"configuration":{"id":%[1]q%[3]s},"status":{"state":%[2]q}}`, id, state, labels)
+	}
+	const (
+		unread     = ""
+		unlabelled = `,"labels":{}`
+		labelled   = `,"labels":{"ai.freeside.reservation":"left"}`
+	)
+	for name, tc := range map[string]struct {
+		kind       domain.LaunchReservationKind
+		containers string
+		want       string
+	}{
+		"no container":                  {domain.ReservationImageBuild, "", ""},
+		"stopped container":             {domain.ReservationProbe, container("probe", "stopped", labelled), ""},
+		"another reservation's":         {domain.ReservationProbe, container("probe", "running", unlabelled), ""},
+		"running container":             {domain.ReservationProbe, container("probe", "running", labelled), "containers probe still run"},
+		"stopping container":            {domain.ReservationProbe, container("probe", "stopping", labelled), "containers probe still run"},
+		"labels not reported":           {domain.ReservationProbe, container("probe", "running", unread), "no labels reported"},
+		"build with a builder":          {domain.ReservationImageBuild, container("buildkit", "running", unlabelled), "containers buildkit still run"},
+		"verification with a builder":   {domain.ReservationVerification, container("buildkit", "running", unlabelled), "containers buildkit still run"},
+		"build with a stopped builder":  {domain.ReservationImageBuild, container("buildkit", "stopped", unlabelled), ""},
+		"proof pass beside the builder": {domain.ReservationProofPass, container("buildkit", "running", unlabelled), ""},
 	} {
-		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
-			Kind: kind, ID: id, Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runtime := filepath.Join(t.TempDir(), "container")
+			execfixture.Write(t, runtime, fmt.Appendf(nil, "#!/bin/sh\nprintf '%%s' '[%s]'\n", tc.containers), 0o755)
+			err := proveHoldsNoMemory(t.Context(), runtime, tc.kind, "left")
+			if (err == nil) != (tc.want == "") || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("proof = %v, want %q", err, tc.want)
+			}
+		})
 	}
-	const proofText = "recovery of build image-build-left ran past its 2m0s bound"
-	proof := fmt.Errorf("%w: %s", projectimage.ErrContainerAbsenceUnproven, proofText)
-	rebuild := &engine.ProjectImageRebuild{Memory: memory, RecoverBuild: func(context.Context, domain.InvocationID) error {
-		return proof
-	}}
-
-	if _, err := recoverDaemonReservations(t.Context(), memory, rebuild, runtime); err != nil {
-		t.Fatalf("a start whose left build is unproven = %v, want it to start", err)
-	}
-	if ids := leftReservationIDs(t, memory); !slices.Equal(ids, []domain.InvocationID{"image-build-left"}) {
-		t.Fatalf("open after recovery = %q, want only the unproven build", ids)
-	}
-	held := heldItems(t, st, "image-build-left")
-	if len(held) != 1 || held[0].Status != domain.StatusOpen || !strings.Contains(held[0].Reason, proofText) {
-		t.Fatalf("daemon_memory_held items for the build = %+v, want one open item carrying the proof", held)
-	}
-
-	proof = nil
-	if err := rebuild.RecoverLeftBuilds(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if ids := leftReservationIDs(t, memory); len(ids) != 0 {
-		t.Fatalf("open after a passing proof = %q, want none", ids)
-	}
-	held = heldItems(t, st, "image-build-left")
-	if len(held) != 1 || held[0].Status == domain.StatusOpen {
-		t.Fatalf("daemon_memory_held items after a passing proof = %+v, want the one item concluded", held)
+	failing := filepath.Join(t.TempDir(), "container")
+	execfixture.Write(t, failing, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	if err := proveHoldsNoMemory(t.Context(), failing, domain.ReservationProbe, "left"); err == nil {
+		t.Fatal("a runtime that can't list its containers proved a reservation free")
 	}
 }
 
@@ -171,11 +175,11 @@ func heldItems(t *testing.T, st *store.Store, id domain.InvocationID) []domain.A
 
 const labelRuntime = `#!/bin/sh
 label="$(dirname "$0")/label"
-case "$1 $2" in
-"list --all") if [ -f "$label" ]; then printf '%s' '[{"id":"left","configuration":{"id":"left"}}]'; else printf '[]'; fi ;;
-"inspect left") printf '[{"id":"left","configuration":{"id":"left","labels":{"ai.freeside.reservation":"%s"}},"status":{"state":"running"}}]' "$(cat "$label")" ;;
-*) exit 0 ;;
-esac
+if [ -f "$label" ]; then
+	printf '[{"id":"left","configuration":{"id":"left","labels":{"ai.freeside.reservation":"%s"}},"status":{"state":"running"}}]' "$(cat "$label")"
+else
+	printf '[]'
+fi
 `
 
 func newWorkRunner(t *testing.T, budgetMiB int) (daemonWorkRunner, string) {
@@ -376,8 +380,10 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 
 	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
-		"probe-gone": domain.ReservationProbe,
-		"probe-kept": domain.ReservationProofPass,
+		"probe-gone":    domain.ReservationProbe,
+		"probe-kept":    domain.ReservationProofPass,
+		stoppedRegistry: domain.ReservationImageRegistry,
+		runningRegistry: domain.ReservationImageRegistry,
 	} {
 		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
 			Kind: kind, ID: id, Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
@@ -387,24 +393,6 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 	}
 	if err := memory.Recovered("probe-gone").Release(t.Context(), errors.New("earlier proof failed")); err != nil {
 		t.Fatal(err)
-	}
-	regMem := registryMemory{memory: memory}
-	runningRegID := projectimage.RegistryReservationID(5105)
-	stoppedRegID := projectimage.RegistryReservationID(5104)
-	if err := regMem.Reserve(t.Context(), 5105); err != nil {
-		t.Fatal(err)
-	}
-	if err := regMem.Reserve(t.Context(), 5104); err != nil {
-		t.Fatal(err)
-	}
-	leftBefore, err := memory.ListLeft(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range leftBefore {
-		if r.InvocationID == runningRegID || r.InvocationID == stoppedRegID {
-			t.Fatalf("ListLeft included held registry %q", r.InvocationID)
-		}
 	}
 
 	var live []engine.DaemonReservation
@@ -425,43 +413,13 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		}
 	}()
 
-	rebuild := &engine.ProjectImageRebuild{
-		Memory: memory,
-		RecoverBuild: func(_ context.Context, id domain.InvocationID) error {
-			t.Fatalf("RecoverBuild called unexpectedly for %q", id)
-			return nil
-		},
-	}
-
 	for _, bad := range []domain.InvocationID{"probe-live", "proof-pass-live", "image-build-live", "unknown-id"} {
-		if _, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, bad); err == nil {
+		if _, err := releaseDaemonMemory(t.Context(), memory, runtime, bad); err == nil {
 			t.Fatalf("releaseDaemonMemory(%q) succeeded, want refusal", bad)
 		}
 	}
 
-	var busyReport DaemonMemoryRelease
-	if err := rebuild.WithExclusiveBuildGate(func() error {
-		var err error
-		busyReport, err = releaseDaemonMemory(t.Context(), memory, rebuild, runtime, stoppedRegID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(busyReport.Reservations) != 1 || busyReport.Reservations[0].Released ||
-		busyReport.Reservations[0].Reason != engine.ErrProjectImageBuilderBusy.Error() {
-		t.Fatalf("stopped registry while gate held = %+v, want busy row", busyReport.Reservations)
-	}
-	releasableAfterBusy, err := memory.ListReleasable(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(releasableAfterBusy, func(r domain.LaunchReservation) bool {
-		return r.InvocationID == stoppedRegID
-	}) {
-		t.Fatalf("stopped registry %q was released while build gate was held", stoppedRegID)
-	}
-
-	report, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, "")
+	report, err := releaseDaemonMemory(t.Context(), memory, runtime, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,36 +436,19 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 	if kept := byID["probe-kept"]; kept.Released || !strings.Contains(kept.Reason, "probe-left") {
 		t.Fatalf("probe-kept row = %+v, want held naming probe-left", kept)
 	}
-	if stopped := byID[stoppedRegID]; !stopped.Released || stopped.Reason != "" ||
-		stopped.Kind != domain.ReservationImageRegistry || stopped.MemoryMiB != projectimage.RegistrySize.MemoryMiB {
+	if stopped := byID[stoppedRegistry]; !stopped.Released || stopped.Reason != "" ||
+		stopped.Kind != domain.ReservationImageRegistry {
 		t.Fatalf("stopped registry row = %+v, want released", stopped)
 	}
-	if reg := byID[runningRegID]; reg.Released || !strings.Contains(reg.Reason, "running") {
-		t.Fatalf("running registry row = %+v, want held because running", reg)
+	if reg := byID[runningRegistry]; reg.Released || !strings.Contains(reg.Reason, "registry-running") {
+		t.Fatalf("running registry row = %+v, want held naming registry-running", reg)
 	}
-
-	explicitRunning, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, runningRegID)
-	if err != nil {
-		t.Fatal(err)
+	explicit, err := releaseDaemonMemory(t.Context(), memory, runtime, runningRegistry)
+	if err != nil || len(explicit.Reservations) != 1 || explicit.Reservations[0].Released {
+		t.Fatalf("explicit running registry = %+v, %v; want it held", explicit.Reservations, err)
 	}
-	if len(explicitRunning.Reservations) != 1 || explicitRunning.Reservations[0].Released ||
-		!strings.Contains(explicitRunning.Reservations[0].Reason, "running") {
-		t.Fatalf("explicit running registry = %+v, want held because running", explicitRunning.Reservations)
-	}
-
-	releasableAfter, err := memory.ListReleasable(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(releasableAfter, func(r domain.LaunchReservation) bool {
-		return r.InvocationID == stoppedRegID
-	}) {
-		t.Fatalf("stopped registry %q stayed open after passing proof", stoppedRegID)
-	}
-	if !slices.ContainsFunc(releasableAfter, func(r domain.LaunchReservation) bool {
-		return r.InvocationID == runningRegID
-	}) {
-		t.Fatalf("running registry %q was released while running", runningRegID)
+	if ids := leftReservationIDs(t, memory); !slices.Equal(ids, []domain.InvocationID{runningRegistry, "probe-kept"}) {
+		t.Fatalf("open after the release = %q, want the two with a running container", ids)
 	}
 
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -524,11 +465,11 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 			total++
 			byStatus[item.Value.Status] = append(byStatus[item.Value.Status], string(item.Value.ID))
 		}
-		if total != 2 {
-			t.Fatalf("daemon_memory_held items = %v (total %d), want 2", byStatus, total)
+		if total != 3 {
+			t.Fatalf("daemon_memory_held items = %v (total %d), want 3", byStatus, total)
 		}
-		if openIDs := byStatus[domain.StatusOpen]; len(openIDs) != 1 || !strings.Contains(openIDs[0], "probe-kept") {
-			t.Fatalf("open daemon_memory_held items = %v, want only probe-kept", openIDs)
+		if openIDs := byStatus[domain.StatusOpen]; len(openIDs) != 2 {
+			t.Fatalf("open daemon_memory_held items = %v, want probe-kept's and the running registry's", openIDs)
 		}
 		if resolvedIDs := byStatus[domain.StatusResolved]; len(resolvedIDs) != 1 || !strings.Contains(resolvedIDs[0], "probe-gone") {
 			t.Fatalf("resolved daemon_memory_held items = %v, want only probe-gone", resolvedIDs)
@@ -536,33 +477,6 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestRecoverDaemonReservationsReturnsTheComposedRebuildOrARecoveryOne(t *testing.T) {
-	t.Parallel()
-	runtime := filepath.Join(t.TempDir(), "container")
-	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	memory := &engine.DaemonMemory{
-		Store: st, Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}, Now: time.Now,
-	}
-
-	recovery, err := recoverDaemonReservations(t.Context(), memory, nil, runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recovery == nil || recovery.Memory != memory || recovery.RecoverBuild == nil {
-		t.Fatalf("with no rebuild composed got %+v, want a recovery rebuild on the daemon's memory", recovery)
-	}
-
-	composed := &engine.ProjectImageRebuild{Memory: memory}
-	got, err := recoverDaemonReservations(t.Context(), memory, composed, runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != composed {
-		t.Fatal("a composed rebuild was replaced by another")
 	}
 }
 
@@ -598,24 +512,4 @@ func TestDaemonWorkRunnerWithNoMemoryRunsTheWorkUnreserved(t *testing.T) {
 	if err != nil || !ran || under != "" {
 		t.Fatalf("a runner with no memory = %v, ran %t under %q; want the work run with no reservation", err, ran, under)
 	}
-}
-
-func TestRegistryMemoryRefusesAtOnceRatherThanWaiting(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-		memory := &engine.DaemonMemory{
-			Store: st, Bound: runnerio.LaunchBound{BudgetMiB: projectimage.RegistrySize.MemoryMiB, RuntimeVersion: runnerio.RuntimeNone},
-			Now: time.Now,
-		}
-		registries := registryMemory{memory: memory}
-		if err := registries.Reserve(t.Context(), 5104); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
-		defer cancel()
-		if err := registries.Reserve(ctx, 5105); !errors.Is(err, domain.ErrMachineCapacity) {
-			t.Fatalf("a registry beyond the budget = %v, want a capacity refusal at once", err)
-		}
-	})
 }

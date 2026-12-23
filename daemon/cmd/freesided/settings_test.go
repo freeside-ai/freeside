@@ -313,8 +313,8 @@ func TestSettingsSetImageBuildsAppliesAtTheNextStart(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &set); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
-	if set.TakesEffect != settingsTakeEffect {
-		t.Fatalf("takes effect %q, want %q", set.TakesEffect, settingsTakeEffect)
+	if set.TakesEffect != retiredTakeEffect {
+		t.Fatalf("takes effect %q, want %q", set.TakesEffect, retiredTakeEffect)
 	}
 }
 
@@ -681,10 +681,14 @@ func TestSettingsSetAndImportAdvanceServerRevision(t *testing.T) {
 	}
 }
 
-func TestSettingsSetAgentBaseAppliesAtTheNextUpkeepPass(t *testing.T) {
+func TestSettingsSetSaysAProjectImageSectionTakesNoEffect(t *testing.T) {
 	t.Parallel()
-	if got := settingsSetTakesEffect("", string(domain.InstanceSectionAgentBase)); got != nextUpkeepTakeEffect {
-		t.Fatalf("agent_base takes effect %q, want %q", got, nextUpkeepTakeEffect)
+	for _, section := range []domain.InstanceSettingsSection{
+		domain.InstanceSectionBuild, domain.InstanceSectionImageBuilds, domain.InstanceSectionAgentBase,
+	} {
+		if got := settingsSetTakesEffect("", string(section)); got != retiredTakeEffect {
+			t.Errorf("%s takes effect %q, want %q", section, got, retiredTakeEffect)
+		}
 	}
 }
 

@@ -176,14 +176,6 @@ func (m *DaemonMemory) leave(ctx context.Context, id domain.InvocationID) error 
 }
 
 func (m *DaemonMemory) ListLeft(ctx context.Context) ([]domain.LaunchReservation, error) {
-	return m.listOpen(ctx, false)
-}
-
-func (m *DaemonMemory) ListReleasable(ctx context.Context) ([]domain.LaunchReservation, error) {
-	return m.listOpen(ctx, true)
-}
-
-func (m *DaemonMemory) listOpen(ctx context.Context, includeHeldRegistries bool) ([]domain.LaunchReservation, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -197,13 +189,13 @@ func (m *DaemonMemory) listOpen(ctx context.Context, includeHeldRegistries bool)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var listed []domain.LaunchReservation
+	var left []domain.LaunchReservation
 	for _, r := range open {
-		if !m.held[r.InvocationID] || (includeHeldRegistries && r.Kind == domain.ReservationImageRegistry) {
-			listed = append(listed, r)
+		if !m.held[r.InvocationID] {
+			left = append(left, r)
 		}
 	}
-	return listed, nil
+	return left, nil
 }
 
 func (m *DaemonMemory) markHeld(id domain.InvocationID) bool {

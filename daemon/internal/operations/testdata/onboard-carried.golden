@@ -205,38 +205,14 @@
       "expires_at": "2026-07-31T13:00:00Z"
     }
   },
-  "image_request": {
+  "project": {
+    "project_id": "project-example",
     "repository": "example/repo",
     "repository_id": 44,
-    "commit_sha": "1111111111111111111111111111111111111111",
-    "recipe_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-    "base_image_ref": "ghcr.io/freeside-ai/agent@sha256:3333333333333333333333333333333333333333333333333333333333333333",
-    "base_build_ref": "localhost/freeside-agent:build",
-    "registry": "",
-    "local_registry_port": 5100,
-    "image_name": "example-repo",
-    "ref_tag": "v1",
-    "dns": [
-      "1.1.1.1"
-    ],
-    "build_proxy": "http://proxy.example.test"
-  },
-  "project_image": {
-    "id": "sha256:f9aa7896a459adf173fbe66878dc691da9dc2310f57f73662f9d0f1e8ce2ceac",
-    "repository": "example/repo",
-    "repository_id": 44,
-    "commit_sha": "1111111111111111111111111111111111111111",
-    "recipe_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-    "preparation_command": [
-      "/usr/local/bin/freeside-project-prepare"
-    ],
-    "base_image_ref": "ghcr.io/freeside-ai/agent@sha256:3333333333333333333333333333333333333333333333333333333333333333",
-    "image_ref": "ghcr.io/freeside-ai/example-repo@sha256:4444444444444444444444444444444444444444444444444444444444444444",
-    "environment": {
-      "package_json_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
-      "package_lock_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
-      "preparation_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
-    }
+    "base_ref": "main",
+    "allowed_paths": [
+      "src/**"
+    ]
   },
   "operating_mode": "attended_dev",
   "isolation_class": "process_local"

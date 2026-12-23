@@ -88,8 +88,6 @@ linters:
       # with nothing between them.
       - path: "^(?:\
           cmd/freeside-export\
-          |cmd/freeside-image-build\
-          |cmd/freeside-project-image\
           |internal/advisory\
           |internal/agentbaseline\
           |internal/agenttree\

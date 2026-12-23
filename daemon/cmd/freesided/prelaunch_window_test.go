@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -17,7 +16,7 @@ import (
 )
 
 var prelaunchWindowChecks = []string{
-	prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowProjectImage, prelaunchWindowMacosExecutor,
+	prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowMacosExecutor,
 }
 
 var prelaunchTestUntil = prelaunchTestNow.Add(8 * time.Hour)
@@ -122,68 +121,6 @@ func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestPrelaunchWindowProjectImage(t *testing.T) {
-	t.Parallel()
-	const tip, older = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
-	observedAt := prelaunchTestNow.Add(-time.Hour)
-	for name, tc := range map[string]struct {
-		refusedAt, branch string
-		status            compositionStatus
-		want              string
-	}{
-		"a refusal at the observed tip": {
-			tip, "main", compositionFailed,
-			"image upkeep refused tip " + tip + " of acme/widgets@main (repair",
-		},
-		"a refusal at an older tip": {older, "main", compositionPassed, "no upkeep refusal holds tip " + tip},
-		"a refusal at another branch's tip": {
-			tip, "release", compositionPassed,
-			"the recorded tip is of acme/widgets@release, not the settings' acme/widgets@main",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newPrelaunchFixture(t)
-			settings := f.load(t)
-			image := prelaunchProjectImage(t, settings, settings.ApprovedRecipe)
-			refusal, err := domain.NewImageUpkeepRefusal(domain.ImageUpkeepRefusalInput{
-				RepositoryID: 42, Repository: "acme/widgets", Harness: domain.HarnessClientClaudeCode,
-				TipSHA: tc.refusedAt, MeasuredFromImageID: image.ID, Class: domain.ImageUpkeepRefusalRepair,
-				Findings:   []domain.ImageUpkeepClauseFinding{{Clause: domain.RebuildRefusalUnpinnedSource, Detail: "a source is unpinned"}},
-				RecordedAt: observedAt,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			st := storetest.Open(t, f.paths.DB, store.Options{})
-			if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-				if err := tx.RecordRepositoryTipObservation(t.Context(), domain.RepositoryTipObservation{
-					RepositoryID: 42, Repository: "acme/widgets", Branch: tc.branch, TipSHA: tip,
-					ObservedAt: observedAt, UpkeepTipSHA: tip,
-				}); err != nil {
-					return err
-				}
-				_, err := tx.RecordImageUpkeepRefusal(t.Context(), refusal)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.Close(); err != nil {
-				t.Fatal(err)
-			}
-			record, body, _, err := f.run(t, f.windowArgs())
-			check := findPrelaunchCheck(record, prelaunchGroupWindow, prelaunchWindowProjectImage)
-			if check.Status != tc.status || !strings.Contains(check.Evidence, tc.want) {
-				t.Fatalf("project_image = %+v, want %s naming %q\n%s", check, tc.status, tc.want, body)
-			}
-			if tc.status == compositionFailed && (!errors.Is(err, errPrelaunchFailed) ||
-				!strings.Contains(check.Evidence, "observed "+formatPrelaunchTime(observedAt))) {
-				t.Fatalf("prelaunch %v, evidence %q; want a failed run naming when the tip was observed", err, check.Evidence)
-			}
-		})
-	}
 }
 
 func TestPrelaunchWindowMacosExecutor(t *testing.T) {

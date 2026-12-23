@@ -1,6 +1,6 @@
 {
   "version": "freeside-project-images-v1",
-  "as_of_revision": 3,
+  "as_of_revision": 2,
   "projects": [
     {
       "project_id": "alpha",

@@ -15,100 +15,33 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
-
-type imageBuilderStub struct {
-	calls              int
-	onBuild            func() error
-	image              domain.ProjectImage
-	store              *store.Store
-	preparationCommand []string
-	afterBuild         func()
-	mutateRequest      func(*projectimage.Request)
-	environment        func() *domain.ProjectImageEnvironment
-}
-
-func stubProjectImageEnvironment() *domain.ProjectImageEnvironment {
-	return &domain.ProjectImageEnvironment{
-		PackageJSONSHA256: strings.Repeat("1", 64),
-		PackageLockSHA256: strings.Repeat("2", 64),
-		PreparationDigest: projectimage.PreparationDigest(),
-	}
-}
-
-func (b *imageBuilderStub) Build(
-	ctx context.Context, req projectimage.Request,
-) (domain.ProjectImage, error) {
-	b.calls++
-	if b.onBuild != nil {
-		if err := b.onBuild(); err != nil {
-			return domain.ProjectImage{}, err
-		}
-	}
-	if b.mutateRequest != nil {
-		b.mutateRequest(&req)
-	}
-	if b.image.ID == "" {
-		command := b.preparationCommand
-		if command == nil {
-			command = []string{projectimage.PreparationPath}
-		}
-		environment := stubProjectImageEnvironment
-		if b.environment != nil {
-			environment = b.environment
-		}
-		image, err := domain.NewProjectImage(domain.ProjectImageInput{
-			Repository: req.Repository, RepositoryID: req.RepositoryID,
-			CommitSHA: req.CommitSHA, RecipeDigest: verify.RecipeDigest(req.Recipe),
-			PreparationCommand: command,
-			BaseImageRef:       req.BaseImageRef,
-			ImageRef: domain.ImageRef(
-				"127.0.0.1:" + fmt.Sprint(req.LocalRegistryPort) + "/" +
-					req.ImageName + "@sha256:" + strings.Repeat("b", 64)),
-			Environment: environment(),
-		})
-		if err != nil {
-			return domain.ProjectImage{}, err
-		}
-		b.image = image
-	}
-	if b.store != nil {
-		if err := b.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-			return tx.RecordProjectImage(ctx, b.image)
-		}); err != nil {
-			return domain.ProjectImage{}, err
-		}
-	}
-	if b.afterBuild != nil {
-		b.afterBuild()
-	}
-	return b.image, nil
-}
-
-func bakedBaseInputs(
-	_ context.Context, commitSHA string, _ domain.ProjectImageInputLayout,
-) (domain.ProjectImageBaseInputs, error) {
-	environment := stubProjectImageEnvironment()
-	return domain.ProjectImageBaseInputs{
-		CommitSHA:         commitSHA,
-		PackageJSONSHA256: environment.PackageJSONSHA256,
-		PackageLockSHA256: environment.PackageLockSHA256,
-	}, nil
-}
-
-func unreadableBaseInputs(
-	context.Context, string, domain.ProjectImageInputLayout,
-) (domain.ProjectImageBaseInputs, error) {
-	return domain.ProjectImageBaseInputs{}, errors.New("checkout lacks the commit")
-}
 
 func recipeAtAnyCommit(context.Context, string) ([]byte, error) {
 	return []byte(`{"commands":[["npm","test"]],"capture":"none"}`), nil
+}
+
+type bindingWrites struct {
+	calls  int
+	before func() error
+}
+
+func (w *bindingWrites) append(
+	ctx context.Context, tx *store.WriteTx, project domain.ProjectID,
+	section domain.ProjectSettingsSection, value json.RawMessage,
+) error {
+	if section == domain.ProjectSectionRecipeBinding {
+		w.calls++
+		if w.before != nil {
+			if err := w.before(); err != nil {
+				return err
+			}
+		}
+	}
+	return appendProjectSetting(ctx, tx, project, section, value)
 }
 
 type authorityStub struct{ authority publish.InstallationAuthority }
@@ -182,49 +115,8 @@ func (g *mutableInstallationGate) PendingReady(
 
 func TestOnboardRoundTripsPlanPreferredIntoActivatedProfile(t *testing.T) {
 	ctx := t.Context()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: "0123456789012345678901234567890123456789",
-		AuditedAt:           time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-	}
-	builder := &imageBuilderStub{store: st}
-	onboard := operations.Onboard{
-		Store: st, Builder: builder, Auditor: workflowAuditorStub{audit: audit},
-		Authority: authorityStub{publish.InstallationAuthority{
-			TrustedInstallations: []publish.TrustedInstallation{{
-				RegistrationID: 11, InstallationID: 22,
-				Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-			}},
-		}},
-		Gate: pendingGateStub(true), Now: func() time.Time { return audit.AuditedAt },
-		BaseInputs: bakedBaseInputs, Recipe: recipeAtAnyCommit,
-	}
-	req := operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-		},
-	}
+	f := newNoImageFixture(t)
+	st, onboard, req := f.st, f.onboard, f.req
 	singleCommitReview, err := onboard.Run(ctx, req)
 	if err != nil {
 		t.Fatalf("single-commit review pass: %v", err)
@@ -251,39 +143,6 @@ func TestOnboardRoundTripsPlanPreferredIntoActivatedProfile(t *testing.T) {
 		t.Fatalf("advisory review = %+v, want its own approval digest", advisoryReview)
 	}
 	req.Policy.CandidateAutomationChanges = domain.AutomationChangesBlocked
-	req.Image.GoModuleDir = "daemon"
-	goReview, err := onboard.Run(ctx, req)
-	if err != nil {
-		t.Fatalf("Go module review pass: %v", err)
-	}
-	if goReview.ImageRequest.GoModuleDir != "daemon" || goReview.ApprovalDigest == preferredReview.ApprovalDigest {
-		t.Fatalf("Go module review = %+v, want the module shown and its own approval digest", goReview.ImageRequest)
-	}
-	req.Image.GoModuleDir = ""
-	req.Image.SwiftPackageDir = "app"
-	swiftReview, err := onboard.Run(ctx, req)
-	if err != nil {
-		t.Fatalf("Swift package review pass: %v", err)
-	}
-	if swiftReview.ImageRequest.SwiftPackageDir != "app" ||
-		swiftReview.ApprovalDigest == preferredReview.ApprovalDigest ||
-		swiftReview.ApprovalDigest == goReview.ApprovalDigest {
-		t.Fatalf("Swift package review = %+v, want the package shown and its own approval digest", swiftReview.ImageRequest)
-	}
-	req.Image.GoModuleDir = "daemon"
-	goSwiftReview, err := onboard.Run(ctx, req)
-	if err != nil {
-		t.Fatalf("Go and Swift review pass: %v", err)
-	}
-	if goSwiftReview.ImageRequest.GoModuleDir != "daemon" || goSwiftReview.ImageRequest.SwiftPackageDir != "app" ||
-		slices.Contains([]domain.Digest{
-			preferredReview.ApprovalDigest, goReview.ApprovalDigest, swiftReview.ApprovalDigest,
-		}, goSwiftReview.ApprovalDigest) {
-		t.Fatalf("Go and Swift review = %+v, want both directories shown and its own approval digest",
-			goSwiftReview.ImageRequest)
-	}
-	req.Image.GoModuleDir = ""
-	req.Image.SwiftPackageDir = ""
 	req.ApprovalDigest = preferredReview.ApprovalDigest
 	complete, err := onboard.Run(ctx, req)
 	if err != nil {
@@ -318,49 +177,10 @@ func TestOnboardProposesAuditedIssueCommentWorkflows(t *testing.T) {
 func onboardProposesIssueCommentWorkflows(t *testing.T, listed []domain.IssueCommentWorkflow) {
 	t.Helper()
 	ctx := t.Context()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: "0123456789012345678901234567890123456789",
-		AuditedAt:           time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms:   domain.TokenPermissionsReadOnly,
-		IssueCommentWorkflows: listed,
-	}
-	onboard := operations.Onboard{
-		Store: st, Builder: &imageBuilderStub{store: st}, Auditor: workflowAuditorStub{audit: audit},
-		Authority: authorityStub{publish.InstallationAuthority{
-			TrustedInstallations: []publish.TrustedInstallation{{
-				RegistrationID: 11, InstallationID: 22,
-				Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-			}},
-		}},
-		Gate: pendingGateStub(true), Now: func() time.Time { return audit.AuditedAt },
-		BaseInputs: bakedBaseInputs, Recipe: recipeAtAnyCommit,
-	}
-	req := operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-		},
-	}
+	f := newNoImageFixture(t)
+	f.audit.IssueCommentWorkflows = listed
+	f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
+	st, onboard, req := f.st, f.onboard, f.req
 	review, err := onboard.Run(ctx, req)
 	if err != nil {
 		t.Fatalf("review pass: %v", err)
@@ -411,49 +231,10 @@ func TestOnboardProposesAuditedIssueWorkflows(t *testing.T) {
 func onboardProposesIssueWorkflows(t *testing.T, listed []domain.IssueCommentWorkflow) {
 	t.Helper()
 	ctx := t.Context()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: "0123456789012345678901234567890123456789",
-		AuditedAt:           time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-		IssueWorkflows:      listed,
-	}
-	onboard := operations.Onboard{
-		Store: st, Builder: &imageBuilderStub{store: st}, Auditor: workflowAuditorStub{audit: audit},
-		Authority: authorityStub{publish.InstallationAuthority{
-			TrustedInstallations: []publish.TrustedInstallation{{
-				RegistrationID: 11, InstallationID: 22,
-				Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-			}},
-		}},
-		Gate: pendingGateStub(true), Now: func() time.Time { return audit.AuditedAt },
-		BaseInputs: bakedBaseInputs, Recipe: recipeAtAnyCommit,
-	}
-	req := operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-		},
-	}
+	f := newNoImageFixture(t)
+	f.audit.IssueWorkflows = listed
+	f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
+	st, onboard, req := f.st, f.onboard, f.req
 	review, err := onboard.Run(ctx, req)
 	if err != nil {
 		t.Fatalf("review pass: %v", err)
@@ -494,48 +275,8 @@ func onboardProposesIssueWorkflows(t *testing.T, listed []domain.IssueCommentWor
 
 func TestOnboardReRunAdmitsExternalReviewers(t *testing.T) {
 	ctx := t.Context()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: "0123456789012345678901234567890123456789",
-		AuditedAt:           time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-	}
-	onboard := operations.Onboard{
-		Store: st, Builder: &imageBuilderStub{store: st}, Auditor: workflowAuditorStub{audit: audit},
-		Authority: authorityStub{publish.InstallationAuthority{
-			TrustedInstallations: []publish.TrustedInstallation{{
-				RegistrationID: 11, InstallationID: 22,
-				Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-			}},
-		}},
-		Gate: pendingGateStub(true), Now: func() time.Time { return audit.AuditedAt },
-		BaseInputs: bakedBaseInputs, Recipe: recipeAtAnyCommit,
-	}
-	req := operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-		},
-	}
+	f := newNoImageFixture(t)
+	st, onboard, req := f.st, f.onboard, f.req
 	approve := func(t *testing.T) operations.OnboardResult {
 		t.Helper()
 		req.ApprovalDigest = ""
@@ -598,48 +339,8 @@ func TestOnboardReRunAdmitsExternalReviewers(t *testing.T) {
 
 func TestOnboardReRunBindsProtectedPaths(t *testing.T) {
 	ctx := t.Context()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: "0123456789012345678901234567890123456789",
-		AuditedAt:           time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-	}
-	onboard := operations.Onboard{
-		Store: st, Builder: &imageBuilderStub{store: st}, Auditor: workflowAuditorStub{audit: audit},
-		Authority: authorityStub{publish.InstallationAuthority{
-			TrustedInstallations: []publish.TrustedInstallation{{
-				RegistrationID: 11, InstallationID: 22,
-				Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-			}},
-		}},
-		Gate: pendingGateStub(true), Now: func() time.Time { return audit.AuditedAt },
-		BaseInputs: bakedBaseInputs, Recipe: recipeAtAnyCommit,
-	}
-	req := operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-		},
-	}
+	f := newNoImageFixture(t)
+	st, onboard, req := f.st, f.onboard, f.req
 	review := func(t *testing.T) operations.OnboardResult {
 		t.Helper()
 		req.ApprovalDigest = ""
@@ -712,249 +413,6 @@ func TestOnboardReRunBindsProtectedPaths(t *testing.T) {
 	}
 }
 
-func TestOnboardRequiresOneDigestBoundReviewBeforeBuildAndActivation(t *testing.T) {
-	ctx := context.Background()
-	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: "0123456789012345678901234567890123456789",
-		AuditedAt:           time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-	}
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		_, err := tx.RecordWorkflowAudit(ctx, audit)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	builder := &imageBuilderStub{store: st}
-	authority := &authorityStub{authority: publish.InstallationAuthority{
-		TrustedInstallations: []publish.TrustedInstallation{{
-			RegistrationID: 11, InstallationID: 22,
-			Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-		}},
-	}}
-	gate := &mutableInstallationGate{allowed: true}
-	onboard := operations.Onboard{
-		Store: st, Builder: builder, Auditor: workflowAuditorStub{audit: audit},
-		Now: func() time.Time { return audit.AuditedAt }, Gate: gate,
-		Authority: authority, BaseInputs: unreadableBaseInputs, Recipe: recipeAtAnyCommit,
-	}
-	req := operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-			DNS: []string{"1.1.1.1"},
-		},
-	}
-	review, err := onboard.Run(ctx, req)
-	if err != nil {
-		t.Fatalf("review pass: %v", err)
-	}
-	if review.Status != "review_required" || builder.calls != 0 {
-		t.Fatalf("review result = %+v, builder calls = %d", review, builder.calls)
-	}
-	if review.ImageRequest.ImageName != "freeside-project-example-repo" ||
-		review.ImageRequest.RefTag != "v1" {
-		t.Fatalf("review image destination = %s:%s, want normalized default",
-			review.ImageRequest.ImageName, review.ImageRequest.RefTag)
-	}
-	stale := req
-	stale.Image.CommitSHA = "1123456789012345678901234567890123456789"
-	if _, err := onboard.Run(ctx, stale); err == nil {
-		t.Fatal("onboard accepted an audit from a different project-image commit")
-	}
-	req.ApprovalDigest = review.ApprovalDigest
-	for _, tc := range []struct {
-		name   string
-		mutate func(*projectimage.Request)
-	}{
-		{"commit", func(image *projectimage.Request) {
-			image.CommitSHA = "1123456789012345678901234567890123456789"
-		}},
-		{"recipe", func(image *projectimage.Request) {
-			image.Recipe = []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`)
-		}},
-		{"base image", func(image *projectimage.Request) {
-			image.BaseImageRef = domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("c", 64),
-			)
-		}},
-		{"base build ref", func(image *projectimage.Request) {
-			image.BaseBuildRef = "local/base:changed"
-		}},
-		{"registry", func(image *projectimage.Request) {
-			image.Registry = "registry.example.test/project"
-			image.LocalRegistryPort = 0
-		}},
-		{"registry port", func(image *projectimage.Request) {
-			image.LocalRegistryPort = 5101
-		}},
-		{"image name", func(image *projectimage.Request) {
-			image.ImageName = "changed-image"
-		}},
-		{"ref tag", func(image *projectimage.Request) {
-			image.RefTag = "changed"
-		}},
-		{"dns", func(image *projectimage.Request) {
-			image.DNS = []string{"8.8.8.8"}
-		}},
-		{"build proxy", func(image *projectimage.Request) {
-			image.BuildProxy = "http://proxy.example.test"
-		}},
-	} {
-		t.Run("stale approval changed "+tc.name, func(t *testing.T) {
-			candidate := req
-			tc.mutate(&candidate.Image)
-			candidateAudit := audit
-			candidateAudit.AuditedCommitSHA = candidate.Image.CommitSHA
-			onboard.Auditor = workflowAuditorStub{audit: candidateAudit}
-			calls := builder.calls
-			if _, err := onboard.Run(ctx, candidate); err == nil ||
-				!strings.Contains(err.Error(), "approval digest") {
-				t.Fatalf("changed %s stale approval error = %v", tc.name, err)
-			}
-			if builder.calls != calls {
-				t.Fatalf("changed %s reached image build before approval", tc.name)
-			}
-		})
-	}
-	onboard.Auditor = workflowAuditorStub{audit: audit}
-	builder.mutateRequest = func(image *projectimage.Request) {
-		image.Recipe[0] = '['
-		image.DNS[0] = "9.9.9.9"
-	}
-	builder.store = nil
-	builder.image = domain.ProjectImage{}
-	if _, err := onboard.Run(ctx, req); err == nil ||
-		!strings.Contains(err.Error(), "project image result is not bound") {
-		t.Fatalf("builder-mutated image request error = %v", err)
-	}
-	if req.Image.Recipe[0] != '{' || req.Image.DNS[0] != "1.1.1.1" ||
-		review.ImageRequest.DNS[0] != "1.1.1.1" {
-		t.Fatal("builder mutation escaped its owned image-request snapshot")
-	}
-	builder.mutateRequest = nil
-	builder.image = domain.ProjectImage{}
-	builder.preparationCommand = []string{"/tmp/not-the-approved-preparation-command"}
-	if _, err := onboard.Run(ctx, req); err == nil {
-		t.Fatal("onboard accepted a substituted project-image preparation command")
-	}
-	builder.preparationCommand = nil
-	builder.image = domain.ProjectImage{}
-	builder.environment = func() *domain.ProjectImageEnvironment { return nil }
-	if _, err := onboard.Run(ctx, req); err == nil ||
-		!strings.Contains(err.Error(), "does not record this builder's environment") {
-		t.Fatalf("project image without an environment error = %v", err)
-	}
-	builder.image = domain.ProjectImage{}
-	builder.environment = func() *domain.ProjectImageEnvironment {
-		environment := stubProjectImageEnvironment()
-		environment.PreparationDigest = domain.Digest("sha256:" + strings.Repeat("9", 64))
-		return environment
-	}
-	if _, err := onboard.Run(ctx, req); err == nil ||
-		!strings.Contains(err.Error(), "does not record this builder's environment") {
-		t.Fatalf("project image from another builder error = %v", err)
-	}
-	builder.image = domain.ProjectImage{}
-	builder.environment = nil
-	builder.image, err = domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: req.Repository, RepositoryID: req.RepositoryID,
-		CommitSHA:          req.Image.CommitSHA,
-		RecipeDigest:       verify.RecipeDigest(req.Image.Recipe),
-		PreparationCommand: []string{projectimage.PreparationPath},
-		BaseImageRef:       req.Image.BaseImageRef,
-		ImageRef: domain.ImageRef(
-			"registry.example.test/other-image@sha256:" + strings.Repeat("b", 64)),
-		Environment: stubProjectImageEnvironment(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	builder.store = st
-	if _, err := onboard.Run(ctx, req); err == nil ||
-		!strings.Contains(err.Error(), "approved destination") {
-		t.Fatalf("foreign project-image destination error = %v", err)
-	}
-	builder.image = domain.ProjectImage{}
-	builder.store = nil
-	if _, err := onboard.Run(ctx, req); err == nil {
-		t.Fatal("onboard activated trust without a durably recorded project image")
-	}
-	builder.store = st
-	builder.afterBuild = func() {
-		authority.authority.TrustedInstallations = nil
-	}
-	if _, err := onboard.Run(ctx, req); err == nil {
-		t.Fatal("onboard activated trust after authority changed during image build")
-	}
-	authority.authority.TrustedInstallations = []publish.TrustedInstallation{{
-		RegistrationID: 11, InstallationID: 22,
-		Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-	}}
-	builder.afterBuild = func() {
-		gate.allowed = false
-	}
-	if _, err := onboard.Run(ctx, req); err == nil {
-		t.Fatal("onboard activated trust after reconciled grant changed during image build")
-	}
-	gate.allowed = true
-	builder.afterBuild = nil
-	complete, err := onboard.Run(ctx, req)
-	if err != nil {
-		t.Fatalf("approval pass: %v", err)
-	}
-	if complete.Status != "complete" || builder.calls != 9 {
-		t.Fatalf("complete result = %+v, builder calls = %d", complete, builder.calls)
-	}
-	var active domain.AutomationTrustProfile
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		active, err = tx.LatestTrustProfile(ctx, req.Repository)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if active.ProfileDigest != review.Profile.ProfileDigest {
-		t.Fatalf("active profile = %s, want %s", active.ProfileDigest, review.Profile.ProfileDigest)
-	}
-	var (
-		pointer domain.AdmittedImagePointer
-		found   bool
-	)
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		pointer, _, found, err = tx.GetAdmittedImagePointer(ctx, req.RepositoryID, domain.HarnessClientClaudeCode)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !found || complete.ProjectImage == nil || pointer.ImageID != complete.ProjectImage.ID ||
-		pointer.ImageRef != complete.ProjectImage.ImageRef {
-		t.Fatalf("admitted image pointer = %+v found=%v, want the built image %+v",
-			pointer, found, complete.ProjectImage)
-	}
-}
-
 func TestOnboardPromotesPendingInstallationOnlyAfterApproval(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, t.TempDir()+"/freeside.db", store.Options{})
@@ -993,12 +451,11 @@ func TestOnboardPromotesPendingInstallationOnlyAfterApproval(t *testing.T) {
 			},
 		}},
 	}}
-	builder := &imageBuilderStub{store: st}
 	onboard := operations.Onboard{
-		Store: st, Builder: builder, Documents: documents,
+		Store: st, Bindings: appendProjectSetting, Documents: documents,
 		Auditor: workflowAuditorStub{audit: audit},
 		Now:     func() time.Time { return auditedAt }, Gate: pendingGateStub(true),
-		BaseInputs: unreadableBaseInputs, Recipe: recipeAtAnyCommit,
+		Recipe: recipeAtAnyCommit,
 		Authority: authorityStub{publish.InstallationAuthority{
 			ActiveEpoch: 3, DurableIntentRevision: 7,
 			Pending: &publish.PendingInstallationEnvelope{
@@ -1019,15 +476,7 @@ func TestOnboardPromotesPendingInstallationOnlyAfterApproval(t *testing.T) {
 			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
 			CandidateAutomationChanges: domain.AutomationChangesBlocked,
 		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-			ImageName: "test-image", RefTag: "v1",
-		},
+		NoImage: &operations.NoImageRequest{ProjectID: noImageProject, AllowedPaths: []string{"src/**"}},
 	}
 	review, err := onboard.Run(ctx, req)
 	if err != nil {
@@ -1074,100 +523,20 @@ func TestOnboardPromotesPendingInstallationOnlyAfterApproval(t *testing.T) {
 }
 
 type carryFixture struct {
-	st      *store.Store
-	dbPath  string
-	builder *imageBuilderStub
-	gate    *mutableInstallationGate
-	onboard operations.Onboard
-	req     operations.OnboardRequest
-	audit   domain.WorkflowAudit
-	first   operations.OnboardResult
+	st        *store.Store
+	dbPath    string
+	writes    *bindingWrites
+	gate      *mutableInstallationGate
+	authority *authorityStub
+	onboard   operations.Onboard
+	req       operations.OnboardRequest
+	audit     domain.WorkflowAudit
 }
 
 const (
 	carryCommitA = "0123456789012345678901234567890123456789"
 	carryCommitB = "2223456789012345678901234567890123456789"
-	carryCommitC = "3333456789012345678901234567890123456789"
 )
-
-func newReviewFixture(t *testing.T) *carryFixture {
-	t.Helper()
-	dbPath := t.TempDir() + "/freeside.db"
-	st := storetest.Open(t, dbPath, store.Options{})
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	audit := domain.WorkflowAudit{
-		Repo: "example/repo", AuditedCommitSHA: carryCommitA,
-		AuditedAt:           time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC),
-		WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-	}
-	f := &carryFixture{
-		st: st, dbPath: dbPath, builder: &imageBuilderStub{store: st},
-		gate: &mutableInstallationGate{allowed: true}, audit: audit,
-	}
-	f.onboard = operations.Onboard{
-		Store: st, Builder: f.builder, Auditor: workflowAuditorStub{audit: audit},
-		Authority: authorityStub{publish.InstallationAuthority{
-			TrustedInstallations: []publish.TrustedInstallation{{
-				RegistrationID: 11, InstallationID: 22,
-				Account: "example", AccountID: 33, RepositoryIDs: []int64{44},
-			}},
-		}},
-		Gate: f.gate, BaseInputs: bakedBaseInputs, Recipe: recipeAtAnyCommit,
-		Now: func() time.Time { return audit.AuditedAt },
-	}
-	f.req = operations.OnboardRequest{
-		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
-		BaseRef: "main",
-		Policy: operations.OnboardPolicy{
-			PRExecution: domain.PRExecutionAuditedSameRepo,
-			CommitPlan:  domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
-			CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44, CommitSHA: carryCommitA,
-			Recipe: []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-		},
-	}
-	return f
-}
-
-func (f *carryFixture) moveTip(commit string) {
-	f.audit.AuditedCommitSHA = commit
-	f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
-}
-
-func newCarryFixture(t *testing.T) *carryFixture {
-	t.Helper()
-	ctx := t.Context()
-	f := newReviewFixture(t)
-	review, err := f.onboard.Run(ctx, f.req)
-	if err != nil {
-		t.Fatalf("first review: %v", err)
-	}
-	if review.Changes != nil {
-		t.Fatalf("first review of a repository with no active profile shows changes %+v", review.Changes)
-	}
-	f.req.ApprovalDigest = review.ApprovalDigest
-	f.first, err = f.onboard.Run(ctx, f.req)
-	if err != nil || f.first.Status != "complete" || f.builder.calls != 1 {
-		t.Fatalf("first approval = %+v, %v; builder calls %d", f.first, err, f.builder.calls)
-	}
-	f.req.ApprovalDigest = ""
-	f.req.Image.CommitSHA = carryCommitB
-	f.moveTip(carryCommitB)
-	f.builder.image = domain.ProjectImage{}
-	return f
-}
 
 func (f *carryFixture) activations(t *testing.T) int {
 	t.Helper()
@@ -1185,19 +554,6 @@ func (f *carryFixture) activations(t *testing.T) int {
 	return count
 }
 
-func (f *carryFixture) pointerImage(t *testing.T) domain.Digest {
-	t.Helper()
-	var pointer domain.AdmittedImagePointer
-	if err := f.st.Read(t.Context(), func(tx *store.ReadTx) error {
-		var err error
-		pointer, _, _, err = tx.GetAdmittedImagePointer(t.Context(), f.req.RepositoryID, domain.HarnessClientClaudeCode)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return pointer.ImageID
-}
-
 func (f *carryFixture) activeDigest(t *testing.T) domain.Digest {
 	t.Helper()
 	var active domain.AutomationTrustProfile
@@ -1211,146 +567,8 @@ func (f *carryFixture) activeDigest(t *testing.T) domain.Digest {
 	return active.ProfileDigest
 }
 
-func TestOnboardCarriesApprovalAcrossSourceOnlyCommit(t *testing.T) {
-	f := newCarryFixture(t)
-	before := f.activations(t)
-	carried, err := f.onboard.Run(t.Context(), f.req)
-	if err != nil {
-		t.Fatalf("carried review: %v", err)
-	}
-	if carried.Status != "complete" || !carried.Carried || carried.Changes != nil {
-		t.Fatalf("carried review = status %q carried %t changes %+v", carried.Status, carried.Carried, carried.Changes)
-	}
-	if f.builder.calls != 1 {
-		t.Fatalf("carried review built an image; builder calls = %d", f.builder.calls)
-	}
-	if carried.ProjectImage == nil || carried.ProjectImage.ID != f.first.ProjectImage.ID ||
-		f.pointerImage(t) != f.first.ProjectImage.ID {
-		t.Fatalf("carried image = %+v, want the admitted %s", carried.ProjectImage, f.first.ProjectImage.ID)
-	}
-	if carried.ImageRequest.CommitSHA != carryCommitB ||
-		carried.Profile.ProfileDigest != f.first.Profile.ProfileDigest {
-		t.Fatalf("carried review binds commit %s profile %s", carried.ImageRequest.CommitSHA, carried.Profile.ProfileDigest)
-	}
-	if got := f.activations(t); got != before+1 {
-		t.Fatalf("activation rows = %d, want %d", got, before+1)
-	}
-}
-
-func TestOnboardReviewNamesWhatTheApprovalDoesNotCover(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mutate func(*carryFixture)
-		want   func(operations.OnboardChange) bool
-	}{
-		{"audited privilege", func(f *carryFixture) {
-			f.audit.OIDCAvailable = true
-			f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
-		}, func(c operations.OnboardChange) bool {
-			return c.Field == "allow_oidc" && string(c.Approved) == "false" && string(c.Proposed) == "true"
-		}},
-		{"recipe", func(f *carryFixture) {
-			f.req.Image.Recipe = []byte(`{"commands":[["npm","run","check"]],"capture":"none"}`)
-		}, func(c operations.OnboardChange) bool { return c.Field == "image.recipe_digest" }},
-		{"manifests", func(f *carryFixture) {
-			f.onboard.BaseInputs = func(
-				ctx context.Context, commit string, layout domain.ProjectImageInputLayout,
-			) (domain.ProjectImageBaseInputs, error) {
-				inputs, err := bakedBaseInputs(ctx, commit, layout)
-				inputs.PackageLockSHA256 = strings.Repeat("3", 64)
-				return inputs, err
-			}
-		}, func(c operations.OnboardChange) bool {
-			return strings.Contains(c.Reason, "package-lock.json at the base differs")
-		}},
-		{"unreadable commit", func(f *carryFixture) {
-			f.onboard.BaseInputs = unreadableBaseInputs
-		}, func(c operations.OnboardChange) bool {
-			return strings.Contains(c.Reason, "checkout lacks the commit")
-		}},
-		{"toolchain directory", func(f *carryFixture) {
-			f.req.Image.GoModuleDir = "daemon"
-		}, func(c operations.OnboardChange) bool {
-			return strings.Contains(c.Reason, `the request declares "daemon"`)
-		}},
-		{"pending installation", func(f *carryFixture) {
-			f.onboard.Authority = authorityStub{publish.InstallationAuthority{
-				ActiveEpoch: 3, DurableIntentRevision: 7,
-				Pending: &publish.PendingInstallationEnvelope{
-					ActiveEpoch: 3, DurableIntentRevision: 7, RegistrationID: 11,
-					ExpectedAccount: "example", ExpectedAccountID: 33,
-					CurrentRepositoryIDs: []int64{}, ExpectedRepositoryIDs: []int64{44},
-					RequiredRepositoryMode: "selected", ExpiresAt: f.audit.AuditedAt.Add(time.Hour),
-				},
-			}}
-			f.onboard.Gate = pendingGateStub(true)
-		}, func(c operations.OnboardChange) bool { return strings.Contains(c.Reason, "pending intent") }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newCarryFixture(t)
-			tc.mutate(f)
-			before := f.activations(t)
-			review, err := f.onboard.Run(t.Context(), f.req)
-			if err != nil {
-				t.Fatalf("review: %v", err)
-			}
-			if review.Status != "review_required" || review.Carried || !slices.ContainsFunc(review.Changes, tc.want) {
-				t.Fatalf("review = status %q carried %t changes %+v", review.Status, review.Carried, review.Changes)
-			}
-			if got := f.activations(t); got != before || f.builder.calls != 1 {
-				t.Fatalf("activation rows %d (want %d), builder calls %d (want 1)", got, before, f.builder.calls)
-			}
-		})
-	}
-}
-
-func TestOnboardDoesNotCarryAnotherBinarysImage(t *testing.T) {
-	f := newCarryFixture(t)
-	ctx := t.Context()
-	environment := stubProjectImageEnvironment()
-	environment.PreparationDigest = domain.Digest("sha256:" + strings.Repeat("9", 64))
-	var pointed domain.ProjectImage
-	if err := f.st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		_, pointed, _, err = tx.GetAdmittedImagePointer(ctx, f.req.RepositoryID, domain.HarnessClientClaudeCode)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	stale, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: pointed.Repository, RepositoryID: pointed.RepositoryID,
-		CommitSHA: f.req.Image.CommitSHA, RecipeDigest: pointed.RecipeDigest,
-		PreparationCommand: pointed.PreparationCommand, BaseImageRef: pointed.BaseImageRef,
-		ImageRef: domain.ImageRef(strings.Replace(
-			string(pointed.ImageRef), strings.Repeat("b", 64), strings.Repeat("c", 64), 1)),
-		Environment: environment,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		if err := tx.RecordProjectImage(ctx, stale); err != nil {
-			return err
-		}
-		return tx.AdvanceAdmittedImagePointer(ctx, domain.AdmittedImagePointer{
-			RepositoryID: stale.RepositoryID, Repository: stale.Repository,
-			Harness: domain.HarnessClientClaudeCode, ImageID: stale.ID, ImageRef: stale.ImageRef,
-			AdvancedAt: f.audit.AuditedAt,
-		})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	review, err := f.onboard.Run(ctx, f.req)
-	if err != nil || review.Status != "review_required" || review.Carried ||
-		!slices.ContainsFunc(review.Changes, func(c operations.OnboardChange) bool {
-			return strings.Contains(c.Reason, "this binary's toolchain")
-		}) {
-		t.Fatalf("review over another binary's image = %+v, %v", review, err)
-	}
-}
-
 func TestOnboardCarryRechecksTheTrustedInstallation(t *testing.T) {
-	f := newCarryFixture(t)
+	f := newApprovedFixture(t)
 	f.gate.allowed = false
 	before := f.activations(t)
 	if _, err := f.onboard.Run(t.Context(), f.req); err == nil ||
@@ -1362,199 +580,20 @@ func TestOnboardCarryRechecksTheTrustedInstallation(t *testing.T) {
 	}
 }
 
-func TestOnboardApprovalReusesAServingImage(t *testing.T) {
-	approve := func(t *testing.T, f *carryFixture) operations.OnboardResult {
-		t.Helper()
-		review, err := f.onboard.Run(t.Context(), f.req)
-		if err != nil || review.Status != "review_required" {
-			t.Fatalf("review = %+v, %v", review, err)
-		}
-		f.req.ApprovalDigest = review.ApprovalDigest
-		complete, err := f.onboard.Run(t.Context(), f.req)
-		if err != nil || complete.Status != "complete" || complete.Carried {
-			t.Fatalf("approval = %+v, %v", complete, err)
-		}
-		if f.activeDigest(t) != review.Profile.ProfileDigest {
-			t.Fatalf("active profile = %s, want the approved %s", f.activeDigest(t), review.Profile.ProfileDigest)
-		}
-		return complete
-	}
-	t.Run("serving image", func(t *testing.T) {
-		f := newCarryFixture(t)
-		f.req.Policy.CommitPlan = domain.CommitPlanPlanPreferred
-		complete := approve(t, f)
-		if f.builder.calls != 1 || complete.ProjectImage.ID != f.first.ProjectImage.ID ||
-			f.pointerImage(t) != f.first.ProjectImage.ID {
-			t.Fatalf("approval built %d image(s) and returned %s, want the admitted %s",
-				f.builder.calls-1, complete.ProjectImage.ID, f.first.ProjectImage.ID)
-		}
-	})
-	t.Run("moved destination", func(t *testing.T) {
-		f := newCarryFixture(t)
-		f.req.Image.ImageName = "moved-image"
-		complete := approve(t, f)
-		if f.builder.calls != 2 || complete.ProjectImage.CommitSHA != carryCommitB ||
-			f.pointerImage(t) != complete.ProjectImage.ID {
-			t.Fatalf("approval at a moved destination: builder calls %d, image %+v, pointer %s",
-				f.builder.calls, complete.ProjectImage, f.pointerImage(t))
-		}
-	})
-}
-
-func TestOnboardNamesTheMovedTip(t *testing.T) {
-	f := newCarryFixture(t)
-	f.req.Image.CommitSHA = carryCommitA
-	_, err := f.onboard.Run(t.Context(), f.req)
-	var moved *operations.MovedTipError
-	if !errors.As(err, &moved) || moved.Tip != carryCommitB || moved.Commit != carryCommitA {
-		t.Fatalf("stale commit error = %v, want MovedTipError{%s, %s}", err, carryCommitB, carryCommitA)
-	}
-}
-
-func TestOnboardApprovalAppliesAtAMovedTip(t *testing.T) {
-	t.Run("first onboarding builds at the tip", func(t *testing.T) {
-		f := newReviewFixture(t)
-		review, err := f.onboard.Run(t.Context(), f.req)
-		if err != nil || review.Status != "review_required" {
-			t.Fatalf("review = %+v, %v", review, err)
-		}
-		f.req.ApprovalDigest = review.ApprovalDigest
-		f.moveTip(carryCommitB)
-		complete, err := f.onboard.Run(t.Context(), f.req)
-		if err != nil || complete.Status != "complete" || complete.Carried {
-			t.Fatalf("approval at a moved tip = %+v, %v", complete, err)
-		}
-		if f.builder.calls != 1 || complete.ProjectImage == nil ||
-			complete.ProjectImage.CommitSHA != carryCommitB ||
-			f.pointerImage(t) != complete.ProjectImage.ID {
-			t.Fatalf("approval built %d image(s), image %+v, pointer %s; want one build at the tip",
-				f.builder.calls, complete.ProjectImage, f.pointerImage(t))
-		}
-		assertAppliedAtTip(t, f, review, complete, carryCommitA, carryCommitB)
-	})
-	t.Run("an onboarded repository reuses the serving image", func(t *testing.T) {
-		f := newCarryFixture(t)
-		f.req.Policy.CommitPlan = domain.CommitPlanPlanPreferred
-		review, err := f.onboard.Run(t.Context(), f.req)
-		if err != nil || review.Status != "review_required" {
-			t.Fatalf("review = %+v, %v", review, err)
-		}
-		f.req.ApprovalDigest = review.ApprovalDigest
-		f.moveTip(carryCommitC)
-		complete, err := f.onboard.Run(t.Context(), f.req)
-		if err != nil || complete.Status != "complete" || complete.Carried {
-			t.Fatalf("approval at a moved tip = %+v, %v", complete, err)
-		}
-		if f.builder.calls != 1 || complete.ProjectImage == nil ||
-			complete.ProjectImage.ID != f.first.ProjectImage.ID ||
-			f.pointerImage(t) != f.first.ProjectImage.ID {
-			t.Fatalf("approval built %d image(s) and returned %+v, want the admitted %s",
-				f.builder.calls-1, complete.ProjectImage, f.first.ProjectImage.ID)
-		}
-		assertAppliedAtTip(t, f, review, complete, carryCommitB, carryCommitC)
-	})
-}
-
-func assertAppliedAtTip(
-	t *testing.T, f *carryFixture, review, complete operations.OnboardResult, reviewed, tip string,
-) {
-	t.Helper()
-	if complete.ImageRequest.CommitSHA != tip || complete.ReviewedCommitSHA != reviewed ||
-		complete.ApprovalDigest != review.ApprovalDigest {
-		t.Fatalf("approval at a moved tip names image commit %s, reviewed commit %s, digest %s; "+
-			"want %s, %s, %s", complete.ImageRequest.CommitSHA, complete.ReviewedCommitSHA,
-			complete.ApprovalDigest, tip, reviewed, review.ApprovalDigest)
-	}
-	if review.ReviewedCommitSHA != "" {
-		t.Fatalf("review names reviewed commit %s, want none", review.ReviewedCommitSHA)
-	}
-	if got := f.activeDigest(t); got != review.Profile.ProfileDigest {
-		t.Fatalf("active profile = %s, want the approved %s", got, review.Profile.ProfileDigest)
-	}
-}
-
-func TestOnboardApprovalRefusesAMovedTipThatChangedWhatItCovers(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mutate func(*testing.T, *carryFixture)
-		want   func(operations.OnboardChange) bool
-	}{
-		{"workflow audit", func(t *testing.T, f *carryFixture) {
-			evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-				`{"version":"freeside-workflow-audit/v2","repo":"example/repo","workflows":["ci.yml"]}`,
-			))
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.audit.WorkflowAuditDigest, f.audit.Evidence = evidence.Digest(), &evidence
-			f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
-		}, func(c operations.OnboardChange) bool { return c.Field == "workflow_audit_digest" }},
-		{"recipe", func(_ *testing.T, f *carryFixture) {
-			f.onboard.Recipe = func(context.Context, string) ([]byte, error) {
-				return []byte(`{"commands":[["npm","run","check"]],"capture":"none"}`), nil
-			}
-		}, func(c operations.OnboardChange) bool { return c.Field == "image.recipe_digest" }},
-		{"unreadable recipe", func(_ *testing.T, f *carryFixture) {
-			f.onboard.Recipe = func(context.Context, string) ([]byte, error) {
-				return nil, errors.New("checkout lacks the commit")
-			}
-		}, func(c operations.OnboardChange) bool {
-			return strings.Contains(c.Reason, "recipe at the tip "+carryCommitB) &&
-				strings.Contains(c.Reason, "checkout lacks the commit")
-		}},
-		{"onboarding flag", func(_ *testing.T, f *carryFixture) {
-			f.req.Policy.CommitPlan = domain.CommitPlanPlanPreferred
-		}, func(c operations.OnboardChange) bool {
-			return strings.Contains(c.Reason, "does not match the review recomputed at the tip")
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newReviewFixture(t)
-			review, err := f.onboard.Run(t.Context(), f.req)
-			if err != nil {
-				t.Fatalf("review: %v", err)
-			}
-			f.req.ApprovalDigest = review.ApprovalDigest
-			f.moveTip(carryCommitB)
-			tc.mutate(t, f)
-			_, err = f.onboard.Run(t.Context(), f.req)
-			var moved *operations.MovedTipError
-			if !errors.As(err, &moved) || moved.Tip != carryCommitB || moved.Commit != carryCommitA ||
-				!slices.ContainsFunc(moved.Changes, tc.want) {
-				t.Fatalf("approval at a changed tip: err = %v, changes %+v", err, changesOf(moved))
-			}
-			if f.builder.calls != 0 || f.activations(t) != 0 {
-				t.Fatalf("refused approval built %d image(s) and left %d activation(s)",
-					f.builder.calls, f.activations(t))
-			}
-		})
-	}
-}
-
-func TestOnboardRefusedMovedTipApprovalLeavesTheIntentPending(t *testing.T) {
+func TestOnboardRefusedApprovalLeavesTheIntentPending(t *testing.T) {
 	f := newPendingFixture(t)
 	audit := f.onboard.Auditor.(workflowAuditorStub).audit
-	audit.AuditedCommitSHA = carryCommitB
+	audit.AuditedCommitSHA, audit.OIDCAvailable = carryCommitB, true
 	f.onboard.Auditor = workflowAuditorStub{audit: audit}
-	f.onboard.Recipe = func(context.Context, string) ([]byte, error) {
-		return []byte(`{"commands":[["npm","run","check"]],"capture":"none"}`), nil
-	}
 	_, err := f.onboard.Run(t.Context(), f.req)
-	var moved *operations.MovedTipError
-	if !errors.As(err, &moved) || len(moved.Changes) == 0 {
-		t.Fatalf("approval at a tip with a changed recipe: err = %v", err)
+	var changed *operations.AuthorityChangedError
+	if !errors.As(err, &changed) || len(changed.Changes) == 0 {
+		t.Fatalf("approval at a tip with a changed audit: err = %v", err)
 	}
-	if f.trusted() || f.builder.calls != 0 || f.activeProfile(t) {
-		t.Fatalf("refused approval: trusted %t, builds %d, active profile %t",
-			f.trusted(), f.builder.calls, f.activeProfile(t))
+	if f.trusted() || f.writes.calls != 0 || f.activeProfile(t) {
+		t.Fatalf("refused approval: trusted %t, settings writes %d, active profile %t",
+			f.trusted(), f.writes.calls, f.activeProfile(t))
 	}
-}
-
-func changesOf(moved *operations.MovedTipError) []operations.OnboardChange {
-	if moved == nil {
-		return nil
-	}
-	return moved.Changes
 }
 
 func (s *documentStoreStub) InstallationAuthority(
@@ -1622,7 +661,7 @@ func (a hookedAuditor) Audit(context.Context, string, string) (domain.WorkflowAu
 type pendingFixture struct {
 	st        *store.Store
 	documents *documentStoreStub
-	builder   *imageBuilderStub
+	writes    *bindingWrites
 	now       time.Time
 	expiresAt time.Time
 	onboard   operations.Onboard
@@ -1654,7 +693,7 @@ func newPendingFixture(t *testing.T) *pendingFixture {
 	unassigned := int64(0)
 	f := &pendingFixture{
 		st: st, now: auditedAt, expiresAt: auditedAt.Add(time.Hour),
-		builder: &imageBuilderStub{store: st},
+		writes: &bindingWrites{},
 	}
 	f.documents = &documentStoreStub{document: publish.InstallationAuthorityDocument{
 		Version: 1,
@@ -1672,10 +711,10 @@ func newPendingFixture(t *testing.T) *pendingFixture {
 		}},
 	}}
 	f.onboard = operations.Onboard{
-		Store: st, Builder: f.builder, Documents: f.documents, Authority: f.documents,
+		Store: st, Bindings: f.writes.append, Documents: f.documents, Authority: f.documents,
 		Auditor: workflowAuditorStub{audit: audit},
 		Now:     func() time.Time { return f.now }, Gate: pendingGateStub(true),
-		BaseInputs: unreadableBaseInputs, Recipe: recipeAtAnyCommit,
+		Recipe: recipeAtAnyCommit,
 	}
 	f.req = operations.OnboardRequest{
 		Repository: "example/repo", RepositoryID: 44, RegistrationID: 11,
@@ -1686,15 +725,7 @@ func newPendingFixture(t *testing.T) *pendingFixture {
 			ReviewMode: domain.ReviewFreesideInvoked, ReviewConfig: "sha256:review",
 			CandidateAutomationChanges: domain.AutomationChangesBlocked,
 		},
-		Image: projectimage.Request{
-			Repository: "example/repo", RepositoryID: 44,
-			CommitSHA: "0123456789012345678901234567890123456789",
-			Recipe:    []byte(`{"commands":[["npm","test"]],"capture":"none"}`),
-			BaseImageRef: domain.ImageRef(
-				"ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("a", 64)),
-			BaseBuildRef: "local/base:v1", LocalRegistryPort: 5100,
-			ImageName: "test-image", RefTag: "v1",
-		},
+		NoImage: &operations.NoImageRequest{ProjectID: noImageProject, AllowedPaths: []string{"src/**"}},
 	}
 	review, err := f.onboard.Run(ctx, f.req)
 	if err != nil {
@@ -1726,35 +757,35 @@ func (f *pendingFixture) activeProfile(t *testing.T) bool {
 	return err == nil
 }
 
-func TestOnboardPromotesBeforeBuildSoTheBuildCanOutlastTheIntent(t *testing.T) {
+func TestOnboardPromotesBeforeTheSettingsWriteSoItCanOutlastTheIntent(t *testing.T) {
 	f := newPendingFixture(t)
-	f.builder.onBuild = func() error {
+	f.writes.before = func() error {
 		if !f.trusted() {
-			t.Error("the build started before the installation was promoted")
+			t.Error("the settings were written before the installation was promoted")
 		}
 		f.now = f.expiresAt.Add(13 * time.Minute)
 		return nil
 	}
 	result, err := f.onboard.Run(t.Context(), f.req)
 	if err != nil {
-		t.Fatalf("approval whose build outlasted the intent: %v", err)
+		t.Fatalf("approval whose settings write outlasted the intent: %v", err)
 	}
-	if result.Status != "complete" || f.builder.calls != 1 || !f.trusted() || !f.activeProfile(t) {
-		t.Fatalf("status %q, builds %d, trusted %t, active %t",
-			result.Status, f.builder.calls, f.trusted(), f.activeProfile(t))
+	if result.Status != "complete" || f.writes.calls != 1 || !f.trusted() || !f.activeProfile(t) {
+		t.Fatalf("status %q, settings writes %d, trusted %t, active %t",
+			result.Status, f.writes.calls, f.trusted(), f.activeProfile(t))
 	}
 }
 
-func TestOnboardWithAProfilePromotesAfterTheImage(t *testing.T) {
+func TestOnboardWithAProfilePromotesAfterTheSettingsWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		seedRepo  string
-		buildErr  error
+		writeErr  error
 		wantTrust bool
 	}{
-		{name: "build succeeds", wantTrust: true},
-		{name: "build fails", buildErr: errors.New("build failed")},
-		{name: "profile under another spelling", seedRepo: "Example/Repo", buildErr: errors.New("build failed")},
+		{name: "write succeeds", wantTrust: true},
+		{name: "write fails", writeErr: errors.New("write failed")},
+		{name: "profile under another spelling", seedRepo: "Example/Repo", writeErr: errors.New("write failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPendingFixture(t)
@@ -1787,15 +818,15 @@ func TestOnboardWithAProfilePromotesAfterTheImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.req.ApprovalDigest = review.ApprovalDigest
-			f.builder.onBuild = func() error {
+			f.writes.before = func() error {
 				if f.trusted() {
-					t.Error("a repository with a profile promoted before its build")
+					t.Error("a repository with a profile promoted before its settings write")
 				}
-				return tc.buildErr
+				return tc.writeErr
 			}
 			_, err = f.onboard.Run(ctx, f.req)
-			if (err == nil) != (tc.buildErr == nil) {
-				t.Fatalf("approval error = %v, want build error %v", err, tc.buildErr)
+			if (err == nil) != (tc.writeErr == nil) {
+				t.Fatalf("approval error = %v, want write error %v", err, tc.writeErr)
 			}
 			if f.trusted() != tc.wantTrust {
 				t.Fatalf("trusted = %t, want %t", f.trusted(), tc.wantTrust)
@@ -1808,7 +839,7 @@ func TestOnboardWithAProfilePromotesAfterTheImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := previous.Profile.ProfileDigest
-			if tc.buildErr == nil {
+			if tc.writeErr == nil {
 				want = review.Profile.ProfileDigest
 			}
 			if active.ProfileDigest != want {
@@ -1818,17 +849,17 @@ func TestOnboardWithAProfilePromotesAfterTheImage(t *testing.T) {
 	}
 }
 
-func TestOnboardFailedBuildAfterPromotionLeavesNoActiveProfile(t *testing.T) {
+func TestOnboardFailedSettingsWriteAfterPromotionLeavesNoActiveProfile(t *testing.T) {
 	f := newPendingFixture(t)
-	f.builder.onBuild = func() error { return errors.New("build failed") }
+	f.writes.before = func() error { return errors.New("write failed") }
 	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
-		t.Fatal("approval succeeded with a failed build")
+		t.Fatal("approval succeeded with a failed settings write")
 	}
 	if !f.trusted() {
-		t.Fatalf("promotion did not survive the failed build: %+v", f.documents.document.Registrations[0])
+		t.Fatalf("promotion did not survive the failed settings write: %+v", f.documents.document.Registrations[0])
 	}
 	if f.activeProfile(t) {
-		t.Fatal("a failed build left an active trust profile")
+		t.Fatal("a failed settings write left an active trust profile")
 	}
 }
 
@@ -1838,9 +869,9 @@ func TestOnboardWaitsBoundedForThePromotedBindingsCoverage(t *testing.T) {
 		gate := &coverageGate{}
 		gate.covered = func() bool { return gate.reads > 3 }
 		f.onboard.Gate = gate
-		f.builder.onBuild = func() error {
+		f.writes.before = func() error {
 			if gate.reads <= 3 {
-				t.Error("the build started before the janitor covered the promoted binding")
+				t.Error("the settings were written before the janitor covered the promoted binding")
 			}
 			return nil
 		}
@@ -1849,8 +880,8 @@ func TestOnboardWaitsBoundedForThePromotedBindingsCoverage(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		if f.builder.calls != 1 || !f.activeProfile(t) {
-			t.Fatalf("builds %d, active %t", f.builder.calls, f.activeProfile(t))
+		if f.writes.calls != 1 || !f.activeProfile(t) {
+			t.Fatalf("settings writes %d, active %t", f.writes.calls, f.activeProfile(t))
 		}
 	})
 	t.Run("never covered", func(t *testing.T) {
@@ -1867,8 +898,8 @@ func TestOnboardWaitsBoundedForThePromotedBindingsCoverage(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "did not cover repository 44") {
 			t.Fatalf("error = %v, want the coverage bound", err)
 		}
-		if f.builder.calls != 0 || !f.trusted() || f.activeProfile(t) {
-			t.Fatalf("builds %d, trusted %t, active %t", f.builder.calls, f.trusted(), f.activeProfile(t))
+		if f.writes.calls != 0 || !f.trusted() || f.activeProfile(t) {
+			t.Fatalf("settings writes %d, trusted %t, active %t", f.writes.calls, f.trusted(), f.activeProfile(t))
 		}
 	})
 }
@@ -1904,9 +935,9 @@ func TestOnboardNamesTheExpiredIntent(t *testing.T) {
 			if !reflect.DeepEqual(*expired, want) {
 				t.Fatalf("expired = %+v, want %+v", *expired, want)
 			}
-			if f.trusted() || f.builder.calls != 0 || f.activeProfile(t) {
-				t.Fatalf("expired intent: trusted %t, builds %d, active %t",
-					f.trusted(), f.builder.calls, f.activeProfile(t))
+			if f.trusted() || f.writes.calls != 0 || f.activeProfile(t) {
+				t.Fatalf("expired intent: trusted %t, settings writes %d, active %t",
+					f.trusted(), f.writes.calls, f.activeProfile(t))
 			}
 		})
 	}
@@ -1949,44 +980,64 @@ func TestOnboardNoImageBindingFailureLeavesNoInactiveProfile(t *testing.T) {
 	f.requireNothingWritten(t, "a failed recipe binding")
 }
 
-type accountRespelledAfterBuild struct {
-	builder *imageBuilderStub
-}
-
-func (a accountRespelledAfterBuild) InstallationAuthority(
-	context.Context, int64,
-) (publish.InstallationAuthority, error) {
-	account := "example"
-	if a.builder.calls > 0 {
-		account = "EXAMPLE"
-	}
-	return publish.InstallationAuthority{
-		TrustedInstallations: []publish.TrustedInstallation{{
-			RegistrationID: 11, InstallationID: 22,
-			Account: account, AccountID: 33, RepositoryIDs: []int64{44},
-		}},
-	}, nil
-}
-
 func TestOnboardActivationAcceptsTheSameAccountInAnotherCase(t *testing.T) {
-	f := newReviewFixture(t)
-	f.onboard.Authority = accountRespelledAfterBuild{builder: f.builder}
+	f := newNoImageFixture(t)
 	review, err := f.onboard.Run(t.Context(), f.req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.req.ApprovalDigest = review.ApprovalDigest
+	f.writes.before = func() error {
+		f.trustInstallation("EXAMPLE")
+		return nil
+	}
 	result, err := f.onboard.Run(t.Context(), f.req)
-	if err != nil || result.Status != "complete" || f.builder.calls != 1 {
-		t.Fatalf("approval = %+v, %v; builder calls %d", result, err, f.builder.calls)
+	if err != nil || result.Status != "complete" || f.writes.calls != 1 {
+		t.Fatalf("approval = %+v, %v; settings writes %d", result, err, f.writes.calls)
 	}
 	if got := f.activations(t); got != 1 {
 		t.Fatalf("activations = %d, want 1", got)
 	}
 }
 
+func TestOnboardActivationRechecksTheTrustedInstallation(t *testing.T) {
+	f := newNoImageFixture(t)
+	review, err := f.onboard.Run(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.req.ApprovalDigest = review.ApprovalDigest
+	f.writes.before = func() error {
+		f.authority.authority.TrustedInstallations = nil
+		return nil
+	}
+	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
+		t.Fatal("onboard activated trust after the installation was withdrawn during the settings write")
+	}
+	if got := f.activations(t); got != 0 {
+		t.Fatalf("activations = %d, want 0", got)
+	}
+}
+
+func TestOnboardRefusesAnImageRequestBeforeAnyWrite(t *testing.T) {
+	f := newNoImageFixture(t)
+	f.req.NoImage = nil
+	f.onboard.Auditor = hookedAuditor{audit: f.audit, during: func() { t.Error("an image request was audited") }}
+	f.onboard.Authority = failingAuthority{t: t}
+	for _, digest := range []domain.Digest{"", pinnedImageApproval} {
+		f.req.ApprovalDigest = digest
+		if _, err := f.onboard.Run(t.Context(), f.req); !errors.Is(err, operations.ErrImageOnboardingRetired) {
+			t.Fatalf("image request with digest %q = %v, want %v", digest, err, operations.ErrImageOnboardingRetired)
+		}
+	}
+	f.requireNothingWritten(t, "an image request")
+	if got := f.recordedProfiles(t); got != 0 {
+		t.Fatalf("an image request recorded %d profile(s)", got)
+	}
+}
+
 func TestOnboardReviewOfAnUnreadableActiveProfileShowsAChange(t *testing.T) {
-	f := newCarryFixture(t)
+	f := newApprovedFixture(t)
 	raw, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -2013,7 +1064,7 @@ func TestOnboardReviewOfAnUnreadableActiveProfileShowsAChange(t *testing.T) {
 }
 
 func TestOnboardReviewChangesLeaveOutTheProfileDigest(t *testing.T) {
-	f := newCarryFixture(t)
+	f := newApprovedFixture(t)
 	f.req.Policy.ReviewConfig = "sha256:review-revised"
 	review, err := f.onboard.Run(t.Context(), f.req)
 	if err != nil {
@@ -2026,15 +1077,6 @@ func TestOnboardReviewChangesLeaveOutTheProfileDigest(t *testing.T) {
 	if slices.Contains(fields, "profile_digest") || !slices.Contains(fields, "review") {
 		t.Fatalf("changed fields = %v, want review and no profile_digest", fields)
 	}
-}
-
-func TestOnboardRefusesARequestNamingBothAnImageAndNoImage(t *testing.T) {
-	f := newNoImageFixture(t)
-	f.req.Image = newReviewFixture(t).req.Image
-	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
-		t.Fatal("a request naming both a project image and no image was reviewed")
-	}
-	f.requireNothingWritten(t, "a request naming both a project image and no image")
 }
 
 func TestOnboardCountsAProfileThatNoLongerReconstructsAsProfiled(t *testing.T) {
@@ -2074,42 +1116,23 @@ func TestOnboardCountsAProfileThatNoLongerReconstructsAsProfiled(t *testing.T) {
 		t.Fatal(err)
 	}
 	damaged := storetest.Open(t, path, store.Options{})
-	f.st, f.onboard.Store, f.builder.store = damaged, damaged, damaged
+	f.st, f.onboard.Store = damaged, damaged
 	review, err := f.onboard.Run(ctx, older)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.req.ApprovalDigest = review.ApprovalDigest
-	f.builder.onBuild = func() error {
+	f.writes.before = func() error {
 		if f.trusted() {
-			t.Error("promoted before the build while a stored profile no longer reconstructs")
+			t.Error("promoted before the settings write while a stored profile no longer reconstructs")
 		}
 		return nil
 	}
 	if _, err := f.onboard.Run(ctx, f.req); err != nil {
 		t.Fatal(err)
 	}
-	if !f.trusted() || f.builder.calls != 1 {
-		t.Fatalf("trusted %t, builds %d; want promoted after one build", f.trusted(), f.builder.calls)
-	}
-}
-
-func TestOnboardMovedTipApprovalWithNoAuditAtTheReviewedCommitNamesOnlyTheDigest(t *testing.T) {
-	t.Parallel()
-	f := newReviewFixture(t)
-	f.req.ApprovalDigest = domain.Digest("sha256:" + strings.Repeat("b", 64))
-	f.moveTip(carryCommitB)
-	_, err := f.onboard.Run(t.Context(), f.req)
-	var moved *operations.MovedTipError
-	if !errors.As(err, &moved) || moved.Tip != carryCommitB || moved.Commit != carryCommitA {
-		t.Fatalf("approval with no reviewed audit: err = %v, changes %+v", err, changesOf(moved))
-	}
-	if len(moved.Changes) != 1 || moved.Changes[0].Field != "" ||
-		!strings.Contains(moved.Changes[0].Reason, "does not match the review recomputed at the tip") {
-		t.Fatalf("changes = %+v, want only the approval digest's reason", moved.Changes)
-	}
-	if f.builder.calls != 0 || f.activations(t) != 0 {
-		t.Fatalf("refused approval built %d image(s) and left %d activation(s)", f.builder.calls, f.activations(t))
+	if !f.trusted() || f.writes.calls != 1 {
+		t.Fatalf("trusted %t, settings writes %d; want promoted after one settings write", f.trusted(), f.writes.calls)
 	}
 }
 
@@ -2158,7 +1181,7 @@ func TestOnboardProposesEveryPrivilegeTheAuditAttests(t *testing.T) {
 		"artifact consumers":    func(a *domain.WorkflowAudit) { a.ArtifactConsumers = true },
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newReviewFixture(t)
+			f := newNoImageFixture(t)
 			grant(&f.audit)
 			f.onboard.Auditor = workflowAuditorStub{audit: f.audit}
 			review, err := f.onboard.Run(t.Context(), f.req)
@@ -2167,98 +1190,6 @@ func TestOnboardProposesEveryPrivilegeTheAuditAttests(t *testing.T) {
 			}
 			if got, want := privilegesOfProfile(review.Profile), privilegesOfAudit(f.audit); got != want {
 				t.Fatalf("proposed privileges = %+v, want the audit's %+v", got, want)
-			}
-		})
-	}
-}
-
-func TestOnboardBuildRecordsTheProfileInactiveBesideTheAdvancedImagePointer(t *testing.T) {
-	f := newReviewFixture(t)
-	review, err := f.onboard.Run(t.Context(), f.req)
-	if err != nil || review.Status != "review_required" {
-		t.Fatalf("review = %+v, %v", review, err)
-	}
-	f.req.ApprovalDigest = review.ApprovalDigest
-	f.builder.afterBuild = func() { f.gate.allowed = false }
-	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
-		t.Fatal("onboard activated after the grant changed during the build")
-	}
-	if f.builder.calls != 1 || f.builder.image.ID == "" {
-		t.Fatalf("builder calls = %d, image %+v; want one recorded build", f.builder.calls, f.builder.image)
-	}
-	if got := f.pointerImage(t); got != f.builder.image.ID {
-		t.Fatalf("admitted image pointer = %q, want the built image %q", got, f.builder.image.ID)
-	}
-	if got := f.recordedProfiles(t); got != 1 {
-		t.Fatalf("recorded profiles = %d, want the approved profile recorded", got)
-	}
-	if got := f.activations(t); got != 0 {
-		t.Fatalf("activations = %d, want the recorded profile inactive", got)
-	}
-}
-
-func TestOnboardReusesAnImageOnlyByTheRequestedCommitsInputs(t *testing.T) {
-	driftedLock := strings.Repeat("3", 64)
-	for name, test := range map[string]struct {
-		driftAt string
-		carried bool
-	}{
-		"inputs at the requested commit are the baked ones": {driftAt: carryCommitA, carried: true},
-		"inputs at the requested commit drifted":            {driftAt: carryCommitB, carried: false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newCarryFixture(t)
-			f.onboard.BaseInputs = func(
-				ctx context.Context, commit string, layout domain.ProjectImageInputLayout,
-			) (domain.ProjectImageBaseInputs, error) {
-				inputs, err := bakedBaseInputs(ctx, commit, layout)
-				if commit == test.driftAt {
-					inputs.PackageLockSHA256 = driftedLock
-				}
-				return inputs, err
-			}
-			review, err := f.onboard.Run(t.Context(), f.req)
-			if err != nil {
-				t.Fatalf("review: %v", err)
-			}
-			if review.Carried != test.carried {
-				t.Fatalf("review carried = %t, want %t (changes %+v)", review.Carried, test.carried, review.Changes)
-			}
-		})
-	}
-}
-
-func TestOnboardMovedTipApprovalReadsTheRecipeAtTheTip(t *testing.T) {
-	reviewed := []byte(`{"commands":[["npm","test"]],"capture":"none"}`)
-	other := []byte(`{"commands":[["npm","run","check"]],"capture":"none"}`)
-	for name, test := range map[string]struct {
-		atReviewed, atTip []byte
-		applies           bool
-	}{
-		"tip keeps the reviewed recipe": {atReviewed: other, atTip: reviewed, applies: true},
-		"tip changed the recipe":        {atReviewed: reviewed, atTip: other, applies: false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newReviewFixture(t)
-			review, err := f.onboard.Run(t.Context(), f.req)
-			if err != nil || review.Status != "review_required" {
-				t.Fatalf("review = %+v, %v", review, err)
-			}
-			f.req.ApprovalDigest = review.ApprovalDigest
-			f.moveTip(carryCommitB)
-			f.onboard.Recipe = func(_ context.Context, commit string) ([]byte, error) {
-				switch commit {
-				case carryCommitA:
-					return test.atReviewed, nil
-				case carryCommitB:
-					return test.atTip, nil
-				}
-				return nil, errors.New("no such commit")
-			}
-			_, err = f.onboard.Run(t.Context(), f.req)
-			var moved *operations.MovedTipError
-			if applied := err == nil; applied != test.applies || (!test.applies && !errors.As(err, &moved)) {
-				t.Fatalf("approval at a moved tip: err = %v, want applied=%t", err, test.applies)
 			}
 		})
 	}

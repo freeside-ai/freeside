@@ -1594,8 +1594,7 @@ checksums for macOS arm64, Linux x64, and Linux arm64. Before any step runs,
 1. The command in `GOLANGCI_LINT`, `SHELLCHECK`, or `VACUUM`, when set. It
    runs as given, with no version check. CI uses these for the binaries it
    downloads.
-2. The binary on `PATH`, when it reports the pinned version. Project-image
-   rooms use this one, because they have the tools but no mise.
+2. The binary on `PATH`, when it reports the pinned version.
 3. The pinned release from mise, which installs it on first use
    (`MISE_LOCKED=1 mise install <tool>`). That needs the network once per
    host.
@@ -1613,9 +1612,8 @@ To move a tool to another release:
 1. Change its version in `mise.toml`, then run
    `mise lock --platform macos-arm64,linux-x64,linux-arm64`.
 2. Change the same version, and its checksum where one is recorded, in its CI
-   workflow (`scripts-ci.yml`, `api-ci.yml`, or `daemon-ci.yml`) and in
-   `internal/projectimage/go_toolchain.go`. `scripts/test-check.sh` fails
-   while any of them disagree.
+   workflow (`scripts-ci.yml`, `api-ci.yml`, or `daemon-ci.yml`).
+   `scripts/test-check.sh` fails while any of them disagree.
 3. For golangci-lint, also move `go.mod`'s gofumpt to the version that release
    bundles (`internal/gocomment/doc.go`).
 
@@ -2727,10 +2725,11 @@ by `item_id` and `error` alone; in this read that item is a refused row.
   reason line, evidence, claims, or the proposal's parameters: no task
   proposal's scope or cost and no filing's text.
 
-`freesided inspect images` prints what the root holds for each project's
-writer image, `freeside-project-images-v1`: the facts that decide whether the
-daemon can serve a repository's tip. Exit-run preparation reads it through
-`scripts/read-prod.py`. It is read in one transaction at `as_of_revision`.
+`freesided inspect images` prints what the root still holds from each
+project's retired project image (The Retired Ward), and its recipes,
+`freeside-project-images-v1`. Nothing records a new image, pointer, or
+refusal. Exit-run preparation reads it through `scripts/read-prod.py`. It is
+read in one transaction at `as_of_revision`.
 
 | Field | Holds |
 | --- | --- |
@@ -2741,11 +2740,11 @@ A project holds:
 | Field | Holds |
 | --- | --- |
 | `project_id`, `repository`, `repository_id` | The project and the repository its `projects` row binds. `repository` and `repository_id` are `null` for a project with settings but no row, and every field below is then `null` or empty. |
-| `approved_recipe` | The project's `approved_recipe` settings section, or `null` when unset. Readiness's writer-image check compares the image's recipe with this alone. |
+| `approved_recipe` | The project's `approved_recipe` settings section, or `null` when unset. |
 | `approved_recipes` | The repository's effective approved recipe set, sorted: the operator's recipes, every stored project's `approved_recipe` and `retained_recipes` digests, and the digests the repository's image-policy adoptions approved. A direct read knows the operator's recipes only from `-approved-recipe`. |
 | `admitted_image` | The `claude_code` admitted-image pointer's image: `id`, `image_ref`, `commit_sha`, `recipe_digest`, and the pointer's `advanced_at`. `null` when no pointer is recorded. |
-| `tip` | The recorded default-branch tip observation: `branch`, `tip_sha`, `observed_at`, and `upkeep_tip_sha`, the tip upkeep last measured (`null` when none). `null` when no tip is recorded. |
-| `latest_refusal` | The newest `claude_code` image-upkeep refusal: `id`, `tip_sha`, `class`, `findings`, `measured_from_image_id`, `recorded_at`, and `answered`, true when an image-policy adoption cites it. `null` when none. |
+| `tip` | The recorded default-branch tip observation: `branch`, `tip_sha`, `observed_at`, and `upkeep_tip_sha`, the tip an older daemon's image upkeep last measured (`null` when none). `null` when no tip is recorded. |
+| `latest_refusal` | The newest `claude_code` image-upkeep refusal an older daemon recorded: `id`, `tip_sha`, `class`, `findings`, `measured_from_image_id`, `recorded_at`, and `answered`, true when an image-policy adoption cites it. `null` when none. |
 
 A row that doesn't decode fails the whole read.
 
@@ -3380,7 +3379,7 @@ blockers still running by kind. The `-status` forms also name each blocker
 
 - **A drain holds every new launch, in every operating mode:** writer
   attempts, attention discussions, routed and shadow review admissions,
-  verification jobs, project-image builds, and model-discovery and
+  verification jobs, and model-discovery and
   credential-integrity probes. A held run shows an `update_drain` hold, and
   unattended operation reports an `update_drain` stop. Submissions are
   still accepted and wait.
@@ -3437,8 +3436,8 @@ blockers still running by kind. The `-status` forms also name each blocker
   `id` per counted blocker, sorted, so the entries of each kind equal its
   count (#4786). The `id` is `invocation:<id>` for a held launch, a review
   launch, a verification job, or the holder of a credential lease no held
-  launch already counts; `run:<id>` for a run's publication work or
-  rebuild; `reservation:<id>` for an upkeep build, a proof pass, or other
+  launch already counts; `run:<id>` for a run's publication work;
+  `reservation:<id>` for a proof pass or other
   reserved daemon work; and `<operation>:<n>` for work with no record of
   its own (`publication-pass`, `model-discovery`,
   `credential-integrity-probe`), numbered with the lowest number no
@@ -4018,39 +4017,27 @@ for them, so one long verification delays only its own run, and a task
 queued meanwhile starts on the next pass. A run's tasks still run one after
 another, in the order the pass read them. The lane adds no cap of its own:
 the memory budget, the macOS verification executor's slots, the review
-pools, the judgment sites' call limits, and the image build limit bound how
+pools, and the judgment sites' call limits bound how
 much runs at once. While any of its tasks runs, the lane keeps its waiting
 launches in the order, even one whose run is busy with another task.
 
-The daemon's own containers reserve too: an image upkeep build with its
-recipe read and probes, the builder VM, a loopback registry a build starts,
-each ward proof pass (two VMs at the conformance size), each model discovery
-that runs in a container or reads a Claude token from its volume, the scheduled credential-integrity probe, and the judgment
-credential read. Operator commands, such as `freesided onboard` and a
-hand-run image build, reserve nothing. The daemon's waiting work starts ahead
-of every task launch, oldest first, and a task launch never passes it. Work
-that may run inside the engine's pass, the publication lane, or another
-reservation is refused at once instead of waiting: the registry, the
-judgment read, and a start's `-run-conformance` pass, whose refusal fails the
-start. Each container carries its reservation's id in the
+The daemon's own containers reserve too: each ward proof pass (two VMs at the
+conformance size), each model discovery that runs in a container or reads a
+Claude token from its volume, the scheduled credential-integrity probe, and
+the judgment credential read. Operator commands reserve nothing. The daemon's
+waiting work starts ahead of every task launch, oldest first, and a task
+launch never passes it. Work that may run inside the engine's pass, the
+publication lane, or another reservation is refused at once instead of
+waiting: the judgment read, and a start's `-run-conformance` pass, whose
+refusal fails the start. Each container carries its reservation's id in the
 `ai.freeside.reservation` label, and a reservation is released only once no
 container with that label still runs; one whose proof fails raises one
 `daemon_memory_held` health item and stays held until a later pass of the
-same kind, a restart, or `freesided release-daemon-memory` proves it. The
-lane's build runs under its task's verification reservation.
+same kind, a restart, or `freesided release-daemon-memory` proves it.
 
-A daemon build starts the builder (`container builder start`) at 4 CPUs and
-2048 MiB when it is not running, and stops it and proves it stopped after the
-build, before the probes run. The builder is one VM per host user, so that
-stop could end a build someone else is running in it; every project-image
-build takes the builder's turn (Builder VM) so it doesn't. An operator's
-build leaves the builder to `container build` and never stops it. A
-registry the daemon starts runs at 4 CPUs and 1024 MiB under the standing
-reservation `image-registry-<port>`, held while it runs and released once
-none runs for that port. The start refuses a budget too small for a proof
-pass, or for a build beside its registry. A scheduled proof pass the budget
-can never grant, after a lowered budget or on a runtime with no recorded
-overhead, is skipped and logged.
+The start refuses a budget too small for a proof pass. A scheduled proof pass
+the budget can never grant, after a lowered budget or on a runtime with no
+recorded overhead, is skipped and logged.
 
 A launch whose reservation exceeds the whole budget never waits: its run gets
 an `execution_failure` item naming the declared size, the overhead, and the
@@ -4097,10 +4084,11 @@ started without a budget too, which then reserves from its next pass.
 ### Release A Held Verification Reservation
 
 A verification job's memory is released only when ward proves every container
-it started gone and every command it ran joined. Two things can leave that
+it started gone and every command it ran joined. Three things can leave that
 proof failing after the task ends: a daemon crash mid-command, which leaves a
-command with no quiescence proof, and a container the runtime refuses to
-delete. Once a task has ended, the publication lane runs the proof once more
+command with no quiescence proof, a container the runtime refuses to
+delete, and a running container that could still hold the memory, which is the
+host's builder VM (`buildkit`) or one that reports no labels. Once a task has ended, the publication lane runs the proof once more
 per daemon start. If it passes, the memory is released. If it fails, the lane
 raises a `verification_memory_held` health item naming the task, run,
 invocation, MiB held, and cause. The item resolves itself when the
@@ -4124,6 +4112,9 @@ freesided release-verification-memory \
 - **A container the runtime couldn't remove:** remove it (the item names it,
   or its ownership label when the crash came before its id was recorded),
   then run the command without `-command-gone`.
+- **A running builder or a container with no labels:** the daemon stops
+  neither. Stop it by hand once nothing else uses it, then run the command
+  without `-command-gone`.
 - **A command with no quiescence proof:** the daemon can't prove the old
   `container run` CLI gone after a crash. Confirm that no `container` process
   from the earlier daemon still runs, then pass `-command-gone`. The daemon
@@ -4133,30 +4124,28 @@ freesided release-verification-memory \
 
 ### Release A Held Daemon Reservation
 
-A daemon reservation (`image_build`, `image_registry`, `proof_pass`, or
-`probe`) is released only when its own proof shows no container it started
-still holds memory. When that proof fails, the daemon keeps the reservation
+A daemon reservation (`proof_pass` or `probe`, or an `image_build` or
+`image_registry` one an older daemon left) is released only when its own
+proof shows no container that could hold its memory still runs. When that
+proof fails, the daemon keeps the reservation
 and raises one `daemon_memory_held` system-health item naming the kind, the
 reservation id, the MiB held (memory plus overhead), the proof error, and the
 release command. Keeping the same reservation again raises no second item,
-even after the operator acknowledged the first; a reused id
-(`image-registry-<port>`) gets a new item if it is released, reserved again,
-and kept again. The item resolves itself when the reservation is released. A
+even after the operator acknowledged the first. The item resolves itself when
+the reservation is released. A
 proof cut short when its work is canceled, as at shutdown, raises no item and
 leaves the reservation for the next start to prove.
 
 `freesided release-daemon-memory` re-runs each kind's own proof for open
-daemon reservations that no running work of the daemon holds (plus every open
-`image_registry` reservation, which outlives the builds that use it), releases
+daemon reservations that no running work of the daemon holds, releases
 each one that passes, and prints one JSON row per reservation (`released`, or
 held with the reason). It has no force flag and never releases without proof.
 It runs inside the daemon, so it refuses when no daemon runs for the database.
 With `-reservation`, an empty value is refused, and any id outside that set
-(such as a running build's, proof pass's, or probe's reservation, a run's
+(such as a running proof pass's or probe's reservation, a run's
 reservation, or a released or unknown id) is refused before any proof runs. A
-registry the daemon's builds use is not refused; it is reported held while it
-runs, and busy while a build runs. A run's reservations (`execution`,
-`review`, and `verification`) are never its business.
+run's reservations (`execution`, `review`, and `verification`) are never its
+business.
 
 ```sh
 freesided release-daemon-memory \
@@ -4166,30 +4155,18 @@ freesided release-daemon-memory \
 
 - **`proof_pass` and `probe`:** checks that no container carrying the
   reservation's label still runs, and names any that do.
-- **`image_registry`:** runs under an exclusive hold of the build gate and
-  checks that no loopback registry container for its port still runs. A
-  registry this daemon's builds reserved is included rather than refused: it
-  is reported held while it runs (not a failure, and raises no item), busy
-  while a build runs, and released once stopped.
-- **`image_build`:** runs under an exclusive hold of the build gate, takes
-  the host's builder turn, stops the host's one builder VM, and force-deletes
-  every container carrying the reservation's label. Stopping the host's one
-  builder VM can end a build someone else is running in it by hand. A failed
-  proof names the builder's state or the containers that remain. Once the
-  recovery holds the builder turn, it gives the container runtime two
-  minutes for all its commands, plus ten seconds for a command it ends to
-  exit; the wait for the turn is not counted. When
-  the two minutes run out, the recovery ends the command it was waiting on
-  and proves nothing: the reservation stays held, and the item's proof error
-  says the recovery ran past its bound and names that command (for a
-  delete, the container). A start goes on serving. The next upkeep pass,
-  build, restart, or this command tries again, and releases the reservation
-  only once the runtime lists no container carrying its label.
-- **Busy builder:** while one of this daemon's builds holds the build gate,
-  either an `image_build` or an `image_registry` row reports the builder busy;
-  an `image_build` row also reports the builder busy while another build on
-  the host holds the builder turn. Nothing is stopped, deleted, or released;
-  retry once the build finishes.
+- **`image_registry`:** left by an older daemon, whose project-image builds
+  kept a loopback registry running. It also checks that no registry
+  container labeled with the reservation's port still runs.
+- **`image_build`:** left by an older daemon that stopped during a
+  project-image build. It also checks that the host's builder VM
+  (`buildkit`) is stopped.
+
+The proofs only list containers. Neither the start nor this command stops or
+deletes one, so a registry or builder still running keeps its reservation
+held. Stop it by hand (`container stop <id>` or `container builder stop`),
+once nothing else on the host uses it, then run this command. A container
+that reports no labels counts as running for any reservation.
 
 ### Refresh A Usage Pool's Usage Record
 
@@ -4616,10 +4593,10 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   project's scope; without it the command works on the instance scope.
 - **The sections.** The instance scope holds `host_tools`, `images`,
   `seed_root`, `prompts`, `agent_tree`, `review`, `judgment`, `timeouts`,
-  `manual_submission_config`, `build`, `macos_verification`,
+  `manual_submission_config`, `build` (retired), `macos_verification`,
   `cordoned_launches` (`max_concurrent`, retired), `image_builds`
-  (`max_concurrent`), `execution`, `agent_base` (`repository_id`,
-  `repository`; Keep Project Images Current), `cordon` (`agent_cli`,
+  (`max_concurrent`, retired), `execution`, `agent_base` (`repository_id`,
+  `repository`; retired), `cordon` (`agent_cli`,
   `agent_cli_sha256`, `codex_cli`, `codex_cli_sha256`, `projects`,
   `protected_roots`), and
   `execution_host_launcher` (`socket`); a project holds `repository`
@@ -4631,15 +4608,17 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   has, less the launch-only ones `import` lists below; `agent_image` is
   the file's `images.agent`, and `host_tools.container` is new, because
   `settings.json` doesn't hold it.
-- **A project binds its recipe with an image or a recipe binding.** It sets
-  exactly one of `agent_image` and `recipe_binding` (`repository`,
-  `repository_id`, `commit_sha`, `recipe_digest`), the binding for a project
-  with no project image: the recipe read from GitHub at the audited live tip
-  on first approval and bound by its digest. A set that would leave both set
-  is refused, and so is a binding with `execution_mode` set to `ward`, since
-  the warded writer runs in the project image, and one with
-  `slot_verification` on, since a project with no image has no slot; to
-  switch, clear one, then set the other. `freesided onboard -no-image`
+- **A project binds its recipe with a recipe binding.** `recipe_binding`
+  (`repository`, `repository_id`, `commit_sha`, `recipe_digest`) names the
+  recipe read from GitHub at the audited live tip on first approval, bound by
+  its digest. `agent_image` is what a project onboarded before project images
+  were retired still holds: it is stored and checked as before, but the
+  daemon leaves such a project out (Projects Left Out And The Seed Root). A
+  project sets exactly one of the two, so a set that would leave both set is
+  refused; to switch, clear one, then set the other. A binding is refused
+  with `execution_mode` set to `ward`, since the warded writer ran in the
+  project image, and with `slot_verification` on, since a project with no
+  image has no slot. `freesided onboard -no-image`
   writes the unset `repository`, `allowed_paths`, `approved_recipe`,
   `recipe_binding`, and (after activation) `enabled` sections through the
   same write as `set`. The binding's `repository_id` must match the
@@ -4647,12 +4626,8 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   repository is not the `repository` section's or whose `recipe_digest` is
   not `approved_recipe`. An admission pins the binding by value, and every
   proof binds the digest of the recipe that verified it, re-checked against
-  approved recipes and recorded default-branch recipes at each use. Multiple
-  no-image projects may be served alongside image projects (#4612, absorbing
-  #3825); only serving the same repository both with and without a project
-  image is refused, leaving the conflicting projects out under a
-  `project_image` host check. Every candidate of a no-image project, and
-  every cordoned-mode candidate of a moved image project, verifies as
+  approved recipes and recorded default-branch recipes at each use. Every
+  candidate of a served project verifies as
   cordoned checks using `.freeside/verify.json` read from the
   daemon-observed default-branch commit that anchors the cycle (Verify A
   Cordoned Candidate).
@@ -4661,10 +4636,9 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   repeated, and refuses an empty list; `-clear` removes it. The store
   approves each digest beside `approved_recipe`, so cards and evidence
   recorded under an earlier recipe still read, back up, and can be
-  written again. It approves evidence only: the writer-image check, the
-  recipe-binding check, and ward-mode publication and verification still
-  compare against `approved_recipe` alone, so a retained digest admits no new
-  work and a task bound to an image under it still blocks at publication. A digest may also be `approved_recipe`, since the
+  written again. It approves evidence only: the recipe-binding check still
+  compares against `approved_recipe` alone, so a retained digest admits no new
+  work. A digest may also be `approved_recipe`, since the
   sections are written one at a time. Clearing the section, or dropping
   a digest from it, stops approving that recipe, and evidence that names
   it fails to read again; drop one only once no stored card names it. `settings import`
@@ -4674,17 +4648,16 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   set or cleared, as with any section added later than the build;
   `undo-update` is unaffected, since it restores the database from
   before the update.
-- **`images.agent_base` names a no-image project's specifier image.** The
+- **`images.agent_base` names the image a project's admissions record.** The
   `images` section takes an optional `agent_base` beside `exporter` and
   `review`: the digest-pinned Freeside Claude agent base
-  (`images/agent-claude/`) that a project with no project image runs its
-  warded specifier on (#3705). Every admission of a no-image composition
-  names it as its image, and the ward's conformance pass proves it; a
+  (`images/agent-claude/`). A composition with a recipe binding names it as
+  its image (#3705), and the ward's conformance pass proves it; a
   cordoned writer's or specifier's run starts no image. A composition with a recipe
   binding and no `images.agent_base` fails at startup and names the
   setting, and the `agent_base_image` host check fails when the local
-  image store lacks it. It is not the instance's `agent_base` section,
-  which names the repository upkeep builds the base from. A `set`
+  image store lacks it. It is not the instance's retired `agent_base`
+  section, which named the repository image upkeep built the base from. A `set`
   replaces the whole `images` value, so it repeats `exporter` and `review`;
   a value without the key leaves it unset. `import` copies the file's
   `images.agent_base` when it has one.
@@ -4864,17 +4837,23 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   slots instead, and the verdict records that class. It moves no other
   candidate: an uncordoned one still runs only as its own checks (Verify A
   Cordoned Candidate). One task can have it too (Send A Task's Cordoned
-  Candidates To Slots). It needs a project image: a `set` in a project with
+  Candidates To Slots). It needs a project image, so no served project can
+  have it: a `set` in a project with
   a `recipe_binding` is refused, so is a binding set while it is on, and a
   stored record that holds both fails the loader. `import` never sets it.
 - **`cordoned_launches` is retired.** Each host's cordoned count replaced
   it (#2166; Bound Container Memory), and nothing reads it. A stored
   revision still folds and shows, and `-clear` removes it, but `set`
   refuses a value and names `freesided execution-host-count`.
-- **`image_builds` caps concurrent project-image builds.** Its one field,
-  `max_concurrent`, is at least 1; unset or cleared, it reads as one
-  (Keep Project Images Current, Build limit). `freeside-deputy-settings-v1`
-  has no key for it either, so `import` leaves it unset.
+- **`build`, `image_builds`, and `agent_base` are retired.** They configured
+  project-image builds and upkeep, and nothing reads them. A stored revision
+  still loads and shows, and both the start and a `set` still check its
+  value: `build.base_build_ref` is a local image tag, `build.proxy` is an
+  `http` address with no credentials, path, or query, and no `build.dns` entry
+  beside a `base_build_ref` is empty, starts with `-`, or holds a space. A refusal names the key and never prints the value. A `set`
+  reports that the section never takes effect. `freeside-deputy-settings-v1`
+  has no key for `image_builds` or `agent_base`, so `import` leaves both
+  unset.
 - **Some project sections apply while the daemon runs.** Every `set`
   prints `takes_effect`. The path, publish, recipe, and hand-back gates
   read the task's project's current record at each gate (#3209), so
@@ -4882,14 +4861,9 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   apply at each task's next gate. Readiness reads the current record too
   (#3212): after a `repository` or `approved_recipe` edit the project
   reads as not yet evaluated until its readiness loop observes it, within
-  a minute, and while the image chosen for the base tip was built from
-  another recipe `writer_image` fails and the project's launches hold at
-  dispatch. For a project without a project image on a daemon that
+  a minute. On a daemon that
   executes, the tip watch follows a `repository` edit within a minute
-  (Projects Left Out And The Seed Root). For a project with a project
-  image, the tip watch still follows the repository the daemon started
-  with, so until its next start a `repository` edit holds new admissions
-  with a repository mismatch. `execution_mode`, `simulator`, and
+  (Projects Left Out And The Seed Root). `execution_mode`, `simulator`, and
   `desktop_control` apply at the next admission, which reads them from the
   store; a task already admitted in ward mode stays in it, and a run whose
   first cordoned writer already ran keeps that writer's class (Cordoned
@@ -4900,8 +4874,9 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   also adds the digests it finds to the set it fixes for the daemon's
   life, the one local backups check, so a digest dropped from the list
   stays approved until the next start. `enabled` starts or stops serving
-  a project without a project image within a minute on a daemon that
-  executes, and otherwise takes effect at the daemon's next start. Every
+  a project within a minute on a daemon that executes, and otherwise takes
+  effect at the daemon's next start; a project that names a project image stays
+  left out. Every
   other section, `agent_image` included, takes effect at the daemon's
   next start, so `freesided execution resume` restarts it on them.
 - **A run re-checks what's stored.** The loader a run composes from folds
@@ -4948,6 +4923,12 @@ adoption inputs, `writers`, the review and judgment models and efforts, `prod`,
 and `memory_budget_mib`).
 
 ### Run The Installed Daemon From Its Settings
+
+**The script can't finish an onboarding until #4632.** It still passes
+`onboard` the project-image flags that no longer exist and writes the
+project's `agent_image`. Until then, run the same steps by hand: `freesided
+onboard ... -no-image` (Onboard Freeside) and `freesided settings set`. The
+rest of this section describes the script as it stands.
 
 Real work runs here, on the installed `prod` daemon. The deputy is for an
 attended run of an unreleased build, which exit runs use (Run An Unreleased
@@ -5035,9 +5016,8 @@ launches nothing (The Retired Ward): store the `cordon` section, then set
 `execution_mode` to `cordoned`, before its first task. A directory that finished before the script did this
 gets the mode on its next run, with no new approval, import, or restart;
 one that set it while the section was named `writer_class` isn't set again.
-A later `settings set` of yours stands. A project in ward mode opens no
-agent-base bump tasks, whose writers must run cordoned (Keep Project
-Images Current). A mode `settings.repository.execution_mode` names is
+A later `settings set` of yours stands. A mode
+`settings.repository.execution_mode` names is
 imported, or, for a directory imported before the config named it, set
 once on the next run, so a later `settings set` of yours stands until the
 config names another mode.
@@ -5181,14 +5161,10 @@ the card names with what it found and its fix. They use the preflight's names:
 `host_tools.git` (`git` resolves on the daemon's `PATH`), `exporter_image`,
 `reviewer_image` unless the reviewer runs only as a host process,
 `shadow_reviewer_image` when configured, and
-`agent_base_image` for a project with no project image (each in the local
+`agent_base_image` (each in the local
 image store), `seed_root` (a clean seed checkout), `prompt_packages`,
 and `review_instructions`. An entirely cordoned installation skips the
-container CLI and image checks (Start Without Containers, below). Before
-checking `seed_root`, a start removes
-leftover per-pass image scratch a crashed daemon left under
-`<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep` (after
-holding the App authority lock, so a declined gate removes nothing).
+container CLI and image checks (Start Without Containers, below).
 Composition names `judgment_configuration`,
 `agent_selection` (a role whose lineup line does not resolve, or a reviewer
 whose auth mode the review section does not accept),
@@ -5207,7 +5183,7 @@ image checks only when all of these hold:
 - The reviewer is a Codex subscription and the `cordon` section pins a Codex
   CLI (A Cordoned Codex Review).
 - No shadow reviewer image is set.
-- Every served project has moved to cordoned mode and has no project image.
+- Every served project has moved to cordoned mode.
 - No ward work is left: no ward launch or review without a proven end, no
   memory reservation for container work, no ward review's workspace, and no
   interrupted ward proof.
@@ -5221,7 +5197,7 @@ If one doesn't hold, or can't be read, the container checks run as before and
 the log names the reason. A project that hasn't moved still needs them, since
 the move itself is recorded by a running daemon. The other host checks, the
 review approval, and the launch proofs always apply. A start without containers
-rebuilds no project image and reads no credential volume, so a damaged Claude
+reads no credential volume, so a damaged Claude
 token on the host counts as damaged whatever its old volume holds. Stopping an
 already finished task that once ran in a container waits for the next start,
 which needs the containers again. The `images` section
@@ -5277,8 +5253,7 @@ keeps its `started_at`.
 ### Onboard A Second Project
 
 To onboard a second project on an executing `prod`, run onboarding while `prod`
-keeps serving its existing projects, then restart once so `prod` picks up the
-new project.
+keeps serving its existing projects.
 
 Approve the review configuration for every repository first: each trust
 profile's `-review-config-digest` must be the one the daemon uses, including
@@ -5287,43 +5262,28 @@ every project's unattended attempts, so check the others before onboarding
 this one.
 
 1. **Onboard while `prod` runs.** Run `freesided onboard <owner/name> -db
-   "$DB" ...` for the new repository (Onboard Freeside for this repository):
-   the initial run that records an intent, `-resume`, `-replace-intent`,
-   `-recover-installation`, `-approve`, and `-no-image` all run inside
+   "$DB" -no-image ...` for the new repository (Onboard Freeside for this
+   repository): the initial run that records an intent, `-resume`,
+   `-replace-intent`, `-recover-installation`, and `-approve` all run inside
    `prod` over its control socket under the App authority writer lock `prod`
-   already holds. For a project without a project image, `-no-image` needs
-   only the repository, `-db`, `-review-config-digest`, repeatable
+   already holds. It needs only the repository, `-db`, `-no-image`,
+   `-review-config-digest`, repeatable
    `-allowed-path` (such as `src/**`), and `-repository-id` on the run that
    opens an intent; `-state-dir`, `-registration-id`, `-account`,
    `-account-id`, `-installation-id`, `-base-ref`, and `-project` default
    automatically, and the approval writes `repository`, `allowed_paths`,
-   `approved_recipe`, `recipe_binding`, and (after activation) `enabled`. At
+   `approved_recipe`, `recipe_binding`, and (after activation) `enabled`.
+   Only uncordoned settings (`simulator` or `desktop_control`) stay explicit
+   `freesided settings set` runs. At
    most one onboarding command runs in the daemon at a time; a second
    command is refused until the first finishes or is interrupted. Progress
-   and heartbeat notices stream to stderr while the command runs,
-   interrupting the CLI cancels the in-daemon command, and an image build
-   shares `prod`'s build gate, builder turn, memory reservation, build time
-   limit (one hour of its own work by default, paused while waiting for the
-   builder turn), and `image_build` running-work count. Other served
+   and heartbeat notices stream to stderr while the command runs, and
+   interrupting the CLI cancels the in-daemon command. Other served
    projects keep running, and `prod` holds any submission for the new
-   project until a start serves it.
-2. **Store and enable the project's settings (image projects only).** For a
-   project with a project image, set the new project's sections, its
-   `execution_mode` to `ward`, and its `enabled` switch (steps 2 and 3 of
-   Run The Installed Daemon From Its Settings) while `prod` runs. Skip this
-   step for a project without a project image: `-no-image` approval already
-   writes `repository`, `allowed_paths`, `approved_recipe`,
-   `recipe_binding`, and `enabled`. Only uncordoned settings (`simulator` or
-   `desktop_control`) stay explicit `freesided settings set` runs.
-3. **Wait for `prod` to serve it, or pause and resume once.** For a project
-   without a project image on a `prod` that already serves one, `prod`
-   serves it within a minute of the approval (Projects Left Out And The Seed
-   Root); no pause and resume is needed. For a project with a project image,
-   or when `prod` started serving no project without a project image (in
-   which case the live pass raises a `project_left_out` card), run
-   `freesided execution pause -db "$DB"` to finish running work and restart
-   `prod` without execution, then run `freesided execution resume -db "$DB"`
-   to clear the pause and restart `prod` serving every project. Confirm as
+   project until it serves it.
+2. **Wait for `prod` to serve it.** An executing `prod` serves the project
+   within a minute of the approval (Projects Left Out And The Seed Root); no
+   pause and resume is needed. Confirm as
    in step 5 of Run The Installed Daemon From Its Settings, and that no
    `project_left_out` card is open.
 
@@ -5333,13 +5293,10 @@ In-daemon onboarding refuses and writes nothing when: the daemon is not an
 executing `prod` (a non-`prod` daemon such as `dev`, `staging`, or a deputy,
 or a `prod` running without execution); the resolved repository ID is
 already served by the running daemon (re-reviewing a served repository still
-needs this stop-and-start procedure); `-state-dir`, `-credentials-dir`,
-`-git`, `-container`, or `-temp-dir` disagrees with what the daemon uses
-(omitting `-state-dir` with `-no-image` uses the daemon's); `-recipe` on an
-image run names a path under `/dev` or something other than a regular file
-(such as a FIFO or process substitution); an execution pause or update drain
-is in force; or an image approval needs a build on a daemon configured with
-no image-build wiring. In those cases, follow these five steps (nothing runs
+needs this stop-and-start procedure); `-state-dir` or `-credentials-dir`
+disagrees with what the daemon uses (omitting them uses the daemon's); or an
+execution pause or update drain is in force. In those cases, follow these
+five steps (nothing runs
 between steps 1 and 5):
 
 1. **Pause.** `freesided execution pause -db "$DB"`. `prod` starts no new
@@ -5352,8 +5309,9 @@ between steps 1 and 5):
    still holds it. The review and the approval are separate runs, as for the
    first project.
 4. **Start.** `FreesideMac daemon start --timeout 30`. The pause still
-   holds, so `prod` serves without execution. For a new project, store its
-   settings now, as in step 2 above, its `execution_mode` included.
+   holds, so `prod` serves without execution. The approval already stored a
+   new project's settings; set `simulator` or `desktop_control` now if it
+   needs one.
 5. **Resume.** `freesided execution resume -db "$DB"` clears the pause and
    restarts `prod`, which serves all configured projects. Confirm as in step 5
    of Run The Installed Daemon From Its Settings, and that no
@@ -5370,42 +5328,45 @@ rest. Each left-out project has one advisory `project_left_out` card under
 that project naming the cause and the fix. Its new work is held, since
 readiness has no evaluator for a project the daemon doesn't serve; work it
 had already started is still recovered, verified, and published. The causes
-are: an `enabled` section that doesn't read, refused settings, no
-`agent_image`, a base that can't be read, an image record that fails its
-preparation check, a project bound to another repository, an admitted image
-recorded under the repository's earlier name, and a repository a project
+are: an `enabled` section that doesn't read, refused settings, a project
+that names a project image or has no `recipe_binding`, a base that can't be
+read, a project bound to another repository, and a repository a project
 earlier in project ID order already serves under another name or branch.
+
+**A project that names a project image is always left out,** because project
+images are retired (The Retired Ward). Nothing converts it automatically: its
+card gives the two commands that do, `freesided settings set -project <id>
+-section agent_image -clear` and then `freesided onboard <owner/name>
+-no-image -project <id>`. Onboarding refuses while `execution_mode` is `ward`,
+`slot_verification` is on, or `approved_recipe` differs from the tip's recipe;
+Cut Freeside Over To No Project Image covers those settings and the whole
+procedure. A daemon with no other project to serve starts without execution.
 
 Fix the cause, run `freesided execution pause`, and once `prod` has
 restarted without execution run `freesided execution resume`; a start that
 no longer leaves the project out closes its card. A `prod` that executes
 doesn't restart on `resume` alone.
 
-**A project without a project image joins and leaves while `prod` runs.**
+**A project joins and leaves while `prod` runs.**
 On a `prod` that executes, a pass each minute reads the stored `enabled`
-and `repository` sections and applies the start's rules to every project
-without a project image. It starts serving a newly enabled project (its
+and `repository` sections and applies the start's rules to every enabled
+project. It starts serving a newly enabled project (its
 readiness, tip watch, move to cordoned mode, and onboarding guard), follows
 a `repository` edit, and stops serving a disabled project. A project the
 start would leave out gets its card, and the card closes once the pass
 serves the project or it is disabled, so no restart is needed for these
-fixes. The pass leaves out a project without a project image when the
-start served none, since only the start checks the agent base image those
-projects run on; its card says to pause and resume. A project with a
-project image, and a project without one on a repository an image project
-serves, still join at the daemon's next start. The onboarding guard keeps
+fixes. The onboarding guard keeps
 refusing a repository the pass served until the next start, even after
 the project is disabled. A pass that fails before it decides, such as on
 a store read, keeps serving what it served and tries again a minute later.
 
-The start's conformance pass on the first served project's image leaves no
+The start's ward conformance pass leaves no
 project out when it fails: `prod` then serves without a driver (#3802).
 
 **The seed root is instance-wide.** One `seed_root` serves every project.
 A run's base checkout is `<seed-root>/<run ID>`, where the run ID derives
 from the run's invocation, so two runs never share a directory, and no
-directory is keyed by project or repository. Each image-upkeep pass uses a
-fresh directory under `<seed-root>/image-upkeep`.
+directory is keyed by project or repository.
 
 ### Set The Routing Policy
 
@@ -6839,64 +6800,41 @@ daemon first. It:
    rerun after that time. A wait that runs out names the last fault it
    saw. The faults are diagnostics; only coverage ends the wait;
 3. mints a pending-gated, repository-scoped read-only token, uses it for
-   private-repository identity and clone requests, audits the live `-base-ref`,
-   requires its resolved commit to equal `-commit` on a review, and retains
-   that exact evidence. When the tip has moved past `-commit`, a review
-   refuses and prints the review to run next: the same arguments with
-   `-commit` naming the tip and no `-approve`. An approval at a moved tip
-   is step 5's;
+   private-repository identity requests, and audits the base ref's live tip,
+   retaining that exact evidence;
 4. derives a conservative profile from the fresh retained audit and returns
-   the installation- and image-request-bound approval digest as
+   the installation-bound approval digest as
    `review_required`; the `-commit-plan` owner-policy flag selects
    `single_commit` (the conservative default) or `plan_preferred`. A
    repository already onboarded may instead carry its approval forward
    (below);
-5. accepts only `-approve <approval_digest>` from that review. When the
-   base ref's tip has moved past the reviewed `-commit` by the time the
-   approval runs, the approval still applies at the tip if nothing it
-   covers changed there: it reads the tip's `.freeside/verify.json` (from
-   `-source`, which must have fetched the tip, or the `-recipe` file),
-   rebuilds the profile from the tip's audit, recomputes the approval
-   digest with the reviewed commit in place of the tip, and requires that
-   digest and the recipe to equal the reviewed ones. The image is then
-   reused or built at the tip. The result names the tip in
-   `image_request.commit_sha`, the reviewed commit in
-   `reviewed_commit_sha`, and keeps the owner's `approval_digest`.
-   Otherwise the approval is refused, prints one `onboard:` line per
-   change (a profile field such as `workflow_audit_digest`,
-   `image.recipe_digest`, an unreadable recipe, or a digest mismatch from
-   an installation or flag change), and prints the review to run at the
-   tip; and
-6. promotes a pending installation as soon as it accepts the approval,
-   before any image work, and waits up to a minute for the janitor to
-   cover the repository under the promoted binding, so a build that
-   outlasts the intent's expiry still completes. A repository that already
-   has a trust profile promotes after the image instead and activates at
+5. accepts only `-approve <approval_digest>` from that review. An approval
+   whose authority has changed since is refused and names what changed; and
+6. promotes a pending installation as soon as it accepts the approval and waits
+   up to a minute for the janitor to cover the repository under the promoted
+   binding. A repository that already has a trust profile promotes after the
+   settings are written instead and activates at
    once, because that profile could otherwise mint through the promoted
-   binding before this approval's profile activates. It then reuses the
-   admitted project image when it serves the commit (below), or else
-   invokes `internal/projectimage` directly, requires the returned
-   preparation command and registry/image destination to match the
-   approved request, and advances the admitted-image pointer to it; then it
+   binding before this approval's profile activates. It then
    rechecks the exact authority and reconciled grant before activating the
    profile. Early promotion grants no runtime authority: the runtime
    minter, publication, and attention all need the profile, which comes
    last. Until then only `freesided preflight`'s read-only inspection token
-   can mint for the promoted installation. A build that fails after it
+   can mint for the promoted installation. A step that fails after it
    leaves the installation trusted and no profile active; rerun the review,
    which now sees a trusted installation and returns a new approval
    digest.
 
 **A review that changes nothing the approval trusts completes on its own.**
-After the base moves, rerun the review at the new tip. When the
-installation is already trusted, the proposed profile's digest equals the
-active profile's, and the admitted image serves the commit, the review
-re-activates the active profile and returns `status: "complete"` with
-`carried: true` and that image as `project_image`, with no `-approve` and no
-build. The profile digest binds the workflow audit, every `allow_*`
+When the installation is already trusted, the proposed profile's digest
+equals the active profile's, and the project's stored settings match, the
+review re-activates the active profile and returns `status: "complete"` with
+`carried: true`, with no `-approve`, however far the base has moved
+(the exact comparison is below). The profile digest binds the workflow audit,
+every `allow_*`
 privilege, the `issue_comment` workflows, the review configuration,
-protected paths, and external reviewers; the commit enters only the
-approval digest. Publication doesn't compare the audit's digest: it checks
+protected paths, and external reviewers. Publication doesn't compare the
+audit's digest: it checks
 each fresh audit against the `allow_*` limits, and against the reviewed
 audit's evidence for a newly active `dynamic/` workflow, an environment
 change while environment secrets are allowed, a new runner while
@@ -6906,27 +6844,18 @@ branch when different, and the base commit recorded in the candidate
 authorization when it differs from the target tip. A workflow change
 inside the limits needs no new review. A refusal names the limit, the
 workflow and job or the setting, and the last commit touching that workflow
-when available. The admitted image (the Claude harness's pointer) serves
-the commit when it bakes the requested recipe on the requested base, sits at
-the requested registry and image name, bakes the requested Go module and
-Swift package directories, was built with this binary's toolchain and
-preparation sources, and is admissible at the commit: the commit's
-dependency manifests, as read from the `-source` checkout, equal the baked
-ones (the rule run admission applies). An `-approve` pass whose image serves
-the commit reuses it too and leaves the pointer where it is. Any other
+when available. Any other
 review returns `review_required` with `changes`: each top-level profile
 field that differs from the active profile, with its `approved` and
-`proposed` values; a recipe digest or base image that differs from the
-admitted image's; and otherwise a `reason`, such as a changed manifest, a
-moved destination, a pending installation, or a commit the checkout can't
-read. Onboarding also prints one `onboard:` line per change to stderr. A
-first onboarding shows no changes.
+`proposed` values; each project setting that differs; and otherwise a `reason`,
+such as a pending installation. Onboarding also prints one `onboard:` line per
+change to stderr. A first onboarding shows no profile changes.
 
-**A project with no project image onboards with `-no-image`.** It approves
-authority only at the base ref's live tip, reads `.freeside/verify.json`
-from GitHub with the onboarding read-only token, and builds nothing: it
-starts no container runtime, reads no base image, and moves no
-admitted-image pointer.
+**Every project onboards with `-no-image`.** Without the flag the command is
+refused, because project images are retired and onboarding builds none (The
+Retired Ward). It approves authority only at the base ref's live tip and reads
+`.freeside/verify.json` from GitHub with the onboarding read-only token. It
+starts no container runtime and reads no image.
 
 ```sh
 freesided onboard <owner/name> \
@@ -6941,8 +6870,8 @@ freesided onboard <owner/name> \
   gate refuses match-everything patterns such as `**`); it is required on
   the review and approval while the project has no stored `allowed_paths`,
   and defaults to the stored value otherwise. `-project` defaults to the
-  repository name after the slash (and is refused without `-no-image`, as is
-  `-allowed-path`). `-registration-id` defaults to the keystore's only App;
+  repository name after the slash. `-registration-id` defaults to the
+  keystore's only App;
   `-account`, `-account-id`, and `-installation-id` default from that
   registration's single matching trusted installation (or the pending intent
   on `-resume`); `-repository-id` defaults from the pending intent on
@@ -6950,14 +6879,11 @@ freesided onboard <owner/name> \
   when opening an intent for a new repository); `-base-ref` defaults to the
   stored base ref or the repository's GitHub default branch; and against a
   running `prod`, `-state-dir` defaults to the daemon's (when stopped,
-  `-state-dir` is still required). `-commit`, `-source`, `-recipe`, and
-  every image-build flag (`-base-image`, `-base-build-ref`, `-registry`,
-  `-local-registry-port`, `-image-name`, `-ref-tag`, `-dns`, `-build-proxy`,
-  `-go-module-dir`, `-swift-package-dir`, `-container`, `-temp-dir`) are
-  refused.
+  `-state-dir` is still required).
 - **What it refuses before any review or installation request.** A project
   whose settings have an `agent_image`, since onboarding converts no image
-  project; one whose `repository` section names another repository or base
+  project (clear the section first; Projects Left Out And The Seed Root); one
+  whose `repository` section names another repository or base
   ref, or whose `projects` row names another repository; one whose stored
   `allowed_paths` differs from `-allowed-path`; one whose stored
   `recipe_binding` names another repository or repository ID, or disagrees
@@ -6965,8 +6891,7 @@ freesided onboard <owner/name> \
   or whose `slot_verification` is on, since both need a project image.
 - **The review and carry-forward.** The review audits the base ref's live
   tip and prints `project` (`project_id`, `repository`, `repository_id`,
-  `base_ref`, and sorted `allowed_paths`) where an image review prints
-  `image_request`. Its approval digest
+  `base_ref`, and sorted `allowed_paths`). Its approval digest
   (`freeside.onboard-approval-no-image/v2`) binds the profile digest, the
   installation review, and `project`, with no commit and no recipe digest,
   so moving the tip or editing `.freeside/verify.json` never invalidates the
@@ -6997,47 +6922,19 @@ freesided onboard <owner/name> \
   revisions. Onboarding never reads or writes `simulator` or
   `desktop_control`; turning either on stays an explicit `freesided settings
   set`.
-- **When `prod` serves it.** An executing `prod` that already serves at
-  least one no-image project serves the newly approved project within a
-  minute with no restart; a `prod` that started serving no no-image project
-  leaves it out with a `project_left_out` card until one pause and resume.
-  Re-reviewing a repository `prod` already serves still needs the
-  stop-and-start procedure.
+- **When `prod` serves it.** An executing `prod` serves the newly approved
+  project within a minute with no restart. Re-reviewing a repository `prod`
+  already serves still needs the stop-and-start procedure.
 
-The installed daemon serves the project alongside other no-image and image
-projects (#4612, absorbing #3825), and verifies its candidates as cordoned
+The installed daemon verifies the project's candidates as cordoned
 checks using `.freeside/verify.json` read from the cycle's default-branch
-commit (Verify A Cordoned Candidate). Only serving the same repository both
-with and without a project image is refused, leaving the conflicting projects
-out with a `project_left_out` card under the `project_image` host check. Its
+commit (Verify A Cordoned Candidate). Its
 writers can run only on the cordon,
 which the installed daemon composes from the instance's `cordon` section
 (Store Instance And Project Settings); without it they wait under
-`backend_not_conformant`. A deputy can't serve such a project: its
-settings file requires a project image.
+`backend_not_conformant`.
 
-**Watch an onboarding build on stderr; read its whole output on disk.** The
-build can take most of an hour. As each step starts (source
-materialization, `container build`, provenance, allowlist, offline
-preflight, each hydration and recipe command by phase and index, each
-cache-masked probe, and publish), onboarding writes a `project-image:` line
-to stderr, and every minute while a step runs it writes another with the
-step's elapsed time and how long the same step took in the last recorded
-build of the image. The whole output of `container build` and of every proof
-run goes to its own `0600` file under
-`<state-dir>/project-image-logs/<image-name>/<build-dir>/` (with the standard
-layout, `<root>/daemon/project-image-logs`), and the step's line names the
-file, so `tail -f` follows a running step. A file stops at 256 MiB with a
-closing line. Each build directory also holds `steps.json`, every step's
-name, duration, and outcome, which the next build reads for its estimates.
-Nothing prunes these directories; delete old ones by hand. A failed proof's
-error lists up to 20 failing Go test lines (`--- FAIL:` and
-`FAIL<tab><package>`) from the whole output, then the last 2 KiB, then the
-log file's path. The daemon's rebuild and `freeside-project-image` print the
-step lines and failing tests too, but keep no files and send no heartbeat.
-
-The selected npm recipe is detected at `.freeside/verify.json` under `-source`,
-or may be supplied explicitly with `-recipe`. Run the command once without
+Run the command once without
 `-approve`, inspect the complete JSON review, then repeat it with the returned
 approval digest. The review lists every active workflow the repository triggers
 on `issue_comment` under `profile.issue_comment_workflows` and every active
@@ -7051,8 +6948,8 @@ each send. Drift leaves a refusal notice. An audit error delays the reply.
 A profile approved before
 these keys existed keeps its digest and publishes as before, but approves no
 comment or autonomous follow-up filing until onboarding runs again and the
-owner approves the new review. A changed workflow head, owner policy, recipe,
-agent base, image destination, or dependency manifest needs a new approval, as
+owner approves the new review. A changed workflow head or owner policy needs
+a new approval, as
 does a pending installation or the replacement of the bounded pending intent; a
 commit that changes none of these carries the approval forward. Only
 `-replace-intent` replaces the intent, live or expired, and it takes no
@@ -7064,8 +6961,10 @@ separate native prerequisite.
 **Each recipe command names the room that runs it.** A command is one of two
 JSON forms:
 
-- **A bare argv array**, `["go", "test", "./..."]`, runs in the project
-  image (`project_image`). Every recipe written before execution classes
+- **A bare argv array**, `["go", "test", "./..."]`, runs in the
+  `project_image` room. That is the room's recorded name: project images are
+  retired, and these commands now run as check launches (Verify A Cordoned
+  Candidate). Every recipe written before execution classes
   uses this form, so its bytes, digest, and approval are unchanged.
 - **An object**, `{"argv": ["bash", "scripts/check.sh", "app", "test"],
   "room": "macos_host"}`, names its room. Both fields are required, and
@@ -7077,9 +6976,7 @@ another room is a recipe change that needs a fresh approval. The verifier
 runs each command in its class's room and records the class as each step's
 `room` in the verification report. A recipe that names a class with no room
 available fails before any command runs; it never runs the command in
-another room. The project image's offline proof runs only the
-`project_image` commands, because the image never runs the others, and of
-those only the commands that don't ask for history (below).
+another room.
 
 **Verification stages its workspaces inside the daemon's root.** Each
 verification makes a private scratch directory (mode 0700) under
@@ -7101,7 +6998,11 @@ bare argv form can't ask, a `macos_host` command that asks is refused (the
 macOS slot helper passes a command only `HOME`, `TMPDIR`, `PATH`, and
 `LC_ALL`), and a value that isn't a boolean is refused. A daemon without
 this field refuses a recipe that uses it, so such a recipe needs a daemon
-that has it. For a history command the verifier:
+that has it. **Every such command is now refused:** only the retired
+project-image room could give one its history, and a check launch can't
+(Verify A Cordoned Candidate), so run these checks in CI. The rest of this
+paragraph describes the verifier's mechanism, which stays for another room.
+For a history command the verifier:
 
 - **Writes its own `.git`** into the command's fresh workspace after the
   workspace passes its exact-tree check: `HEAD` detached at the candidate
@@ -7135,8 +7036,7 @@ base..head is exactly the candidate's commits, and `HEAD` is the
 candidate head, while the workspace's files are the prospective merge's
 tree. The report marks each history step `"history": true` and records
 the base as `history_base_sha`; both are omitted when no command asks, so
-other reports keep their bytes. The project image's offline proof skips
-history commands, because it has no candidate to give them a range. A
+other reports keep their bytes. A
 command that doesn't ask keeps the exact-tree workspace with no `.git`,
 the same stray-file check, and the same environment. Decision records:
 `devlog/2026-11-12-1730-verify-command-history.md` and
@@ -7189,7 +7089,8 @@ admission gate (below). Decision record:
 
 **The daemon asks for the executor only when a recipe needs it.** Every
 verification job (a first cycle, a remediation round, a readiness re-entry,
-and a handoff's merge check) reads its recipe through the project-image room.
+and a handoff's merge check) reads its recipe first (Verify A Cordoned
+Candidate).
 A recipe with no `macos_host` command that runs against the job's change
 set runs as it always has, and the host admission gate is never asked. A
 recipe with one asks the gate for this job before any command runs. The gate admits the job only when the daemon has an
@@ -7281,258 +7182,6 @@ approval digest binds it, so changing it needs a fresh review. Every
 publication token under `advisory` asks for `workflows: write`, because
 GitHub refuses a push that changes a workflow file without it; accept that
 permission on the installation first (GitHub App Credential Onboarding).
-
-**Each project image bakes one toolchain, or Go and Swift together.**
-`-go-module-dir <dir>` and `-swift-package-dir <dir>`, on both
-`freesided onboard` and `freeside-project-image`, declare a
-repository-relative Go module or Swift package directory, which the review
-shows and the approval digest binds. Declaring both builds one image that
-bakes both toolchains. Without either, a root `package.json` selects npm,
-otherwise a root `go.mod` selects Go at the root, and otherwise a root
-`Package.swift` selects Swift at the root; detection never selects both. A
-root `package.json` beside a declared module, package, or both is refused:
-no image bakes npm beside another toolchain.
-
-A Go image bakes Go 1.27.5 and golangci-lint 2.15.0 from pinned archives,
-and a module cache warmed from the commit's `go.mod` and `go.sum` at
-`/opt/freeside/go-mod-cache`. It bakes no build cache, so every room compiles
-from scratch. For Freeside's `api/` and `scripts/` checks it also bakes:
-
-| Tool | Pin | Launcher |
-| --- | --- | --- |
-| vacuum | 0.29.9 release archive | `/usr/local/bin/vacuum` |
-| shellcheck | 0.11.0 release archive | `/usr/local/bin/shellcheck` |
-| Python | CPython 3.12.16, python-build-standalone 20261026 | `/usr/bin/python3` |
-| procps `ps` | Debian trixie `procps` and `libproc2-0` 4.0.4-9, from snapshot.debian.org | `/usr/bin/ps` |
-
-Each archive is checksum-verified at build, labeled, and rehashed by the
-host-side provenance check. `python3` and `ps` sit in `/usr/bin`, where
-Debian puts them, because some scripts suites cut `PATH` to `/usr/bin:/bin`.
-`ps` runs against the base's `libsystemd0`. The golangci-lint, vacuum, and
-shellcheck pins must match `mise.toml` (Pinned Check Tools). All seven
-launchers are one script. Each extracts its archives once per room into
-`/tmp/freeside-project-<tool>` (`/tmp/freeside-project-go` for `go`, `gofmt`,
-and `golangci-lint`, which share one tree) and execs the tool, so it keeps the
-launcher's PID. Concurrent first calls each unpack into their own staging
-directory, and the first rename wins. A non-empty tree already at that path
-that lacks the tool's files makes the launcher exit 126. The reasons are in
-`devlog/2026-10-27-1345-go-image-script-tools.md`.
-
-`go`, `gofmt`, and `golangci-lint` also set:
-
-| Variable | Value |
-| --- | --- |
-| `GOTOOLCHAIN` | `local`: never fetch another toolchain. |
-| `GOPROXY` | `off`: resolve modules only from the baked cache. |
-| `GOWORK` | `off`: ignore any `go.work`. |
-| `GOMODCACHE` | `/opt/freeside/go-mod-cache` |
-| `GOCACHE` | The caller's, else `$HOME/.cache/go-build`, else `/tmp/.cache/go-build`. |
-| `GOMEMLIMIT` | The caller's, else `<budget / p>MiB` from the room's memory limit. |
-| `GOFLAGS` | The caller's, else `-p=<p>` from the room's memory and CPU limits. |
-
-The two defaults fit a writer's own `go build` and `go test` to its room,
-so they slow down instead of being killed. The launcher reads the room's
-`/sys/fs/cgroup/memory.max` as `limit` MiB, reserves
-`max(512 MiB, limit / 4)` for the agent CLI and file cache, and splits the
-rest, `budget`, into `p = budget / 768 MiB` slices (at least 1, and at most
-`ceil(quota / period)` from `/sys/fs/cgroup/cpu.max` when it has a numeric
-quota). A 2 GiB, 4-CPU room gets `-p=2` and `768MiB`, the recipe's own pins.
-With no numeric `memory.max`, or one no larger than 512 MiB, it sets
-neither. A caller's non-empty value wins, each on its own, and nested Go
-commands inherit the exported values as the caller's.
-
-An npm image's `node`, `npm`, and `npx` launcher likewise sets
-`NPM_CONFIG_GLOBALCONFIG=/usr/local/etc/npmrc` (the baked cache, with
-`prefer-offline`) and `NPM_CONFIG_USERCONFIG=/dev/null` for every process,
-not only the preparation helper. So a writer's own `npm ci` in a project
-room reinstalls from the baked cache with no registry, instead of deleting
-`node_modules` and failing at the public registry (#3179). The image opens
-the cache for reading, since npm writes it owner-only and the writer runs
-as UID 1001; it stays root-owned and unwritable to the writer. The cache holds
-only the baked manifests' packages: after a change to `package.json` or
-`package-lock.json`, an install still needs the registry and fails.
-
-The build refuses, and admission and the
-rebuild gate report, the Go inputs no image serves:
-
-- A `vendor` directory in the module.
-- A `go.work` file or directory in the module directory or any directory
-  above it, up to the root.
-- A `replace` in `go.mod` whose target is a local path, inside the module or
-  not: the seed holds only `go.mod` and `go.sum`, so no image can warm it.
-- A `go` directive above 1.27.5, or a `toolchain` directive naming any other
-  toolchain.
-
-A `go.mod` or `go.sum` that is missing or not a regular file is refused too.
-
-A Swift image bakes the Swift 6.3.1 `debian12-aarch64` release archive,
-checksum-verified at build, and the libraries and headers it needs from
-Debian trixie: `binutils-gold`, `gcc`, `libc6-dev`, `libcurl4-openssl-dev`,
-`libedit-dev`, `libicu-dev`, `libncurses-dev`, `libsqlite3-dev`,
-`libstdc++-14-dev`, `libxml2-dev`, `pkg-config`, `tzdata`, `uuid-dev`, and
-`zlib1g-dev`. apt reads only snapshot.debian.org at `20261108T000000Z`, so
-the package versions are fixed; a base rebuilt with a newer `libc6` than the
-snapshot holds fails the install until the snapshot moves forward. The
-archive, launcher, and seeds are rehashed by the host-side provenance check,
-and the snapshot and package set are labeled.
-
-`/usr/local/bin/swift` extracts the archive once per room into
-`/tmp/freeside-project-swift`, about 40 seconds, and sets
-`GIT_CONFIG_GLOBAL` to `/opt/freeside/swiftpm-mirrors/gitconfig`. At build,
-a discovery stage the image does not ship resolves the package's
-`Package.resolved` through the build proxy and lists every repository that
-resolve cloned, submodules included. A resolve runs manifest code, so the
-shipped stage reads only that URL list, through a read-only bind mount, and
-copies nothing from the discovery stage. The discovery stage proves a fresh
-resolve succeeds from mirrors of those URLs alone; the shipped stage then
-checks the list is a regular file and each URL is `https` and printable,
-clones it again into
-`/opt/freeside/swiftpm-mirrors`, and writes an `insteadOf` rewrite for each,
-running no Swift. SwiftPM's own clones then read the mirrors with no
-network. In a room, the preparation helper checks the manifests against the
-baked seeds, refuses a local path dependency, and runs
-`swift package resolve --only-use-versions-from-resolved-file`; a recipe's
-`swift build` and `swift test` then build from those checkouts. No build
-products are baked.
-
-The build refuses, and admission and the rebuild gate report, the Swift
-inputs no image serves:
-
-- A `.swiftpm/configuration/mirrors.json` or legacy `.swiftpm/config` in
-  the package, which would route fetches past the baked mirrors.
-- A `Package.resolved` that is not version 2 or 3, or holds a pin that is
-  not remote source control at an `https` URL and an exact revision: a
-  registry or local pin, a branch pin, or another transport.
-- A `Package.swift` that declares a local path dependency. The build and
-  the room's preparation evaluate the manifest to find out, as any resolve
-  does; admission and the gate see it only as a changed `Package.swift`.
-- A version-specific manifest such as `Package@swift-6.swift`, which
-  SwiftPM would read instead of the baked `Package.swift`. The build and the
-  room's preparation refuse it; admission and the gate do not list the
-  package directory yet, so a commit that adds one fails in the room.
-
-A `Package.swift` or `Package.resolved` that is missing or not a regular file
-is refused too.
-
-A Go and Swift image serves a repository with one Go module and one Swift
-package, such as Freeside's `daemon/` and `app/`. It starts from the Swift
-image's runtime and adds everything the Go image bakes, so it carries both
-toolchains' archives, launchers, seeds, and labels, the warmed module cache,
-and the Swift mirrors; the provenance check rehashes every one. Its
-preparation helper runs the Go helper's checks and `go mod download`, then
-the Swift helper's checks and resolve. Each toolchain's unsupported inputs
-are refused at its own directory, and admission refuses a change to any of
-the four manifests by name. The rebuild gate applies the Swift refusals to
-the package's inputs, then the Go clauses to the module's, so a Go change
-within policy rebuilds only while the package is unchanged, and one
-adoption card answers the module's proxy refusal and the package's
-manifest change together. An empty flag declares
-nothing, so a module or a package at the repository root cannot share an
-image with the other toolchain.
-
-**A daemon upgrade that changes these pins rebuilds every image.** The pins
-are part of the preparation digest, which one value covers for every
-toolchain's images alike, so a new daemon treats every image an earlier one built as not
-current, even at its own build commit. Attempts hold under
-`image_upkeep_pending` until the image-upkeep start pass rebuilds the image
-at the tip, with the same proofs and one-hour bound as a publication
-rebuild, and advances the pointer (Keep Project Images Current). A rebuild
-whose recipe proof fails under the new pins, for example because the
-project's tests depend on the old Go's behavior, records a `repair` refusal
-instead, and attempts stay held until the repository is fixed. No
-re-approval is needed: onboarding approval binds the recipe digest and the
-image request, not the preparation digest. A module whose `toolchain`
-directive names the old Go stops being served.
-The masked-cache probe runs `go mod download` from the module directory and
-passes only on Go's offline refusal. For a Swift image it masks the mirrors,
-runs the same resolve from the package directory with
-`--disable-dependency-cache`, and passes only on git's refusal to reach the
-host; without that flag SwiftPM 6.3.1 reports a shared-cache error that
-hides the refusal. A Go and Swift image runs both probes, Go first, each in
-its own fresh workspace with only its own cache masked; a probe that
-succeeds without its cache proves the recipe with that cache masked.
-
-**A recipe must fit 4 CPUs and 2048 MiB with no network,** whatever its
-toolchain. Every proof container (the offline preflight, the preparation and
-recipe commands, and the masked-cache probe) runs at the verification room's
-default size, `ward.DefaultLaunchSize(LaunchVerification)`. A project's raised
-`execution.verification_cpus` or `execution.verification_memory_mib` raises
-its rooms, never the proof, so a recipe proven here fits any room. The
-margin that matters is unreclaimable memory (`anon`, `shmem`, and `kernel` in
-the cgroup's `memory.stat`): page cache fills the room on every step and is
-reclaimed under pressure, so `memory.peak` sits near the limit whatever the
-recipe does. The recipe sized for Freeside's own daemon module is:
-
-```sh
-env GOFLAGS=-p=2 GOMEMLIMIT=768MiB bash scripts/check.sh daemon build test vet lint
-```
-
-`-p=2` halves the compile, vet, and test-package parallelism Go runs on 4
-CPUs, and `GOMEMLIMIT` sets each Go process's heap target, golangci-lint's
-included. Without them, lint's heap reaches the room's limit and the step
-slows under reclaim. Freeside's `.freeside/verify.json` keeps these limits
-on its `scripts` commands. Its `daemon vet lint build test` command applies
-them through `DAEMON_VERIFY=1` outside a cordoned launch. See
-[Local Test Runs on a Shared Machine](#local-test-runs-on-a-shared-machine)
-for cordoned limits. Measured on 2026-11-10 with this recipe on
-`main` at `c40bf92b7`, in Freeside's mixed Go and Swift image
-(`-go-module-dir daemon -swift-package-dir app`), one container per step,
-each prepared as the proof prepares it:
-
-| Step | Result | Unreclaimable peak | Wall |
-| --- | --- | --- | --- |
-| commit messages | passes | 4 MiB | under 1 s |
-| migration history | passes | 2 MiB | under 1 s |
-| build | passes | 844 MiB | 43 s |
-| test | passes | 1211 MiB | 267 s |
-| vet | passes | 1280 MiB | 83 s |
-| lint | passes | 1600 MiB | 121 s |
-| docs | passes | 50 MiB | 1 s |
-| api | passes | 139 MiB | 1 s |
-| scripts | passes | 286 MiB | 66 s |
-| app generate | passes | 1486 MiB | 55 s |
-| app linux | passes | 1283 MiB | 99 s |
-
-Each step started from a cold build cache on a host at load average 6 to
-31. At `c40bf92b7`, `daemon test` and `scripts` failed on test fixtures the
-proof's container breaks: it runs as root, with `TMPDIR` under `HOME` and no
-`.git`. #3013 fixed the fixtures; their rows keep the earlier run's peaks
-and wall times. `scripts` then failed only on its `vocabulary` step, which
-in a tree without `.git` read the Swift checkouts preparation adds under
-`app/.build/`; with that step dropped, the whole proof passed at #3013's
-head. #3100 made that step skip files the tree's own `.gitignore`
-files ignore; at its head, `check.sh scripts` passed in this image,
-prepared as the proof prepares it. #3122 added `app generate`, measured on
-2026-11-12 at `49b5655a6` the same way, at load average near 60: most of
-its time and memory is the debug build of `swift-openapi-generator` and
-its dependencies, and seven runs there and at its parent's version of the
-script peaked between 1365 and 1523 MiB. Lint's
-peak is over the 1536 MiB margin
-`devlog/2026-10-22-1241-proof-memory-bound.md` set, though under the
-room's 2048 MiB; at `d03b0b88` it measured 1323 MiB. That note has the
-decision and the rejected options.
-
-#3121 added the two history commands. The proof skips them, so they were
-measured by hand on 2026-11-12, in the mixed image #3122's run built,
-at load average near 29. Each ran three times in the room's shape (its
-size, no network, its environment, the preparation command first) over
-the workspace and `.git` the verifier writes for a one-commit candidate
-on `7a93761dd`; the table shows the highest peak, and every run finished
-in under 0.1 s. The room's volume shows `/workspace` as owned by
-whichever uid reads it, so git's ownership check never trips there. On a
-copy of that workspace owned by another uid, the image's git 2.47.3
-refused the repository as `dubious ownership` without the verifier's
-`safe.directory` override, and both checks passed with it.
-
-A Swift image for Freeside's `app` package, with the recipe
-`swift build --package-path app --only-use-versions-from-resolved-file
---target FreesideModel` then `swift test` over `FreesideAPITests` and
-`FreesideModelTests`, measured at `c68d534c8` in one room with no network:
-preparation (the archive's extraction and the offline resolve) took 41 s,
-the build 55 s, and the 639 tests 31 s. Used memory (`MemTotal` minus
-`MemAvailable`) peaked at 1328 MiB. The whole image build, every proof included,
-took 19 minutes, and the builder process peaked at 1.36 GB resident. Measures and the reasoning are in
-`devlog/2026-11-08-1653-swift-project-images.md`.
 
 If the installation was terminally quarantined, start a fresh native
 installation with `-recover-installation <quarantined-id> -installation-id 0`
@@ -7657,10 +7306,10 @@ reads as not yet evaluated until the next evaluation under it, with no
 restart. It records five
 checks: `repository_base` (the base ref resolves and its fetched commit
 belongs to the pinned repository ID), `publication_authority` (exactly one App
-resolves on the publication token), `writer_image` (the approved recipe's
-preparation resolves, and no image chosen for the base tip was built from
-another recipe; a base no image serves yet passes, since attempts hold on that
-under `image_upkeep_pending`), `trust_profile`, and `review_configuration`.
+resolves on the publication token), `writer_image` (always passes; it stays
+in the record because each stored result must match the fixed list of checks,
+and no project has a writer image), `trust_profile`, and
+`review_configuration`.
 Each reads `passed`, `failed`, or `unavailable`; a GitHub check that cannot
 reach GitHub reads `unavailable` and keeps an earlier pass under the same
 settings. Each project's GitHub checks run in its own readiness loop, never
@@ -7695,8 +7344,7 @@ unadmitted and logs the refusal; the first pass after the project is ready
 admits it. A hand-back, external-review, or readiness re-entry cycle that
 comes due waits the same way and starts on the first pass after; a cycle whose
 head moved while it ran holds its run under `blocking_system_health` until
-then. The image-repair task alone is still opened when `writer_image` is the
-only check that did not pass, since repairing the image is what clears it.
+then.
 Each of these checks reruns the store-local checks against the record, so a
 trust profile or review configuration changed since the last pass is caught.
 At dispatch, each of the project's launches, new or recorded and not yet
@@ -7865,14 +7513,15 @@ publishes no composition evidence, composing instead from stored settings as
 JSON manifest binds the exact database schema, daemon build, listener,
 repository and base, active profile, review configuration, source identities,
 seed, image digests and tool capabilities, each agent image's CLI version
-against the harness build the daemon pins for that CLI, credential readiness,
-and build-egress posture. An image whose CLI reports another version fails its
-role's image check with both versions named. A cordoned Codex reviewer
+against the harness build the daemon pins for that CLI, and credential
+readiness. An image whose CLI reports another version fails its role's image
+check with both versions named. `-agent-image` names the project image an old
+project still has, and fails `implementer_image` with the retirement and its
+fix; omit it for every other project. A cordoned Codex reviewer
 (`-cordon-codex-cli` and `-cordon-codex-cli-sha256`) has its host CLI checked
 against the pin, and no reviewer image is probed for it. Every check reports `passed`,
 `failed`, or `not_run` with evidence; a failure also carries remediation and
-returns nonzero. Build-egress reachability is explicitly `not_run`: this gate
-validates that configuration without performing a live build-egress probe.
+returns nonzero.
 Repository observation may mint one short-lived, repository-scoped read token
 and records the required credential audit row; every other observation is
 read-only. `freesided submit` no longer takes `--composition-manifest` or
@@ -8003,44 +7652,34 @@ recorded before execution.
 ### Onboard Freeside
 
 Freeside onboards itself for its whole repository (plan §11, revisions
-92, 113, and 120). It runs the `freesided onboard` flow above with
-these inputs. `-commit` must equal the live `-base-ref` head, so
-onboard from a `main` that already carries `.freeside/verify.json`. On a
-busy `main`, read the head in the same command line as the review, so no
-merge lands in between: `git -C <checkout> fetch origin main && freesided
-onboard ... -source <checkout> -commit "$(git -C <checkout> rev-parse
-FETCH_HEAD)"`. The fetch also puts that commit in the `-source` checkout,
-which reads the commit's image inputs. When a merge still lands first, the
-refusal prints the review at the new head; run it at once. The approval
-needn't race `main`: fetch again before it (`git -C <checkout> fetch
-origin main && freesided onboard ... -approve <digest>`), and it applies
-at the new head when nothing it covers changed there.
+92, 113, and 120). It runs the `freesided onboard ... -no-image` flow above
+with these inputs, from a `main` that already carries
+`.freeside/verify.json`. The review and approval both read `main`'s live tip,
+and a merge between them changes nothing unless it changes the authority the
+approval covers.
 
-- **Recipe:** `.freeside/verify.json`, detected with `-source`. It runs
-  up to twelve commands. Seven run in the project image: first
+- **Recipe:** `.freeside/verify.json`, read from GitHub. It runs
+  up to twelve commands. Seven name the `project_image` room: first
   `check.sh scripts tier-a-paths credential-literals recipe-selectors`,
   then `docs`, `api lint digest policy`, `daemon vet lint build test`,
   `scripts vocabulary`, `scripts syntax shellcheck
-  suites skill-mirrors trackercollect` (the Go and scripts commands sized
-  above), then `app generate`, run as
+  suites skill-mirrors trackercollect`, then `app generate`, run as
   `env APP_MACVERIFY=1 bash scripts/check.sh app generate`. The recipe has
   no history command (`"history": true`, A command can ask for the
-  candidate's git history, above): a project with no project image runs
-  every command as a check launch, which can't give git history, so
-  verification refuses a history command there (`History refused`). CI's
+  candidate's git history, above), because every command runs as a check
+  launch, which can't give git history, so verification refuses a history
+  command (`History refused`). CI's
   `required` check runs `check-commit-messages.sh` and
   `check-migration-history.sh` on every pull request instead. `app linux`
-  is gone for the same reason: no Linux room is left to run it, and
+  is gone for a like reason: no Linux room is left to run it, and
   `app-ci.yml` runs it in CI. For `app generate` the switch
   adds `--disable-sandbox` to its SwiftPM calls: in a cordoned
   check SwiftPM's own `sandbox-exec` can't nest inside the cordon's
   sandbox and fails with `sandbox_apply: Operation not permitted`. The
   `api` command names its steps,
-  `lint digest policy`, and leaves out `compat`: the step needs `oasdiff`
-  and the merge base's spec, and the project image has neither, so a bare
-  `check.sh api` failed the image's proof. CI's `required` still runs
-  `compat`; running it in the recipe is #3262. Five run on the macOS
-  verification executor (`macos_host`): `app format`, `app test`,
+  `lint digest policy`, and leaves out `compat`, which needs `oasdiff` and the
+  merge base's spec. CI's `required` still runs `compat`; running it in the
+  recipe is #3262. Five name the `macos_host` room: `app format`, `app test`,
   `app build-mac`, `app build-ios`, and `convergence run`. The last four
   also run as `env APP_MACVERIFY=1 bash scripts/check.sh <component> <step>`.
   The switch adds the executor flags documented under Install the macOS
@@ -8048,8 +7687,7 @@ at the new head when nothing it covers changed there.
   `../source-packages` itself: `verify.ParseRecipe` refuses a `..` path
   segment. For `convergence run` it adds `--disable-sandbox` to the swift
   commands, and the harness listens on the slot's reserved ports, which the
-  room passes in `FREESIDE_VERIFY_PORTS` (Reserved ports). `app generate`
-  builds the generator offline from the image's baked mirrors. In a tree
+  room passes in `FREESIDE_VERIFY_PORTS` (Reserved ports). In a tree
   without `.git` it compares the generated outputs with a snapshot it takes
   before regenerating, so it fails a schema change whose committed client is
   stale, which `api digest` misses when the digest constants were refreshed.
@@ -8069,13 +7707,9 @@ at the new head when nothing it covers changed there.
   the `recipe-selectors` step that the `required` check runs on every pull
   request, fails when a command's `paths` differ from its selector, so a
   selector change must change the recipe in the same pull request. The
-  rules need a daemon at or after #3408. To adopt this recipe on a repository
-  `prod` already serves, update the daemon, follow the stop-and-start procedure
-  in Onboard A Second Project to approve the new recipe digest (onboarding
-  reports it as differing from the admitted image's), and rebuild the project
-  image.
-- **Toolchain:** `-go-module-dir daemon -swift-package-dir app`. The root
-  has neither `go.mod` nor `Package.swift`, and the one image bakes both.
+  rules need a daemon at or after #3408. A changed recipe needs no new
+  approval once it is on `main`: each cycle reads the default branch's (Verify
+  A Cordoned Candidate).
 - **Prerequisites:** the executor installed and proved on the daemon host
   (Install the macOS Verification Executor, Prove the Executor), and a Swift
   cache entry and a Go cache entry for the onboarded commit
@@ -8179,39 +7813,28 @@ at the new head when nothing it covers changed there.
   writer's run at import. A new top-level entry needs
   its own allowed-path decision. `app/` is allowed, so a writer can change
   `api/openapi.yaml` if it commits the regenerated client: it runs
-  `bash scripts/check.sh app generate` in its room, which works offline from
-  the project image's baked mirrors and, as for a human, exits 1 until the
-  regenerated files are committed. The recipe's `app generate` and
+  `bash scripts/check.sh app generate`, which exits 1 until the
   `api digest` steps fail a change that skips it.
 - **Image changes:** a task may edit `images/`, and no task builds or
-  adopts the image it runs in (plan §11). The recipe checks an image
+  adopts an image (plan §11). The recipe checks an image
   change only through `TestHarnessBuildsMatchTheImagePins` and
   `TestClaudeImageDisablesEveryBuiltinPlugin` in `scripts/check.sh
   daemon`, which read the agent bases' CLI pins and the Claude base's
-  managed settings; nothing in a ward builds an image. With the instance's
-  `agent_base` section naming this repository, a merged change to
-  `images/agent-claude/` reaches use without the operator: once a daemon
-  carrying the same CLI pin is installed, upkeep builds, proves, and
-  admits the base and rebuilds the project image on it (Keep Project
-  Images Current). Every other image reaches use only when the operator
+  managed settings. An image reaches use only when the operator
   runs the matching `scripts/build-*-image.sh`, checks an agent base with
-  `scripts/check-agent-image.sh`, and re-pins it in the deputy's settings:
-  the exporter in `images.exporter`, and the reviewer's base in
+  `scripts/check-agent-image.sh`, and re-pins it in the settings:
+  the exporter in `images.exporter`, the Claude base in
+  `images.agent_base`, and the reviewer's base in
   `images.review` (the Codex base unless `agent_tree.review_harness` is
-  `claude_code`). Without the section, a new Claude base reaches a writer
-  only through a project image onboarded on it; `images.agent` only seeds
-  an absent admitted-image pointer, so setting the bare base there changes
-  nothing for an onboarded repository. Preflight refuses an agent image
-  whose CLI disagrees with the daemon's pin. A Claude CLI bump also needs
-  the new bundle's built-in plugins measured from the binary, which a
-  writer's room under `provider_only` egress can't fetch, so the weekly
-  bump task opens only for a cordoned writer, which the deputy composes
-  from its settings file's `cordon` key and the installed daemon from its
-  stored `cordon` section (Store Instance And Project Settings).
+  `claude_code`). Preflight refuses an agent image whose CLI disagrees with the
+  daemon's pin. No scheduled task bumps the Claude CLI pin any more; a bump
+  also needs the new bundle's built-in plugins measured from the binary.
 
 ### Cut Freeside Over To No Project Image
 
-This is the owner's checklist for #4617. It moves `freeside-ai/freeside`
+This is the owner's checklist for #4617, and the same steps move any project
+that names a project image, which the daemon now leaves out (Projects Left Out
+And The Seed Root). It moves `freeside-ai/freeside`
 on `prod` from its project image to a recipe binding, after which its
 candidates verify as cordoned checks using the default branch's recipe
 (Verify A Cordoned Candidate). `<id>` is Freeside's project ID, and `DB` is
@@ -8237,8 +7860,7 @@ Stop-And-Start Procedure under Onboard A Second Project.
    `prod` still runs. The pause in step 2 waits only for running work.
    After the cutover a task first admitted in ward mode can't be admitted
    again, because the ward is retired, and a candidate bound to the old image
-   is blocked under `recipe_revoked`, because publication doesn't read
-   `retained_recipes`.
+   is refused before it is verified (The Retired Ward).
 
    Pick the digest-pinned Claude agent base for step 6, and check that
    `container image inspect <agent base ref>` finds it. Without it in the
@@ -8282,8 +7904,8 @@ Stop-And-Start Procedure under Onboard A Second Project.
      -value '"sha256:<digest>"'
    ```
 
-5. **Review and approve the project.** Onboard it with `-no-image` (A
-   project with no project image onboards with `-no-image`) and the
+5. **Review and approve the project.** Onboard it with `-no-image`
+   (Every project onboards with `-no-image`) and the
    external-reviewer and automation-control flags Onboard Freeside lists.
    `-repository-id`, `-base-ref`, and `-allowed-path` default to the stored
    settings, but a stopped `prod` needs `-state-dir`, the `daemon` folder
@@ -8355,6 +7977,12 @@ stored-execution composition `prod` uses, and serves an `ephemeral` daemon
 that uses `prod`'s App authority while it holds the App-authority writer lock
 (#1583, #4618). It takes no Ward rig lease and never reads
 `<state-root>/daemon/settings.json` at start.
+
+**Exit runs pause until #4632.** `settings import` stores the file's
+`images.agent` as the project's `agent_image`, so a root prepared from a
+settings file, as `scripts/exit-root.sh` prepares one, holds a project that no
+daemon serves (Projects Left Out And The Seed Root). The deputy can serve it
+after you clear the section and onboard it with `-no-image`.
 
 A deputy, `freesided prelaunch`, and `freesided onboard` each take the App
 authority writer lock, which an executing `prod` holds, so each refuses
@@ -8774,7 +8402,7 @@ Hand over in this order:
 - **`pause`** records the pause in the instance settings'
   `execution_pause` section and raises an advisory `execution_pause` card.
   `prod` then starts no new work: no writer launch, recorded attempt,
-  publication pass, verification, image upkeep, review admission, or
+  publication pass, verification, review admission, or
   attention discussion. Work already running finishes. Once restart
   readiness counts nothing, `prod` records the pause released and exits
   with status 0, and launchd restarts it. The restarted `prod` serves
@@ -9076,14 +8704,6 @@ its lineup line when none resolves.
   unless it resumes before `-until`. A resume inside the window passes
   and is named, because the quota park resumes the work then. It
   predicts nothing from usage counts.
-- **`project_image`**: fails when image upkeep's latest unanswered
-  refusal sits at the latest recorded default-branch tip and was measured
-  from the image the admitted-image pointer names (or `images.agent`
-  while no pointer is recorded), since attempts at that tip hold until a
-  person answers it. Its fix follows the refusal's class. It reads the
-  tip upkeep recorded and names when it was observed: a tip that moved
-  since is not seen, and no rebuild is tried. A recorded tip of another
-  repository or branch than the settings' passes with a note.
 - **`macos_executor`**, when `macos_verification` is set: fails when the
   read-only `freesided macverify check` of the install, built from the
   settings' root, slots, and port base with that command's defaults for
@@ -9098,47 +8718,28 @@ its lineup line when none resolves.
 **The walk.** `first_missing` names the first onboarding step the root
 lacks, with its fix, or is null: `agent_tree` (see The First Start in
 docs/production-walkthrough.md), `trust_profile` (`freesided onboard` with
-the record's review-configuration digest), `project_image` (set
-`images.agent` to the onboarding's `project_image.image_ref`), then
-`approved_recipe` (set it to that image's `recipe_digest`, and move the
-recipe it replaces into `retained_recipes` so the root's earlier evidence
-still reads). On the installed daemon's root both are project settings
-sections (Store Instance And Project Settings): first set the project's
+the record's review-configuration digest), then `no_image_project` (the
+project names a project image, and the fix gives the two commands that clear
+it and onboard it again; or it has neither an image nor a recipe binding, and
+the fix is `freesided onboard <owner/name> -no-image -project <id>`).
+
+**Replacing `approved_recipe`.** First set the project's
 `retained_recipes` to the digests it already lists plus the one being
 replaced, with `freesided settings set -project <id> -section
 retained_recipes -value '["sha256:…"]'`, then set `approved_recipe`.
 Without that step, `prod`'s next start refuses every card whose evidence
 names the replaced recipe, and composes no execution.
 
-**The admitted-image pointer.** `images.agent` and `-agent-image` only
-seed the repository's admitted-image pointer for the Claude agent base
-(plan §5.7, Project-image upkeep) and give ward its first image.
-`freesided onboard` points it at the image it builds, and an unattended
-start points it at the configured image when the repository has none,
-whether or not that image serves the base; a start never overwrites an
-existing pointer and logs when the two differ. The image-upkeep job
-advances the pointer (Keep Project Images Current).
-
-Each unattended writer attempt runs in the image selected from the
-pointer and the repository's recorded images at its run's base, in this
-order: an image ward has proved, while it serves the base and keeps what
-the pointed-to image binds, the pointed-to image first; the pointed-to
-image; then the first recorded image that serves the base and keeps what
-the pointed-to image binds.
-Every record is re-gated before it is chosen. A rebuilt image of the same
-repository serves a later base the pointed-to image cannot, and the
-write-once records let an older base keep the image built for it.
-
 **A run's base.** A run starts at the observed tip of `-base-ref`: the tip
 the active-resource reconciler's tip watch last stored, which admission
 rereads on every attempt. The run's first admission records that tip on
 the run, and every later attempt of the run (a retry, a remediation round,
-an operator-feedback turn) starts and selects its image at the recorded
+an operator-feedback turn) starts at the recorded
 base, however far the tip has moved. A run held before its first
 admission follows the tip until it is admitted. A run stored before runs
 recorded a base takes the base of its earliest admission. An attempt with
-no stored tip holds under `input_unavailable`. The start selects its
-image at the stored tip, and each conformance and adapter proof
+no stored tip holds under `input_unavailable`. Each conformance and adapter
+proof
 seeds its workspace at the tip stored when the pass starts. Every start
 reads the tip and stores it before anything is admitted, so a branch that
 moved or was reset while the daemon was down is not recorded as a new
@@ -9146,12 +8747,13 @@ run's base. A start that cannot read the tip starts at the stored one,
 which the tip watch then corrects, and fails when none is stored, as on a
 fresh root. The daemon takes no `-base-sha`.
 
-Ward holds a proof per writer image. Each image yields its own
+Ward holds a proof per image. No project has an image of its own, so the only
+one it proves is `images.agent_base`. Each image yields its own
 conformance configuration, and each configuration is judged by its own
 newest record, so proving one image never retires another's. A start
-restores the proof of each recorded image, and of the pointed-to image,
-whose configuration's newest record passed; with `-run-conformance` it
-then proves the image it selects at the tip. An unattended start that
+restores the proof whose configuration's newest record passed; with
+`-run-conformance` it then proves that image at the tip. An unattended start
+that
 neither restores nor runs any proof fails, unless the ward is off (Cordoned
 Launches, When The Ward Is Off); a start with the ward off restores and runs
 no ward proof. When an attempt selects an
@@ -9218,20 +8820,7 @@ An attempt admitted under a retired configuration holds under
 scheduled pass that finds the ward off instead retires every ward proof, and
 no pass or retry runs a ward proof again until the daemon restarts.
 
-A base no recorded image serves no longer fails the start. Its attempts
-hold under `image_upkeep_pending` while image upkeep has a resolution
-pending (`rebuild` until upkeep settles the current tip, the adoption
-proposal that answers its refusal, or the open maintenance task for the
-image its refusal was measured from), and under
-`admission_policy_refused`, with no check detail, once it has none; they
-start once an image serves the base. A readiness re-entry onto a newer
-base, or a handoff's merge into a moved tip, that its run's image cannot
-serve verifies under the first recorded image
-that serves both that base and the commit it verifies, holds under
-`image_upkeep_pending` while upkeep has a resolution pending, and stops
-as before otherwise. A publication rebuild that finds the builder busy
-also holds under `image_upkeep_pending` (`rebuild`). `freesided preflight`
-still checks the configured image against its own `-base-sha`, and
+`freesided preflight` checks its own `-base-sha`, and
 `prelaunch` passes it `repository.base_sha`. The daemon's runs start at the
 observed tip, so that check predicts them only when `base_sha` is the tip,
 as it is at the start of a fixture pass, which resets `main` to
@@ -9334,462 +8923,6 @@ While the cycle for exactly the merged head has neither recorded a verdict
 nor finished, the reconciler holds the foreclosure that merge would
 otherwise raise. Read the verdicts in the task record's
 `publication.rebase_proofs`.
-
-### Rebuild A Project Image For A Dependency Change
-
-A candidate that changes `package.json` or `package-lock.json`, or a Go
-module's `go.mod` or `go.sum`, cannot verify in the image onboarding
-approved, because that image bakes the old dependencies. Production driver mode rebuilds the image itself when the change
-stays inside the project's declared policy (`docs/plan.md` §5.7,
-**Policy-gated rebuild**), and blocks publication otherwise. The gate runs in
-the publication lane immediately before verification: on first publication,
-on a handoff that verifies the head merged into a moved tip, and on every
-re-entered cycle. A head that keeps the manifests the image
-baked takes no gate.
-
-**A Go image admits a pinned module change from the declared proxy.** The
-build fetches Go modules only from `proxy.golang.org`, with no `direct`
-fallback to a module's own VCS host, so that proxy is the one authority a Go
-module resolves from. To let the gate admit Go module changes, declare
-`proxy.golang.org` in the project's `execution.registry_set`. The gate then
-admits a `go.mod` or `go.sum` change when, in this order:
-
-1. The candidate holds no `vendor` directory, no `go.work` at or above the
-   module, and no `replace` to a filesystem path; and its `go.mod` and
-   `go.sum` are regular files the gate reads: a `go` directive the baked Go
-   serves, no other `toolchain`, only directives Go reads, plain module
-   paths and canonical versions in every `require`, `exclude`, `replace`,
-   and `retract`, no two `replace` directives for one module version with
-   different targets, and `go.sum` lines of Go's own
-   `<module> <version>[/go.mod] h1:<hash>` shape.
-2. The verification recipe is unchanged.
-3. The run's policy declares a valid registry set.
-4. Every module `go.mod` requires, after its module-path `replace`
-   directives, has its `/go.mod` hash in `go.sum`.
-5. When `go.sum` adds or changes a module version, or `go.mod` comes to
-   require one its base did not, the registry set declares
-   `proxy.golang.org`. A tidy `go.sum` already pins the `go.mod` of versions
-   the build never fetched, so `go.mod` alone can choose a new one.
-
-Go verifies every downloaded module against `go.sum`, and against the
-checksum database for anything `go.sum` does not pin, so the gate checks no
-zip hash. The rebuild record counts the module versions added or changed,
-in `go.sum` or as a new requirement of `go.mod`, and those `go.sum` drops. The flags and the rest of this section apply to both
-toolchains.
-
-Three flags give the daemon the host-specific build inputs no image record
-carries:
-
-| Flag | Meaning |
-| --- | --- |
-| `-base-build-ref <tag>` | Local tag the container runtime resolves to the approved agent base, as for `freesided onboard`. Enables the rebuild. The build proves the tag's digest equals the admitted image's base before using it. |
-| `-build-proxy <url>` | Build-only HTTP proxy without credentials, overriding the managed build proxy. Needs `-base-build-ref`. |
-| `-build-dns <server>` | Build DNS server; repeatable. Needs `-base-build-ref`. |
-
-Everything else carries over from the admitted image's record: the
-repository, the recipe, the base image, and the registry destination. The
-rebuilt image is pushed beside the admitted one under the tag
-`rebuild-<first 12 hex of the commit>`, so the daemon's host needs the
-registry access onboarding had. The build reads the candidate from the lane's
-own checkout at the verified commit and makes no forge request.
-
-The gate holds when the candidate, compared with its base:
-
-- Holds neither `npm-shrinkwrap.json` nor `.npmrc`.
-- Declares the same verification recipe.
-- Runs under a policy that declares a valid `registry_set`.
-- Leaves `package.json`'s `overrides`, `workspaces`, and `packageManager` as
-  they are.
-- Declares every dependency it adds or respecifies in `package.json` by a
-  registry version, range, or tag.
-- Has an npm v2 or v3 lockfile whose root agrees with `package.json`, in which
-  every package entry added or changed is a registry tarball: an exact
-  version, an `https` URL on a declared host, and a `sha512` integrity value.
-- Holds a lockfile entry for every dependency of the root and of each added
-  or changed package, with no peer dependency nested under the package that
-  declares it.
-
-The gate reads the candidate's files, which npm reads again inside the build
-with network access, so it refuses whatever it does not recognize in what the
-candidate changed. A changed lockfile entry is refused when its key is not a
-plain `node_modules/<name>` path, when it carries a field outside the gate's
-list, when it is a link, a bundled package, or a package with its own
-shrinkwrap, or when it depends on anything but a registry version, range, or
-tag. `npm:` aliases are refused with the URL, git, and path sources. An entry
-the base lockfile holds byte for byte is not re-examined, and neither is a
-`package.json` dependency the base declares identically: both are in the image
-a person approved.
-
-> **The gate reads manifests; it does not bound the install's connections.**
-> npm keeps a lockfile entry only while every dependency that reaches it is
-> satisfied by it. Otherwise it asks the default registry for the package and
-> follows that registry's metadata, whatever the lockfile pins. The gate
-> refuses the cases it can read without npm's own version arithmetic (a
-> dependency declared by URL, a dependency with no entry, a nested peer). It
-> does not check that a locked version satisfies the range that reaches it. A
-> candidate built that way can make the build contact a host outside the
-> registry set, and the build proxy admits any public host. Until the build's
-> egress is held to the registry set (#1793), give a daemon `-base-build-ref`
-> only where that is acceptable.
-
-Two ordinary shapes are refused and need a person to rebuild: a package that
-depends on another through an `npm:` alias (`glob` 10 does, through
-`@isaacs/cliui`), and a registry on a host npm reads as a git forge
-(`github.com`, `gitlab.com`, `bitbucket.org`, `git.sr.ht`). So is a rarer
-one: a manifest in which one object holds two keys that differ only by case,
-such as a tree with both `JSONStream` and `jsonstream`.
-
-The rebuild then runs the builder's own proofs (the networkless positive run
-and the masked-cache probe), records the image, and binds the run to it.
-Those proofs run at the verification room's default size, so the recipe must
-fit 4 CPUs and 2048 MiB even when the project's policy raises its rooms.
-Verification runs in the rebuilt image, still with `--network none`, and the
-verification checkpoint names that image. The admitted image still answers
-whether the run's base is one it serves. A rebuild leaves the admitted image
-in place for later runs: a recorded rebuilt image is reused only by a
-candidate whose manifests it baked.
-
-A refused gate names one clause:
-
-| Clause | The candidate, or the daemon |
-| --- | --- |
-| `undeclared_authority` | Resolves a changed package from a host outside the registry set; for a Go image, changes a module version while the set lacks `proxy.golang.org`. |
-| `unpinned_source` | Declares or pins a changed package as something other than a registry package at an exact version, from an `https` tarball with a `sha512` integrity value: a link, an alias, a VCS, URL, or file source, a bundled or shrinkwrapped package, a missing pin, a lockfile field the gate does not know. For a Go image, requires a module whose `/go.mod` hash `go.sum` lacks. |
-| `recipe_changed` | Changes the verification recipe along with its dependencies. |
-| `lockfile_inconsistent` | Has a lockfile that is unreadable, repeats a key or holds two that differ only by case, is not v2 or v3, disagrees with `package.json`, lacks an entry for a dependency, or nests a peer dependency under its dependent; or its base's manifests cannot be read to compare with. |
-| `unsupported_npm_input` | Holds `npm-shrinkwrap.json` or `.npmrc`, or changes `package.json`'s `overrides`, `workspaces`, or `packageManager`. |
-| `go_dependency_changed` | Holds a Go input no image serves (`vendor`, `go.work`, a filesystem `replace`), or a `go.mod` or `go.sum` the gate cannot read: absent, not a regular file, a `go` or `toolchain` directive the baked Go refuses, a version that is not canonical, conflicting `replace` directives, or a line not of Go's shape. The detail names the input or the first line refused. Records from before Go module changes were bounded also hold it for any `go.mod` or `go.sum` change. |
-| `swift_dependency_changed` | For a Swift image, changes `Package.swift` or `Package.resolved`, or holds a Swift input no image serves (`.swiftpm/configuration/mirrors.json`, `.swiftpm/config`, an unsupported pin), or a manifest the gate cannot read. Image upkeep answers a readable manifest change with an image-policy adoption card bound to the tip's package directory and the SHA-256 digests of both manifests; once a person approves it, upkeep rebuilds at any tip whose manifests equal that pair. A publication rebuild still refuses the change. |
-| `no_registry_set` | Runs under a policy with no registry set, or a malformed one. |
-| `rebuild_not_configured` | Passed the gate, but the daemon has no `-base-build-ref`. |
-| `build_or_proof_failed` | Passed the gate, but the image's dependency install failed on the candidate's own manifests, a build-time proof ran and failed, or the build did not finish within one hour. The evidence leads with the installer's error lines for a failed install: npm's, or Go's for a `go.sum` checksum mismatch, a module version `proxy.golang.org` does not serve, or a `go.mod` Go refuses to read. |
-
-No verification room runs for a refused gate. Where the clause appears
-depends on the cycle:
-
-- **First publication:** The run blocks on the existing `publish_blocked`
-  item for a failed verification. Its one evidence artifact begins
-  `Project image rebuild refused: <clause>.` and says what failed the clause.
-  The item's reason text is the shared verification-failure reason, because a
-  per-clause reason is a contract change this lane does not make.
-- **Handoff at a moved tip:** The run blocks on `publish_blocked` with the
-  handoff-verification reason, the one a failed verification of the merge
-  gets. Its one evidence artifact begins
-  `Project image rebuild refused: <clause>.`, says what failed the clause,
-  and names the head, the tip, and the merge. The handoff's other stops
-  that the tip decides, a merged tree the room cannot materialize and a tip
-  no image the run may verify with serves while upkeep has nothing
-  pending, block the same way, their evidence naming the cause and the
-  tip.
-  A code change cannot fix these stops, so they block. A textual conflict
-  with the tip, or a merge whose verification fails, does not block: the
-  daemon seals a `handoff_conflict` successor at the tip and starts a
-  remediation there (issue #2646). Its input carries the conflicted paths,
-  or the failed verification's steps and transcript tail, and its new head
-  is verified, reviewed, and handed off again under the successor's own
-  publication. A return to the agent on the item that publication leaves,
-  and the remediations of the cycle it starts, run at the same tip, since
-  their candidate was written there (issue #2699).
-  The run blocks on the conflict's reason as before only when
-  the review bound has no room for the remediation's review, the head is
-  someone else's (a `head_changed` re-entry), the task re-evaluates a
-  blocked run's trust, or the failed command also fails on the tip without
-  the candidate (Verify A Cordoned Candidate).
-- **Re-entered cycle:** The cycle stops, and the stop item's reason names the
-  clause and the commit.
-
-A failure is a verdict only on positive evidence that the candidate caused
-it; anything else retries. An npm install that only the candidate's manifests
-can fail blocks as `build_or_proof_failed`: npm reports `EINTEGRITY` (a
-tarball doesn't match its lockfile integrity value) or `EUSAGE` with `npm
-ci`'s out-of-sync message (the lockfile doesn't hold what `package.json`
-declares). So does a proof that ran and failed. Everything else is the build's
-environment, not a verdict: a registry or proxy fault, an install failure the
-builder doesn't recognize (`E404` and `ETARGET` included), a container-runtime
-command that failed inside a proof, and a base tag that no longer resolves to
-the approved digest. The task stays queued under the lane's visible
-`publication_environment` hold and the next paced attempt builds again. A
-restart during a build converges on the image the build recorded and does not
-build a second one.
-
-One build, with its proofs, is bounded at one hour. The proofs run the
-candidate's verification commands, and a build holds a build slot, so an
-unbounded build would keep that slot for good and, at the default limit of
-one, stop every other rebuild and image upkeep; a build that does not finish
-is a verdict (`build_or_proof_failed`) and not a retry. The bound covers the
-build and its proofs, not a wait for another build's turn on the builder VM
-and not the builder's cleanup afterwards: a container runtime that stalls while images are removed
-holds the builder, and its task's run, until the daemon restarts (#1806).
-
-A refusal is the task's recorded verification result, so it does not clear
-when the daemon is later given `-base-build-ref` or the policy changes. It
-reruns as any failed verification does: after a revised trust profile,
-through the item's rerun action, or in a new run.
-
-### Keep Project Images Current
-
-The image-upkeep job keeps each served repository's admitted-image pointer
-on an image that serves its default-branch tip (`docs/plan.md` §5.7,
-**Project-image upkeep**). A production driver daemon runs one job per
-repository it serves, at three points: once at start; whenever the
-active-resource reconciler sees that repository's base branch tip move,
-whether or not a bound PR moved it; and as the `schedule-image-upkeep`
-trusted-config job on the doctor's cadence (`-doctor-interval`), a backstop
-for a missed tip. Each repository's start and tip passes run one at a time
-on that repository's own worker, so one repository's stalled pass never
-delays another's (#3210), and a tip still waiting when a newer one arrives
-is skipped for the newer one. The reconciler reads each repository's tip,
-and each project's pull requests, on a goroutine of its own, so a stalled
-GitHub call holds up only its own repository or project; the next pass
-skips it instead of waiting.
-
-Each pass reads the tip, fetches it into a scratch checkout under
-`<seed-root>/image-upkeep`, and reaches one verdict:
-
-- **Current.** The pointed-to image is admissible at the tip and was
-  prepared by this daemon's preparation command. Nothing changes.
-- **Rebuilt.** The policy-gated rebuild's gate admits the delta from the
-  image's build commit to the tip. The job reuses a recorded image that
-  serves the tip, or builds one at the tip with the same proofs as a
-  publication rebuild, then advances the pointer. No item is raised. A
-  daemon upgrade that changes the preparation command rebuilds this way
-  even when the tip is the image's build commit.
-- **Refused.** The gate refuses. The job evaluates every clause, classes
-  the refusal `policy`, `repair`, `go_module_delta`,
-  `swift_package_delta`, `unsupported_npm_input`, or `host_fault`, and records one
-  content-addressed refusal. A scheduled pass takes a refusal already
-  recorded for the image at the tip as standing and does not fetch or
-  build again; the start pass measures again, since a new daemon can
-  decide differently. A `policy` refusal, or a `swift_package_delta`
-  refusal whose tip's manifests are readable and hold no input an image
-  refuses, raises one image-policy adoption card; approving it records
-  the recipe digest, registry hosts, or Swift manifest digests for the
-  repository, and the next pass rebuilds. A `repair` refusal opens a
-  maintenance task.
-
-Before checking the seed root or running a pass, a start removes leftover
-per-pass image scratch a crashed daemon left under
-`<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep`.
-
-**Host faults.** A failure that is the host's, not the repository's,
-records a `host_fault` refusal and converges the advisory
-`image_upkeep_host_fault` doctor item, filed under the repository's
-project, so one repository's healthy pass resolves only its own item (the
-first convergence after each start also resolves any item filed under a
-project no served repository's item goes under, such as the system project
-an earlier daemon used or a project no longer served): a room or builder failure, an
-invalid build request, a build past its one-hour bound, a tip the job could
-not measure, an image whose build commit is not on the branch, an image
-record that disagrees with its recipe or with the build, or a daemon
-without `-base-build-ref`. A host fault is measured again on every pass.
-The item is advisory, so it does not stop unattended admission, and the
-next pass that reaches a verdict resolves it.
-
-**Build limit.** At most `image_builds.max_concurrent` builds run at once
-(Store Instance And Project Settings), one when it is unset, upkeep's and
-the publication lane's together; the daemon reads it at start. Upkeep waits
-for a slot, oldest first. A publication rebuild that finds every slot held
-stays queued under `publication_environment`, and its next attempt reuses
-the image upkeep built when that image serves its commit. Each build
-reserves its own memory, so the budget still bounds a raised limit. One
-repository's passes build one at a time at any limit, so a scheduled pass
-re-checks the pointer a tip pass advanced instead of building the same image
-again.
-
-**Builder VM.** The host has one builder VM, so builds take turns on it
-through a host file lease that every project-image build of the host user
-shares: the daemon's, the deputy's, standalone `onboard`, and
-`freeside-project-image`. A daemon or deputy build holds the turn from the
-builder's start until its stop is proved; an `onboard` or
-`freeside-project-image` build leaves the VM alone and holds the turn only
-for its `container build`, writing one line to that step's output when it
-has to wait. So no build's stop ends another's builder. A hand-run
-`container build`, including the `scripts/build-*-image.sh` image builders,
-takes no turn, so a daemon build's stop can still end it; don't run one
-while the daemon builds.
-Upkeep waits for the turn with its one-hour bound paused. A publication
-rebuild that finds the turn held stays queued, as one that finds every slot
-held does. Under a raised limit, builds therefore overlap in their recipe
-reads and probes while their builder steps take turns.
-
-**Agent base.** When the instance's `agent_base` section names the
-daemon's configured repository, by ID and slug, each of that repository's
-passes first keeps the Claude agent base current (`docs/plan.md` §5.7,
-**Agent-base upkeep**). The admitted base is one pointer for the daemon,
-so only the configured repository's upkeep keeps it; another repository's
-upkeep leaves its image on the base it has. A pass reads `images/agent-claude/` at the tip: the directory's tree, and the
-`CLAUDE_CODE_VERSION` default of a Containerfile whose every image (a
-`FROM`, a `COPY` or `ADD --from`, a `RUN --mount` from) is digest pinned
-and that has no `# syntax` or `# escape` directive. A section naming
-another repository builds nothing and raises a fault. Otherwise one of
-three things happens:
-
-- **The admitted base is current.** It was built from the same tree and
-  pin, and its local tag, `freeside-agent-claude:admitted-` and the first
-  12 hex digits of its digest, still names it. Nothing builds.
-- **The tip pins a release this daemon doesn't.** The daemon compiles in
-  the CLI build it accepts (`agentbaseline.ClaudeCodeHarnessBuild`), so
-  nothing builds and the pass raises a fault that the base waits for a
-  daemon update. A merged bump takes effect once a daemon built at or
-  after the merge is installed.
-- **The source is new.** The pass builds the base behind the build proxy,
-  under a build slot, the builder VM's turn, and a memory reservation, and
-  proves it: the ward's allowlist on the local and the published image,
-  `claude --version` with no network equal to the pin, and managed
-  settings that disable every built-in plugin and that the agent user can
-  read. It publishes the base as `freeside-agent-claude` in the pointed-to
-  project image's registry, tags it locally, records it, and advances the
-  admitted agent-base pointer. The repository's other pass waits behind it
-  and finds the base admitted. A failed build raises a fault. One the
-  source caused (it isn't buildable, its install failed, or a probe refused
-  the image) isn't tried again for the same tree and pin until the daemon
-  restarts; a host fault or the one-hour bound is tried again at the next
-  pass.
-
-A pointed-to image on another base isn't current: the pass rebuilds it at
-the tip FROM the admitted base, through its local tag, under the same gate
-as any rebuild. The new image has no conformance proof yet, so an
-unattended writer start on it waits while the Claude adapter's proof runs,
-as for any new admitted image. A run's own publication rebuild still
-refuses a base change, so upkeep is the only path that moves the base.
-The admitted base applies only while the section names the repository it
-was built from and the base carries this daemon's pin. Without the section,
-while it names another repository, while the base carries another pin (as
-after an older daemon is installed), or before a base is admitted, upkeep
-runs as before and an image keeps the base it has. Agent-base faults join the pass's fault in the
-`image_upkeep_host_fault` item.
-
-**Bump schedule.** When a project on the configured repository takes
-manual submissions, the daemon arms `schedule-agent-base-bump`, a weekly
-trusted-config job, in the project that repository's maintenance tasks go
-to (as the repair task does). Each fire reads the `agent_base` section and
-opens nothing unless it names this daemon's repository. It also opens
-nothing when the project's `execution_mode` isn't cordoned: the task's writer
-must reach the npm registry, which a warded writer can't, so the fire logs
-a warning. Otherwise it reads the release npm's `latest` tag names, and
-opens the fixed bump task, with a daemon origin, only when that is a plain
-release newer than both this daemon's pin and the pin at the tip that
-repository's upkeep last read. The registry's answer decides only whether a
-task opens, never what it asks. At most one bump task is open; a fire while
-one is open opens nothing.
-
-**Registry set.** Upkeep reads each repository's registry set from that
-repository's projects in the manual-submission config. A production driver
-daemon refuses to start when two projects on one repository declare
-different sets, because a repository has one pointer; projects on different
-repositories may differ.
-
-A failed scheduled pass logs and waits for the next one; it does not stop
-the daemon.
-
-### Retired Ward Build Caches
-
-The daemon leaves existing stores under `<state dir>/build-caches` untouched.
-Image upkeep still runs independently for each repository. It no longer
-triggers cache builds. Writers refuse supplied caches, and project-image
-verification runs preparation and the recipe offline with only the workspace
-mounted.
-
-Earlier verification reports can include a cache digest, a cold marker, or
-no cache field. All three remain eligible for reuse under the same checks.
-Recovery still looks for an older handoff's cache seeder and volume and
-checks ownership before removing either.
-
-### Retire A Project-Image Registry
-
-Each successful project-image or agent-base build on `-local-registry-port`
-retains a detached `registry:2` container on that loopback port because
-pinned `127.0.0.1:PORT/name@sha256:...` references stay registry-resolvable
-only while the registry exists. To remove a retained registry that no
-Freeside instance still relies on:
-
-```sh
-freesided project-image-registry retire -port 5216
-freesided project-image-registry retire -port 5216 -dry-run
-```
-
-Pass `-container-bin <path>` if `container` is not on `PATH`. With no
-Freeside-labelled registry on the port, the command reports that there is
-nothing to retire and exits 0. `-dry-run` runs the full proof, reports the
-container that would be removed and any listed databases found gone, deletes
-nothing, and exits 0.
-
-**How the proof works.** Starting a loopback registry on `PORT` writes the
-builder's canonical database path and the container's
-`ai.freeside.project-image.owner` label into
-`<user cache dir>/freeside/project-image-registry-locks/<port>.builds.json`
-beside `<port>.lock`. A later build that reuses the registry appends its
-database path only when that file already exists with the same owner; reusing
-a registry with no matching record writes nothing, and a Freeside binary from
-before this change never writes the file. Retirement holds `<port>.lock` from
-before inspection until after deletion, verifies ownership of the single
-Freeside-labelled registry on the port without starting a stopped container
-or reserving memory, matches the build record's owner label, and checks
-every listed database that still exists. A database keeps the registry if it
-holds any `project_images` row on `127.0.0.1:PORT`, any
-`admitted_agent_bases` row on `127.0.0.1:PORT`, a current instance `images`
-setting (`images.exporter`, `images.review`, or `images.agent_base`) on any
-loopback host (`localhost`, any `127.0.0.0/8` address, or `[::1]`) at
-`PORT`, or any project's current `agent_image` setting on any loopback host
-at `PORT` (whether the project is enabled or not). Once every listed
-database is gone or holds no reference on the port, retirement deletes the
-container through the owner-label re-check and removes `<port>.builds.json`.
-
-**Refusals.** Retirement fails closed toward keeping the registry, deletes
-nothing, prints the reason to stderr, and exits non-zero when any of the
-following holds:
-
-- **Lease held by a build:** retirement tries `<port>.lock` once without
-  waiting and runs no container command. Wait for the active build to finish
-  and rerun.
-- **No matching build record:** the port has no `<port>.builds.json`, the
-  file cannot be read or decoded, or its owner label disagrees with the
-  container. An unreadable `<port>.builds.json` also makes every reuse build
-  on that port fail until you fix or remove the file. Verify nothing relies
-  on the registry and hand-clear it as below.
-- **Database cannot be checked:** a listed database cannot be inspected (a
-  stat error other than absence, a symlink or non-regular file at that path,
-  an interrupted `freesided undo-update` that left `.update-failed` or
-  `.update-restore` beside the path whether or not a file exists there, a
-  live daemon holding `<db>.daemon.lock`, an open or read error, or a schema
-  version this binary does not read). Stop the daemon on that database,
-  finish or inspect the interrupted undo, or fix the path or permissions.
-  One binary cannot read listed databases at different schema versions, so
-  bring them to one schema or remove the ones you no longer need.
-- **Database still references the port:** the refusal names the database and
-  every recorded image or stored setting on the port. Keep the registry
-  until that database is removed or its image settings move off the port.
-
-**Limits.** Know these limits before retiring a port:
-
-- **Older binaries are not tracked.** A Freeside binary from before this
-  change reuses a retained registry without listing its database in
-  `<port>.builds.json`. Retire a port only when no older binary has built on
-  it since the registry started.
-- **Only databases that built at their recorded path are covered.** A listed
-  database absent from its recorded path counts as gone, except when an
-  interrupted `freesided undo-update` left `.update-failed` or
-  `.update-restore` beside the path (those files refuse whether or not a file
-  exists at the path). A database on a volume that is not mounted, or under a
-  directory that is missing or was moved, counts as gone too, so mount every
-  volume and restore any moved directory before retiring. Run `-dry-run`
-  first: it lists every database it found gone. A database moved to a new
-  path, or deleted and later restored from a backup, is uncovered until its
-  next successful build on that port. Only instances that built on the port
-  are listed, so a database whose settings name an image another instance
-  built there is not covered.
-- **A registry with no build record stays hand-cleared.** Registries started
-  before build records existed, or whose cache directory was cleared, are
-  never given a record retroactively; a reuse build leaves them untracked
-  and retirement refuses them. Once you have confirmed no database relies on
-  one, inspect its `ai.freeside.project-image.registry-port` label and
-  delete it by container ID:
-
-```sh
-container list --all
-container inspect <id>
-container delete --force <id>
-```
 
 ### Install the macOS Verification Executor
 
@@ -10303,6 +9436,36 @@ refusal whose launch never began. The refused invocation waits under
 notice, and other work goes on. It never runs under another class instead:
 to run the task, submit it again in a project moved to cordoned mode.
 
+**Project images are retired with it.** The daemon builds, updates, and
+selects none, and `freesided onboard` onboards only without one:
+
+- **A project that names an image isn't served.** The start leaves it out,
+  and its card gives the two commands that clear the image and onboard the
+  project again (Projects Left Out And The Seed Root). A daemon started from
+  flags with `-agent-image` refuses to compose a driver.
+- **Work bound to an image isn't verified.** A run admitted on one, unless it
+  verifies in its moved project's cordoned mode, is refused before any
+  verification command runs. A first cycle ends as a failed verification
+  whose evidence names the image and the fix, and a readiness re-entry or a
+  handoff check stops with the same reason. A verdict recorded earlier still
+  authenticates, a rebuilt image's included, so work already verified can
+  still publish.
+- **A leftover image-policy card can only be declined.** Recipes approved
+  through earlier cards still count for the evidence that names them.
+- **Leftover schedules and faults end.** Stored image-upkeep and agent-base
+  schedules stay in the database and never run, and an open
+  `image_upkeep_host_fault` item is concluded at the next start.
+
+**What an older daemon left on disk is yours to delete.** The daemon neither
+reads nor removes these: image build scratch under
+`<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep`, logs under
+`<state dir>/project-image-logs`, build caches under `<state
+dir>/build-caches`, and each loopback `registry:2` container labeled
+`ai.freeside.project-image.registry-port`. Keep a registry while any setting
+pins an image on its port, such as `images.exporter`. A registry or builder
+still running can hold a memory reservation (Release A Held Daemon
+Reservation).
+
 Work that had already started isn't refused. The daemon still follows,
 cancels, recovers, collects, and drains it, and the records of every
 retired class still read. Only `engine.WithSimulatedWard`, which refuses a
@@ -10341,8 +9504,8 @@ the stage driver port, `devlog/2026-11-24-1005-cordon-stage-port.md`,
 for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`, and,
 for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
 
-- **When The Ward Is Off** (#4722). The ward is off when no served project
-  has a project image and every served project's authority reads moved to
+- **When The Ward Is Off** (#4722). The ward is off when every served
+  project's authority reads moved to
   cordoned mode (Read A Project's Move To Cordoned Mode). Otherwise it is in
   use, as it is when a project's settings are refused or can't be read. The
   daemon decides at start and again at each scheduled pass, where it counts
@@ -10801,8 +9964,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   it resolves to the ward and is refused (The Retired Ward). Clean
   verification keeps its own room. A cordoned admission records
   `cordoned_host_process`, `host_open` whatever egress the run's policy
-  asks for, and the image selection picked, which verification and rebuild
-  compare against. Under `unattended` its floor is the cordon's four
+  asks for, and a null `image_ref`. Under `unattended` its floor is the
+  cordon's four
   capabilities and it binds its host's cordon's configuration digest,
   which the store's proof gate and the start authority re-check against
   that host; under `attended_dev` it needs none. The attempt is offered on
@@ -11816,9 +10979,9 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   recipe at that commit is absent, not a regular file, or over the size limit,
   verification stops cleanly without retrying, running checks, or publishing,
   naming the commit; an unparseable default-branch recipe fails verification
-  with a parse refusal without running checks or publishing. Ward-mode
-  verification keeps reading the project image's explicitly approved recipe
-  unchanged. Upgrade note: checkpoints written before this change carry the
+  with a parse refusal without running checks or publishing. Work bound to a
+  project image isn't verified (The Retired Ward). Upgrade note: checkpoints
+  written before this change carry the
   `recipe_binding` or project-image recipe digest, while this change compares
   loaded checkpoints and remediation sources against the cycle base's
   default-branch recipe digest; cordoned tasks of no-image or moved projects
@@ -11831,23 +10994,19 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   (#4423), the task's mode (`engine/candidate_writers.go`); the recipe and
   the candidate never pick. The mode is read when the verification runs,
   and since it only tightens, it is never looser than the mode the writers
-  were admitted in. A project not yet moved keeps the ward room for its
-  `project_image` commands in either mode.
+  were admitted in.
 
   | Candidate (the first row that matches) | `project_image` commands | `macos_host` commands |
   | --- | --- | --- |
   | A writer of a class that isn't cordoned, warded, or uncordoned | held | held |
-  | An uncordoned writer helped and no warded writer did | ward, or uncordoned check with no project image or in a moved project's cordoned mode | uncordoned check |
+  | A run bound to a project image, unless its project moved and the task is in cordoned mode | refused | refused |
+  | An uncordoned writer helped and no warded writer did | uncordoned check | uncordoned check |
   | A project with no project image, an adopted head included | check | check |
-  | A moved project, the task in cordoned mode, the slot setting off | check | check |
-  | A moved project, the task in cordoned mode, the slot setting on | check | slot executor |
-  | Only cordoned writers, no hand-back, the task not in a moved project's ward mode, the slot setting off | ward | check |
-  | Only cordoned writers, no hand-back, the task not in a moved project's ward mode, the slot setting on | ward | slot executor |
-  | A warded writer helped, a hand-back adopted the head, the task is in a moved project's ward mode, or no writer | ward | slot executor |
+  | A run bound to an image in a moved project, the task in cordoned mode, the slot setting off | check | check |
+  | A run bound to an image in a moved project, the task in cordoned mode, the slot setting on | check | slot executor |
 
-  A task that tightens to ward mode after an uncordoned writer ran gives a
-  candidate both wrote, and the warded writer decides: it is verified as a
-  warded candidate, never by uncordoned checks.
+  The refused row is The Retired Ward's: no command runs. A project with no
+  image can't have the slot setting on.
 
   The held row waits under `backend_not_conformant`. The slot setting is the
   project's `slot_verification` or the task's own (Store Instance And
@@ -13286,9 +12445,7 @@ untrusted data at handoff.
   removes its temporary directory before exiting.
 - **Delivery to writers.** Every cordoned launch gets `freeside-commit-plan` on
   its `PATH` through its per-launch `run/tools` shim (`exec <freesided>
-  commit-plan "$@"`). Warded writers receive `/usr/local/bin/freeside-commit-plan`
-  in `images/agent-claude` once the operator rebuilds and re-pins the agent base
-  and project images are rebuilt on it.
+  commit-plan "$@"`).
 
 ### Output And Exit Codes
 

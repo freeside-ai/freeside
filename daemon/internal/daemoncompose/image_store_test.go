@@ -62,3 +62,31 @@ func TestImageStoreFailureNamesTheFix(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectedImageDigestAcceptsOnlyTheRequestedImage(t *testing.T) {
+	t.Parallel()
+	digest := "sha256:" + strings.Repeat("a", 64)
+	record := func(name, digest string) string {
+		return fmt.Sprintf(`{"configuration":{"name":%q,"descriptor":{"digest":%q}},"variants":[]}`, name, digest)
+	}
+	for name, tc := range map[string]struct {
+		body string
+		want string
+	}{
+		"requested name":     {"[" + record("ref", digest) + "]", digest},
+		"local library name": {"[" + record("docker.io/library/ref", digest) + "]", digest},
+		"another image":      {"[" + record("other", digest) + "]", ""},
+		"short digest":       {"[" + record("ref", "sha256:abc") + "]", ""},
+		"no record":          {"[]", ""},
+		"two records":        {"[" + record("ref", digest) + "," + record("ref", digest) + "]", ""},
+		"repeated name":      {`[{"configuration":{"name":"other","name":"ref","descriptor":{"digest":"` + digest + `"}}}]`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := inspectedImageDigest([]byte(tc.body), "ref")
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("got (%q, %v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}

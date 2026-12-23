@@ -334,13 +334,12 @@ func handoffStopAccount(
 	task productionPublicationTask, tipSHA, mergeSHA string, imageRef domain.ImageRef, err error,
 ) (string, bool) {
 	subject := fmt.Sprintf("candidate %s merged into target tip %s (merge %s)", task.HeadSHA, tipSHA, mergeSHA)
-	var refused *reentryRebuildRefusal
-	if errors.As(err, &refused) {
+	if errors.Is(err, domain.ErrWardRetired) {
 		return fmt.Sprintf(
 			"%s\n\n"+
-				"Freeside did not verify %s. The merge's dependency manifests differ from the ones project image %s was built with, and Freeside rebuilds an image without a person only for a change inside the project's policy. No verification command ran, and nothing was published.\n\n"+
-				"Rerun the work against the current base once the change is within the project's policy, or rebuild the project image.\n",
-			rebuildRefusedLine(refused.refusal), subject, imageRef), true
+				"Freeside did not verify %s. No verification command ran, and nothing was published.\n\n"+
+				"%s, then rerun the work against the current base.\n",
+			imageVerificationRefusedLine(imageRef), subject, imageProjectRemedy), true
 	}
 	var unavailable *hostVerificationUnavailable
 	if errors.As(err, &unavailable) {
@@ -364,13 +363,6 @@ func handoffStopAccount(
 				"Freeside could not verify %s, and nothing was published.\n\n"+
 				"Change the pull request so the merged tree can be verified, then rerun the work against the current base.\n",
 			cause, reentryQuoted(err.Error()), subject), true
-	}
-	if errors.Is(err, domain.ErrProjectImageIncompatible) {
-		return fmt.Sprintf(
-			"Project image cannot serve target tip %s (%s).\n\n"+
-				"Freeside did not verify %s, because no project image this run may verify with serves the tip (the run was admitted with project image %s). No verification command ran, and nothing was published.\n\n"+
-				"Rerun the work with a project image that serves the tip.\n",
-			tipSHA, reentryQuoted(err.Error()), subject, imageRef), true
 	}
 	return "", false
 }

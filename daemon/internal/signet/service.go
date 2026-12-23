@@ -40,7 +40,6 @@ type Service struct {
 	invocationPrompts        func() InvocationPromptReader
 	liveTranscripts          func() LiveTranscriptReader
 	writerMessages           func() WriterMessageSender
-	imageUpkeepWake          func()
 	runningWork              func() []store.RestartBlockerDetail
 	verificationProgress     func(domain.RunID) *CurrentVerificationStep
 	closing                  chan struct{}
@@ -84,10 +83,6 @@ type LiveTranscriptReader interface {
 
 func WithLiveTranscripts(reader func() LiveTranscriptReader) Option {
 	return func(s *Service) { s.liveTranscripts = reader }
-}
-
-func WithImageUpkeepWake(wake func()) Option {
-	return func(s *Service) { s.imageUpkeepWake = wake }
 }
 
 func WithRunningWork(details func() []store.RestartBlockerDetail) Option {
@@ -288,7 +283,7 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 	}
 
 	var result CommandResult
-	approvedFiling, approvedAdoption := false, false
+	approvedFiling := false
 	err = s.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := gateCommandSenderScope(ctx, tx, command.DeviceID, domain.CommandKindDecision); err != nil {
 			return fmt.Errorf("submit command %q: %w", command.CommandID, err)
@@ -455,8 +450,6 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 				}
 				approvedFiling = item.Type == domain.AttentionEffectProposal &&
 					(kind == domain.EffectFollowUpFiling || kind == domain.EffectIssueComment)
-				approvedAdoption = item.Type == domain.AttentionEffectProposal &&
-					kind == domain.EffectImagePolicyAdoption
 			case outcomeRevisesAndStartsProposal:
 				if err := s.applyStartProposalWithChanges(ctx, tx, command, item, lines, s.now().UTC()); err != nil {
 					return fmt.Errorf("submit command %q: %w", command.CommandID, err)
@@ -508,9 +501,6 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 	}
 	if approvedFiling {
 		s.wakeFollowUpFiler()
-	}
-	if approvedAdoption && s.imageUpkeepWake != nil {
-		s.imageUpkeepWake()
 	}
 	return result, nil
 }

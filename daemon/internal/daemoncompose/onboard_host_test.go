@@ -16,9 +16,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -188,21 +185,6 @@ func TestOnboardHostRequestJanitorPassThrottlesAndIsolatesRequestCancel(t *testi
 	}
 }
 
-func TestOnboardHostNewImageBuilderFailsClosedWithoutRebuild(t *testing.T) {
-	t.Parallel()
-	host := NewOnboardHost(t.Context(), OnboardHostConfig{})
-	builder, err := host.NewImageBuilder(nil, io.Discard)
-	if err != nil {
-		t.Fatalf("NewImageBuilder(nil rebuild): %v", err)
-	}
-	if builder == nil {
-		t.Fatal("NewImageBuilder(nil rebuild) returned nil; review passes require a non-nil builder")
-	}
-	if _, err := builder.Build(t.Context(), projectimage.Request{}); !errors.Is(err, ErrOnboardBuildNotConfigured) {
-		t.Fatalf("Build without rebuild = %v, want ErrOnboardBuildNotConfigured", err)
-	}
-}
-
 func TestOnboardHostBeginRefusesConcurrentCommand(t *testing.T) {
 	t.Parallel()
 	host := NewOnboardHost(t.Context(), OnboardHostConfig{})
@@ -238,7 +220,6 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 		stateDir := filepath.Join(root, "state")
 		credsDir := filepath.Join(root, "creds")
 		seedRoot := filepath.Join(root, "seed")
-		containerBin := filepath.Join(root, "bin", "container")
 		st := storetest.Open(t, dbPath, store.Options{})
 
 		var claudeClosed atomic.Bool
@@ -250,9 +231,6 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 		authority := &publish.InstallationAuthorityStore{}
 		keystore := &publish.Keystore{}
 		janitor := &publish.InstallationJanitor{}
-		rebuild := &engine.ProjectImageRebuild{BuildLimit: 1}
-		memory := &engine.DaemonMemory{Store: st}
-		running := engine.NewRunningWork()
 		wiring := &ClaudeComposition{
 			served: ClaudeDriverConfig{
 				StateRoot:      stateDir,
@@ -263,31 +241,24 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 					{ProjectID: "p2", Repo: "example/two", RepositoryID: 202, BaseRef: "main"},
 				},
 			},
-			ContainerBin: containerBin,
-			authority:    authority,
-			keystore:     keystore,
-			rawJanitor:   janitor,
-			Closer:       orderedClaudeCloser,
+			authority:  authority,
+			keystore:   keystore,
+			rawJanitor: janitor,
+			Closer:     orderedClaudeCloser,
 		}
 
 		host, sessions := composeOnboardSessions(
-			t.Context(), dbPath, st, ExecutionConfigured, wiring, rebuild, memory, running, time.Now,
+			t.Context(), st, ExecutionConfigured, wiring, time.Now,
 		)
 		if host == nil {
 			t.Fatal("composeOnboardSessions returned nil host for ExecutionConfigured")
 		}
-		if host.DBPath != dbPath || host.Store != st || host.Authority != authority || host.Keystore != keystore ||
-			host.Janitor != janitor || host.Rebuild != rebuild || host.Memory != memory ||
-			host.Running != running {
+		if host.Store != st || host.Authority != authority || host.Keystore != keystore ||
+			host.Janitor != janitor {
 			t.Fatal("composeOnboardSessions wired wrong daemon resource pointer")
 		}
-		wantTempDir := filepath.Join(seedRoot, projectImageRebuildScratchDir)
-		if host.StateDir != stateDir || host.CredentialsDir != credsDir ||
-			host.ContainerPath != containerBin ||
-			host.TempDir != wantTempDir {
-			t.Fatalf("wired paths = (%q, %q, %q, %q), want (%q, %q, %q, %q)",
-				host.StateDir, host.CredentialsDir, host.ContainerPath, host.TempDir,
-				stateDir, credsDir, containerBin, wantTempDir)
+		if host.StateDir != stateDir || host.CredentialsDir != credsDir {
+			t.Fatalf("wired paths = (%q, %q), want (%q, %q)", host.StateDir, host.CredentialsDir, stateDir, credsDir)
 		}
 		if !slices.Equal(host.ServedRepos, []int64{101, 202}) {
 			t.Fatalf("ServedRepos = %v, want [101 202]", host.ServedRepos)
@@ -327,101 +298,13 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 			t.Fatalf("claudeWiring.Closer calls = %d, want 1 after host joined", claudeCloser.calls)
 		}
 
-		noRebuildHost, _ := composeOnboardSessions(
-			t.Context(), dbPath, st, ExecutionConfigured, wiring, nil, memory, running, time.Now,
-		)
-		if noRebuildHost.TempDir != "" || noRebuildHost.Rebuild != nil {
-			t.Fatalf("without rebuild: TempDir=%q Rebuild=%v, want empty/nil", noRebuildHost.TempDir, noRebuildHost.Rebuild)
-		}
-		_ = noRebuildHost.Close(context.Background())
-
-		if h, s := composeOnboardSessions(t.Context(), dbPath, st, ExecutionPaused, wiring, rebuild, memory, running, time.Now); h != nil || s == nil {
+		if h, s := composeOnboardSessions(t.Context(), st, ExecutionPaused, wiring, time.Now); h != nil || s == nil {
 			t.Fatalf("non-configured execution = (%v, %v), want (nil, closer)", h, s)
 		}
-		if h, s := composeOnboardSessions(t.Context(), dbPath, st, ExecutionConfigured, nil, rebuild, memory, running, time.Now); h != nil || s != nil {
+		if h, s := composeOnboardSessions(t.Context(), st, ExecutionConfigured, nil, time.Now); h != nil || s != nil {
 			t.Fatalf("nil wiring = (%v, %v), want (nil, nil)", h, s)
 		}
 	})
-}
-
-func TestOnboardHostNewImageBuilderConstructsRealProjectImageBuilder(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "freeside.db")
-	st := storetest.Open(t, dbPath, store.Options{})
-	stateDir := filepath.Join(root, "state")
-	credsDir := filepath.Join(root, "credentials")
-	seedRoot := filepath.Join(root, "seed")
-	binDir := filepath.Join(root, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	gitBin := filepath.Join(binDir, "git")
-	containerBin := filepath.Join(binDir, "container")
-	for _, bin := range []string{gitBin, containerBin} {
-		execfixture.Write(t, bin, []byte("#!/bin/sh\nexit 1\n"), 0o700)
-	}
-
-	rebuild := &engine.ProjectImageRebuild{BuildLimit: 1}
-	memory := &engine.DaemonMemory{Store: st}
-	running := engine.NewRunningWork()
-	wiring := &ClaudeComposition{
-		served: ClaudeDriverConfig{
-			StateRoot:      stateDir,
-			CredentialsDir: credsDir,
-			SeedRoot:       seedRoot,
-		},
-		ContainerBin: containerBin,
-	}
-	host, _ := composeOnboardSessions(
-		t.Context(), dbPath, st, ExecutionConfigured, wiring, rebuild, memory, running, time.Now,
-	)
-	t.Cleanup(func() { _ = host.Close(context.Background()) })
-	host.GitPath = gitBin
-
-	if host.NewBuilder != nil {
-		t.Fatal("production OnboardHost must leave NewBuilder nil")
-	}
-	builder, err := host.NewImageBuilder(stubOnboardTokenSource{}, io.Discard)
-	if err != nil {
-		t.Fatalf("NewImageBuilder with real projectimage.New: %v", err)
-	}
-	gated, ok := builder.(gatedOnboardBuilder)
-	if !ok {
-		t.Fatalf("NewImageBuilder returned %T, want gatedOnboardBuilder", builder)
-	}
-	if _, ok := gated.builder.(*projectimage.Builder); !ok {
-		t.Fatalf("gated builder wraps %T, want *projectimage.Builder", gated.builder)
-	}
-	info, err := os.Lstat(GitCredentialDir(credsDir))
-	if err != nil {
-		t.Fatalf("stat git credential dir: %v", err)
-	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("git credential dir mode = %v, want private 0700 dir", info.Mode())
-	}
-
-	missingDBHost := NewOnboardHost(t.Context(), OnboardHostConfig{
-		Store:          st,
-		Rebuild:        rebuild,
-		Running:        running,
-		Memory:         memory,
-		StateDir:       stateDir,
-		CredentialsDir: credsDir,
-		GitPath:        gitBin,
-		ContainerPath:  containerBin,
-		TempDir:        filepath.Join(seedRoot, projectImageRebuildScratchDir),
-	})
-	t.Cleanup(func() { _ = missingDBHost.Close(context.Background()) })
-	if _, err := missingDBHost.NewImageBuilder(stubOnboardTokenSource{}, io.Discard); !errors.Is(err, projectimage.ErrInvalidRequest) {
-		t.Fatalf("NewImageBuilder without DBPath = %v, want projectimage.ErrInvalidRequest", err)
-	}
-}
-
-type stubOnboardTokenSource struct{}
-
-func (stubOnboardTokenSource) Token(context.Context, string) (publish.InstallationToken, error) {
-	return publish.InstallationToken{}, errors.New("unused in builder construction test")
 }
 
 type sessionCloserFunc func(context.Context) error

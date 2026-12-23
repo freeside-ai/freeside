@@ -1,11 +1,11 @@
 // Package operations composes the already-proven daemon primitives into the
 // operator-facing setup, onboarding, and doctor workflows.
 //
-// The image-upkeep host fault and a project's readiness card are Advisory
-// because a Blocking item holds every unattended attempt: an upkeep fault
-// leaves runs whose image still serves their base able to run, and a project
-// that isn't ready is held by the per-project readiness gate, not the
-// operating gate. For the same reason, the credential-integrity and
+// A project's readiness card is Advisory because a Blocking item holds every
+// unattended attempt, and a project that isn't ready is held by the
+// per-project readiness gate, not the operating gate. An image-upkeep card an
+// older daemon left is concluded once at start, since nothing measures its
+// fault any more. For the same reason, the credential-integrity and
 // cordoned-conformance findings stay out of converge: a marked credential
 // converges per generation, and a host that failed its cordoned pass holds
 // only the cordoned class there.

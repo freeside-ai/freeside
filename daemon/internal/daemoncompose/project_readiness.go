@@ -27,7 +27,6 @@ type projectReadinessEvaluator struct {
 	project                   domain.ProjectID
 	composed                  *domain.SettingsRevisions
 	authority                 engine.ProjectAuthoritySource
-	agentImage                domain.ImageRef
 	reviewConfigurationDigest domain.Digest
 	github                    projectReadinessGitHub
 	now                       func() time.Time
@@ -44,9 +43,8 @@ type readinessRepository struct {
 }
 
 type readinessInputs struct {
-	key            *domain.SettingsRevisions
-	repository     readinessRepository
-	approvedRecipe domain.Digest
+	key        *domain.SettingsRevisions
+	repository readinessRepository
 }
 
 func (e *projectReadinessEvaluator) inputs(ctx context.Context, tx *store.ReadTx) (readinessInputs, error) {
@@ -59,7 +57,6 @@ func (e *projectReadinessEvaluator) inputs(ctx context.Context, tx *store.ReadTx
 		repository: readinessRepository{
 			repo: authority.Repo, repositoryID: authority.RepositoryID, baseRef: authority.BaseRef,
 		},
-		approvedRecipe: authority.ApprovedRecipe,
 	}, nil
 }
 
@@ -80,9 +77,6 @@ type projectReadinessGitHub struct {
 	observeTip     func(ctx context.Context, repo, branch string) (string, error)
 	fetchTip       func(ctx context.Context, repo, branch, tipSHA, dir string) (int64, error)
 	appBotIdentity appBotIdentitySource
-	baseInputs     func(
-		ctx context.Context, repository readinessRepository, baseSHA string, layout domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error)
 }
 
 type projectReadinessObservation struct {
@@ -138,10 +132,7 @@ func (e *projectReadinessEvaluator) observeIfDue(
 		return nil
 	}
 	started := e.now()
-	observation, err := e.observeChecks(ctx, in, prior, found)
-	if err != nil {
-		return err
-	}
+	observation := e.observeChecks(ctx, in, prior, found)
 	lock.Lock()
 	defer lock.Unlock()
 	if _, err := e.commit(ctx, observation, doctor); err != nil {
@@ -179,17 +170,13 @@ func remoteNotPassed(readiness domain.ProjectReadiness) bool {
 
 func (e *projectReadinessEvaluator) observeChecks(
 	ctx context.Context, in readinessInputs, prior domain.ProjectReadiness, found bool,
-) (projectReadinessObservation, error) {
+) projectReadinessObservation {
 	now := e.now().UTC()
 	if in.repository != e.verifiedFor {
 		e.verifiedTip, e.verifiedFor = "", in.repository
 	}
-	tip, base := e.repositoryBase(ctx, in.repository)
+	base := e.repositoryBase(ctx, in.repository)
 	authority := e.publicationAuthority(ctx, in.repository.repo)
-	image, err := e.writerImage(ctx, in, tip)
-	if err != nil {
-		return projectReadinessObservation{}, err
-	}
 	stamp := func(check domain.ProjectReadinessCheck, outcome checkOutcome) domain.ProjectReadinessResult {
 		if outcome.status == domain.ProjectReadinessUnavailable && found {
 			if earlier, ok := prior.Result(check); ok && earlier.Status == domain.ProjectReadinessPassed {
@@ -201,8 +188,8 @@ func (e *projectReadinessEvaluator) observeChecks(
 	return projectReadinessObservation{key: in.key, results: []domain.ProjectReadinessResult{
 		stamp(domain.ProjectReadinessRepositoryBase, base),
 		stamp(domain.ProjectReadinessPublicationAuthority, authority),
-		stamp(domain.ProjectReadinessWriterImage, image),
-	}}, nil
+		stamp(domain.ProjectReadinessWriterImage, passed()),
+	}}
 }
 
 func (e *projectReadinessEvaluator) commit(
@@ -442,28 +429,28 @@ func projectReadinessLocalResults(
 	}, nil
 }
 
-func (e *projectReadinessEvaluator) repositoryBase(ctx context.Context, r readinessRepository) (string, checkOutcome) {
+func (e *projectReadinessEvaluator) repositoryBase(ctx context.Context, r readinessRepository) checkOutcome {
 	tip, err := e.github.observeTip(ctx, r.repo, r.baseRef)
 	if err != nil {
-		return "", githubOutcome(err, "read the tip of %s@%s", r.repo, r.baseRef)
+		return githubOutcome(err, "read the tip of %s@%s", r.repo, r.baseRef)
 	}
 	if tip == e.verifiedTip {
-		return tip, passed()
+		return passed()
 	}
 	scratch, err := os.MkdirTemp("", "freesided-project-readiness-")
 	if err != nil {
-		return tip, unavailable("create fetch scratch: %v", err)
+		return unavailable("create fetch scratch: %v", err)
 	}
 	defer os.RemoveAll(scratch) //nolint:errcheck // best-effort cleanup of an evaluator-owned checkout
 	fetched, err := e.github.fetchTip(ctx, r.repo, r.baseRef, tip, filepath.Join(scratch, "checkout"))
 	if err != nil {
-		return tip, githubOutcome(err, "fetch %s@%s at %s", r.repo, r.baseRef, tip)
+		return githubOutcome(err, "fetch %s@%s at %s", r.repo, r.baseRef, tip)
 	}
 	if fetched != r.repositoryID {
-		return tip, failed("%s carries repository id %d, the settings name %d", r.repo, fetched, r.repositoryID)
+		return failed("%s carries repository id %d, the settings name %d", r.repo, fetched, r.repositoryID)
 	}
 	e.verifiedTip = tip
-	return tip, passed()
+	return passed()
 }
 
 func (e *projectReadinessEvaluator) publicationAuthority(ctx context.Context, repo string) checkOutcome {
@@ -471,51 +458,6 @@ func (e *projectReadinessEvaluator) publicationAuthority(ctx context.Context, re
 		return githubOutcome(err, "resolve the publication authority for %s", repo)
 	}
 	return passed()
-}
-
-func (e *projectReadinessEvaluator) writerImage(ctx context.Context, in readinessInputs, tip string) (checkOutcome, error) {
-	if e.agentImage == "" {
-		return passed(), nil
-	}
-	r := in.repository
-	var check WriterImageCheck
-	var stored domain.RepositoryTipObservation
-	var storedFound bool
-	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if check.Seed, check.SeedFound, err = tx.GetProjectImageByRef(ctx, e.agentImage); err != nil {
-			return err
-		}
-		if _, check.Pointer, check.PointerFound, err = tx.GetAdmittedImagePointer(
-			ctx, r.repositoryID, domain.HarnessClientClaudeCode); err != nil {
-			return err
-		}
-		if check.Images, err = tx.ListProjectImages(ctx, r.repositoryID); err != nil {
-			return err
-		}
-		stored, storedFound, err = tx.GetRepositoryTipObservation(ctx, r.repositoryID)
-		return err
-	}); err != nil {
-		return checkOutcome{}, fmt.Errorf("project %s readiness: read images: %w", e.project, err)
-	}
-	if tip == "" && storedFound && stored.Repository == r.repo && stored.Branch == r.baseRef {
-		tip = stored.TipSHA
-	}
-	if tip == "" {
-		return unavailable("no observed tip of %s@%s", r.repo, r.baseRef), nil
-	}
-	check.AgentImage, check.Repo, check.RepositoryID, check.BaseSHA, check.ApprovedRecipe =
-		e.agentImage, r.repo, r.repositoryID, tip, in.approvedRecipe
-	check.BaseInputs = func(layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-		return e.github.baseInputs(ctx, r, tip, layout)
-	}
-	if _, _, err := CheckWriterImage(check); err != nil {
-		if errors.Is(err, exec.ErrInputUnavailable) {
-			return unavailable("read the base at %s: %v", tip, err), nil
-		}
-		return failed("%v", err), nil
-	}
-	return passed(), nil
 }
 
 func githubOutcome(err error, format string, args ...any) checkOutcome {

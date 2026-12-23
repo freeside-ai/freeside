@@ -110,17 +110,6 @@
     "refusal_hold_reason": false
   },
   {
-    "case": "image upkeep is pending for the run's base",
-    "hold_reason": "image_upkeep_pending",
-    "admission_refusal": null,
-    "invocation_dispatch_hold": true,
-    "unattended_dispatch_refusal": false,
-    "mutable_admission_policy_refusal": false,
-    "operating_gate_hold": "",
-    "cleared_on_start": true,
-    "refusal_hold_reason": false
-  },
-  {
     "case": "the refused quota window has not reset",
     "hold_reason": "quota_window_exhausted",
     "admission_refusal": null,
@@ -303,17 +292,6 @@
     "invocation_dispatch_hold": false,
     "unattended_dispatch_refusal": true,
     "mutable_admission_policy_refusal": true,
-    "operating_gate_hold": "",
-    "cleared_on_start": false,
-    "refusal_hold_reason": true
-  },
-  {
-    "case": "no admitted project image serves the run's base",
-    "hold_reason": "admission_policy_refused",
-    "admission_refusal": null,
-    "invocation_dispatch_hold": true,
-    "unattended_dispatch_refusal": false,
-    "mutable_admission_policy_refusal": false,
     "operating_gate_hold": "",
     "cleared_on_start": false,
     "refusal_hold_reason": true
@@ -656,7 +634,7 @@
     "refusal_hold_reason": false
   },
   {
-    "case": "agent not admissible joined with project image unserved",
+    "case": "agent not admissible joined with retired ward",
     "hold_reason": "admission_policy_refused",
     "admission_refusal": null,
     "invocation_dispatch_hold": true,

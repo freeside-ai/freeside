@@ -143,7 +143,6 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		RecipeBinding: recipeBinding,
 		ContainerBin:  instance.HostTools.Container, SeedRoot: instance.SeedRoot,
 		WriterStopTimeout: settings.WriterStopTimeout, WriterStallInterval: settings.WriterStallInterval,
-		Rebuild: RebuildInputs(instance.Build), ImageBuildLimit: instance.ImageBuildLimit(),
 		StateDir: launch.StateDir, RigTokenFile: launch.RigTokenFile,
 		Judgments:                      newJudgmentConfig(instance.Judgment, launch.JudgmentDigest),
 		ProviderEndpoints:              launch.ProviderEndpoints,

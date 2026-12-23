@@ -230,10 +230,6 @@ func TestControlRefusesHeldLockWithoutSocket(t *testing.T) {
 	}
 	defer lock.Close() //nolint:errcheck // test lock is released at function end
 	taskPath, policyPath, publicationPath := writeSubmissionInputs(t, root)
-	recipePath := filepath.Join(root, "verify.json")
-	if err := os.WriteFile(recipePath, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.WithValue(t.Context(), directStoreOpenerKey{}, directStoreOpener(func(context.Context, string, store.Options, storeOpenMode) (*store.Store, error) {
 		t.Fatal("direct store opener called behind held daemon lock")
 		return nil, nil
@@ -283,10 +279,8 @@ func TestControlRefusesHeldLockWithoutSocket(t *testing.T) {
 				"example/repo", "-db", dbPath,
 				"-state-dir", filepath.Join(root, "state"),
 				"-registration-id", "11", "-repository-id", "44",
-				"-commit", "0123456789012345678901234567890123456789",
-				"-base-ref", "main", "-base-image", "example.invalid/agent@sha256:test",
-				"-base-build-ref", "local/agent:test", "-review-config-digest", "sha256:review",
-				"-recipe", recipePath,
+				"-base-ref", "main", "-review-config-digest", "sha256:review",
+				"-no-image", "-allowed-path", "src/**",
 			}, io.Discard, io.Discard)
 		},
 		"renew-codex": func() error {

@@ -27,11 +27,10 @@
 # it has mise install the pinned release under the lockfile and takes that
 # binary by its absolute path. golangci-lint must also be built with a Go whose
 # major.minor is at least daemon/go.mod's `go` line. When neither binary
-# serves, check.sh exits 1 and says why. PATH comes first because project image
-# rooms bake the pinned releases and have neither mise nor a network.
-# CI (.github/workflows/) and the project image (daemon/internal/projectimage/
-# go_toolchain.go) install their own copies; scripts/test-check.sh fails when
-# their pins differ from mise.toml's.
+# serves, check.sh exits 1 and says why. PATH comes first so that a machine
+# holding the pinned releases needs neither mise nor a network.
+# CI (.github/workflows/) installs its own copies; scripts/test-check.sh fails
+# when its pins differ from mise.toml's.
 #
 # Tool overrides, for CI runners that install pinned binaries and for
 # local machines with a tool outside PATH. The three pinned tools' overrides

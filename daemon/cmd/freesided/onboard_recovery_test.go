@@ -53,16 +53,11 @@ func TestOnboardRecoveryReturnsFreshNativeInstallationRequest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	recipe := filepath.Join(root, "recipe.json")
-	if err := os.WriteFile(recipe, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	args := []string{
 		"example/repo", "-db", filepath.Join(root, "freeside.db"), "-state-dir", stateDir, "-credentials-dir", credentialsDir,
 		"-registration-id", "91", "-repository-id", "44", "-account", "example", "-account-id", "42",
-		"-commit", "0123456789012345678901234567890123456789", "-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test",
-		"-review-config-digest", "sha256:review", "-recipe", recipe, "-recover-installation", "777",
+		"-base-ref", "main",
+		"-review-config-digest", "sha256:review", "-no-image", "-allowed-path", "src/**", "-recover-installation", "777",
 	}
 	var output bytes.Buffer
 	seedTemplateStore(t, filepath.Join(root, "freeside.db"))

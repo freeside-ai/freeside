@@ -94,7 +94,7 @@ func TestAdmissionRefusalDetailCoversEveryAdmissionClass(t *testing.T) {
 	for _, class := range holdClasses {
 		wrapped := fmt.Errorf("intent %q: dispatch: %w", "inv-1", class.sentinel)
 		detail := admissionRefusalDetail(wrapped)
-		if class.reason != domain.HoldAdmissionPolicyRefused || errors.Is(class.sentinel, ErrProjectImageUnserved) ||
+		if class.reason != domain.HoldAdmissionPolicyRefused ||
 			errors.Is(class.sentinel, domain.ErrWardModeWithoutProjectImage) ||
 			errors.Is(class.sentinel, domain.ErrWardRetired) ||
 			errors.Is(class.sentinel, ErrProjectSettingsRefused) {
@@ -135,42 +135,6 @@ func TestAdmissionRefusalDetailCoversEveryAdmissionClass(t *testing.T) {
 	}
 	if got := admissionRefusalDetail(errors.New("an unclassified failure")); got != nil {
 		t.Errorf("an unclassified error carries detail %+v", got)
-	}
-}
-
-func TestImageUpkeepHoldDetail(t *testing.T) {
-	t.Parallel()
-	refusal := domain.Digest("sha256:" + strings.Repeat("1", 64))
-	other := domain.Digest("sha256:" + strings.Repeat("2", 64))
-	item, task := domain.ItemID("card-1"), domain.TaskID("task-1")
-	holds := []domain.ImageUpkeepHold{
-		{Pending: domain.ImageUpkeepPendingRebuild},
-		{Pending: domain.ImageUpkeepPendingAdoptionProposal, RefusalRecordID: &refusal, ProposalItemID: &item},
-		{Pending: domain.ImageUpkeepPendingAdoptionProposal, RefusalRecordID: &other, ProposalItemID: &item},
-		{Pending: domain.ImageUpkeepPendingMaintenanceTask, RefusalRecordID: &refusal, MaintenanceTaskID: &task},
-	}
-	states := map[string]bool{}
-	for _, hold := range holds {
-		err := fmt.Errorf("admit invocation %q: select image: %w", "inv-1", &ImageUpkeepPendingError{Hold: hold})
-		if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldImageUpkeepPending {
-			t.Fatalf("%+v: reason = %q, %t", hold, reason, ok)
-		}
-		if !invocationDispatchHold(err) {
-			t.Fatalf("%+v: the hold does not hold its own invocation", hold)
-		}
-		detail := holdDetailFor(err)
-		if detail.refusal != nil || detail.imageUpkeep == nil || !reflect.DeepEqual(*detail.imageUpkeep, hold) {
-			t.Fatalf("%+v: detail = %+v", hold, detail)
-		}
-		state := holdPaceState(domain.HoldImageUpkeepPending, detail)
-		if states[state] {
-			t.Fatalf("%+v: pace state %q repeats another hold's", hold, state)
-		}
-		states[state] = true
-	}
-	notProved := errors.Join(ErrImageNotProved, domain.ErrAdmissionConfigurationMismatch)
-	if reason, _ := dispatchHoldReason(notProved); reason != domain.HoldBackendNotConformant {
-		t.Fatalf("an unproved image holds under %q, want backend_not_conformant", reason)
 	}
 }
 

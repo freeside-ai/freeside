@@ -12,6 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
+var ErrImagePolicyAdoptionStale = errors.New("image policy adoption card no longer matches the repository")
+
 type proposalSnoozeReader interface {
 	ProposalSnoozed(context.Context, domain.ItemID, time.Time) (bool, error)
 }
@@ -91,17 +93,16 @@ func (s *Service) applyStartProposal(
 	if err != nil {
 		return "", err
 	}
+	if proposal.Kind == domain.EffectImagePolicyAdoption {
+		return "", fmt.Errorf("approve %q: Freeside no longer builds project images, so decline this card: %w",
+			item.ID, ErrImagePolicyAdoptionStale)
+	}
 	digest := proposal.Digest
 	if err := tx.RecordProposalDecision(ctx, instance.ID, command.CommandID, command.Action, &digest, now); err != nil {
 		return "", err
 	}
 	if err := recordProposalTaskLines(ctx, tx, command, lines, now); err != nil {
 		return "", err
-	}
-	if proposal.Kind == domain.EffectImagePolicyAdoption {
-		if err := recordImagePolicyAdoption(ctx, tx, instance.ID, now); err != nil {
-			return "", err
-		}
 	}
 	return proposal.Kind, concludeItem(ctx, tx, command, item, domain.StatusResolved, now)
 }

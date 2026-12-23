@@ -8,7 +8,7 @@
       "proposed": "sha256:c1467a6321f458d7d21d1b1abf8800a03e581cf69f1f17a2cb96545001ba8132"
     },
     {
-      "reason": "the admitted image does not serve the commit: package-lock.json differs"
+      "reason": "the repository's installation is a pending intent, which only an approval promotes"
     }
   ],
   "profile": {
@@ -214,21 +214,14 @@
       "expires_at": "2026-07-31T13:00:00Z"
     }
   },
-  "image_request": {
+  "project": {
+    "project_id": "project-example",
     "repository": "example/repo",
     "repository_id": 44,
-    "commit_sha": "1111111111111111111111111111111111111111",
-    "recipe_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-    "base_image_ref": "ghcr.io/freeside-ai/agent@sha256:3333333333333333333333333333333333333333333333333333333333333333",
-    "base_build_ref": "localhost/freeside-agent:build",
-    "registry": "",
-    "local_registry_port": 5100,
-    "image_name": "example-repo",
-    "ref_tag": "v1",
-    "dns": [
-      "1.1.1.1"
-    ],
-    "build_proxy": "http://proxy.example.test"
+    "base_ref": "main",
+    "allowed_paths": [
+      "src/**"
+    ]
   },
   "operating_mode": "attended_dev",
   "isolation_class": "process_local"

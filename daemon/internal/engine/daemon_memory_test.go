@@ -460,26 +460,6 @@ func TestDaemonMemoryRefusedReReservationKeepsAnOpenIDHeld(t *testing.T) {
 	}
 }
 
-func TestDaemonMemoryListReleasableAddsOnlyHeldRegistries(t *testing.T) {
-	t.Parallel()
-	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
-	for _, work := range []DaemonWork{
-		daemonWork("proof-pass-live", 512),
-		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
-		{Kind: domain.ReservationImageRegistry, ID: "image-registry-5000", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
-	} {
-		if _, err := m.TryReserve(t.Context(), work); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := daemonMemoryListed(t, m.ListLeft); len(got) != 0 {
-		t.Fatalf("ListLeft = %v, want none of this process's held work", got)
-	}
-	if got := daemonMemoryListed(t, m.ListReleasable); !slices.Equal(got, []domain.InvocationID{"image-registry-5000"}) {
-		t.Fatalf("ListReleasable = %v, want only the held registry", got)
-	}
-}
-
 func TestDaemonMemoryReleasesAProvedReservationAfterItsCallerIsCanceled(t *testing.T) {
 	t.Parallel()
 	m := newDaemonMemory(t, daemonMemoryBudgetMiB)

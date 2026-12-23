@@ -221,7 +221,7 @@ func TestAHeldRunFollowsTheTipUntilItsFirstAdmission(t *testing.T) {
 	}
 	var selectedFor []domain.BaseRevision
 	h.engine.selectImage = func(
-		_ context.Context, _ domain.InvocationID, base domain.BaseRevision, _ *domain.ImageUpkeepRefusal,
+		_ context.Context, _ domain.InvocationID, base domain.BaseRevision,
 	) (domain.ImageRef, error) {
 		selectedFor = append(selectedFor, base)
 		return h.selected, h.selectErr
@@ -235,12 +235,12 @@ func TestAHeldRunFollowsTheTipUntilItsFirstAdmission(t *testing.T) {
 	}
 
 	tipErr = nil
-	h.selectErr = &ImageUpkeepPendingError{Hold: domain.ImageUpkeepHold{Pending: domain.ImageUpkeepPendingRebuild}}
+	h.selectErr = ErrBaseInputsPending
 	first, second := testTip("1111111111111111111111111111111111111111"), testTip("2222222222222222222222222222222222222222")
 	for _, next := range []domain.BaseRevision{first, second} {
 		tip = next
 		if started := h.dispatch(t); started != 0 {
-			t.Fatalf("started %d while upkeep was pending", started)
+			t.Fatalf("started %d while the base was fetched", started)
 		}
 	}
 	if len(selectedFor) != 2 || selectedFor[0] != first || selectedFor[1] != second {

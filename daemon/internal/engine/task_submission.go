@@ -129,10 +129,6 @@ func (t *TaskSubmitter) submit(ctx context.Context, tx *store.WriteTx, in signet
 		CompletionCriterion: domain.CompletionBoundPRMerged,
 		DeclaredPaths:       domain.CanonicalDeclaredPaths(resolvedPolicy),
 	}
-	gate := t.gate
-	if in.Origin == domain.TaskSubmissionOriginDaemon && domain.IsImageUpkeepSubmission(in.CommandID) {
-		gate = waiveWriterImage(gate)
-	}
 	submitted, err := SubmitSpecificationRunTx(ctx, tx, SpecificationRunSpec{
 		ManualSubmission: &domain.ManualSubmission{
 			Identity: identity, ProjectID: in.ProjectID, SourceArtifactID: sourceArtifact.ID,
@@ -153,7 +149,7 @@ func (t *TaskSubmitter) submit(ctx context.Context, tx *store.WriteTx, in signet
 		AttemptNumber:       1,
 		OperatorName:        operatorName,
 		Source:              domain.SpecificationSource{Kind: domain.SpecificationSourceWorkItemArtifact, WorkItemArtifactID: sourceArtifact.ID},
-	}, gate)
+	}, t.gate)
 	if err != nil {
 		return signet.TaskSubmissionResult{}, err
 	}

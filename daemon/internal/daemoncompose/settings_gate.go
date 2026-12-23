@@ -3,13 +3,13 @@ package daemoncompose
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
@@ -41,23 +41,28 @@ func CheckInstanceSettingsSection(settings domain.InstanceSettings, section doma
 }
 
 func checkBuildSettings(build domain.BuildSettings) error {
-	if build.BaseBuildRef == "" {
-		if err := projectimage.ValidateBuildProxy(build.Proxy); err != nil {
-			return fmt.Errorf("build.proxy: %w", err)
-		}
-		return nil
+	if build.BaseBuildRef != "" && !imageTagShaped(build.BaseBuildRef) {
+		return errors.New("build.base_build_ref is not a local image tag")
 	}
-	if err := RebuildInputs(build).Validate(); err != nil {
-		return fmt.Errorf("build: %w", err)
+	if build.BaseBuildRef != "" && slices.ContainsFunc(build.DNS, func(server string) bool {
+		return server == "" || strings.HasPrefix(server, "-") || strings.ContainsAny(server, " \t\r\n")
+	}) {
+		return errors.New("build.dns has an entry that is not a DNS server address")
+	}
+	if build.Proxy != "" && !credentialFreeHTTPProxy(build.Proxy) {
+		return errors.New("build.proxy is not an http:// address without credentials, a path, or a query")
 	}
 	return nil
 }
 
-func RebuildInputs(build domain.BuildSettings) projectimage.BuildInputs {
-	if build.BaseBuildRef == "" {
-		return projectimage.BuildInputs{}
-	}
-	return projectimage.BuildInputs{BaseBuildRef: build.BaseBuildRef, BuildProxy: build.Proxy, DNS: build.DNS}
+func imageTagShaped(ref string) bool {
+	return !strings.HasPrefix(ref, "-") && !strings.ContainsAny(ref, " \t\r\n@") && !strings.Contains(ref, "://")
+}
+
+func credentialFreeHTTPProxy(raw string) bool {
+	proxy, err := url.Parse(raw)
+	return err == nil && proxy.Scheme == "http" && proxy.Host != "" && proxy.User == nil &&
+		(proxy.Path == "" || proxy.Path == "/") && proxy.RawQuery == "" && proxy.Fragment == ""
 }
 
 func CheckProjectSettingsSection(settings domain.ProjectSettings, section domain.ProjectSettingsSection) error {
