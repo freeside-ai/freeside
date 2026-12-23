@@ -293,6 +293,18 @@ func (r *Reconciler) ReconcileIssue(ctx context.Context, repo string, number int
 	return obs, nil
 }
 
+func (r *Reconciler) RepositoryID(ctx context.Context, repo string) (int64, error) {
+	ref, err := parseRepo(repo)
+	if err != nil {
+		return 0, fmt.Errorf("reconcile: %w", err)
+	}
+	id, err := r.forge.getRepositoryID(ctx, ref)
+	if err != nil {
+		return 0, fmt.Errorf("reconcile: %w", err)
+	}
+	return id, nil
+}
+
 func (r *Reconciler) ReconcilePullReviewActivity(ctx context.Context, repo string, number int) (PullReviewObservation, error) {
 	ref, err := parseRepo(repo)
 	if err != nil {

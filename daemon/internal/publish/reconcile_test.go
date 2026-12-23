@@ -553,6 +553,24 @@ func TestReconcileIssueCommitCloserAttribution(t *testing.T) {
 	}
 }
 
+func TestReconcileIssueProjectCloserNamesNoCommit(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	gh.issues[443] = fakeIssue{State: "closed", Events: []fakeIssueEvent{{Event: "closed", NodeID: testClosedEventNodeID}}}
+	gh.graphqlIssueResponses[443] = fakeGraphQLResponse{Body: graphQLIssueClosureResponse(
+		443, testClosedEventNodeID, `{"__typename":"ProjectV2"}`,
+	)}
+	r := newTestReconciler(t, gh)
+
+	obs, err := r.ReconcileIssue(t.Context(), testRepo, 443)
+	if err != nil {
+		t.Fatalf("ReconcileIssue: %v", err)
+	}
+	if obs.State != "closed" || obs.ClosedByCommitSHA != "" {
+		t.Errorf("ReconcileIssue = %+v, want a closed issue with no closing commit", obs)
+	}
+}
+
 func TestReconcileIssueClosureAttributionRejectsUntrustedResponses(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

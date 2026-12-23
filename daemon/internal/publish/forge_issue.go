@@ -242,6 +242,8 @@ func (f *forge) issueClosureAttribution(ctx context.Context, repo repoRef, numbe
 			return "", errors.New("issue closure attribution: pull request closer carries no merge commit")
 		}
 		return attribution.MergeCommit.OID, nil
+	case "ProjectV2":
+		return "", nil
 	}
 	return "", errors.New("issue closure attribution: response carries an unexpected closer type")
 }
