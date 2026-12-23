@@ -342,6 +342,12 @@ bare `go test`, which skips the run limit, git change, and decoy and may not
 reuse their cached results. Run the full `bash scripts/check.sh daemon` once
 before push. Detail: `daemon/README.md` (Local Test Runs on a Shared Machine).
 
+When a hosted Mac check is `cancelled` with no steps or log, GitHub never
+assigned it a runner. On an unapproved PR, run
+`python3 -I scripts/rerun-unassigned-macs.py <pr>` in the background until it
+exits; never add a label or change `runs-on` to get a Mac. Detail:
+`docs/ci-runners.md`.
+
 Before measuring or optimizing performance at any layer, read
 `docs/performance.md` for the measures, integrity guards, existing tools,
 noise discipline, and Freeside-specific measurement traps.
