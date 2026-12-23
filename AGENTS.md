@@ -978,9 +978,15 @@ lists only the names resolved against it. Entries are relative to
   (ends a closed workflow's attempt that never launched, on any host, and
   decides from the driver's answer that it never did),
   `internal/engine/task_abandonment.go` (decides that only the engine's
-  pass ends a closed workflow's unstarted launch), and
+  pass ends a closed workflow's unstarted launch),
   `internal/daemoncompose/task_stop.go` (decides by runner class whether a
-  never-launched proof may confirm a task Stop).
+  never-launched proof may confirm a task Stop),
+  `internal/inference/task_judgments.go` (the journal under a task's
+  inference calls, whose record that each one ended a Stop needs),
+  `internal/daemoncompose/cancellation_coverage.go` (the tasks from before
+  that journaling, whose Stop can't be proved), and
+  `internal/gitrun/workspace_clean.go` (refuses a seed checkout whose
+  content differs from its commit).
 - **Live writer and reviewer transcript:** the display-only read of a
   running writer's transcript (#1926) or a running routed reviewer's
   events file (#4398). `internal/liveread/` opens the transcript without

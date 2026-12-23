@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func saveCoverageTestTask(t *testing.T, dbPath string, issue int, run domain.RunID) domain.TaskID {
@@ -72,7 +71,7 @@ func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var record ward.CancellationCoverage
+		var record daemoncompose.CancellationCoverage
 		if err := json.Unmarshal(written, &record); err != nil {
 			t.Fatal(err)
 		}

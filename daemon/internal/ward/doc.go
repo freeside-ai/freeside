@@ -394,8 +394,6 @@
 //     container's events file
 //   - read_hold.go shared auth-store read holds for a read-only handoff
 //   - journal.go the durable handoff record and HandoffJournal seam
-//   - cancellation_coverage.go CancellationCoverage, the tasks that predate
-//     runtime ownership journaling
 //   - never_launched.go NeverLaunched, the proof that a warded invocation a
 //     task Stop covers never reached the runtime
 //   - recover.go restart-safe recovery: adopt-or-loss, the orphan audit, and

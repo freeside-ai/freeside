@@ -184,6 +184,7 @@
 //   - production_verification.go running verification under an approved recipe
 //     and checkpointing its verdict. Earlier reports can carry build-cache
 //     evidence, which does not affect reuse
+//   - cleanup_timeout.go the bound on verification cleanup
 //   - verification_progress.go the step a running verification started most
 //     recently, kept in memory for display
 //   - verification_memory_held.go end-of-task proof for held verification

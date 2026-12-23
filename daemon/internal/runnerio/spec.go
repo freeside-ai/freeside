@@ -542,3 +542,5 @@ func CopyPathSafe(p string) bool {
 	}
 	return true
 }
+
+func HandoffWorkspace(runID string) string { return "freeside-handoff-" + runID + "-ws" }

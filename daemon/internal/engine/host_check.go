@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type HostCheckOutcome string
@@ -323,7 +322,7 @@ func runHostCheckCommand(
 }
 
 func recoverHostCheck(ctx context.Context, port CordonedCheckPort, runID string) (CordonedCheckEnd, error) {
-	ctx, cancel := context.WithTimeout(ctx, ward.VerificationCleanupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, verificationCleanupTimeout)
 	defer cancel()
 	return port.RecoverCheck(ctx, runID)
 }

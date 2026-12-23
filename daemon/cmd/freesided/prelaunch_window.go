@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -162,7 +161,7 @@ func prelaunchAttemptBudget(settings loadedDeputySettings) time.Duration {
 	const seedTimeout, exporterTimeout, slack = 5 * time.Minute, 5 * time.Minute, 15 * time.Minute
 	writerStop := settings.stopTime
 	if writerStop == 0 {
-		writerStop = ward.DefaultWriterStopTimeout
+		writerStop = daemoncompose.DefaultWriterStopTimeout
 	}
 	return writerStop + exporterTimeout + 6*seedTimeout + slack
 }

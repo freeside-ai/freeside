@@ -69,7 +69,7 @@ type SessionCloser interface {
 
 const TaskRuntimeCoverageFile = "task-runtime-coverage.json"
 
-func OpenTaskRuntimeCoverage(ctx context.Context, st *store.Store, stateDir string) (ward.CancellationCoverage, error) {
+func OpenTaskRuntimeCoverage(ctx context.Context, st *store.Store, stateDir string) (CancellationCoverage, error) {
 	var existingTasks []domain.TaskID
 	var epoch string
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -84,12 +84,12 @@ func OpenTaskRuntimeCoverage(ctx context.Context, st *store.Store, stateDir stri
 		}
 		return err
 	}); err != nil {
-		return ward.CancellationCoverage{}, err
+		return CancellationCoverage{}, err
 	}
-	return ward.OpenCancellationCoverage(filepath.Join(stateDir, TaskRuntimeCoverageFile), epoch, existingTasks)
+	return OpenCancellationCoverage(filepath.Join(stateDir, TaskRuntimeCoverageFile), epoch, existingTasks)
 }
 
-func UnprovableTaskStop(ctx context.Context, st *store.Store, coverage ward.CancellationCoverage, task domain.TaskID) (string, error) {
+func UnprovableTaskStop(ctx context.Context, st *store.Store, coverage CancellationCoverage, task domain.TaskID) (string, error) {
 	state, err := st.ServerState(ctx)
 	if err != nil {
 		return "", fmt.Errorf("server state: %w", err)

@@ -664,7 +664,7 @@ func (w *productionPublicationWorkflow) releaseVerification(
 	}
 	invocation := task.verificationInvocationID()
 	if w.proveVerificationAbsent != nil {
-		proofCtx, cancel := context.WithTimeout(ctx, ward.VerificationCleanupTimeout)
+		proofCtx, cancel := context.WithTimeout(ctx, verificationCleanupTimeout)
 		err := w.proveVerificationAbsent(proofCtx, run, invocation)
 		cancel()
 		if errors.Is(err, ward.ErrVerificationAbsenceUnproven) {

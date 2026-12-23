@@ -1142,7 +1142,7 @@ func composeClaudeDriver(
 		return nil, errors.Join(fmt.Errorf("compose claude driver: %w", driverErr), cordonCloser.Close(ctx))
 	}
 
-	agents.AttemptBudget = backend.HandoffTimeout()
+	agents.AttemptBudget = attemptBudget(cfg.WriterStopTimeout)
 	writerPrompts := map[domain.RoleName]domain.Digest{
 		domain.RoleSpecifier: specificationPromptPackage, domain.RoleImplementer: promptPackage,
 		domain.RoleRemediator: remediationPromptPackage,

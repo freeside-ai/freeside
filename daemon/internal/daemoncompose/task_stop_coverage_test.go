@@ -8,7 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestUnprovableTaskStopFollowsTheCoverageRecord(t *testing.T) {
@@ -24,7 +23,7 @@ func TestUnprovableTaskStopFollowsTheCoverageRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	coverage, err := ward.OpenCancellationCoverage(
+	coverage, err := OpenCancellationCoverage(
 		filepath.Join(t.TempDir(), "task-runtime-coverage.json"), state.SyncEpoch, []domain.TaskID{"task-before-record"})
 	if err != nil {
 		t.Fatal(err)

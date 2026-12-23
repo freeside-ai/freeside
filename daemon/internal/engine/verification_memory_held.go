@@ -223,7 +223,7 @@ func (w *productionPublicationWorkflow) proveHeldVerification(
 	if prove == nil {
 		return errors.New("this daemon has no verification ownership records to prove from")
 	}
-	proofCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ward.VerificationCleanupTimeout)
+	proofCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationCleanupTimeout)
 	defer cancel()
 	if err := prove(proofCtx, run, invocation); err != nil {
 		return err
