@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 const (
@@ -50,6 +51,15 @@ func retainedClaudeBundled(state, digest, source string) bool {
 	}
 	_, bundled := claudeBundle(source)
 	return bundled
+}
+
+func RetainedClaudeCLI(stateDir, path, digest string) string {
+	pin := domain.CordonPin{Path: path, SHA256: digest}
+	retained, err := RetainedBuild(stateDir, domain.AgentVendorClaude, pin, ClaudePinSource(""))
+	if err != nil || retained.Intact() != nil {
+		return path
+	}
+	return retained.Path
 }
 
 func PreparePrivateClaudeCopy(executable, dir string) (string, error) {

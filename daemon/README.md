@@ -9078,12 +9078,17 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   from bytes that match the pin: first the configured path, then
   `~/.local/bin/claude` (for Codex, `codex` on `PATH`). A launch may read
   and run the copy's executable alone, not its directory or the files
-  beside it. If the daemon can recover no copy, it still composes its
-  driver. The conformance pass fails on the `agent CLI pin` or
-  `Codex CLI pin` check, the daemon's host declares no cordon capabilities
-  and reads `proof_not_current`, and ward work and other proved hosts go
-  on. A task that needs the local cordon holds with that reason and never
-  falls back to the ward. The log reads, for example:
+  beside it. The daemon's own Claude model discovery (#4841) also runs the
+  retained build: each call checks the copy the same way, and uses the build
+  at the configured path when no intact copy exists. Discovery never copies or
+  replaces the retained build, and it runs only an executable that matches the
+  pin. The model list `auth add` takes still runs its own CLI path. If the
+  daemon can recover no copy, it still composes its driver. The conformance
+  pass fails on the `agent CLI pin` or `Codex CLI pin` check, the daemon's
+  host declares no cordon capabilities and reads `proof_not_current`, and ward
+  work and other proved hosts go on. A task that needs the local cordon holds
+  with that reason and never falls back to the ward. The log reads, for
+  example:
 
   ```text
   cordon: agent CLI pin unproven: restore Claude matching <SHA-256> at /Users/run/.local/share/claude/versions/2.1.0

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +14,9 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -184,6 +187,93 @@ func TestModelDiscoveryCLIPrefersTheCordonThenTheJudgments(t *testing.T) {
 	cfg.Cordon.AgentCLI, cfg.Cordon.AgentCLISHA256 = cordon.Binary, cordon.SHA256
 	if got, ok := modelDiscoveryCLI(cfg); !ok || got != cordon {
 		t.Fatalf("both CLIs = %+v, %t; want the cordon's", got, ok)
+	}
+}
+
+func discoveryCLI(marker string) []byte {
+	return []byte(`#!/bin/sh
+: > '` + marker + `'
+if [ "$1" = --version ]; then echo '2.1.346 (Claude Code)'; exit 0; fi
+printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"freeside-model-discovery",` +
+		`"response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"}]}}}'
+`)
+}
+
+func writeRetainedClaude(t *testing.T, state, digest string, body []byte) {
+	t.Helper()
+	path := filepath.Join(state, "cordon-tools", digest, "claude")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	execfixture.Write(t, path, body, 0o500)
+}
+
+func claudeDiscoveryWith(t *testing.T, state, configured, digest string) func() (runnerio.ModelReport, error) {
+	t.Helper()
+	var cfg ClaudeDriverConfig
+	cfg.StateDir, cfg.Cordon.AgentCLI, cfg.Cordon.AgentCLISHA256 = state, configured, digest
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	refresh := newModelCatalogRefresh(st, cfg, nil, nil, nil, slog.New(slog.DiscardHandler))
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() (runnerio.ModelReport, error) { return refresh.discoverClaude(t.Context(), token) }
+}
+
+func TestClaudeModelDiscoveryRunsTheRetainedBuildAfterItsSourceIsGone(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	approved := discoveryCLI(filepath.Join(t.TempDir(), "ran"))
+	digest := contentaddr.Hex(contentaddr.Sum(approved))
+	discover := claudeDiscoveryWith(t, state, filepath.Join(t.TempDir(), "claude"), digest)
+	writeRetainedClaude(t, state, digest, approved)
+	report, err := discover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Models) != 1 || report.Models[0].ID != "opus" {
+		t.Fatalf("report = %+v, want opus", report)
+	}
+}
+
+func TestClaudeModelDiscoveryRunsOnlyThePinnedBytes(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		retainedMatches, configuredMatches bool
+	}{
+		"the configured path changed": {retainedMatches: true},
+		"the retained copy changed":   {configuredMatches: true},
+		"both changed":                {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			state, markers := t.TempDir(), t.TempDir()
+			approvedRan, otherRan := filepath.Join(markers, "approved"), filepath.Join(markers, "other")
+			approved, other := discoveryCLI(approvedRan), discoveryCLI(otherRan)
+			digest := contentaddr.Hex(contentaddr.Sum(approved))
+			bytesFor := func(matches bool) []byte {
+				if matches {
+					return approved
+				}
+				return other
+			}
+			writeRetainedClaude(t, state, digest, bytesFor(tc.retainedMatches))
+			configured := filepath.Join(t.TempDir(), "claude")
+			execfixture.Write(t, configured, bytesFor(tc.configuredMatches), 0o700)
+
+			_, err := claudeDiscoveryWith(t, state, configured, digest)()
+			wantRun := tc.retainedMatches || tc.configuredMatches
+			if (err == nil) != wantRun {
+				t.Errorf("discovery = %v, want success %t", err, wantRun)
+			}
+			if _, err := os.Stat(approvedRan); (err == nil) != wantRun {
+				t.Errorf("the approved build ran = %t, want %t", err == nil, wantRun)
+			}
+			if _, err := os.Stat(otherRan); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("bytes that don't match the pin ran: %v", err)
+			}
+		})
 	}
 }
 

@@ -38,6 +38,17 @@ func modelDiscoveryCLI(cfg ClaudeDriverConfig) (claudeinference.Config, bool) {
 	return cfg.Judgments.CLI, cfg.Judgments.CLI != claudeinference.Config{}
 }
 
+func discoverConfiguredClaudeModels(cfg ClaudeDriverConfig, cli claudeinference.Config) ClaudeModelDiscoverer {
+	if cfg.Cordon.AgentCLI == "" {
+		return HostClaudeModelDiscoverer(cli)
+	}
+	return func(ctx context.Context, token runnerio.SetupToken) (runnerio.ModelReport, error) {
+		return HostClaudeModelDiscoverer(claudeinference.Config{
+			Binary: cordon.RetainedClaudeCLI(cfg.StateDir, cli.Binary, cli.SHA256), SHA256: cli.SHA256,
+		})(ctx, token)
+	}
+}
+
 type codexHostModelDiscoverer func(
 	ctx context.Context, enrollment domain.ClientEnrollmentID, generation int,
 ) (runnerio.ModelReport, error)
@@ -91,7 +102,7 @@ func newModelCatalogRefresh(
 	gates func() map[domain.ExecutionHostID]*cordonGate, logger *slog.Logger,
 ) modelCatalogRefresh {
 	if cli, ok := modelDiscoveryCLI(cfg); ok && discoverClaude == nil {
-		discoverClaude = HostClaudeModelDiscoverer(cli)
+		discoverClaude = discoverConfiguredClaudeModels(cfg, cli)
 	}
 	utcNow := func() time.Time { return time.Now().UTC() }
 	refresh := modelCatalogRefresh{
