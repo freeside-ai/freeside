@@ -14,8 +14,8 @@
 # changing nothing, when:
 #   - prod holds that lock, so it is running;
 #   - $HOME and the passwd home name different prod roots;
-#   - a production rig manifest, live or stale, exists under
-#     ~/.freeside/rig-locks (passwd home): a run may be using the authority;
+#   - any process holds the App authority writer lock in prod's daemon directory
+#     or in the source: a run or a command is using that authority;
 #   - <prod root>/daemon already holds App state, or <prod root>/credentials
 #     exists and is not empty;
 #   - a source holds anything it doesn't recognize (including a symlink), or
@@ -99,13 +99,8 @@ app_move_check_sources() {
   [[ -z "$link" ]] || app_move_refuse "App credentials source holds a symlink \"$link\"" || return
 }
 
-# app_move_check_targets <prod-root> <lease-root>: returns 0 when prod holds no
-# App state and no rig lease exists, or refuses.
 app_move_check_targets() {
-  local prod_root=$1 lease_root=$2 entry
-  if [[ -e "$lease_root/production-rig.json" || -L "$lease_root/production-rig.json" ]]; then
-    app_move_refuse "a production rig manifest exists at \"$lease_root/production-rig.json\"; wait for the run to end, or clear a stale lease with freesided rig recover" || return
-  fi
+  local prod_root=$1 entry
   for entry in "$prod_root/daemon"/*; do
     [[ -e "$entry" || -L "$entry" ]] || continue
     [[ "$(basename -- "$entry")" != "$app_authority_lock_file" ]] || continue
@@ -121,18 +116,11 @@ app_move_check_targets() {
   fi
 }
 
-# app_move_with_prod_lock <prod-root> <function> [args...]: runs this script's
-# <function> while holding prod's database lock and the App authority writer
-# lock in prod's daemon directory, or refuses while another process holds
-# either. Both are the daemon's flock(2) locks; perl takes them and execs bash
-# with the descriptors kept open, so they are held until the move exits. The
-# writer lock refuses a move while any process holds prod's daemon directory
-# as its App authority. It does not cover the source directory: a deputy run
-# using the source is refused by the rig manifest check instead.
-app_move_with_prod_lock() {
+app_move_with_authority_locks() {
   local lock=$1/daemon/freeside.db.daemon.lock
   local authority_lock=$1/daemon/$app_authority_lock_file
-  shift
+  local source_lock=$2/$app_authority_lock_file
+  shift 2
   [[ -d "$(dirname -- "$lock")" ]] || app_move_refuse "prod's daemon directory \"$(dirname -- "$lock")\" does not exist" || return
   (
     umask 077
@@ -143,20 +131,25 @@ app_move_with_prod_lock() {
       my $authority = shift;
       open(my $ah, ">>", $authority) or do { print STDERR "move-app-authority-to-prod: refusing: cannot open the App authority writer lock \"$authority\": $!\n"; exit 2 };
       flock($ah, LOCK_EX | LOCK_NB) or do { print STDERR "move-app-authority-to-prod: refusing: another process holds the App authority writer lock \"$authority\"; wait for the deputy run to end\n"; exit 2 };
+      my $source = shift;
+      my $sh;
+      if (-f $source) {
+        open($sh, "<", $source) or do { print STDERR "move-app-authority-to-prod: refusing: cannot open the source App authority writer lock \"$source\": $!\n"; exit 2 };
+        flock($sh, LOCK_EX | LOCK_NB) or do { print STDERR "move-app-authority-to-prod: refusing: another process holds the source App authority writer lock \"$source\"; wait for it to end\n"; exit 2 };
+        fcntl($sh, F_SETFD, 0) or exit 1;
+      }
       fcntl($fh, F_SETFD, 0) or exit 1;
       fcntl($ah, F_SETFD, 0) or exit 1;
       exec @ARGV or exit 1;
-    ' "$lock" "$authority_lock" bash -c 'set -euo pipefail; source "$1"; shift; "$@"' _ "$APP_MOVE_SCRIPT" "$@"
+    ' "$lock" "$authority_lock" "$source_lock" bash -c 'set -euo pipefail; source "$1"; shift; "$@"' _ "$APP_MOVE_SCRIPT" "$@"
   )
 }
 
-# move_app_authority <state-src> <creds-src> <prod-root> <lease-root> <stamp>:
-# the whole move, with every root explicit so the suite can drive it.
 move_app_authority() {
-  local state=$1 creds=$2 prod_root=$3 lease_root=$4 stamp=$5
+  local state=$1 creds=$2 prod_root=$3 stamp=$4
   local staging placed=() file name replaced_empty_credentials=0
   app_move_check_sources "$state" "$creds" || return
-  app_move_check_targets "$prod_root" "$lease_root" || return
+  app_move_check_targets "$prod_root" || return
 
   umask 077
   mkdir -p "$prod_root/daemon"
@@ -270,7 +263,7 @@ main() {
   [[ -d "$prod_root" ]] || app_move_refuse "prod's root \"$prod_root\" does not exist; install and start the app once first" || return
   state=$(supervised_physical_path "$1") || app_move_refuse "\"$1\" cannot be resolved" || return
   creds=$(supervised_physical_path "$2") || app_move_refuse "\"$2\" cannot be resolved" || return
-  app_move_with_prod_lock "$prod_root" move_app_authority "$state" "$creds" "$prod_root" "$account_home/.freeside/rig-locks" "$(date -u +%Y%m%dT%H%M%SZ)"
+  app_move_with_authority_locks "$prod_root" "$state" move_app_authority "$state" "$creds" "$prod_root" "$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
