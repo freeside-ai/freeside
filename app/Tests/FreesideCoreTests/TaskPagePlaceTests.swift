@@ -141,7 +141,7 @@ import Testing
         #expect(memory.anchor == .section(.timeline))
     }
 
-    @Test func taskActionsHandItsStopConfirmationToThePageOutsideTheLazyStack() throws {
+    @Test func taskActionsHandTheirStopConfirmationToThePage() throws {
         let (coordinator, _) = try TaskStageFixtures.coordinator(TaskStageFixtures.page(.implementation))
         var held: TaskStopModel.Confirmation?
         let menu = TaskActionsMenu(
