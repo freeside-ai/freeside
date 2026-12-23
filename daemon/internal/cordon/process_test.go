@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -86,6 +87,11 @@ func TestSignalGroupOfAGoneGroupIsNoError(t *testing.T) {
 		t.Fatalf("wait = %d, %v", code, err)
 	}
 	p.closeIO(0)
+	processTestWithin(t, "the kernel dropping the reaped group", func() {
+		for !errors.Is(syscall.Kill(-p.pid(), 0), syscall.ESRCH) {
+			time.Sleep(time.Millisecond)
+		}
+	})
 	if err := p.signalGroup(syscall.SIGTERM); err != nil {
 		t.Fatalf("signalGroup of a group that is gone = %v", err)
 	}
