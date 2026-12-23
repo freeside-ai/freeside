@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -547,15 +546,8 @@ func issueDetailsFixture(t *testing.T, raw json.RawMessage) map[string]any {
 	return response["data"].(map[string]any)["repository"].(map[string]any)["issue"].(map[string]any)
 }
 
-func TestMarkerParsersBindReleaseAndRetainReservation(t *testing.T) {
+func TestPlanningReservationMarkerIsRetained(t *testing.T) {
 	c := &collector{config: fixtureConfig("")}
-	release, keep := c.parseMarkerComment(1, graphComment{
-		DatabaseID: 2,
-		Body:       "<!-- freeside-work-release:v1 -->\nRelease: feat/work\nReleases-claim: 123",
-	}, nil)
-	if !keep || release.Kind != "release" || release.Branch != "feat/work" || release.ReleasesClaimID != 123 {
-		t.Fatalf("release = %#v, keep=%t", release, keep)
-	}
 	reservation, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 3, Body: "<!-- freeside-planning-reservation:v1 -->\nPlan: #1"}, nil)
 	if !keep || reservation.Kind != "planning-reservation" || reservation.PlanIssueNumber != 1 {
 		t.Fatalf("reservation = %#v, keep=%t", reservation, keep)
@@ -582,62 +574,19 @@ func TestPlanningReservationRequiresMatchingPlanLine(t *testing.T) {
 	}
 }
 
-func TestReleaseMarkerAcceptsMaximumInt64ClaimID(t *testing.T) {
-	c := &collector{config: fixtureConfig("")}
-	marker, keep := c.parseMarkerComment(1, graphComment{
-		DatabaseID: 2,
-		Body:       releaseMarker + "\nRelease: feat/work\nReleases-claim: 9223372036854775807",
-	}, nil)
-	if !keep || marker.ReleasesClaimID != math.MaxInt64 || len(c.ambiguities) != 0 {
-		t.Fatalf("marker=%#v keep=%t ambiguities=%#v", marker, keep, c.ambiguities)
-	}
-}
-
-func TestReleaseMarkerRequiresPositiveInt64ClaimID(t *testing.T) {
-	for _, claimID := range []string{"0", "9223372036854775808"} {
-		t.Run(claimID, func(t *testing.T) {
-			c := &collector{config: fixtureConfig("")}
-			marker, keep := c.parseMarkerComment(1, graphComment{
-				DatabaseID: 2,
-				Body:       releaseMarker + "\nRelease: feat/work\nReleases-claim: " + claimID,
-			}, nil)
-			if !keep || marker.Kind != "release" || marker.ReleasesClaimID != 0 || len(c.ambiguities) != 1 || c.ambiguities[0].Code != "malformed-marker-comment" {
-				t.Fatalf("marker=%#v keep=%t ambiguities=%#v", marker, keep, c.ambiguities)
-			}
-		})
-	}
-}
-
-func TestMarkerParsingRequiresExactMarkerAndRejectsCollisions(t *testing.T) {
-	c := &collector{config: fixtureConfig("")}
-	if _, keep := c.parseMarkerComment(1, graphComment{Body: "mentions freeside-work-claim:v1 as prose\nClaim: feat/work"}, nil); keep {
-		t.Fatal("prose marker name was retained as a marker comment")
-	}
-	if _, keep := c.parseMarkerComment(1, graphComment{Body: "```md\n" + claimMarker + "\nClaim: feat/work\n```"}, nil); keep {
-		t.Fatal("fenced marker was retained as a marker comment")
-	}
-	if _, keep := c.parseMarkerComment(1, graphComment{Body: "<!--\n" + claimMarker + "\nClaim: feat/work\n-->"}, nil); keep {
-		t.Fatal("marker nested in an HTML comment was retained")
-	}
-	marker, keep := c.parseMarkerComment(1, graphComment{
-		DatabaseID: 4,
-		Body:       claimMarker + "\nClaim: feat/one\nClaim: feat/two",
-	}, nil)
-	if !keep || marker.Kind != "claim" || len(c.ambiguities) != 1 || c.ambiguities[0].Code != "malformed-marker-comment" {
-		t.Fatalf("marker=%#v ambiguities=%#v", marker, c.ambiguities)
-	}
-}
-
 func TestWorkClaimMarkerParsingRequiresExactMarkerAndRejectsCollisions(t *testing.T) {
 	claim := "\n**Claim:** s, branch `feat/work`\n**Expires:** 2026-08-26T12:00Z"
 	c := &collector{config: fixtureConfig("")}
+	if _, keep := c.parseMarkerComment(1, graphComment{Body: "mentions work-claim:v1 as prose" + claim}, nil); keep {
+		t.Fatal("prose marker name was retained as a marker comment")
+	}
 	if _, keep := c.parseMarkerComment(1, graphComment{Body: "```md\n" + workClaimMarker + claim + "\n```"}, nil); keep {
 		t.Fatal("fenced work-claim marker was retained as a marker comment")
 	}
 	if _, keep := c.parseMarkerComment(1, graphComment{Body: "<!--\n" + workClaimMarker + claim + "\n-->"}, nil); keep {
 		t.Fatal("work-claim marker nested in an HTML comment was retained")
 	}
-	marker, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 4, Body: workClaimMarker + "\n" + claimMarker + claim}, nil)
+	marker, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 4, Body: workClaimMarker + "\n" + reservationMarker + claim}, nil)
 	if !keep || marker.Kind != "mixed-or-duplicate" || len(c.ambiguities) != 1 || c.ambiguities[0].Code != "malformed-marker-comment" {
 		t.Fatalf("marker=%#v ambiguities=%#v", marker, c.ambiguities)
 	}
@@ -648,17 +597,9 @@ func TestCarriageReturnLineEndingsParseLikeLineFeeds(t *testing.T) {
 	c := &collector{config: fixtureConfig("")}
 	canonical := "freeside-ai/freeside"
 	prs := []OpenPullRequest{{Number: 400, HeadRef: "feat/work", HeadRepository: RepositoryIdentity{State: "present", NameWithOwner: &canonical}}}
-	claim, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 1, Body: crlf(claimMarker + "\nClaim: feat/work\n")}, prs)
-	if !keep || claim.Kind != "claim" || claim.Branch != "feat/work" || len(claim.MatchedOpenPullRequests) != 1 {
+	claim, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 5, Body: crlf(workClaimMarker + "\n\n**Claim:** s, branch `feat/work`\n**Expires:** 2026-08-26T12:00Z\n")}, prs)
+	if !keep || claim.Kind != "claim" || claim.Branch != "feat/work" || !claim.Expires.Equal(time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)) || len(claim.MatchedOpenPullRequests) != 1 {
 		t.Fatalf("claim = %#v", claim)
-	}
-	release, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 2, Body: crlf(releaseMarker + "\nRelease: feat/work\nReleases-claim: 1")}, nil)
-	if !keep || release.Kind != "release" || release.ReleasesClaimID != 1 {
-		t.Fatalf("release = %#v", release)
-	}
-	workClaim, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 5, Body: crlf(workClaimMarker + "\n\n**Claim:** s, branch `feat/work`\n**Expires:** 2026-08-26T12:00Z\n")}, prs)
-	if !keep || !workClaim.WorkClaim || workClaim.Branch != "feat/work" || !workClaim.Expires.Equal(time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)) || len(workClaim.MatchedOpenPullRequests) != 1 {
-		t.Fatalf("work claim = %#v", workClaim)
 	}
 	reservation, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 3, Body: crlf("Planning.\n\n" + reservationMarker + "\nPlan: #1\n")}, nil)
 	if !keep || reservation.Kind != "planning-reservation" || reservation.PlanIssueNumber != 1 {
@@ -667,7 +608,7 @@ func TestCarriageReturnLineEndingsParseLikeLineFeeds(t *testing.T) {
 	if len(c.ambiguities) != 0 {
 		t.Fatalf("ambiguities = %#v", c.ambiguities)
 	}
-	if _, keep := c.parseMarkerComment(1, graphComment{Body: crlf("```\n" + claimMarker + "\nClaim: feat/work\n```")}, nil); keep {
+	if _, keep := c.parseMarkerComment(1, graphComment{Body: crlf("```\n" + workClaimMarker + "\n\n**Claim:** s, branch `feat/work`\n**Expires:** 2026-08-26T12:00Z\n```")}, nil); keep {
 		t.Fatal("fenced CRLF marker was retained")
 	}
 

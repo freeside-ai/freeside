@@ -220,9 +220,6 @@ func RenderReport(snapshot Snapshot) string {
 		if marker.Branch != "" {
 			fmt.Fprintf(&report, ", branch `%s`", marker.Branch)
 		}
-		if marker.ReleasesClaimID != 0 {
-			fmt.Fprintf(&report, ", releases comment %d", marker.ReleasesClaimID)
-		}
 		if marker.PlanIssueNumber != 0 {
 			fmt.Fprintf(&report, ", reserves plan for issue #%d", marker.PlanIssueNumber)
 		}

@@ -63,12 +63,12 @@ gets one state, the first that applies:
 | State | Rule |
 | --- | --- |
 | `active-daemon` | A daemon claim: the Freeside App's claim comment naming a `freeside-task-` task, of any age, whose marker is still present. |
-| `active-pr` | An unreleased claim comment, expired or not, whose branch has an open PR from the canonical repository, by an author the claimant rule below counts, that closes the issue. |
-| `active-lease` | An unreleased claim comment before its expiry. |
-| `active-pr-legacy` | An open PR, by an author the claimant rule below counts, that closes the issue with no unreleased claim comment behind it. This is the usual state of a unit after its PR opens, since the claimant deletes its claim comment then. The name predates that rule. |
+| `active-pr` | A claim comment, expired or not, whose branch has an open PR from the canonical repository, by an author the claimant rule below counts, that closes the issue. |
+| `active-lease` | A claim comment before its expiry. |
+| `active-pr-legacy` | An open PR, by an author the claimant rule below counts, that closes the issue with no claim comment behind it. This is the usual state of a unit after its PR opens, since the claimant deletes its claim comment then. The name predates that rule. |
 | `reserved` | A planning reservation comment less than 48 hours old. |
 | `dormant` | A `deferral` with no milestone. |
-| `expired` | An unreleased claim comment at or past its expiry. |
+| `expired` | A claim comment at or past its expiry. |
 | `idle` | None of the above. |
 
 A claim comment is the agent-setup work claim (`docs/coordination.md`,
@@ -83,16 +83,6 @@ person is a malformed marker. So is a missing, repeated, or unparseable
 line. A claimant releases a work
 claim by deleting it, so this tool never sees a released one.
 
-A `freeside-work-claim:v1` comment from before the switch is a legacy claim:
-its `Claim: <branch>` line names the branch and it expires 48 hours after
-its `created_at`. Legacy and work claims are ordered together by
-`created_at`, then ID. Besides deletion, a legacy claim is released by a
-release comment on the same issue whose `Releases-claim` names the claim
-comment's ID; a release comment naming a work claim releases nothing. The legacy reader can
-go (#4046) once 48 hours have passed since the switch merged and a
-`contracts` run counts no legacy claim as live; a legacy claim that handed
-off to a PR then reads `active-pr-legacy`, so only its ordering key is lost.
-
 A PR closes the issue when the
 forge lists that issue, matched by node ID, among the PR's closing issues, or
 when the PR body carries a close keyword for its number. The body is read
@@ -102,14 +92,13 @@ block, or in a code span that opens and closes on one line, closes nothing;
 a span that crosses a line break is read as plain text. An open PR from a
 claimed branch that does neither is named and keeps no claim alive. For an
 `active-pr` or `active-lease` unit the report prints the ordering claim: the
-earliest unreleased, unexpired claim comment by `created_at`, then ID.
+earliest unexpired claim comment by `created_at`, then ID.
 
-A daemon claim has no expiry and no PR handoff, and a release comment naming
-it releases nothing: it stands until an edit removes its marker or the
-comment is deleted. It wins arbitration over any other claim on the unit, so
-an `active-daemon` unit's ordering claim is its earliest daemon claim
-whatever the order of the others, and its status in the claim list is
-`daemon`.
+A daemon claim has no expiry and no PR handoff: it stands until an edit
+removes its marker or the comment is deleted. It wins arbitration over any
+other claim on the unit, so an `active-daemon` unit's ordering claim is its
+earliest daemon claim whatever the order of the others, and its status in
+the claim list is `daemon`.
 
 The claimant rule (`docs/coordination.md`, Claiming) decides which markers
 count. A marker counts when the forge gives its comment's author association
@@ -341,7 +330,7 @@ node on its own line, `id["label"]` or `id[["label"]]`, maps to the first
 `#N` in its label, and a `class <ids> fenced` line marks it. The
 **Fenced:** bullet is prose and is not read. Claim state comes from the
 same code as the `unit` and `contracts` subcommands, so the claim,
-release, expiry, and marker-author rules match theirs.
+expiry, and marker-author rules match theirs.
 
 | Finding | Rule |
 | --- | --- |

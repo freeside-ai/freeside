@@ -135,7 +135,7 @@
       "comments": {
       "nodes": [{
         "id": "IC_1", "databaseId": 9001,
-        "body": "<!-- freeside-work-claim:v1 -->\nClaim: work",
+        "body": "<!-- work-claim:v1 -->\n\n**Claim:** test session, branch `work`\n**Expires:** 2026-08-27T08:00Z",
         "createdAt": "2026-08-25T08:00:00Z", "updatedAt": "2026-08-25T08:00:00Z",
         "authorAssociation": "MEMBER"
       }],
