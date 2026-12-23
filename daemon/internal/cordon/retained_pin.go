@@ -6,13 +6,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 )
 
-const retainedToolsDir = "cordon-tools"
+const (
+	retainedToolsDir     = "cordon-tools"
+	openWriterBlocksExec = runtime.GOOS == "linux"
+)
 
 func retainedToolPath(state, digest, name string) string {
 	return filepath.Join(state, retainedToolsDir, digest, name)
@@ -120,6 +124,10 @@ func retain(source, target, digest string) (err error) {
 	}
 	if err := retainedDirsAreReal(target); err != nil {
 		return err
+	}
+	if openWriterBlocksExec {
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
 	}
 	out, err := atomicfile.Create(dir, "."+filepath.Base(target)+"-*")
 	if err != nil {
