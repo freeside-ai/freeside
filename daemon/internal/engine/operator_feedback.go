@@ -660,6 +660,18 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return getErr
 		}
+		if !existed {
+			if err := tx.RequireRunWorkflowOpen(ctx, blockedRun.ID); err != nil {
+				return err
+			}
+			task, err := tx.GetTask(ctx, parentRun.TaskID)
+			if err != nil {
+				return err
+			}
+			if taskStartAbandoned(task) {
+				return store.ErrTaskWorkflowClosed
+			}
+		}
 		if _, err := submitSpecificationRunTx(ctx, tx, spec, request, invocation, payload, &seed); err != nil {
 			return err
 		}
@@ -669,7 +681,7 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		}
 		return nil
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, nil
 	}
 	if errors.Is(err, domain.ErrClaimTextTooLarge) {
@@ -679,6 +691,13 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		return false, err
 	}
 	return inserted, nil
+}
+
+func taskStartAbandoned(task domain.Task) bool {
+	start := task.CurrentStart()
+	return start != nil && slices.ContainsFunc(task.LifecycleFacts, func(fact domain.TaskLifecycleFact) bool {
+		return fact.Kind == domain.TaskLifecycleAbandoned && fact.SourceID == domain.AbandonSourceID(*start)
+	})
 }
 
 func (e *Engine) recordSpecificationRevisionUndeliverable(
