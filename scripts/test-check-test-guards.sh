@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-check-test-guards.sh — fixtures for the test-growth guards check.
 #
-# Builds synthetic repo roots (an AGENTS.md, Go test and store files, and
+# Builds synthetic repo roots (a Tier A path list, Go test and store files, and
 # screenshot digest files) with no git and no network, runs
 # scripts/check-test-guards.py against them, and asserts the PR workflow runs
 # the check on every pull request. Exit code: 0 when every assertion passes,
@@ -30,11 +30,10 @@ begin_case() {
   mkdir -p "$ROOT/daemon/internal/store" \
     "$ROOT/daemon/internal/prompt" \
     "$ROOT/app/Tests/FreesideCoreTests/Resources" \
+    "$ROOT/docs" \
     "$ROOT/scripts"
-  cat >"$ROOT/AGENTS.md" <<'MD'
-# Project
-
-### Tier A Paths
+  cat >"$ROOT/docs/tier-a-paths.md" <<'MD'
+# Tier A Paths
 
 All under `daemon/`:
 
@@ -414,7 +413,7 @@ assert_contains 'test-guards-baseline.json'
 begin_case "failed Tier A lookup exits 2"
 run_check --init
 assert_rc 0
-rm "$ROOT/AGENTS.md"
+rm "$ROOT/docs/tier-a-paths.md"
 run_check
 assert_rc 2
 assert_contains 'tier-a-lookup.sh failed'

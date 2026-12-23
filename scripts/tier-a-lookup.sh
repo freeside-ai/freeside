@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# tier-a-lookup.sh — say which AGENTS.md Tier A entry, if any, lists a path.
+# tier-a-lookup.sh — say which Tier A entry, if any, lists a path.
 #
 # Usage: tier-a-lookup.sh [--root <repo-root>] <path>...
 #        tier-a-lookup.sh [--root <repo-root>] --range <base> <head>
 #
-# A session classifying a change otherwise resolves the `### Tier A Paths`
-# entries by eye (#3639). This prints, for each repo-relative path, one line
-# per entry that lists it, with the entry and its bullet's bold lead:
+# A session classifying a change otherwise resolves the entries in
+# docs/tier-a-paths.md by eye (#3639). This prints, for each repo-relative
+# path, one line per entry that lists it, with the entry and its bullet's
+# bold lead:
 #
 #   daemon/internal/importer/x.go: Tier A: entry internal/importer/ (Import and handoff)
 #
@@ -15,15 +16,17 @@
 # does not judge, and neither does it tell Tier B from Tier C. A `_test.go`
 # file, or a file under a `testdata/` directory, that an entry lists is
 # reported as not Tier A by path, with a pointer to the gate-test rule in
-# the same section; whether it is a gate test stays judgment. A bullet whose
+# Classification; whether it is a gate test stays judgment. A bullet whose
 # entries are conditional, such as `migrations/*.sql`, is Tier A only under
-# the condition its bullet states, so read the bullet the line names.
+# the condition its bullet states, so read the bullet the line names. The
+# list itself gets its own line, since an edit to it can move any path out
+# of Tier A.
 #
 # --range classifies the files `git diff --name-only --no-renames
 # <base>...<head>` lists in <repo-root>, so a rename reports its old and new
 # path. --root defaults to the working directory.
 #
-# The section is read through tier-a-entries.sh, the parser
+# The list is read through tier-a-entries.sh, the parser
 # check-tier-a-paths.sh uses. Matching is lexical, against the entries' text
 # and not the filesystem, so a deleted path still classifies. Entries are
 # relative to daemon/, so one for a file elsewhere starts with `../`, as in
@@ -34,17 +37,17 @@
 # as the checker's filesystem glob does. A bare name with no directory
 # before it in its bullet lists nothing; the checker fails CI on it.
 #
-# Limits: the list is read from <repo-root>/AGENTS.md on disk, in range mode
-# too, never from either ref. The script performs no network I/O and does
-# not mutate the repository.
+# Limits: the list is read from <repo-root>/docs/tier-a-paths.md on disk,
+# in range mode too, never from either ref. The script performs no network
+# I/O and does not mutate the repository.
 #
 # Exit codes:
 #   0  every path was reported, whatever its tier
 #   2  usage/environment error: no paths, --range without two refs, a
 #      path that is not in repo-relative form (absolute, or holding a `.`,
 #      `..`, or empty segment, which would otherwise read as unlisted),
-#      <repo-root> is not a directory, AGENTS.md or the section heading is
-#      missing, the section yields no entries, or git diff fails
+#      <repo-root> is not a directory, docs/tier-a-paths.md is missing or
+#      yields no entries, or git diff fails
 set -euo pipefail
 
 PROG=tier-a-lookup
@@ -76,18 +79,14 @@ if [ ! -d "$root" ]; then
   echo "$PROG: $root is not a directory" >&2
   exit 2
 fi
-agents=$root/AGENTS.md
-if [ ! -f "$agents" ]; then
-  echo "$PROG: $agents not found" >&2
+list=$root/$TIER_A_LIST
+if [ ! -f "$list" ]; then
+  echo "$PROG: $list not found" >&2
   exit 2
 fi
-if ! grep -qxF "$TIER_A_HEADING" "$agents"; then
-  echo "$PROG: $agents has no '$TIER_A_HEADING' heading" >&2
-  exit 2
-fi
-entries=$(tier_a_entries "$agents")
+entries=$(tier_a_entries "$list")
 if [ -z "$entries" ]; then
-  echo "$PROG: '$TIER_A_HEADING' in $agents yields no path entries" >&2
+  echo "$PROG: $list yields no path entries" >&2
   exit 2
 fi
 
@@ -111,6 +110,10 @@ lists() {
 
 classify() { # <repo-relative-path>
   local path=$1 rel test_only='' matched='' _bullet label kind entry
+  if [ "$path" = "$TIER_A_LIST" ]; then
+    echo "$path: the Tier A list itself; changing which paths it lists needs a decision note (AGENTS.md, Agent Setup)"
+    return
+  fi
   case $path in
     *_test.go|*/testdata/*) test_only=1 ;;
   esac
