@@ -5937,3 +5937,18 @@ also covers an old release.
 
 (Owner decision, 2026-12-17,
 [decision note](../../devlog/2026-12-17-1703-cordoned-provider-priorities.md).)
+
+## Revision 178 ("Leave a Claimed Issue Alone"):
+
+1. **The daemon doesn't take an issue that someone else already claims**
+   (Sections [5.11](../plan.md#511-github-integration-reconciliation-plus-intake) and
+   [5.12](../plan.md#512-workflow-definition-initiators-and-artifacts)). It refuses a submission of the
+   issue's bare URL, and label intake waits until the claim ends. When it
+   can't read the claims, it refuses or waits too. This reverses the part of
+   revision 119 that had the daemon never read a claim.
+2. **A claim can only delay work.** It grants nothing, it doesn't stop work
+   already accepted, and only a claim from the repository's owner, a member, a
+   collaborator, or the project's own Freeside App counts.
+
+(Planned in #4852; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-23-1454-leave-claimed-issues-alone.md).)

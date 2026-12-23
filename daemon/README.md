@@ -4879,7 +4879,9 @@ By hand, the same steps are:
    `manual_submission_config` names the project (Configure Client Task
    Submission); `freesided submit -db "$DB" ...`, which goes through the
    control socket, with the same inputs a deputy submission takes; or label
-   intake. Each waits for the project's readiness checks to pass.
+   intake. Each waits for the project's readiness checks to pass. A task that
+   builds on unmerged issues can name them and waits for them too (Hold A Task
+   For Its Prerequisites).
 7. **Read the run.** `freesided inspect task -db "$DB" -task <task-id>`
    prints its record (Read A Task's Record).
 
@@ -7339,6 +7341,40 @@ the default; unattended operation is an explicit
 currently active trust profile at import, where its protected paths are
 applied; an unattended admission remains bound to the exact profile digest it
 recorded before execution.
+
+### Hold A Task For Its Prerequisites
+
+A submission can name the issues it builds on, by number, in the project's own
+repository: `depends_on_issues` in a `submit_task` command, or in the
+declaration file that `freesided submit --work-unit` reads. The daemon accepts
+the task at once and holds it under `prerequisites_unmerged` until every named
+issue has merged. A held task runs no agent, reads no issue text, and takes no
+WIP slot.
+
+`submit_task` answers 400 and records nothing for an empty list, a number below
+1, a repeated number, the task's own issue, or a project with no bound
+repository. The list is part of the command: a retry under the same
+`command_id` may reorder it but not change it.
+
+| What happened to the issue | Clears it |
+| --- | --- |
+| A Freeside task for it completed by a merge | Yes |
+| GitHub shows it closed by a merged pull request or a commit | Yes |
+| Closed by hand or by a GitHub project | No, and the hold says it closed without a merge |
+| Its task was marked complete, stopped, or deleted by the operator | No |
+| Reopened before the waiting task was released | No, unless a Freeside task for it already merged |
+| The read failed, or the repository's ID isn't the project's | No, and the daemon logs why |
+
+The daemon reads every named issue until the task launches, and counts only
+what GitHub showed after the submission. The hold ends once the daemon reads
+the task's own issue to start it, so a prerequisite reopened after that, while
+the launch waits for capacity, doesn't hold it again. The daemon reads on the
+active-resource pass: every minute while a pull request it reported ready is
+still open, and every 15 minutes otherwise. So a task can start that long after
+the merge. It then launches by itself, reading its issue and picking its base
+at that point, and is never held for prerequisites again. There's no command to
+waive one. To run the task anyway, stop it and submit it again without that
+issue. A cycle waits until you stop one of its tasks.
 
 ### Onboard Freeside
 

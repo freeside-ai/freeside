@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 178
+revision: 179
 status: active
 updated: 2026-12-23
 ---
@@ -811,6 +811,8 @@ recommendation-led presentation.
   all retain the slot. A retry or return-to-agent keeps it; a terminal run,
   card dismissal, or stopping an attempt does not release it. Unstarted or
   snoozed proposals do not count, even if intake reserved a run identity.
+  Neither does a task waiting for its prerequisites to merge (Section [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)),
+  so it can't keep a prerequisite from starting; it counts once that wait ends.
   This projection uses recorded task start, completion, and abandonment
   facts and confirmed cancellation, not just the newest run's lifecycle.
   Cancellation confirmation and any needed abandonment of its bound episode
@@ -4622,6 +4624,12 @@ requests. Intake scanners discover new work with overlapping scans and
 idempotent identities. Webhooks wait until Phase 2 and are added only if
 latency becomes a problem.
 
+The same reconciliation reads each issue that a submitted task waits for
+(`depends_on_issues`, Section [5.12](#512-workflow-definition-initiators-and-artifacts)), until that task
+launches or is stopped. A read that fails, or that answers for a repository
+other than the project's bound one, records nothing, so the task keeps
+waiting (Section [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)).
+
 Confirmed task cancellation releases the bound WIP episode without closing an
 existing PR or erasing publication and completion history. A late result stays
 recorded against its producing episode; it cannot release a newer episode,
@@ -5052,8 +5060,10 @@ Additional rules:
   and also the ordinary way to start work. A `submit_task` command on the
   Section [5.14](#514-client-synchronization-and-conversations) command surface, the second `ClientCommand` type,
   names a project, a source text, an optional operator name (one line of
-  at most 60 characters), and optional task lines (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted
-  Agents; revision 73). It is the
+  at most 60 characters), optional task lines (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted
+  Agents; revision 73), and optional `depends_on_issues`, the issues in the
+  project's repository that must merge before the task starts (Section
+  [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection); revision 179). It is the
   same intake path as `freesided submit`, not a parallel one. The daemon
   registers the source as a digest-addressed artifact and creates a new task,
   specification run, reserved implementation run, and campaign, in the
@@ -5079,16 +5089,16 @@ Additional rules:
   work. Their digests and the submission identity bind the reserved run.
   A manual Retry uses the exact saved command; replay returns its original
   result and revision before resolving current host configuration. New records
-  bind device, project, source, the optional name, and any task lines as
-  submitted. Changed
+  bind device, project, source, the optional name, any task lines, and any
+  prerequisites as submitted. Changed
   fields under an occupied identity are rejected without a committed effect;
   equivalent JSON formatting is not a changed request. Historical records
   retain their existing device/project/source checks, including name-insensitive
   replay, because they never stored the requested name. Their result bodies,
   revisions, task identities, and approval bindings remain unchanged.
   The daemon records a `bound_pr_merged` work-unit declaration with declared
-  paths from the resolved policy and no bound issue; an operator-authored
-  declaration stays a CLI input. The command carries no decision envelope.
+  paths from the resolved policy, the command's prerequisites, and no bound
+  issue; an operator-authored declaration stays a CLI input. The command carries no decision envelope.
   Acceptance serializes by submission identity (test 17), and command IDs stay
   unique across command kinds. A revoked device cannot create work.
   Mac and iPhone persist the exact command before sending; failure to save
@@ -6382,6 +6392,24 @@ commit for commit, on the reviewed base or on a newer commit that the target
 branch's first-parent line held, as the daemon's own fetch shows it. Everything
 else the completion criterion asks still applies, issue closure included. A
 head the daemon can't prove completes nothing.
+
+**A task waits until its declared prerequisites merge.** Before its first
+launch, a task whose submission names prerequisite issues is held with nothing
+spent: no agent runs, and no issue text is read. Two facts clear a
+prerequisite, and either is enough:
+
+- A Freeside task for that issue has a work-unit completion the rules above
+  support.
+- GitHub shows the issue closed by a merged pull request or a commit. This is
+  separate from task completion, so a late merge against a superseded binding
+  completes no task, yet clears the prerequisite when it closed the issue.
+
+Nothing else clears one: not an issue closed by hand, nor a task the operator
+marked complete, stopped, or deleted. Missing, unreadable, or mismatched
+evidence keeps the hold. When the last prerequisite clears, the task starts by
+itself and reads its issue and its base then. A task that has launched is
+never held for prerequisites again. A cycle waits until someone stops one of
+its tasks; Freeside doesn't detect it.
 
 The frontier projection uses only explicit declarations: dependency edges,
 declared path scopes, and merge state. It binds to a
@@ -9253,20 +9281,23 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 178 ("Leave a Claimed Issue Alone")
+Revision 179 ("Hold a Task Until Its Prerequisites Merge")
 
-1. **The daemon doesn't take an issue that someone else already claims**
-   (Sections [5.11](#511-github-integration-reconciliation-plus-intake) and
-   [5.12](#512-workflow-definition-initiators-and-artifacts)). It refuses a submission of the
-   issue's bare URL, and label intake waits until the claim ends. When it
-   can't read the claims, it refuses or waits too. This reverses the part of
-   revision 119 that had the daemon never read a claim.
-2. **A claim can only delay work.** It grants nothing, it doesn't stop work
-   already accepted, and only a claim from the repository's owner, a member, a
-   collaborator, or the project's own Freeside App counts.
+1. **A submission may name the issues it builds on.** The daemon accepts the
+   task at once and starts nothing until each of them has merged (Section
+   [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)). Until now a submission had to wait outside Freeside.
+2. **Only a merge clears a prerequisite**: a Freeside task for the issue that
+   a merge completed, or an issue that GitHub shows a merge closed. Closing
+   the issue by hand clears nothing.
+3. **A waiting task takes no WIP slot** (Section [4](#4-the-attention-model), Lifecycle Rules), so
+   it can't keep its own prerequisite from starting.
 
-(Planned in #4852; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-23-1454-leave-claimed-issues-alone.md).)
+Rejected: refusing the submission until the issues merge, which keeps the
+wait outside Freeside; and starting the specifier early, which would plan
+against a base that lacks the prerequisite.
+
+(Planned in #4974; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-23-1523-hold-until-prerequisites-merge.md).)
 
 ## 14. Risks
 
