@@ -33,6 +33,12 @@
                 self.nativeAppearance = nativeAppearance
                 self.makeView = view
             }
+
+            @MainActor func inDark(named name: String) -> Surface {
+                Surface(
+                    name: name, width: width, colorScheme: .dark, contrast: contrast,
+                    nativeAppearance: nativeAppearance, view: try makeView())
+            }
         }
 
         private struct TextSize {
@@ -480,7 +486,10 @@
             }
             for size in textSizes where keys.contains(where: { $0.hasSuffix("-\(size.name)") }) {
                 try await FreesideFont.$screenshotDynamicTypeSize.withValue(size.value) {
-                    let surfaces = try await makeSurfaces(at: size.value)
+                    let built = try await makeSurfaces(at: size.value)
+                    let requested = keys.filter { $0.hasSuffix("-\(size.name)") }
+                        .map { String($0.dropLast(size.name.count + 1)) }
+                    let surfaces = built + Self.darkSurfaces(named: requested, derivedFrom: built)
                     let extras: [Surface]
                     if mode == "prefix" {
                         extras = Array(surfaces.prefix { !keys.contains("\($0.name)-\(size.name)") })
@@ -529,6 +538,15 @@
             }
             guard found == keys, !found.isEmpty else {
                 throw ScreenshotError.invalidDiagnosticSelection
+            }
+        }
+
+        private static func darkSurfaces(named requested: [String], derivedFrom built: [Surface]) -> [Surface] {
+            let builtNames = Set(built.map(\.name))
+            return requested.filter { $0.contains("-dark") && !builtNames.contains($0) }.sorted().compactMap { name in
+                let lightNames = ["", "-light"].map { name.replacingOccurrences(of: "-dark", with: $0) }
+                let matches = built.filter { $0.colorScheme == .light && lightNames.contains($0.name) }
+                return matches.count == 1 ? matches[0].inDark(named: name) : nil
             }
         }
 

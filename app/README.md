@@ -513,10 +513,16 @@ longest dash-delimited prefix in `Tests/FreesideCoreTests/ScreenshotFamilies.swi
 
    A surface is any primary-surface name built by
    `ScreenshotRegressionTests.makeSurfaces(at:)` (including surfaces outside
-   the 36-key smoke manifest); `FREESIDE_RENDER_SIZES` defaults to `large` and
-   takes all six suite sizes (`xsmall`, `large`, `xxxlarge`, `ax1`, `ax3`,
-   `ax5`). The script
-   wraps the probe described under
+   the 36-key smoke manifest), or a dark name with no builder of its own. Such
+   a name is drawn from its light surface in dark: the requested name with
+   `-dark` removed, or with `-dark` replaced by `-light`. So
+   `message-composer-dark` draws `message-composer`, and `card-style-dark`
+   draws `card-style-light`. A name that matches neither fails. Add a dark
+   builder only when the smoke set names the dark surface, when its content or
+   framing differs from the light one, or when it has no light surface.
+   `FREESIDE_RENDER_SIZES` defaults to `large` and takes all six suite sizes
+   (`xsmall`, `large`, `xxxlarge`, `ax1`, `ax3`, `ax5`). The script wraps the
+   probe described under
    [Screenshot Regression Determinism](#screenshot-regression-determinism),
    which rejects the manifest's supplemental fixtures. It names each key the
    probe rejected and fails when any image is missing, refuses
