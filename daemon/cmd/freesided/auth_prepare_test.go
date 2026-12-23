@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -60,16 +59,11 @@ func newAuthPrepareFixture(t *testing.T) *authPrepareFixture {
 	if err := os.WriteFile(review["auth_snapshot"].(string), []byte("fixture-token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeHostSetupToken(t, filepath.Dir(f.db), tree["auth_volume"].(string), []byte(authAddTestToken))
 	f.deps = authPrepareDeps{
 		adopt: authAdoptDeps{
-			observeVolume: func(string, string) func(context.Context, string) (domain.Digest, error) {
-				return func(_ context.Context, volume string) (domain.Digest, error) {
-					return domain.Digest(contentaddr.Sum([]byte("tree of " + volume))), nil
-				}
-			},
 			now: func() time.Time { return time.Now().UTC() },
 		},
-		inspectImage: func(context.Context, string) error { return nil },
 	}
 	return f
 }

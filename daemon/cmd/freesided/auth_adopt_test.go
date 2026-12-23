@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -28,7 +29,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -39,7 +39,6 @@ const (
 
 type authAdoptFixture struct {
 	dbPath, storeRoot, storePath, promptDir string
-	observed                                int
 }
 
 func newAuthAdoptFixture(t *testing.T) *authAdoptFixture {
@@ -117,6 +116,9 @@ func (f *authAdoptFixture) withStore(t *testing.T, fn func(*store.Store)) {
 
 func (f *authAdoptFixture) recordIdentity(t *testing.T, identity domain.AuthIdentity) {
 	t.Helper()
+	if name := identity.Interim.AuthStoreVolume; identity.Provider == domain.AuthProviderClaude && name != "" {
+		writeHostSetupToken(t, filepath.Dir(f.dbPath), name, []byte(authAddTestToken))
+	}
 	f.withStore(t, func(st *store.Store) {
 		if err := st.Write(context.Background(), func(tx *store.WriteTx) error {
 			return tx.RecordAuthIdentity(context.Background(), identity, time.Now().UTC())
@@ -177,12 +179,6 @@ func (s authAdoptSnapshot) identity(t *testing.T, id domain.AuthIdentityID) doma
 
 func (f *authAdoptFixture) deps() authAdoptDeps {
 	return authAdoptDeps{
-		observeVolume: func(string, string) func(context.Context, string) (domain.Digest, error) {
-			return func(_ context.Context, volume string) (domain.Digest, error) {
-				f.observed++
-				return domain.Digest(contentaddr.Sum([]byte("tree of " + volume))), nil
-			}
-		},
 		now: func() time.Time { return time.Now().UTC() },
 	}
 }
@@ -219,10 +215,9 @@ const adoptCodexReviewLine = "reviewer=codex-review/codex_cli/gpt-fixture-1/high
 
 func (f *authAdoptFixture) args(extra ...string) []string {
 	args := []string{
-		"-db", f.dbPath, "-auth-identity", "claude-main", "-review-auth-identity", "codex-review",
+		"-db", f.dbPath, "-state-dir", filepath.Dir(f.dbPath), "-auth-identity", "claude-main", "-review-auth-identity", "codex-review",
 		"-cost-owner", "operator", "-review-cost-owner", "review-operator",
 		"-claude-account", adoptClaudeAccount, "-auth-store-root", f.storeRoot,
-		"-exporter-image", "example.test/exporter@sha256:" + strings.Repeat("0", 64),
 		"-review-model", "gpt-fixture-1", "-review-effort", "high",
 		"-judgment-model", adoptJudgmentModel, "-judgment-effort", "medium",
 		"-prompt-package", filepath.Join(f.promptDir, "implementer"),
@@ -365,11 +360,7 @@ func TestAuthAdoptEnrollsBothIdentitiesAndEmitsAResolvingTree(t *testing.T) {
 		t.Fatalf("implementation cost owner = %q", owner)
 	}
 	f.withStore(t, func(st *store.Store) {
-		adapters, err := wardstore.New(st)
-		if err != nil {
-			t.Fatal(err)
-		}
-		volume, err := adapters.Leaser.AuthStoreVolume(context.Background(), "claude-main", "legacy-holder")
+		volume, err := credential.NewStoreLeaser(st).AuthStoreVolume(context.Background(), "claude-main", "legacy-holder")
 		if err != nil || volume != adoptClaudeVolume {
 			t.Fatalf("flag-path volume = %q, %v", volume, err)
 		}
@@ -412,7 +403,7 @@ func TestAuthAdoptTwiceChangesNothing(t *testing.T) {
 	if _, _, err := f.run(t, f.args()); err != nil {
 		t.Fatalf("first adopt: %v", err)
 	}
-	first, observed := f.snapshot(t), f.observed
+	first := f.snapshot(t)
 	report, _, err := f.run(t, f.args())
 	if err != nil {
 		t.Fatalf("second adopt: %v", err)
@@ -422,8 +413,8 @@ func TestAuthAdoptTwiceChangesNothing(t *testing.T) {
 			t.Fatalf("second adopt reported %+v", identity)
 		}
 	}
-	if second := f.snapshot(t); !reflect.DeepEqual(first, second) || f.observed != observed {
-		t.Fatalf("second adopt changed the store or observed the volume:\n%+v\n%+v", first, second)
+	if second := f.snapshot(t); !reflect.DeepEqual(first, second) {
+		t.Fatalf("second adopt changed the store:\n%+v\n%+v", first, second)
 	}
 	if _, _, err := f.run(t, f.args("-review-cost-owner", "someone-else")); err == nil ||
 		!strings.Contains(err.Error(), `has cost owner "review-operator"`) {
@@ -435,9 +426,8 @@ func TestAuthAdoptOneIdentityIsOneAdoption(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
 	args := []string{
-		"-db", f.dbPath, "-auth-identity", "claude-main", "-review-auth-identity", "claude-main",
+		"-db", f.dbPath, "-state-dir", filepath.Dir(f.dbPath), "-auth-identity", "claude-main", "-review-auth-identity", "claude-main",
 		"-cost-owner", "operator", "-review-cost-owner", "operator", "-claude-account", adoptClaudeAccount,
-		"-exporter-image", "example.test/exporter@sha256:" + strings.Repeat("0", 64),
 		"-judgment-model", adoptJudgmentModel, "-judgment-effort", "medium",
 		"-prompt-package", filepath.Join(f.promptDir, "implementer"),
 		"-specification-prompt-package", filepath.Join(f.promptDir, "specifier"),
@@ -826,7 +816,7 @@ func TestAuthAdoptRefusesACostOwnerMismatchBeforeRecording(t *testing.T) {
 		!strings.Contains(err.Error(), `auth identity codex-review has cost owner "stored-owner"`) {
 		t.Fatalf("auth adopt = %v", err)
 	}
-	if after := f.snapshot(t); !reflect.DeepEqual(before, after) || f.observed != 0 {
+	if after := f.snapshot(t); !reflect.DeepEqual(before, after) {
 		t.Fatalf("a refused adoption changed the store:\n%+v\n%+v", before, after)
 	}
 }
@@ -890,7 +880,7 @@ func TestAuthAdoptUnadoptableClaudeIdentityEmitsNoPatch(t *testing.T) {
 	if len(report.Identities) != 2 || report.Identities[0].Status != authAdoptUnadoptable || report.Patch != "" {
 		t.Fatalf("report = %+v", report)
 	}
-	if after := f.snapshot(t).identity(t, "claude-main"); after != before || f.observed != 0 {
+	if after := f.snapshot(t).identity(t, "claude-main"); after != before {
 		t.Fatalf("unadoptable identity changed: %+v", after)
 	}
 }
@@ -1319,7 +1309,6 @@ func TestAuthAdoptSecondWriter(t *testing.T) {
 		}
 	})
 
-	observed := f.observed
 	rerun, _, err := f.run(t, f.secondWriterArgs())
 	if err != nil {
 		t.Fatalf("second adopt: %v", err)
@@ -1329,8 +1318,8 @@ func TestAuthAdoptSecondWriter(t *testing.T) {
 			t.Fatalf("second adopt reported %+v", identity)
 		}
 	}
-	if !reflect.DeepEqual(snap, f.snapshot(t)) || f.observed != observed {
-		t.Fatal("second adopt changed the store or observed a volume")
+	if !reflect.DeepEqual(snap, f.snapshot(t)) {
+		t.Fatal("second adopt changed the store")
 	}
 
 	checkout, commit := commitAdoptedPatch(t, patch)
@@ -1366,6 +1355,9 @@ func TestAuthAdoptRefusesASecondWriterThatIsNotASecondSubscription(t *testing.T)
 			"-second-claude-account must differ from -claude-account",
 		},
 		"the writer volume": {adoptClaudeVolume, nil, "records the volume auth identity claude-main does"},
+		"the writer volume in another case": {
+			strings.ToUpper(adoptClaudeVolume), nil, "records the volume auth identity claude-main does",
+		},
 		"another Claude identity's volume": {
 			"freeside-claude-review-auth", nil,
 			"records the volume auth identity claude-review does",
@@ -1384,8 +1376,8 @@ func TestAuthAdoptRefusesASecondWriterThatIsNotASecondSubscription(t *testing.T)
 			if _, _, err := f.run(t, f.secondWriterArgs(tc.extra...)); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("auth adopt = %v, want %q", err, tc.want)
 			}
-			if after := f.snapshot(t); !reflect.DeepEqual(before, after) || f.observed != 0 {
-				t.Fatal("a refused adoption recorded something or observed a volume")
+			if after := f.snapshot(t); !reflect.DeepEqual(before, after) {
+				t.Fatal("a refused adoption recorded something")
 			}
 		})
 	}
@@ -1440,8 +1432,8 @@ func TestAuthAdoptRunsInADriverlessDaemon(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Contains(patch, []byte("diff --git")) || f.observed == 0 {
-				t.Fatalf("patch %q, %d volume observations; want the tree patch from an observed volume", patch, f.observed)
+			if !bytes.Contains(patch, []byte("diff --git")) {
+				t.Fatalf("patch %q, want the tree patch", patch)
 			}
 			if snap := f.snapshot(t); len(snap.Enrollments) != 2 {
 				t.Fatalf("enrollments after adoption = %+v, want both identities'", snap.Enrollments)
@@ -1553,7 +1545,7 @@ func TestRequireDaemonAdoptPathsRefusesEachRelativeFileFlag(t *testing.T) {
 	absolute := authAdoptConfig{
 		PatchPath: "/abs/adopt.patch", PromptPackage: "/abs/implementer",
 		SpecificationPromptPackage: "/abs/specifier", RemediationPromptPackage: "/abs/remediator",
-		JudgmentPublicationAuthorPrompt: "/abs/author", AuthStoreRoot: "/abs/store",
+		JudgmentPublicationAuthorPrompt: "/abs/author", AuthStoreRoot: "/abs/store", StateDir: "/abs/state",
 	}
 	if err := requireDaemonAdoptPaths(absolute); err != nil {
 		t.Fatalf("absolute paths = %v", err)
@@ -1565,6 +1557,7 @@ func TestRequireDaemonAdoptPathsRefusesEachRelativeFileFlag(t *testing.T) {
 		"remediation-prompt-package":         func(c *authAdoptConfig) { c.RemediationPromptPackage = "remediator" },
 		"judgment-publication-author-prompt": func(c *authAdoptConfig) { c.JudgmentPublicationAuthorPrompt = "author" },
 		"auth-store-root":                    func(c *authAdoptConfig) { c.AuthStoreRoot = "store" },
+		"state-dir":                          func(c *authAdoptConfig) { c.StateDir = "state" },
 	} {
 		cfg := absolute
 		relative(&cfg)

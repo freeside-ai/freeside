@@ -10,12 +10,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 func runEnrollCodexMain(args []string) {
@@ -39,7 +38,7 @@ func runEnrollCodexCommandWithRefresher(
 	ctx context.Context,
 	args []string,
 	stdout, stderr io.Writer,
-	refresher ward.CodexAuthRefresher,
+	refresher credential.CodexAuthRefresher,
 ) (err error) {
 	flags := flag.NewFlagSet("freesided enroll-codex", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -90,17 +89,13 @@ func runEnrollCodexCommandWithRefresher(
 		return fmt.Errorf("open store: %w", err)
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		return err
-	}
 	result, err := credential.EnrollCodexAuth(ctx, credential.CodexAuthEnrollmentConfig{
 		InputRoot: *inputRoot, InputFile: *inputFile,
 		AuthStoreRoot: *authStoreRoot, AuthStorePath: *authStorePath,
-		AuthIdentityID: domain.AuthIdentityID(*authIdentityID),
-		ProjectID:      domain.ProjectID(*projectID),
-		Journal:        adapters.Enrollment, AuthStoreLeaser: adapters.Leaser,
-		AuthRefresher: refresher,
+		AuthIdentityID:  domain.AuthIdentityID(*authIdentityID),
+		ProjectID:       domain.ProjectID(*projectID),
+		Journal:         credential.NewCodexEnrollmentJournal(st, credential.NewCodexAuthStore(st, time.Now)),
+		AuthStoreLeaser: credential.NewStoreLeaser(st), AuthRefresher: refresher,
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrUnapprovedRecipe) {

@@ -22,34 +22,26 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const maxAdoptPromptBytes = 4 << 20
 
 type authAdoptDeps struct {
-	observeVolume func(containerBin, exporterImage string) func(context.Context, string) (domain.Digest, error)
-	now           func() time.Time
+	now func() time.Time
 }
 
 func productionAuthAdoptDeps() authAdoptDeps {
-	return authAdoptDeps{
-		observeVolume: func(bin, image string) func(context.Context, string) (domain.Digest, error) {
-			return ward.ObserveSetupTokenVolume(ward.NewCLIRuntime(bin), image, nil)
-		},
-		now: func() time.Time { return time.Now().UTC() },
-	}
+	return authAdoptDeps{now: func() time.Time { return time.Now().UTC() }}
 }
 
 type authAdoptConfig struct {
-	DBPath          string
-	ApprovedRecipes digestSetFlag
+	DBPath, StateDir string
+	ApprovedRecipes  digestSetFlag
 
 	AuthIdentityID, ReviewAuthIdentityID              string
 	CostOwner, ReviewCostOwner, ShadowReviewCostOwner string
 
-	ClaudeAccount, ContainerBin, ExporterImage                 string
+	ClaudeAccount                                              string
 	AuthStoreRoot                                              string
 	SecondAuthIdentityID, SecondCostOwner, SecondClaudeAccount string
 
@@ -124,6 +116,9 @@ func runAuthAdoptCommand(
 	if err != nil {
 		return err
 	}
+	if err := requireDatabaseInStateDir(cfg.StateDir, cfg.DBPath); err != nil {
+		return err
+	}
 	handle, client, err := openCommandStore(ctx, cfg.DBPath,
 		store.Options{ApprovedRecipes: cfg.ApprovedRecipes}, storeMigrating)
 	if err != nil {
@@ -138,27 +133,29 @@ func runAuthAdoptCommand(
 	}
 	defer func() { err = errors.Join(err, handle.Close()) }()
 	st := handle.store
-	adapters, err := wardstore.New(st)
+	leaser, adoption := credential.NewStoreLeaser(st), credential.NewStoreAdoption(st)
+	stateDir, err := filepath.Abs(cfg.StateDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve -state-dir: %w", err)
 	}
+	hostTokenDigest := hostSetupTokenDigest(stateDir)
 
 	claudeID := domain.AuthIdentityID(cfg.AuthIdentityID)
 	reviewID := domain.AuthIdentityID(cfg.ReviewAuthIdentityID)
-	claudeIdentity, err := adoptableIdentity(ctx, adapters, claudeID, cfg.CostOwner)
+	claudeIdentity, err := adoptableIdentity(ctx, leaser, claudeID, cfg.CostOwner)
 	if err != nil {
 		return err
 	}
 	var reviewIdentity domain.AuthIdentity
 	if reviewID != claudeID {
-		if reviewIdentity, err = adoptableIdentity(ctx, adapters, reviewID, cfg.ReviewCostOwner); err != nil {
+		if reviewIdentity, err = adoptableIdentity(ctx, leaser, reviewID, cfg.ReviewCostOwner); err != nil {
 			return err
 		}
 	}
 	secondID := domain.AuthIdentityID(cfg.SecondAuthIdentityID)
 	var secondIdentity domain.AuthIdentity
 	if secondID != "" {
-		if secondIdentity, err = adoptableIdentity(ctx, adapters, secondID, cfg.SecondCostOwner); err != nil {
+		if secondIdentity, err = adoptableIdentity(ctx, leaser, secondID, cfg.SecondCostOwner); err != nil {
 			return err
 		}
 		if err := refuseSharedVolume(ctx, st, secondIdentity); err != nil {
@@ -171,7 +168,7 @@ func runAuthAdoptCommand(
 			Identity:     identity,
 			EnrollmentID: domain.ClientEnrollmentID(string(identity.ID) + "/" + string(client)),
 			Route:        route, CostOwner: owner,
-			Store: adapters.Adoption, AuthStoreLeaser: adapters.Leaser, Now: deps.now,
+			Store: adoption, AuthStoreLeaser: leaser, Now: deps.now,
 		}
 	}
 	reportOut := stdout
@@ -182,7 +179,7 @@ func runAuthAdoptCommand(
 	claude, claudeErr := credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
 		AuthAdoptionConfig: shared(claudeIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.CostOwner),
 		AccountBinding:     cfg.ClaudeAccount,
-		ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
+		HostTokenDigest:    hostTokenDigest,
 	})
 	claudeEntry, err := adoptReportEntry(claudeIdentity, domain.HarnessClientClaudeCode, claude, claudeErr)
 	if err != nil {
@@ -217,7 +214,7 @@ func runAuthAdoptCommand(
 	case cfg.ReviewHarness == domain.HarnessClientClaudeCode:
 		review, reviewErr := credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
 			AuthAdoptionConfig: shared(reviewIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.ReviewCostOwner),
-			ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
+			HostTokenDigest:    hostTokenDigest,
 		})
 		if claudeReviewEnrollment, err = adoptReview(review, reviewErr); err != nil {
 			return err
@@ -241,7 +238,7 @@ func runAuthAdoptCommand(
 		second, secondErr = credential.AdoptClaudeAuth(ctx, credential.ClaudeAuthAdoptionConfig{
 			AuthAdoptionConfig: shared(secondIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.SecondCostOwner),
 			AccountBinding:     cfg.SecondClaudeAccount,
-			ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
+			HostTokenDigest:    hostTokenDigest,
 		})
 		entry, err := adoptReportEntry(secondIdentity, domain.HarnessClientClaudeCode, second, secondErr)
 		if err != nil {
@@ -320,6 +317,7 @@ func requireDaemonAdoptPaths(cfg authAdoptConfig) error {
 		{"remediation-prompt-package", cfg.RemediationPromptPackage},
 		{"judgment-publication-author-prompt", cfg.JudgmentPublicationAuthorPrompt},
 		{"auth-store-root", cfg.AuthStoreRoot},
+		{"state-dir", cfg.StateDir},
 	} {
 		if path.value != "" && !filepath.IsAbs(path.value) {
 			return fmt.Errorf("auth adopt through the running daemon: -%s must be an absolute path", path.flag)
@@ -377,7 +375,7 @@ func refuseSharedVolume(ctx context.Context, st *store.Store, identity domain.Au
 			return err
 		}
 		for _, other := range identities {
-			if other.ID != identity.ID && other.Enabled && other.Interim.AuthStoreVolume == volume {
+			if other.ID != identity.ID && other.Enabled && strings.EqualFold(other.Interim.AuthStoreVolume, volume) {
 				return fmt.Errorf("auth identity %s records the volume auth identity %s does", identity.ID, other.ID)
 			}
 		}
@@ -386,9 +384,9 @@ func refuseSharedVolume(ctx context.Context, st *store.Store, identity domain.Au
 }
 
 func adoptableIdentity(
-	ctx context.Context, adapters *wardstore.Adapters, id domain.AuthIdentityID, costOwner string,
+	ctx context.Context, leaser *credential.StoreLeaser, id domain.AuthIdentityID, costOwner string,
 ) (domain.AuthIdentity, error) {
-	identity, err := adapters.Leaser.GetIdentity(ctx, id)
+	identity, err := leaser.GetIdentity(ctx, id)
 	if err != nil {
 		return domain.AuthIdentity{}, err
 	}
@@ -503,13 +501,13 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 	flags.StringVar(&cfg.ClaudeAccount, "claude-account", "",
 		"operator-attested subscription account the Claude setup token belongs to")
 	flags.StringVar(&cfg.SecondAuthIdentityID, "second-auth-identity", "",
-		"a second Claude writer identity, adopted over its own volume (optional; set with -second-cost-owner and -second-claude-account)")
+		"a second Claude writer identity, adopted over its own host setup token (optional; set with -second-cost-owner and -second-claude-account)")
 	flags.StringVar(&cfg.SecondCostOwner, "second-cost-owner", "",
 		"who pays for the second writer identity's usage; set with -second-auth-identity")
 	flags.StringVar(&cfg.SecondClaudeAccount, "second-claude-account", "",
 		"operator-attested subscription account the second identity's setup token belongs to; set with -second-auth-identity")
-	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
-	flags.StringVar(&cfg.ExporterImage, "exporter-image", "", "digest-pinned exporter image (required)")
+	flags.StringVar(&cfg.StateDir, "state-dir", "",
+		"daemon state directory that holds -db and the host token store (required)")
 	flags.StringVar(&cfg.AuthStoreRoot, "auth-store-root", "",
 		"private root containing the review identity's live Codex auth store")
 	flags.StringVar(&cfg.ClaudeRoute, "claude-route", agentbaseline.DefaultClaudeRoute, "route name for the Claude enrollment")
@@ -540,7 +538,7 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 			explicitEfforts))
 	flags.StringVar((*string)(&cfg.ReviewHarness), "review-harness", string(domain.HarnessClientCodexCLI),
 		"harness the reviewer runs: codex_cli adopts the review identity's Codex store, "+
-			"claude_code its setup-token volume")
+			"claude_code its host setup token")
 	flags.StringVar(&cfg.ReviewModel, "review-model", "",
 		"model the reviewer line names: a Codex model, or the exact Claude model id under -review-harness claude_code")
 	flags.StringVar((*string)(&cfg.ReviewEffort), "review-effort", "",
@@ -581,7 +579,7 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 		{"review-auth-identity", cfg.ReviewAuthIdentityID},
 		{"cost-owner", cfg.CostOwner},
 		{"review-cost-owner", cfg.ReviewCostOwner},
-		{"exporter-image", cfg.ExporterImage},
+		{"state-dir", cfg.StateDir},
 		{"prompt-package", cfg.PromptPackage},
 		{"specification-prompt-package", cfg.SpecificationPromptPackage},
 		{"remediation-prompt-package", cfg.RemediationPromptPackage},
@@ -669,7 +667,7 @@ func validateReviewHarness(cfg authAdoptConfig, oneIdentity bool) error {
 	case domain.HarnessClientClaudeCode:
 		if cfg.AuthStoreRoot != "" {
 			return errors.New(
-				"-auth-store-root names a Codex store: a claude_code reviewer adopts its identity's setup-token volume")
+				"-auth-store-root names a Codex store: a claude_code reviewer adopts its identity's host setup token")
 		}
 		if cfg.ReviewModel == "" || cfg.ReviewEffort == "" {
 			return errors.New("-review-model and -review-effort are required for a claude_code reviewer")

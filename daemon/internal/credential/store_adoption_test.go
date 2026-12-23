@@ -66,7 +66,7 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 				Now: now,
 			},
 			AccountBinding: "acct-fixture-0002",
-			ObserveVolume: func(_ context.Context, volume string) (domain.Digest, error) {
+			HostTokenDigest: func(_ context.Context, volume string) (domain.Digest, error) {
 				observed++
 				if volume != "claude-main-auth" {
 					t.Fatalf("observed volume %q", volume)

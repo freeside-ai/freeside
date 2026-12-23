@@ -18,23 +18,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 type authAddDeps struct {
-	codexRefresher      ward.CodexAuthRefresher
-	runtime             func(containerBin string) ward.Runtime
-	codexModelDiscovery func(runtime ward.Runtime) codexModelDiscoverer
-	antigravity         antigravityDeps
+	codexRefresher credential.CodexAuthRefresher
+	antigravity    antigravityDeps
 }
 
 func productionAuthAddDeps() authAddDeps {
 	return authAddDeps{
-		codexRefresher:      credential.NewCodexAuthHTTPRefresher(),
-		runtime:             func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
-		codexModelDiscovery: containerCodexModelDiscoverer,
-		antigravity:         productionAntigravityDeps(),
+		codexRefresher: credential.NewCodexAuthHTTPRefresher(),
+		antigravity:    productionAntigravityDeps(),
 	}
 }
 
@@ -49,7 +43,7 @@ type authAddConfig struct {
 
 	InputRoot, InputFile, AuthStoreRoot, AuthStorePath string
 
-	Account, AuthVolume, ContainerBin, AgentImage string
+	Account, AuthVolume string
 
 	StateDir, AgentCLI, AgentCLISHA256 string
 
@@ -96,16 +90,13 @@ func runAuthAddCommand(
 			},
 		}, terminal, stdout, stderr)
 	}
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		return err
-	}
+	leaser := credential.NewStoreLeaser(st)
 	identityID := domain.AuthIdentityID(cfg.AuthIdentityID)
 	enrollmentID := cfg.enrollmentID()
 	var result any
 	switch cfg.Client {
 	case domain.HarnessClientClaudeCode:
-		return errors.New("claude_code enrolls on the host, not through the container runtime")
+		return errors.New("claude_code enrolls with its own host CLI")
 	case domain.HarnessClientCodexCLI:
 		result, err = credential.EnrollCodexAuth(ctx, credential.CodexAuthEnrollmentConfig{
 			InputRoot: cfg.InputRoot, InputFile: cfg.InputFile,
@@ -114,18 +105,18 @@ func runAuthAddCommand(
 			Enrollment: &credential.CodexClientEnrollmentRequest{
 				EnrollmentID: enrollmentID, Route: cfg.Route, CostOwner: cfg.CostOwner,
 			},
-			Journal: adapters.Enrollment, AuthStoreLeaser: adapters.Leaser,
-			AuthRefresher: deps.codexRefresher,
+			Journal:         credential.NewCodexEnrollmentJournal(st, credential.NewCodexAuthStore(st, time.Now)),
+			AuthStoreLeaser: leaser,
+			AuthRefresher:   deps.codexRefresher,
 		})
 		if errors.Is(err, credential.ErrCodexAuthAlreadyEnrolled) {
-			result, err = adoptEnrolledCodexStore(ctx, adapters, cfg, identityID, enrollmentID, stderr)
+			result, err = adoptEnrolledCodexStore(ctx, st, leaser, cfg, identityID, enrollmentID, stderr)
 		}
 		if err == nil {
-			discoverCodexAfterAuthChange(ctx, st, deps.runtime, deps.codexModelDiscovery, cfg.ContainerBin, cfg.AgentImage,
-				cfg.AuthStoreRoot, cfg.AuthStorePath, []domain.ClientEnrollmentID{enrollmentID}, stderr)
+			noteCodexModelDiscovery(stderr, []domain.ClientEnrollmentID{enrollmentID})
 		}
 	case domain.HarnessClientAntigravityCLI:
-		return errors.New("antigravity_cli signs in on an execution host, not through the container runtime")
+		return errors.New("antigravity_cli signs in on an execution host")
 	}
 	if err != nil {
 		return explainEnrollmentFailure(err)
@@ -150,10 +141,10 @@ func writeEnrollmentResult(stdout io.Writer, result any) error {
 }
 
 func adoptEnrolledCodexStore(
-	ctx context.Context, adapters *wardstore.Adapters, cfg authAddConfig,
+	ctx context.Context, st *store.Store, leaser *credential.StoreLeaser, cfg authAddConfig,
 	identityID domain.AuthIdentityID, enrollmentID domain.ClientEnrollmentID, stderr io.Writer,
 ) (credential.CodexAuthEnrollmentResult, error) {
-	stored, err := adapters.Leaser.GetIdentity(ctx, identityID)
+	stored, err := leaser.GetIdentity(ctx, identityID)
 	if err != nil {
 		return credential.CodexAuthEnrollmentResult{}, err
 	}
@@ -165,14 +156,14 @@ func adoptEnrolledCodexStore(
 		return credential.CodexAuthEnrollmentResult{}, fmt.Errorf(
 			"auth identity %s has no cost owner; name one with -cost-owner to enroll it", identityID)
 	}
-	identity, err := adoptableIdentity(ctx, adapters, identityID, costOwner)
+	identity, err := adoptableIdentity(ctx, leaser, identityID, costOwner)
 	if err != nil {
 		return credential.CodexAuthEnrollmentResult{}, err
 	}
 	adopted, err := credential.AdoptCodexAuth(ctx, credential.CodexAuthAdoptionConfig{
 		AuthAdoptionConfig: credential.AuthAdoptionConfig{
 			Identity: identity, EnrollmentID: enrollmentID, Route: cfg.Route, CostOwner: costOwner,
-			Store: adapters.Adoption, AuthStoreLeaser: adapters.Leaser,
+			Store: credential.NewStoreAdoption(st), AuthStoreLeaser: leaser,
 		},
 		AuthStoreRoot: cfg.AuthStoreRoot,
 	})
@@ -232,15 +223,12 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 			"antigravity_cli: operator's label for the Google account that signs in")
 	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "claude_code: name of the host token entry to write")
 	signIn.register(flags)
-	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
 	flags.StringVar(&cfg.StateDir, "state-dir", "",
 		"claude_code: existing daemon state directory whose host token store holds the token")
 	flags.StringVar(&cfg.AgentCLI, "agent-cli", "",
 		"claude_code: absolute path of the Claude CLI that probes the token on this host; "+
 			"antigravity_cli: absolute path of the pinned Antigravity CLI that signs in on the daemon's host")
 	flags.StringVar(&cfg.AgentCLISHA256, "agent-cli-sha256", "", "claude_code: SHA-256 digest -agent-cli must match")
-	flags.StringVar(&cfg.AgentImage, "agent-image", "",
-		"codex_cli: optional digest-pinned Codex image model discovery runs in")
 	if err := flags.Parse(args); err != nil {
 		return authAddConfig{}, err
 	}
@@ -287,17 +275,11 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 			return authAddConfig{}, err
 		}
 	}
-	if cfg.AgentImage != "" && domain.ImageRef(cfg.AgentImage).Validate() != nil {
-		return authAddConfig{}, errors.New("-agent-image must be digest-pinned")
-	}
 	if cfg.Client != domain.HarnessClientAntigravityCLI {
 		if signIn.set() {
 			return authAddConfig{}, fmt.Errorf("-host, -home, -approve-calls, and -telemetry-off apply only to antigravity_cli, not %s", client)
 		}
 		return cfg, nil
-	}
-	if cfg.AgentImage != "" {
-		return authAddConfig{}, errors.New("-agent-image doesn't apply to antigravity_cli, which signs in on an execution host")
 	}
 	var err error
 	if cfg.Antigravity, err = signIn.resolve(cfg.AgentCLI); err != nil {
@@ -335,39 +317,10 @@ func readSetupToken(stdin io.Reader, stderr io.Writer) (runnerio.SetupToken, err
 	return runnerio.NewSetupToken(payload)
 }
 
-func discoverCodexAfterAuthChange(
-	ctx context.Context, st *store.Store, runtime func(string) ward.Runtime,
-	discovery func(ward.Runtime) codexModelDiscoverer, containerBin, image, storeRoot, storePath string,
-	enrollments []domain.ClientEnrollmentID, stderr io.Writer,
-) {
+func noteCodexModelDiscovery(stderr io.Writer, enrollments []domain.ClientEnrollmentID) {
 	if len(enrollments) == 0 {
 		return
 	}
-	if image == "" {
-		_, _ = fmt.Fprintf(stderr, "note: model discovery for %v skipped without -agent-image; "+
-			"the next daemon start with a Codex reviewer discovers it\n", enrollments)
-		return
-	}
-	now := func() time.Time { return time.Now().UTC() }
-	err := func() error {
-		credential, err := ward.ReviewSnapshotProbeCredential(
-			domain.HarnessClientCodexCLI, runnerio.CodexAuthSubscription, storeRoot, storePath, now())
-		if err != nil {
-			return err
-		}
-		report, err := discovery(runtime(containerBin))(ctx, image, credential)
-		if err != nil {
-			return err
-		}
-		for _, enrollment := range enrollments {
-			if _, err := daemoncompose.RecordModelCatalog(ctx, st, report, enrollment, now); err != nil {
-				return err
-			}
-		}
-		return nil
-	}()
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "warning: model discovery for %v failed; the next daemon start "+
-			"with a Codex reviewer retries it: %v\n", enrollments, err)
-	}
+	_, _ = fmt.Fprintf(stderr, "note: the next daemon start with a Codex reviewer discovers the models for %v\n",
+		enrollments)
 }

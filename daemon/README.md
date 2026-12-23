@@ -5428,14 +5428,11 @@ freesided auth add \
   -input-file /path/to/codex-enrollment-input/auth.json \
   -auth-store-root /path/to/freeside/review-inputs \
   -auth-store /path/to/freeside/review-inputs/codex-primary.json \
-  -agent-image <digest-pinned-agent-codex-image> \
   -approved-recipe sha256:<approved-verify-recipe-digest>
 ```
 
-`-agent-image` is optional for Codex. Given it, the command discovers the new
-enrollment's models once enrollment succeeds (below); without it, the command
-says the next daemon start with a Codex reviewer will. A host with no
-containers omits it.
+The command discovers no models itself. It says on stderr that the next daemon
+start with a Codex reviewer will (below).
 
 **Claude.** Run `claude setup-token` and give the printed token on standard
 input, never as an argument: at a terminal the command prompts without echo,
@@ -5465,7 +5462,6 @@ freesided auth add \
 - **`-agent-cli` and `-agent-cli-sha256`** pin the CLI that makes the probe.
   Use the pair the `cordon` or `judgment` setting names, so a build already
   audited runs it (Subscription-Backed Daemon Judgments).
-- **`-agent-image`** is refused for this client.
 
 Before it stores the token, the command probes it with one one-turn
 `claude -p` call with no tools, model, or effort override. The call runs the
@@ -5550,7 +5546,7 @@ enrollment. The CLI's `default` entry, a pointer at its own default model, is
 not recorded.
 
 Codex enrollments get the same `model_catalog`, from the pinned Codex CLI's
-`codex app-server`: one contained session in the Codex image that sends
+`codex app-server`: one contained session that sends
 `initialize` and then `model/list`, following `nextCursor` to the end of the
 default (non-hidden) list, so no turn runs. Each model's id is its `model`
 value, the one `codex exec -m` takes, its effort levels are its supported
@@ -5558,10 +5554,9 @@ reasoning efforts in the CLI's order, and Codex reports no resolved model. The
 session runs under the store's access token with the refresh token stripped,
 behind egress that admits only the Codex provider, and is refused when the
 token expires within ten minutes. `auth add -client codex_cli` and
-`renew-codex` discover this way after they succeed when given
-`-agent-image`.
+`renew-codex` discover nothing themselves; the next daemon start does.
 
-At daemon start no container is used. When the reviewer is a Codex
+At daemon start, when the reviewer is a Codex
 subscription reviewer (an unattended daemon with `-review-auth-mode
 subscription`) and the cordon pins a Codex CLI, each enabled identity's Codex
 OAuth enrollment is discovered with that host CLI, after the Claude
@@ -5938,7 +5933,7 @@ daemon, then name the identities and cost owners the flags carried:
 
 ```sh
 freesided auth adopt \
-  -db /path/to/freeside.db \
+  -db <state-dir>/freeside.db -state-dir <state-dir> \
   -auth-identity claude-main -cost-owner <cost-owner> -claude-account <subscription-account> \
   -review-auth-identity codex-primary -review-cost-owner <review-cost-owner> \
   -auth-store-root /path/to/freeside/review-inputs \
@@ -5947,12 +5942,18 @@ freesided auth adopt \
   -remediator-model <exact-Claude-model-id> -remediator-effort <effort> \
   -review-model <review-model> -review-effort <effort> \
   -judgment-model <exact-Claude-model-id> -judgment-effort <effort> \
-  -exporter-image <digest-pinned-exporter-image> \
   -prompt-package <file> -specification-prompt-package <file> \
   -remediation-prompt-package <file> \
   -approved-recipe sha256:<approved-verify-recipe-digest> \
   -patch /path/outside/any/checkout/baseline.patch
 ```
+
+`-state-dir` is the directory that holds the `-db` database. Each Claude
+identity is enrolled over its entry in that directory's
+[host token store](#host-claude-token-store), whose token digest the
+generation records. An identity with no entry there is refused: a token held
+only in a container volume can't be adopted, so enroll the account with
+`freesided auth add -client claude_code`.
 
 It enrolls each identity over the store it already holds, writes no
 credential, and emits a patch that adds the baseline tree: the route and
@@ -5994,7 +5995,7 @@ Each line names the model and the effort its launch passes:
   specifier runs on its own line.
 - **`-second-auth-identity`, `-second-cost-owner`, and
   `-second-claude-account`** are optional and set together. They adopt a
-  second writer subscription over the volume its identity already records,
+  second writer subscription over the host token entry its identity already names,
   bound to its own account, and list it third in the report. The second
   enrollment gets no writer line: the lineup still selects the first
   identity's enrollment, and the routing policy reaches the second by
@@ -6497,16 +6498,12 @@ freesided renew-codex \
   -auth-identity codex-primary \
   -auth-store-root /path/to/freeside/review-inputs \
   -auth-store /path/to/freeside/review-inputs/codex-primary.json \
-  -agent-image <digest-pinned-agent-codex-image> \
   -approved-recipe sha256:<approved-verify-recipe-digest>
 ```
 
-Given the optional `-agent-image`, renewal then rediscovers the models of the
-identity's Codex enrollments from the renewed store (see
-[Enroll An Agent Credential](#enroll-an-agent-credential)); a failed
-discovery prints a warning and renewal still succeeds. Without the flag,
-renewal needs no container, and the next daemon start with a Codex reviewer
-rediscovers them.
+Renewal discovers no models. The next daemon start with a Codex reviewer
+rediscovers those of the identity's Codex enrollments (see
+[Enroll An Agent Credential](#enroll-an-agent-credential)).
 
 Pass the daemon's approved recipe set, repeating `-approved-recipe` as needed.
 Renewal requires the existing database to match the binary's schema and never

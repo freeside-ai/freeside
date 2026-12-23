@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -114,9 +113,7 @@ func newCordonedInstallation(t *testing.T) cordonedInstallation {
 
 func (f cordonedInstallation) writeHostToken(t *testing.T) {
 	t.Helper()
-	if err := f.tokens.Write(adoptClaudeVolume, []byte(authAddTestToken), []domain.Digest{
-		domain.Digest(contentaddr.Sum([]byte("tree of " + adoptClaudeVolume))),
-	}); err != nil {
+	if err := f.tokens.Write(adoptClaudeVolume, []byte(authAddTestToken), nil); err != nil {
 		t.Fatal(err)
 	}
 }

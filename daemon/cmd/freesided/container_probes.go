@@ -10,16 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-type codexModelDiscoverer func(
-	ctx context.Context, image string, credential ward.LineupProbeCredential,
-) (runnerio.ModelReport, error)
-
-func containerCodexModelDiscoverer(runtime ward.Runtime) codexModelDiscoverer {
-	return func(ctx context.Context, image string, credential ward.LineupProbeCredential) (runnerio.ModelReport, error) {
-		return ward.DiscoverCodexModels(ctx, runtime, image, credential, nil, "")
-	}
-}
-
 func volumeSetupTokenReader(
 	runtime ward.Runtime, exporterImage string, authorize ward.RuntimeResourceAuthorizer,
 ) func(context.Context, string) (runnerio.SetupTokenRead, error) {

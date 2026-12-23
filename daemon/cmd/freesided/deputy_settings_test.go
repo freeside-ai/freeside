@@ -294,6 +294,11 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 			second["auth_volume"] = "claude-auth"
 			s["agent_tree"].(map[string]any)["second_writer"] = second
 		}, "agent_tree.second_writer.auth_volume must differ from agent_tree.auth_volume"},
+		"second writer on the writer volume in another case": {func(s map[string]any) {
+			second := secondWriterFixture()
+			second["auth_volume"] = "Claude-Auth"
+			s["agent_tree"].(map[string]any)["second_writer"] = second
+		}, "agent_tree.second_writer.auth_volume must differ from agent_tree.auth_volume"},
 		"second writer on the writer account": {func(s map[string]any) {
 			second := secondWriterFixture()
 			second["claude_account"] = "me@example.test"

@@ -24,21 +24,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const authAddTestToken = "sk-ant-" + "oat01-command-fixture-0123456789abcdef"
-
-type unavailableRuntime struct{ ward.Runtime }
-
-func (unavailableRuntime) ListVolumes(context.Context) ([]ward.VolumeSummary, error) {
-	return nil, nil
-}
-
-func (unavailableRuntime) CreateVolume(context.Context, string, int64, []ward.Label) error {
-	return errors.New("runtime unavailable")
-}
 
 type fakeTerminal struct{ restored int }
 
@@ -81,7 +69,6 @@ func antigravityTestDeps(terminal antigravityTerminalFunc, console antigravityCo
 func authAddTestDeps() authAddDeps {
 	return authAddDeps{
 		codexRefresher: &commandCodexAuthRefresher{},
-		runtime:        func(string) ward.Runtime { return unavailableRuntime{} },
 		antigravity:    antigravityTestDeps((&fakeTerminal{}).claim, &fakeConsole{}),
 	}
 }
@@ -200,6 +187,40 @@ func writeCodexLoginWithAccount(t *testing.T, path string) {
 	}
 }
 
+func codexAuthAddArgs(t *testing.T, dbPath string) (args []string, storeRoot, storePath string) {
+	t.Helper()
+	root := t.TempDir()
+	inputRoot, storeRoot := filepath.Join(root, "input"), filepath.Join(root, "store")
+	for _, dir := range []string{inputRoot, storeRoot} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storeRoot, err := filepath.EvalSymlinks(storeRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputPath, storePath := filepath.Join(inputRoot, "auth.json"), filepath.Join(storeRoot, "auth.json")
+	var input map[string]any
+	if err := json.Unmarshal(commandCodexAuth("operator-refresh"), &input); err != nil {
+		t.Fatal(err)
+	}
+	input["tokens"].(map[string]any)["account_id"] = "acct-fixture-0001"
+	body, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{
+		"-db", dbPath, "-client", "codex_cli", "-auth-identity", "codex-primary",
+		"-route", "openai-subscription", "-cost-owner", "operator", "-project", "project-1",
+		"-input-root", inputRoot, "-input-file", inputPath,
+		"-auth-store-root", storeRoot, "-auth-store", storePath,
+	}, storeRoot, storePath
+}
+
 func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -255,7 +276,8 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 			t.Fatalf("auth add (%s) result = %+v", verb, result)
 		}
 		if note := stderr.String(); !strings.Contains(note, verb) ||
-			!strings.Contains(note, "did not use the login at -input-file") {
+			!strings.Contains(note, "did not use the login at -input-file") ||
+			!strings.Contains(note, "the next daemon start with a Codex reviewer discovers the models for [codex-primary/codex_cli]") {
 			t.Fatalf("auth add (%s) stderr = %q", verb, note)
 		}
 		listings = append(listings, runAuthListRawForTest(t, dbPath))
@@ -294,15 +316,11 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}()
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, generation, found, err := adapters.Adoption.Enrolled(ctx, "codex-primary", domain.HarnessClientCodexCLI)
+	_, generation, found, err := credential.NewStoreAdoption(st).Enrolled(ctx, "codex-primary", domain.HarnessClientCodexCLI)
 	if err != nil || !found || *generation.StoreManifestDigest != liveDigest {
 		t.Fatalf("enrolled generation = %+v, %t, %v; want the live store's digest", generation, found, err)
 	}
-	if needs, err := adapters.AuthState.NeedsCodexAuthReenrollment(ctx, "codex-primary"); err != nil || needs {
+	if needs, err := credential.NewCodexAuthStore(st, time.Now).NeedsCodexAuthReenrollment(ctx, "codex-primary"); err != nil || needs {
 		t.Fatalf("hold after auth add = %t, %v", needs, err)
 	}
 }
@@ -322,10 +340,6 @@ func TestAuthAddClaudeEnrollsOnTheHost(t *testing.T) {
 			seedTemplateStore(t, dbPath)
 			args := claudeAuthAddArgs(t, dbPath, tc.cli)
 			deps := authAddTestDeps()
-			deps.runtime = func(string) ward.Runtime {
-				t.Error("auth add used the container runtime for a Claude enrollment")
-				return unavailableRuntime{}
-			}
 			var stdout, stderr bytes.Buffer
 			if err := runAuthAddCommand(t.Context(), args, strings.NewReader(authAddTestToken+"\n"),
 				&stdout, &stderr, deps); err != nil {
@@ -561,10 +575,6 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 		"claude wrong pin": {
 			append(without(claude, "-agent-cli-sha256"), "-agent-cli-sha256", strings.Repeat("0", 64)),
 			"-agent-cli:",
-		},
-		"claude agent image": {
-			append(slices.Clone(claude), "-agent-image", "example.test/agent-claude@sha256:"+strings.Repeat("1", 64)),
-			"-agent-image doesn't apply to claude_code",
 		},
 		"antigravity relative cli": {
 			append(without(antigravity, "-agent-cli"), "-agent-cli", "bin/agy"), "-agent-cli must be an absolute path",

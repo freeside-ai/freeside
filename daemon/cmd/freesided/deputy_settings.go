@@ -574,7 +574,7 @@ func validateDeputySecondWriter(s deputySettings) error {
 		return errors.New("agent_tree.second_writer.auth_identity must differ from agent_tree.auth_identity")
 	case second.AuthIdentity == s.AgentTree.ReviewAuthIdentity:
 		return errors.New("agent_tree.second_writer.auth_identity must differ from agent_tree.review_auth_identity")
-	case second.AuthVolume == s.AgentTree.AuthVolume:
+	case strings.EqualFold(second.AuthVolume, s.AgentTree.AuthVolume):
 		return errors.New("agent_tree.second_writer.auth_volume must differ from agent_tree.auth_volume")
 	case second.ClaudeAccount == s.AgentTree.ClaudeAccount:
 		return errors.New("agent_tree.second_writer.claude_account must differ from agent_tree.claude_account")
