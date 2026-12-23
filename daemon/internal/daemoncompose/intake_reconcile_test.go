@@ -668,6 +668,34 @@ func TestCountProjectWIPTasksCountsTasksNotRuns(t *testing.T) {
 	if excludingWIP != 0 {
 		t.Fatalf("WIP tasks excluding the admitted task = %d, want 0", excludingWIP)
 	}
+
+	recordHold := func(hold domain.RunHoldObservation) int {
+		t.Helper()
+		hold.RunID, hold.FirstObservedAt, hold.LastObservedAt = "run-b", ts, ts
+		if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+			return tx.RecordRunHold(ctx, hold)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			count, err = countProjectWIPTasks(ctx, tx, "project", "")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if waiting := recordHold(domain.RunHoldObservation{
+		Reason:        domain.HoldPrerequisitesUnmerged,
+		Prerequisites: &domain.PrerequisiteHold{Issues: []domain.UnmergedPrerequisite{{IssueNumber: 1}}},
+	}); waiting != 0 {
+		t.Fatalf("WIP tasks while one waits for a prerequisite = %d, want 0", waiting)
+	}
+	if held := recordHold(domain.RunHoldObservation{Reason: domain.HoldUpdateDrain}); held != 1 {
+		t.Fatalf("WIP tasks under another hold = %d, want 1", held)
+	}
 }
 
 func TestIntakeWorkItemCarriesNoIssueContent(t *testing.T) {

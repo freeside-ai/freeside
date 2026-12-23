@@ -561,11 +561,30 @@ func (tx *ReadTx) CountProjectWIPTasks(ctx context.Context, projectID domain.Pro
 	count := 0
 	for _, snapshot := range tasks {
 		task := snapshot.Value
-		if task.ProjectID == projectID && task.ID != exclude && domain.TaskWIP(task) {
+		if task.ProjectID != projectID || task.ID == exclude || !domain.TaskWIP(task) {
+			continue
+		}
+		waits, err := tx.awaitsPrerequisites(ctx, task)
+		if err != nil {
+			return 0, err
+		}
+		if !waits {
 			count++
 		}
 	}
 	return count, nil
+}
+
+func (tx *ReadTx) awaitsPrerequisites(ctx context.Context, task domain.Task) (bool, error) {
+	start := task.CurrentStart()
+	if start == nil {
+		return false, nil
+	}
+	hold, held, err := tx.GetRunHold(ctx, start.RunID)
+	if err != nil {
+		return false, err
+	}
+	return held && hold.Reason == domain.HoldPrerequisitesUnmerged, nil
 }
 
 func (tx *WriteTx) RecordTaskCompletion(ctx context.Context, runID domain.RunID, unitID domain.WorkUnitID, recordedAt time.Time) error {

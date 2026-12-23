@@ -170,6 +170,7 @@ const (
 	HoldMachineCapacity              RunHoldReason = "machine_capacity"
 	HoldUpdateDrain                  RunHoldReason = "update_drain"
 	HoldCordonedLaunchCap            RunHoldReason = "cordoned_launch_cap"
+	HoldPrerequisitesUnmerged        RunHoldReason = "prerequisites_unmerged"
 )
 
 var AllRunHoldReasons = []RunHoldReason{
@@ -197,6 +198,7 @@ var AllRunHoldReasons = []RunHoldReason{
 	HoldMachineCapacity,
 	HoldUpdateDrain,
 	HoldCordonedLaunchCap,
+	HoldPrerequisitesUnmerged,
 }
 
 func (r RunHoldReason) valid() bool {
@@ -209,7 +211,8 @@ func (r RunHoldReason) valid() bool {
 		HoldVerificationFindings, HoldTrustBlocked, HoldBaseAdvanced,
 		HoldIdentityParallelism, HoldUsagePoolExhausted, HoldImageUpkeepPending,
 		HoldVerificationMemoryLimit,
-		HoldQuotaWindowExhausted, HoldMachineCapacity, HoldUpdateDrain, HoldCordonedLaunchCap:
+		HoldQuotaWindowExhausted, HoldMachineCapacity, HoldUpdateDrain, HoldCordonedLaunchCap,
+		HoldPrerequisitesUnmerged:
 		return true
 	default:
 		return false
@@ -589,6 +592,7 @@ type RunHoldObservation struct {
 	QuotaWindow     *QuotaWindowHold     `json:"quota_window"`
 	MachineCapacity *MachineCapacityHold `json:"machine_capacity"`
 	CordonedLaunch  *CordonedLaunchHold  `json:"cordoned_launch"`
+	Prerequisites   *PrerequisiteHold    `json:"prerequisites"`
 	FirstObservedAt time.Time            `json:"first_observed_at"`
 	LastObservedAt  time.Time            `json:"last_observed_at"`
 }
@@ -653,6 +657,15 @@ func (h RunHoldObservation) Validate() error {
 				h.RunID, h.Reason, ErrHoldDetailMismatch)
 		}
 		if err := h.CordonedLaunch.Validate(); err != nil {
+			return fmt.Errorf("run hold observation %s: %w", h.RunID, err)
+		}
+	}
+	if (h.Prerequisites != nil) != (h.Reason == HoldPrerequisitesUnmerged) {
+		return fmt.Errorf("run hold observation %s prerequisites present=%t beside reason %q: %w",
+			h.RunID, h.Prerequisites != nil, h.Reason, ErrHoldDetailMismatch)
+	}
+	if h.Prerequisites != nil {
+		if err := h.Prerequisites.Validate(); err != nil {
 			return fmt.Errorf("run hold observation %s: %w", h.RunID, err)
 		}
 	}

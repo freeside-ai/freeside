@@ -131,7 +131,7 @@ enum MockContractValidation {
                 return "zero hold instant"
             }
             if hold.last_observed_at < hold.first_observed_at { return "hold span reads backwards" }
-            if let breach = cordonedLaunchBreach(hold) { return breach }
+            if let breach = cordonedLaunchBreach(hold) ?? prerequisitesBreach(hold) { return breach }
         }
         let completed = timeline.milestones.filter { $0.kind == .work_unit_completed }
         if let completion = timeline.completion?.value1 {
@@ -182,6 +182,18 @@ enum MockContractValidation {
         }
         if fact.ahead == 0 && fact.hosts.contains(where: \.conditions.isEmpty) {
             return "cordoned launch fact has an open host and no launch ahead"
+        }
+        return nil
+    }
+
+    static func prerequisitesBreach(_ hold: Components.Schemas.RunHold?) -> String? {
+        guard let hold, let fact = hold.prerequisites?.value1 else { return nil }
+        if hold.reason != .prerequisites_unmerged { return "prerequisites beside another hold reason" }
+        let numbers = fact.issues.map(\.issue_number)
+        guard let first = numbers.first else { return "prerequisites name no issue" }
+        if first < 1 { return "prerequisite issue number below one" }
+        if zip(numbers, numbers.dropFirst()).contains(where: { $0 >= $1 }) {
+            return "prerequisite issue repeated or out of order"
         }
         return nil
     }

@@ -621,6 +621,9 @@ func submitSpecificationRunTx(
 		return domain.Run{}, err
 	}
 	if seed == nil {
+		if err := refuseUnusablePrerequisites(ctx, &tx.ReadTx, spec); err != nil {
+			return domain.Run{}, err
+		}
 		if sourceRef.Kind == domain.SpecificationSourceWorkItemArtifact {
 			issue, err := managedSourceIssue(ctx, &tx.ReadTx, spec.ProjectID, spec.SourceBytes)
 			if err != nil {

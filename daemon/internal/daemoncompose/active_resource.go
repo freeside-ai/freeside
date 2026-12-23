@@ -49,6 +49,8 @@ type ActiveResourceReconciler struct {
 	projects                 *activeResourceProjects
 	tipWatches               func() []repositoryTipWatch
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)
+	prerequisiteWatches      prerequisiteWatchSource
+	observeRepositoryID      repositoryIDObserver
 	Now                      func() time.Time
 }
 
@@ -59,10 +61,11 @@ type repositoryTipWatch struct {
 }
 
 type activeResourceProjects struct {
-	mu    sync.Mutex
-	state map[domain.ProjectID]*activeResourceProjectState
-	runs  keyedrun.Group[domain.ProjectID]
-	tips  keyedrun.Group[int64]
+	mu            sync.Mutex
+	state         map[domain.ProjectID]*activeResourceProjectState
+	runs          keyedrun.Group[domain.ProjectID]
+	tips          keyedrun.Group[int64]
+	prerequisites keyedrun.Group[prerequisiteRepository]
 }
 
 type activeResourceProjectState struct {
@@ -532,6 +535,15 @@ func (r *ActiveResourceReconciler) Reconcile(
 		return result, err
 	}
 	result.Failures = make([]error, 0)
+	var prerequisites []engine.PrerequisiteWatch
+	if r.prerequisiteWatches != nil {
+		if prerequisites, err = r.prerequisiteWatches(ctx); err != nil {
+			result.Failures = append(result.Failures, fmt.Errorf("list prerequisites to observe: %w", err))
+		}
+	}
+	if len(prerequisites) != 0 && (r.issue == nil || r.observeRepositoryID == nil) {
+		return result, errors.New("active resource reconciler prerequisite watch is not fully configured")
+	}
 	var (
 		mu    sync.Mutex
 		fatal []error
@@ -544,6 +556,18 @@ func (r *ActiveResourceReconciler) Reconcile(
 				defer mu.Unlock()
 				result.Failures = append(result.Failures,
 					fmt.Errorf("observe repository tip %s %s: %w", watch.Repo, watch.Branch, err))
+			}
+		}))
+	}
+	for _, part := range keyedrun.Partition(prerequisites, func(watch engine.PrerequisiteWatch) prerequisiteRepository {
+		return prerequisiteRepository{repo: watch.Repo, id: watch.RepositoryID}
+	}) {
+		done = append(done, r.projects.prerequisites.Go(part.Key, func() {
+			if err := r.observePrerequisites(ctx, part.Key, part.Items); err != nil {
+				mu.Lock()
+				defer mu.Unlock()
+				result.Failures = append(result.Failures,
+					fmt.Errorf("observe prerequisites in %s: %w", part.Key.repo, err))
 			}
 		}))
 	}

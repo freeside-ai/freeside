@@ -68,6 +68,8 @@
 //     first admission and the escalated line it writes (§5.13)
 //   - machine_capacity.go launch bounds under the instance memory budget
 //   - quota_park.go hold on a parked attempt after a quota-window refusal
+//   - prerequisites.go hold on a task's first launch until the issues it names
+//     merge, and the issues the reconciler watches for it (§5.18)
 //   - ward_retirement.go refusal of launches, new or recorded, that resolve to
 //     a retired runner class
 //   - readmission.go fresh admission of an unstarted attempt after backend
@@ -303,7 +305,7 @@
 // rounds and operator-feedback invocations never re-run, because restarting
 // from the run's base would discard reviewed work.
 //
-// Hold classification and notices follow four rules:
+// Hold classification and notices follow five rules:
 //
 //   - Invocation-scoped holds block only that launch because they say nothing
 //     about other work in the pass. A drain or pause still starts intents
@@ -331,6 +333,15 @@
 //     leaves a notice open with a warning if its hold row is unreadable (the
 //     next hold write overwrites the row), and recomputes the stale set inside
 //     its write so each resolve advances the item's version.
+//   - A prerequisite hold is checked before delivery validation and the issue
+//     prefetch, so a waiting task can't fail on its inputs and reads its issue
+//     and base only at launch. It asks whether the task has launched, not which
+//     iteration this is, because an iteration can fail and be retried before
+//     any launch. An issue state counts only when observed after the intent was
+//     queued, since an older one may predate a reopen. The hold row goes as soon
+//     as the last prerequisite clears because the WIP count reads it, and a
+//     stopped task is skipped so its unadmitted intent is neither held nor
+//     watched. A launch whose issue is already prefetched isn't held again.
 //
 // Quota-park resume gates read only durable facts (attempt reason, parent
 // terminal, and pool record), never the hold row, which a milestone or another

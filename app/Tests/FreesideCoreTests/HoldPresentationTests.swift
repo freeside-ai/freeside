@@ -32,6 +32,7 @@ import Testing
             .machine_capacity: "Waiting for machine capacity",
             .update_drain: "Waiting for an update",
             .cordoned_launch_cap: "Waiting for cordoned launch capacity",
+            .prerequisites_unmerged: "Waiting for other issues to merge",
             .unknown: "Held for a reason this app doesn't recognize",
         ]
         #expect(Set(labels.keys) == Set(Components.Schemas.RunHoldReason.allCases))
@@ -116,6 +117,28 @@ import Testing
         held.history?.sections[section].runs[run].hold?.value1.run_id = "other"
         let unread = HoldPresentationFixtures.make("Cordoned launch cap").position?.guidance
         #expect(held.position?.guidance == unread)
+    }
+
+    @Test func prerequisiteHoldNamesTheIssuesAndWhatAClosedOneNeeds() throws {
+        let waiting = try #require(HoldPresentationFixtures.make("Prerequisites").position)
+        #expect(waiting.status == "Waiting")
+        #expect(waiting.hold == "Waiting for #12 and #15 to merge")
+        #expect(
+            waiting.guidance
+                == "This task starts by itself once #12 and #15 merge; no action is needed for this wait.")
+
+        let closed = HoldPresentationFixtures.make("Prerequisite closed")
+        #expect(closed.position?.hold == "Waiting for #12 and #15 to merge")
+        #expect(
+            closed.position?.guidance == "#15 closed without a merge, so this task won't start by itself. "
+                + "To run it anyway, stop it and submit it again without #15.")
+        let hold = try #require(closed.position?.holdFacts)
+        #expect(RunDisplay.holdFact(hold, runID: hold.run_id) == "#15 closed without a merge")
+
+        var unloaded = closed
+        unloaded.history = nil
+        #expect(unloaded.position?.hold == "Waiting for other issues to merge")
+        #expect(unloaded.position?.guidance.contains("once the issues it waits for merge") == true)
     }
 
     @Test func holdHostsNameEachHostAndWhatClosedIt() {
@@ -560,6 +583,7 @@ enum HoldPresentationFixtures {
         case "Cordoned launch cap", "Cordoned launch", "Cordoned launch unset": reason = .cordoned_launch_cap
         case "Usage pool", "Usage pool without facts": reason = .usage_pool_exhausted
         case "Quota window": reason = .quota_window_exhausted
+        case "Prerequisites", "Prerequisite closed": reason = .prerequisites_unmerged
         default: reason = .identity_parallelism
         }
         fixture.runs[0].run.hold_reason = reason.map { .init(value1: $0) }
@@ -620,6 +644,15 @@ enum HoldPresentationFixtures {
         case "Cordoned launch cap":
             return .init(
                 run_id: runID, reason: .cordoned_launch_cap, first_observed_at: observed, last_observed_at: observed)
+        case "Prerequisites", "Prerequisite closed":
+            return .init(
+                run_id: runID, reason: .prerequisites_unmerged,
+                prerequisites: .init(
+                    value1: .init(issues: [
+                        .init(issue_number: 12, closed_unmerged: false),
+                        .init(issue_number: 15, closed_unmerged: name == "Prerequisite closed"),
+                    ])),
+                first_observed_at: observed, last_observed_at: observed)
         case "Cordoned launch":
             return ExecutionHostFixtures.hold(runID: runID)
         case "Cordoned launch unset":

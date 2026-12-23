@@ -4898,7 +4898,49 @@ components:
         - machine_capacity
         - update_drain
         - cordoned_launch_cap
+        - prerequisites_unmerged
         - unknown
+
+    PrerequisiteHold:
+      type: object
+      description: >
+        The typed fact beside a prerequisites_unmerged hold, mirrored from
+        domain.PrerequisiteHold (plan §5.18): the issues the task still waits
+        for. A cleared issue leaves the list, and the task launches by itself
+        when none is left.
+      required: [issues]
+      properties:
+        issues:
+          type: array
+          minItems: 1
+          description: Each unmerged issue, once each, in ascending number order.
+          items:
+            $ref: "#/components/schemas/UnmergedPrerequisite"
+      example:
+        issues:
+          - issue_number: 12
+            closed_unmerged: false
+          - issue_number: 15
+            closed_unmerged: true
+
+    UnmergedPrerequisite:
+      type: object
+      description: One issue, in the task's own repository, that a held task waits for.
+      required: [issue_number, closed_unmerged]
+      properties:
+        issue_number:
+          type: integer
+          minimum: 1
+        closed_unmerged:
+          type: boolean
+          description: >
+            True when GitHub last showed the issue closed with no merged pull
+            request or commit closing it. The task then can't start by itself
+            unless the issue is reopened and merged; the operator can stop it
+            and submit it again without that issue.
+      example:
+        issue_number: 12
+        closed_unmerged: false
 
     QuotaWindowHold:
       type: object
@@ -5365,7 +5407,7 @@ components:
     RunHold:
       type: object
       description: The daemon's current typed hold observation for one run.
-      required: [run_id, invocation_id, reason, detail, usage_pool, quota_window, machine_capacity, cordoned_launch, first_observed_at, last_observed_at]
+      required: [run_id, invocation_id, reason, detail, usage_pool, quota_window, machine_capacity, cordoned_launch, prerequisites, first_observed_at, last_observed_at]
       properties:
         run_id:
           type: string
@@ -5415,6 +5457,13 @@ components:
             The hosts a cordoned_launch_cap hold waits on; null beside every
             other reason, and on a cordoned_launch_cap hold recorded before
             the fact existed.
+        prerequisites:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PrerequisiteHold"
+          description: >
+            The issues a prerequisites_unmerged hold waits for; present
+            exactly beside that reason and null beside every other.
         first_observed_at:
           type: string
           format: date-time

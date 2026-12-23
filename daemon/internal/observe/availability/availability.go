@@ -1001,7 +1001,7 @@ func mayBeFault(reason domain.RunHoldReason) bool {
 	switch reason {
 	case domain.HoldOperationStopped, domain.HoldUpdateDrain, domain.HoldAttendedModeActive,
 		domain.HoldIdentityParallelism, domain.HoldUsagePoolExhausted, domain.HoldQuotaWindowExhausted,
-		domain.HoldMachineCapacity, domain.HoldScopeConflict,
+		domain.HoldMachineCapacity, domain.HoldScopeConflict, domain.HoldPrerequisitesUnmerged,
 		domain.HoldBaseAdvanced, domain.HoldVerificationFindings, domain.HoldVerificationMemoryLimit:
 		return false
 	case domain.HoldBlockingSystemHealth, domain.HoldInputUnavailable, domain.HoldBackendNotConformant,

@@ -3389,6 +3389,7 @@
                 ("Machine capacity", "machine-capacity"), ("Usage pool", "usage-pool"),
                 ("Quota window", "quota-window"), ("Model unserved", "model-unserved"),
                 ("Cordoned launch", "cordoned-launch"), ("Cordoned launch unset", "cordoned-launch-unset"),
+                ("Prerequisites", "prerequisites"), ("Prerequisite closed", "prerequisite-closed"),
             ] {
                 let wait = HoldPresentationFixtures.make(name)
                 var waitTask = approvalFixture.task
@@ -3877,6 +3878,7 @@
                 ("Usage pool", "usage-pool"), ("Machine capacity", "machine-capacity"), ("Capacity", "identity"),
                 ("Model unserved", "model-unserved"), ("Cordoned launch", "cordoned-launch"),
                 ("Cordoned launch unset", "cordoned-launch-one-host"),
+                ("Prerequisite closed", "prerequisite-closed"),
             ] {
                 guard let hold = HoldPresentationFixtures.hold(name, runID: activeRun.run.id) else {
                     preconditionFailure("\(name) has no recorded hold fixture")

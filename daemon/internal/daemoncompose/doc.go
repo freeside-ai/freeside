@@ -146,6 +146,11 @@
 // records its pull request's end. A pull request closed without merging leaves
 // the card open for the owner's Stop.
 //
+// The reconciler reads a held task's prerequisite issues through the engine's
+// watch list, each issue once per pass. It checks the repository's ID after the
+// issue reads and before the write, so an answer from another repository
+// under the same name records nothing.
+//
 // Schedules an older daemon armed for image upkeep and the agent-base bump
 // stay stored and unrun: the scheduler registers no handler for either kind.
 package daemoncompose

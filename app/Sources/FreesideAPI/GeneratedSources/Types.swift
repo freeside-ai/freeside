@@ -7254,7 +7254,56 @@ public enum Components {
             case machine_capacity = "machine_capacity"
             case update_drain = "update_drain"
             case cordoned_launch_cap = "cordoned_launch_cap"
+            case prerequisites_unmerged = "prerequisites_unmerged"
             case unknown = "unknown"
+        }
+        /// The typed fact beside a prerequisites_unmerged hold, mirrored from domain.PrerequisiteHold (plan §5.18): the issues the task still waits for. A cleared issue leaves the list, and the task launches by itself when none is left.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/PrerequisiteHold`.
+        public struct PrerequisiteHold: Codable, Hashable, Sendable {
+            /// Each unmerged issue, once each, in ascending number order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PrerequisiteHold/issues`.
+            public var issues: [Components.Schemas.UnmergedPrerequisite]
+            /// Creates a new `PrerequisiteHold`.
+            ///
+            /// - Parameters:
+            ///   - issues: Each unmerged issue, once each, in ascending number order.
+            public init(issues: [Components.Schemas.UnmergedPrerequisite]) {
+                self.issues = issues
+            }
+            public enum CodingKeys: String, CodingKey {
+                case issues
+            }
+        }
+        /// One issue, in the task's own repository, that a held task waits for.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UnmergedPrerequisite`.
+        public struct UnmergedPrerequisite: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UnmergedPrerequisite/issue_number`.
+            public var issue_number: Swift.Int
+            /// True when GitHub last showed the issue closed with no merged pull request or commit closing it. The task then can't start by itself unless the issue is reopened and merged; the operator can stop it and submit it again without that issue.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnmergedPrerequisite/closed_unmerged`.
+            public var closed_unmerged: Swift.Bool
+            /// Creates a new `UnmergedPrerequisite`.
+            ///
+            /// - Parameters:
+            ///   - issue_number:
+            ///   - closed_unmerged: True when GitHub last showed the issue closed with no merged pull request or commit closing it. The task then can't start by itself unless the issue is reopened and merged; the operator can stop it and submit it again without that issue.
+            public init(
+                issue_number: Swift.Int,
+                closed_unmerged: Swift.Bool
+            ) {
+                self.issue_number = issue_number
+                self.closed_unmerged = closed_unmerged
+            }
+            public enum CodingKeys: String, CodingKey {
+                case issue_number
+                case closed_unmerged
+            }
         }
         /// The typed fact beside a quota_window_exhausted hold, mirrored from domain.QuotaWindowHold: the pool and window a provider refused on and the mark that keeps the parked attempt waiting until its reset, and the agents the operator may move the task to instead.
         ///
@@ -8094,6 +8143,32 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunHold/cordoned_launch`.
             public var cordoned_launch: Components.Schemas.RunHold.cordoned_launchPayload?
+            /// The issues a prerequisites_unmerged hold waits for; present exactly beside that reason and null beside every other.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunHold/prerequisites`.
+            public struct prerequisitesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RunHold/prerequisites/value1`.
+                public var value1: Components.Schemas.PrerequisiteHold
+                /// Creates a new `prerequisitesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                public init(value1: Components.Schemas.PrerequisiteHold) {
+                    self.value1 = value1
+                }
+                public init(from decoder: any Swift.Decoder) throws {
+                    self.value1 = try .init(from: decoder)
+                }
+                public func encode(to encoder: any Swift.Encoder) throws {
+                    try self.value1.encode(to: encoder)
+                }
+            }
+            /// The issues a prerequisites_unmerged hold waits for; present exactly beside that reason and null beside every other.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunHold/prerequisites`.
+            public var prerequisites: Components.Schemas.RunHold.prerequisitesPayload?
             /// - Remark: Generated from `#/components/schemas/RunHold/first_observed_at`.
             public var first_observed_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/RunHold/last_observed_at`.
@@ -8109,6 +8184,7 @@ public enum Components {
             ///   - quota_window: The refused window a quota_window_exhausted hold waits on; present exactly beside that reason and null beside every other.
             ///   - machine_capacity: The memory a machine_capacity hold waits on; present exactly beside that reason and null beside every other.
             ///   - cordoned_launch: The hosts a cordoned_launch_cap hold waits on; null beside every other reason, and on a cordoned_launch_cap hold recorded before the fact existed.
+            ///   - prerequisites: The issues a prerequisites_unmerged hold waits for; present exactly beside that reason and null beside every other.
             ///   - first_observed_at:
             ///   - last_observed_at:
             public init(
@@ -8120,6 +8196,7 @@ public enum Components {
                 quota_window: Components.Schemas.RunHold.quota_windowPayload? = nil,
                 machine_capacity: Components.Schemas.RunHold.machine_capacityPayload? = nil,
                 cordoned_launch: Components.Schemas.RunHold.cordoned_launchPayload? = nil,
+                prerequisites: Components.Schemas.RunHold.prerequisitesPayload? = nil,
                 first_observed_at: Foundation.Date,
                 last_observed_at: Foundation.Date
             ) {
@@ -8131,6 +8208,7 @@ public enum Components {
                 self.quota_window = quota_window
                 self.machine_capacity = machine_capacity
                 self.cordoned_launch = cordoned_launch
+                self.prerequisites = prerequisites
                 self.first_observed_at = first_observed_at
                 self.last_observed_at = last_observed_at
             }
@@ -8143,6 +8221,7 @@ public enum Components {
                 case quota_window
                 case machine_capacity
                 case cordoned_launch
+                case prerequisites
                 case first_observed_at
                 case last_observed_at
             }

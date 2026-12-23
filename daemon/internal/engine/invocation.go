@@ -270,6 +270,13 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 		} else if waits {
 			continue
 		}
+		if !replayed && !onLostHost {
+			if waits, err := e.holdForPrerequisites(ctx, entry, binding.run, request); err != nil {
+				return started, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
+			} else if waits {
+				continue
+			}
+		}
 		if !replayed {
 			if err := e.validateSpecificationInvocationDelivery(ctx, binding.run, binding.invocation); err != nil {
 				if errors.Is(err, ErrSpecificationInputUndeliverable) {
