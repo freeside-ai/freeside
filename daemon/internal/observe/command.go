@@ -137,7 +137,7 @@ func writeSnapshot(out io.Writer, current observedb.Snapshot) error {
 	if len(current.Admissions) > 0 {
 		selected := current.Admissions[len(current.Admissions)-1]
 		for _, admission := range current.Admissions {
-			if admission.Stage == string(domain.StageNameImplementation) {
+			if role, err := domain.CanonicalStageRole(admission.Stage); err == nil && role == domain.StageNameImplementation {
 				selected = admission
 			}
 		}
