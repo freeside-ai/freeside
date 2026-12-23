@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -40,6 +41,7 @@ type TaskSubmissionInput struct {
 	Attachments   []domain.TaskAttachment
 
 	RefuseUnfinishedDuplicate bool
+	DependsOnIssues           []int
 }
 
 type UnfinishedDuplicateError struct {
@@ -139,6 +141,9 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 	if err != nil {
 		return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, err)
 	}
+	if p.DependsOnIssues, err = canonicalPrerequisites(p.DependsOnIssues); err != nil {
+		return CommandResult{}, fmt.Errorf("submit command %q: %w: %w", in.CommandID, ErrInvalidSubmitTaskPayload, err)
+	}
 	source := []byte(p.Source)
 	digest := domain.Digest(contentaddr.Sum(source))
 	requestBytes, err := json.Marshal(struct {
@@ -168,7 +173,8 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 			if recorded.Origin != domain.TaskSubmissionOriginDevice || recorded.DeviceID == nil ||
 				*recorded.DeviceID != in.DeviceID || recorded.ProjectID != p.ProjectID ||
 				recorded.SourceDigest != digest || (original != "" && original != requestDigest) ||
-				(original == "" && (len(p.TaskLines) != 0 || len(p.Attachments) != 0 || p.RefuseUnfinishedDuplicate)) {
+				(original == "" && (len(p.TaskLines) != 0 || len(p.Attachments) != 0 ||
+					p.RefuseUnfinishedDuplicate || len(p.DependsOnIssues) != 0)) {
 				return fmt.Errorf("submit command %q: %w", in.CommandID, store.ErrImmutableConflict)
 			}
 			record := recorded
@@ -188,6 +194,7 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 			ProjectID: p.ProjectID, Source: source, SourceDigest: digest, OperatorName: p.Name,
 			TaskLines: p.TaskLines, Attachments: attachments,
 			RefuseUnfinishedDuplicate: p.RefuseUnfinishedDuplicate,
+			DependsOnIssues:           p.DependsOnIssues,
 		})
 		if err != nil {
 			return err
@@ -255,6 +262,28 @@ func canonicalTaskLines(lines []domain.TaskLineChoice) ([]domain.TaskLineChoice,
 		}
 	}
 	return domain.CanonicalTaskLineChoices(lines)
+}
+
+var errEmptyPrerequisites = errors.New("depends_on_issues must name at least one issue when present")
+
+func canonicalPrerequisites(issues []int) ([]int, error) {
+	if issues == nil {
+		return nil, nil
+	}
+	if len(issues) == 0 {
+		return nil, errEmptyPrerequisites
+	}
+	sorted := slices.Clone(issues)
+	slices.Sort(sorted)
+	for i, issue := range sorted {
+		if issue < 1 {
+			return nil, fmt.Errorf("depends_on_issues %d: %w", issue, domain.ErrNonPositive)
+		}
+		if i > 0 && sorted[i-1] == issue {
+			return nil, fmt.Errorf("depends_on_issues %d: %w", issue, domain.ErrDuplicate)
+		}
+	}
+	return sorted, nil
 }
 
 var errEmptyAttachments = errors.New("attachments must name at least one file when present")

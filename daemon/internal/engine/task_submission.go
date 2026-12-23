@@ -127,6 +127,7 @@ func (t *TaskSubmitter) submit(ctx context.Context, tx *store.WriteTx, in signet
 	}
 	workUnit := &domain.WorkUnitDeclarationInput{
 		CompletionCriterion: domain.CompletionBoundPRMerged,
+		DependsOnIssues:     in.DependsOnIssues,
 		DeclaredPaths:       domain.CanonicalDeclaredPaths(resolvedPolicy),
 	}
 	submitted, err := SubmitSpecificationRunTx(ctx, tx, SpecificationRunSpec{

@@ -36,7 +36,8 @@ type SubmitTaskPayload struct {
 	TaskLines   []domain.TaskLineChoice `json:",omitempty"`
 	Attachments []TaskAttachmentInput   `json:",omitempty"`
 
-	RefuseUnfinishedDuplicate bool `json:",omitempty"`
+	RefuseUnfinishedDuplicate bool  `json:",omitempty"`
+	DependsOnIssues           []int `json:",omitempty"`
 }
 
 type TaskAttachmentInput struct {

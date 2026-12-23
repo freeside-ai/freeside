@@ -7787,8 +7787,8 @@ components:
         create distinct tasks, specification runs and campaigns even with
         identical inputs. Manual Retry reuses the saved exact command and
         returns its original result and revision. New records reject changed
-        device, project, source, submitted optional name, task lines, or
-        attachments under the same ID; equivalent JSON formatting and a
+        device, project, source, submitted optional name, task lines,
+        attachments, or depends_on_issues under the same ID; equivalent JSON formatting and a
         different order of the same task lines are allowed, but attachment
         order is part of the submission, so a reordered list is rejected. Historical records preserve their
         original name-insensitive replay checks. By default source content is
@@ -7866,6 +7866,25 @@ components:
             identity: the same command_id with the flag changed is rejected
             with 400. Absent or false, the command behaves as if the field
             did not exist.
+        depends_on_issues:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 1
+          description: >
+            Optional issue numbers, in the project's own repository, that must
+            merge before the task starts. The daemon accepts the task at once
+            and holds it under prerequisites_unmerged, with nothing launched
+            and no issue text read, until each issue is merged: a Freeside
+            task for it completed by a merge, or GitHub shows it closed by a
+            merged pull request or commit. An empty list, a number below 1, a
+            repeated number, the task's own issue, or a project with no bound
+            repository is rejected with 400 and nothing is written. The list
+            is part of the command's identity whatever its order: the same
+            command_id with an issue added or removed is rejected with 400.
+            Absent, the command behaves as if the field did not exist.
       example:
         kind: "submit_task"
         project_id: "project-1"

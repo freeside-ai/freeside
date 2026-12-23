@@ -446,7 +446,8 @@ type submitTaskPayloadRequest struct {
 	TaskLines   []domain.TaskLineChoice `json:"task_lines"`
 	Attachments []TaskAttachmentInput   `json:"attachments"`
 
-	RefuseUnfinishedDuplicate bool `json:"refuse_unfinished_duplicate"`
+	RefuseUnfinishedDuplicate bool  `json:"refuse_unfinished_duplicate"`
+	DependsOnIssues           []int `json:"depends_on_issues"`
 }
 
 func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authenticatedDevice AuthorizedDevice) {
@@ -720,6 +721,7 @@ func (h httpHandler) submitTaskCommand(
 			ProjectID: arm.ProjectID, Source: arm.Source, Name: name,
 			TaskLines: arm.TaskLines, Attachments: arm.Attachments,
 			RefuseUnfinishedDuplicate: arm.RefuseUnfinishedDuplicate,
+			DependsOnIssues:           arm.DependsOnIssues,
 		},
 	})
 	if err != nil {
@@ -1138,6 +1140,7 @@ func isCommandRequestError(err error) bool {
 		ErrWriterMessageUnavailable, ErrNotACordonedWriter,
 		domain.ErrEmptyID, domain.ErrEmptyField, domain.ErrInvalidAction, domain.ErrInvalidAnswerRoute,
 		domain.ErrNonPositive, domain.ErrDigestsNotCanonical, domain.ErrDuplicate,
+		domain.ErrPrerequisiteOwnIssue, domain.ErrPrerequisiteRepositoryUnbound,
 		domain.ErrQuestionAnswerInvalid, domain.ErrQuestionAnswersIncomplete,
 		domain.ErrQuestionAnswerOptionUnknown, domain.ErrQuestionAnswerNoteRequired,
 	} {
