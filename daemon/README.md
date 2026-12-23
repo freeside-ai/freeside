@@ -3389,16 +3389,12 @@ blockers still running by kind. The `-status` forms also name each blocker
   whose executable digest differs from the build that requested the drain
   records the lift and clears the `update_drain` holds. It does so just
   before it serves, so no client write or launch can come first, and the
-  start-up checks run after it (#4723), whether or not the ward is in use
-  (Cordoned Launches, When The Ward Is Off). So once the daemon serves,
+  start-up checks run after it (#4723). So once the daemon serves,
   `undo-update` refuses and the update is kept, even if the checks then
   fail. A restart of the same build
   stays drained and logs a warning, so a crash in the middle of an update
-  never resumes launches on the old build. With the ward in use, such a
-  start's ward proof is refused and the start fails until `freesided drain
-  -cancel`; with the ward off, the start succeeds and stays drained. Neither
-  the executor's proof nor the cordoned start checks wait for the drain. An
-  operator stop is a separate gate and survives the lift.
+  never resumes launches on the old build. The start-up checks don't wait for
+  the drain. An operator stop is a separate gate and survives the lift.
 - **It needs a running daemon.** On a database no daemon holds it refuses
   without opening the store: there is nothing to drain.
 - **`-force` cancels the running writers.** It records a forced drain
@@ -3487,9 +3483,7 @@ Two endings count as the daemon's:
   gone and releases its auth-store lease before it records the loss, so the
   re-run never starts beside a live writer. Its attempt reason is `Lost to a
   daemon restart; re-run from its base.` Only an invocation an earlier
-  process started counts. Ward also records a loss when a writer outlives
-  its stop budget, refuses to start, or loses its provider proxy; the
-  process that started it sees that loss, and it keeps its card.
+  process started counts.
 - **Canceled by a shutdown or a forced drain**, on a task with no stop and
   an open workflow. Its attempt reason is `Canceled by a daemon shutdown or
   forced drain; re-run from its base.` A drain in force holds that attempt
@@ -3593,76 +3587,6 @@ open and keeps its usage-pool slot. Then:
 An intent directory that cannot be listed, or an item the store cannot write,
 still stops startup (`reconcile orphaned handoffs`, `report quarantined stage
 intents`).
-
-### Unnamed Ward Export Sweep
-
-At each Claude-driver start, after restart recovery (`Reconcile`) and
-quarantined-intent reporting finish, ward sweeps `<state dir>/ward-exports` for
-unnamed handoff export directories (#387). A removed directory is not always
-crash residue: a loss record may name no directory or a missing one, so the
-removed directory may hold a verified export that recovery could not complete.
-A closed record of any outcome that names an existing directory keeps it, and
-the sweep never reclaims it. A sweep failure is logged at warn level and never
-stops startup; a missing export root is left alone and not created.
-
-An entry directly under `<state dir>/ward-exports` is removed only when all
-four conditions hold:
-
-- Its name has the ward handoff export shape
-  `freeside-handoff-<run>-out-<digits>`, with `<run>` matching ward's run ID
-  pattern.
-- It is a real directory under the opened export root, not a symlink or regular
-  file (a symlinked export root is refused when inspected; the state directory
-  is trusted against a swap after that).
-- The handoff journal returns a valid, closed record for `<run>`; a completed
-  record with no export location counts as invalid and keeps the directory.
-- That record's `export_dir` does not share this entry's base name.
-
-The sweep reads only the handoff journal, not stage intents. Everything else is
-kept: any directory named by a journal record of any outcome (including exports
-retained after an import failure, quarantined exports, and directories named by
-loss or canceled records), any directory whose run has an open, missing,
-unreadable, or invalid journal record, any symlink or non-directory, and every
-other entry under the export root (`failure-evidence/`, `failure-scan-*`,
-`failure-rescan-*`, and `.codex-review-*-stage-*`). If a held intent recovers
-later in the same process and replaces an earlier unnamed directory, that
-directory is removed on the next start.
-
-### Ward Scratch Sweep
-
-At each Claude-driver start, before any ward component that creates scratch is
-composed or run, `ward.PrepareScratchParent` creates and sweeps
-`<state dir>/ward-scratch` (#4483). The sweep assumes one daemon per state
-directory, as the `ward-exports` sweep already does. While the daemon runs,
-every ward host staging directory and temporary archive created by the ward
-backend, its runtime ops, the review lifecycle and review source, the
-conformance suite, the daemon's model-discovery probes, its setup-token reads
-and credential-integrity observations, and project-image verification rooms
-lives under that parent (seed snapshots, proof and
-export archives, instruction and credential stages, credential-proof and
-token-copy reads, and verification CID directories). A live handoff removes its
-scratch when it returns; the start sweep reclaims what a daemon crash left
-behind.
-
-An entry directly under `<state dir>/ward-scratch` is removed only when both
-conditions hold:
-
-- Its name starts with `freeside-`.
-- It is a real directory or a regular file under the opened scratch root
-  (`os.OpenRoot`).
-
-Read-only subdirectories inside a leftover directory (such as a Go module cache
-copy) are chmodded to `0700` inside the opened root and retried once so removal
-succeeds. Non-prefixed entries, symlinks, and other entry types are kept, and
-the sweep never follows a symlink out of the parent; each kept symlink or
-non-regular entry is logged at warn level. A failed removal of an individual
-entry is logged at warn level and does not stop startup. An invalid, unclean,
-symlinked, non-directory, or uncreatable parent fails startup.
-
-Operator commands that run with the daemon stopped (`freesided auth add`,
-`probe-lineup`, `prelaunch`, `preflight`) keep the OS temp directory instead of
-`<state dir>/ward-scratch`, because the daemon's start sweep does not run while
-they hold the daemon lock.
 
 ### Local Git Mirrors
 
@@ -3899,9 +3823,8 @@ the container runs. The engine retries a transient conflict. Only two
 simultaneous Antigravity runs on one sign-in have been measured. Use
 `-max-parallel-executions 2` to stay within that range.
 
-A warded writer reserves from the memory budget. A cordoned or uncordoned
-writer takes a place in its host's cordoned count. See
-[Bound Container Memory](#bound-container-memory).
+A writer, cordoned or uncordoned, takes a place in its host's cordoned
+count. See [Bound Cordoned Launches](#bound-cordoned-launches).
 
 When concurrent work starts or increases, even on a fresh root, watch the
 daemon log and paired clients for auth, rate-limit, or credential failures.
@@ -3911,46 +3834,18 @@ cleanly, or 1 if none is known. Running work continues. New launches wait
 until the active count falls below the cap. See the
 [decision note](../devlog/2026-12-15-1233-unlimited-pool-launches.md).
 
-### Bound Container Memory
+### Bound Cordoned Launches
 
-`-memory-budget-mib` bounds the memory every container launch of this
-instance reserves (plan §5.4). `prod` without the flag takes half of physical
-memory. A `dev` or `ephemeral` instance with `-driver claude` refuses to start
-without it, before it opens its database, because only the operator knows what
-else the machine runs; `freesided deputy` takes `-memory-budget-mib` and, when
-omitted, defaults to half of physical memory, as `prod` does (`scripts/exit-root.sh`
-passes the settings file's `memory_budget_mib` as `-memory-budget-mib`).
-The `disabled`, `fake`, and `scenario` compositions run unbudgeted unless the
-flag is given, and with it they reserve and wait like a real one. A budget
-recorded with `freesided set-memory-budget` (below) overrides the flag and
-`prod`'s default on every later start. The start log's `machine capacity`
-line names the budget, the container runtime, and its per-VM overhead.
-
-```sh
-freesided -environment dev -driver claude -memory-budget-mib 16384 ...
-```
-
-Each execution, review, and verification launch reserves its declared memory
-plus the runtime's per-VM overhead (256 MiB for Apple container 1.1.0) in the
-transaction that admits it, after its usage-pool slot. It holds the
-reservation until every container it started is proved absent. CPU is not
-reserved. A launch that does not fit waits under a `machine_capacity` hold
-naming its reservation, the memory already held, the budget, and how many
-waiting launches are ahead of it. Waiting launches start in task submission
-order, and a later task's launch that would fit does not pass an earlier
-one. A launch waiting for its pool slot joins that order only once the slot
-is free, and a launch nothing retries any more, such as a review that failed
-for good, leaves it five minutes after its last refusal.
-
-**A cordoned launch counts against its host's count, not the budget**
-(#3471, #2166). A cordoned writer has no VM, so its execution admission
-reserves no memory. Each execution host runs at most its cordoned count
-of cordoned launches at once: 4 by default, or the host's override (Set A
-Host's Cordoned Count). A verification whose checks run two at once counts
-as two (Verify A Cordoned Candidate). A launch holds its host's place from
-its admission until its export or outcome is recorded, which the cordon
-records only once the run's end is proven on that host, so a place stays
-held while its host is unreachable.
+**A launch counts against its host's cordoned count** (#3471, #2166). Each
+execution host runs at most its cordoned count of cordoned launches at once: 4
+by default, or the host's override (Set A Host's Cordoned Count). A
+verification whose checks run two at once counts as two (Verify A Cordoned
+Candidate). A launch holds its host's place from its admission until its
+export or outcome is recorded, which the cordon records only once the run's
+end is proven on that host, so a place stays held while its host is
+unreachable. A host process has no memory reservation and no memory cap; the
+pressure hold (Cordoned Launches, The Pressure Hold) is what keeps a loaded
+host from taking more.
 
 Admission places each cordoned launch on one host, in the transaction that
 records it. A host is eligible when the daemon composes a cordon for it
@@ -4000,58 +3895,34 @@ launch, `unreachable` for a host with no cordon composed,
 `memory_pressure`, and any stored condition that closes every launch), and
 how many older launches wait ahead. With no host's cordon clearing the floor at all, the launch
 holds under `backend_not_conformant` instead. Free places go to the oldest
-task first, in an order of their own: a launch waiting for a cordoned place
-never holds back a warded launch that fits the budget, and one waiting for
-memory never holds back a cordoned launch with a place. Usage-pool slots
-are unchanged.
+task first.
 
 The publication lane advances independent runs at once (#3214). Each pass
 starts each run's pending tasks in that run's own goroutine and doesn't wait
-for them, so one long verification delays only its own run, and a task
-queued meanwhile starts on the next pass. A run's tasks still run one after
-another, in the order the pass read them. The lane adds no cap of its own:
-the memory budget, the macOS verification executor's slots, the review
-pools, and the judgment sites' call limits bound how
-much runs at once. While any of its tasks runs, the lane keeps its waiting
+for them, so one long verification delays only its own run, and a task queued
+meanwhile starts on the next pass. A run's tasks still run one after another,
+in the order the pass read them. The lane adds no cap of its own: the hosts'
+cordoned counts, the review pools, and the judgment sites' call limits bound
+how much runs at once. While any of its tasks runs, the lane keeps its waiting
 launches in the order, even one whose run is busy with another task.
 
-The daemon's own containers reserve too: each ward proof pass (two VMs at the
-conformance size), each model discovery that runs in a container or reads a
-Claude token from its volume, the scheduled credential-integrity probe, and
-the judgment credential read. Operator commands reserve nothing. The daemon's
-waiting work starts ahead of every task launch, oldest first, and a task
-launch never passes it. Work that may run inside the engine's pass, the
-publication lane, or another reservation is refused at once instead of
-waiting: the judgment read, and a start's `-run-conformance` pass, whose
-refusal fails the start. Each container carries its reservation's id in the
-`ai.freeside.reservation` label, and a reservation is released only once no
-container with that label still runs; one whose proof fails raises one
-`daemon_memory_held` health item and stays held until a later pass of the
-same kind, a restart, or `freesided release-daemon-memory` proves it.
+### The Container Memory Budget
 
-The start refuses a budget too small for a proof pass. A scheduled proof pass
-the budget can never grant, after a lowered budget or on a runtime with no
-recorded overhead, is skipped and logged.
+The daemon starts no containers, so the memory budget bounds nothing a real
+run launches. Only a `scenario` composition, whose fake runners stand in for
+the ward, still reserves from it. The setting remains and is checked:
 
-A launch whose reservation exceeds the whole budget never waits: its run gets
-an `execution_failure` item naming the declared size, the overhead, and the
-budget, and the launch stays pending until a budget that fits it, recorded
-with the command below or given to a later start, retires the item. A runtime
-version with no recorded overhead raises the same item naming the version. The
-start refuses a budget too small for a default launch of any class, and a
-`-manual-submission-config` project whose policy size can never fit.
-
-### Set An Instance's Memory Budget
-
-`freesided set-memory-budget` records the instance's memory budget, so you
-can move memory between instances on one host, such as from an idle `dev` to
-`prod`, without a restart. Each instance keeps its own budget and sees none
-of the others' containers, so keep the instances' budgets together within the
-host's memory. The command works whether `freesided` is stopped or running; a
-running daemon applies the new budget at its next admission pass. It refuses
-a budget below 1 MiB and prints the previously recorded budget (`null` when
-none was recorded), the new one, and `recorded`. Repeating the current
-recorded budget writes nothing.
+- **The flag.** `prod` without `-memory-budget-mib` takes half of physical
+  memory, and so does `freesided deputy`. A `dev` or `ephemeral` instance with
+  `-driver claude` refuses to start without it, before it opens its database.
+  The start refuses a budget too small for a default launch of any class, and
+  a `-manual-submission-config` project whose policy size can never fit.
+- **The recorded budget.** `freesided set-memory-budget` records one, on a
+  stopped or running daemon. It refuses a budget below 1 MiB and prints the
+  previously recorded budget (`null` when none was), the new one, and
+  `recorded`. Every later start uses the recorded budget over the flag or
+  `prod`'s default, and logs both when they differ. Nothing clears it; record
+  a new one to change it.
 
 ```sh
 freesided set-memory-budget \
@@ -4059,108 +3930,9 @@ freesided set-memory-budget \
   -memory-budget-mib 12288
 ```
 
-**Lowering never stops running work.** A lower budget limits only new
-reservations; memory already reserved stays reserved until its launch ends,
-so a lower budget may sit below the memory in use for a while, and launches
-wait until it frees. A waiting launch whose reservation the new budget can
-never fit leaves its `machine_capacity` hold and its place in the order and
-gets the `execution_failure` item above; raising the budget so it fits admits
-it and retires the item. Waiting launches that fit a raised budget start at
-the next pass, oldest task first.
-
-**A recorded budget wins over the flag.** Every later start uses it instead
-of `-memory-budget-mib` or `prod`'s default, and when the two differ the start
-log says so, naming both. The start's checks run against the recorded budget,
-and a refusal it causes names this command as the fix. Nothing clears a
-recorded budget; record a new one to change it. It applies to an instance
-started without a budget too, which then reserves from its next pass.
-
-### Release A Held Verification Reservation
-
-A verification job's memory is released only when ward proves every container
-it started gone and every command it ran joined. Three things can leave that
-proof failing after the task ends: a daemon crash mid-command, which leaves a
-command with no quiescence proof, a container the runtime refuses to
-delete, and a running container that could still hold the memory, which is the
-host's builder VM (`buildkit`) or one that reports no labels. Once a task has ended, the publication lane runs the proof once more
-per daemon start. If it passes, the memory is released. If it fails, the lane
-raises a `verification_memory_held` health item naming the task, run,
-invocation, MiB held, and cause. The item resolves itself when the
-reservation is released.
-
-`freesided release-verification-memory` re-runs the proof for one task and
-releases each reservation it proves. It runs inside the daemon, so it refuses
-when the daemon isn't running. It also refuses a task with a pending
-publication task, whose next pass proves its own containers, and reports the
-lane busy instead of waiting while the lane runs work of one of the task's
-runs, or while the daemon shuts down; retry then. Work of other runs
-doesn't stop it. It prints one row per held invocation: `released`, or held
-with the proof's reason.
-
-```sh
-freesided release-verification-memory \
-  -db <state-root>/daemon/freeside.db \
-  -task <task-id> [-command-gone]
-```
-
-- **A container the runtime couldn't remove:** remove it (the item names it,
-  or its ownership label when the crash came before its id was recorded),
-  then run the command without `-command-gone`.
-- **A running builder or a container with no labels:** the daemon stops
-  neither. Stop it by hand once nothing else uses it, then run the command
-  without `-command-gone`.
-- **A command with no quiescence proof:** the daemon can't prove the old
-  `container run` CLI gone after a crash. Confirm that no `container` process
-  from the earlier daemon still runs, then pass `-command-gone`. The daemon
-  still refuses a live call, retries owned cleanup, and proves every owned
-  container absent; only the joined-command check is skipped. The daemon logs
-  every release made this way.
-
-### Release A Held Daemon Reservation
-
-A daemon reservation (`proof_pass` or `probe`, or an `image_build` or
-`image_registry` one an older daemon left) is released only when its own
-proof shows no container that could hold its memory still runs. When that
-proof fails, the daemon keeps the reservation
-and raises one `daemon_memory_held` system-health item naming the kind, the
-reservation id, the MiB held (memory plus overhead), the proof error, and the
-release command. Keeping the same reservation again raises no second item,
-even after the operator acknowledged the first. The item resolves itself when
-the reservation is released. A
-proof cut short when its work is canceled, as at shutdown, raises no item and
-leaves the reservation for the next start to prove.
-
-`freesided release-daemon-memory` re-runs each kind's own proof for open
-daemon reservations that no running work of the daemon holds, releases
-each one that passes, and prints one JSON row per reservation (`released`, or
-held with the reason). It has no force flag and never releases without proof.
-It runs inside the daemon, so it refuses when no daemon runs for the database.
-With `-reservation`, an empty value is refused, and any id outside that set
-(such as a running proof pass's or probe's reservation, a run's
-reservation, or a released or unknown id) is refused before any proof runs. A
-run's reservations (`execution`, `review`, and `verification`) are never its
-business.
-
-```sh
-freesided release-daemon-memory \
-  -db <state-root>/daemon/freeside.db \
-  [-reservation <id>]
-```
-
-- **`proof_pass` and `probe`:** checks that no container carrying the
-  reservation's label still runs, and names any that do.
-- **`image_registry`:** left by an older daemon, whose project-image builds
-  kept a loopback registry running. It also checks that no registry
-  container labeled with the reservation's port still runs.
-- **`image_build`:** left by an older daemon that stopped during a
-  project-image build. It also checks that the host's builder VM
-  (`buildkit`) is stopped.
-
-The proofs only list containers. Neither the start nor this command stops or
-deletes one, so a registry or builder still running keeps its reservation
-held. Stop it by hand (`container stop <id>` or `container builder stop`),
-once nothing else on the host uses it, then run this command. A container
-that reports no labels counts as running for any reservation.
+A reservation an earlier build left open for container work stops this build
+from running agents (Leftover ward work stops execution, under Run The
+Installed Daemon From Its Settings).
 
 ### Refresh A Usage Pool's Usage Record
 
@@ -4175,35 +3947,35 @@ written back.
 
 Claude's collector reads memory, not the provider. Each writer turn ends with
 the CLI's own usage answer and rate-limit events (`claude_usage` on the stage
-result). In the ward the usage driver asks for that answer; on a cordoned
-implementation or remediation writer the cordon's supervisor asks once, after
-the turn's last result, and closes the CLI's input on the answer, its exit, or
-15 seconds (`internal/cordon/doc.go`). An attended turn's answer arrives when its terminal is collected; an
-unattended implementation turn's arrives when its export is recorded, since
-that export is never collected. When the turn ran under the pool's collector
-enrollment at its current generation, the daemon keeps that answer and
-collects the pool at once, even during a backoff. An answer lost on the way,
-for example to an admission with no enrollment, logs a `claude usage capture`
-warning naming the invocation. A turn with rate-limit events and no answer,
-such as a specification turn, is not kept: a collection replaces the pool's
-window set, and events alone would drop the weekly reading. A collected
-attempt's detail names the enrollment, generation, and observation time of the
-writer turn it came from, and says that a newer reading needs another writer
-turn under it; the readings keep that turn's observation time. A collection maps `five_hour` (5 hours) and
-`seven_day` (7 days) to readings with their length, reset, and used share; a
-`rejected` rate-limit event reads exhausted. A Fable turn's answer also
-carries the Fable weekly bucket, as a one-entry `rate_limits.model_scoped`
-array; the capture names it `seven_day_overage_included`, the CLI's name for
-it in its seed and rate-limit events, and the collection reads it as a 7-day
-window. Every collection maps that window to the Fable route model ids
-(`fable`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`), so an
-exhausted Fable bucket holds only Fable work. The answers live in memory only,
-so after a daemon restart every Claude pool's collection fails with "no
-writer turn has reported usage under enrollment ... since the daemon started"
-until a writer turn runs under its collector. That failure keeps the stored
-readings, and `refresh-usage` reports it rather than asking the provider. A
-turn under another enrollment on the pool starts no collection; the pool
-waits for its collector's own turn.
+result). On a cordoned implementation or remediation writer the cordon's
+supervisor asks once, after the turn's last result, and closes the CLI's input
+on the answer, its exit, or 15 seconds (`internal/cordon/doc.go`). An attended
+turn's answer arrives when its terminal is collected; an unattended
+implementation turn's arrives when its export is recorded, since that export
+is never collected. When the turn ran under the pool's collector enrollment at
+its current generation, the daemon keeps that answer and collects the pool at
+once, even during a backoff. An answer lost on the way, for example to an
+admission with no enrollment, logs a `claude usage capture` warning naming the
+invocation. A turn with rate-limit events and no answer, such as a
+specification turn, is not kept: a collection replaces the pool's window set,
+and events alone would drop the weekly reading. A collected attempt's detail
+names the enrollment, generation, and observation time of the writer turn it
+came from, and says that a newer reading needs another writer turn under it;
+the readings keep that turn's observation time. A collection maps `five_hour`
+(5 hours) and `seven_day` (7 days) to readings with their length, reset, and
+used share; a `rejected` rate-limit event reads exhausted. A Fable turn's
+answer also carries the Fable weekly bucket, as a one-entry
+`rate_limits.model_scoped` array; the capture names it
+`seven_day_overage_included`, the CLI's name for it in its seed and rate-limit
+events, and the collection reads it as a 7-day window. Every collection maps
+that window to the Fable route model ids (`fable`, `claude-fable-5`,
+`claude-fable-5-1`, `claude-fable-5-2`), so an exhausted Fable bucket holds
+only Fable work. The answers live in memory only, so after a daemon restart
+every Claude pool's collection fails with "no writer turn has reported usage
+under enrollment ... since the daemon started" until a writer turn runs under
+its collector. That failure keeps the stored readings, and `refresh-usage`
+reports it rather than asking the provider. A turn under another enrollment on
+the pool starts no collection; the pool waits for its collector's own turn.
 
 Antigravity's collector asks the CLI. It runs `agy usage --json`, the CLI's
 own account call, which starts no model turn, as a cordoned process on one
@@ -4445,11 +4217,10 @@ already admitted in ward mode stays there, in this run and its later runs.
 ### Read A Project's Move To Cordoned Mode
 
 The daemon moves a project to cordoned mode by itself (#4423). Until then
-the project runs today's mix: cordoned writers, with its specifier,
-reviewers, and clean verification in the ward. After it, every role and
-check of a task in cordoned mode runs under the cordon, and nothing starts
-a ward for a role or a check. There is no command, setting, or approval
-for the move, and none that undoes it.
+its specifier and reviewers resolve to the ward, so they're refused (The
+Retired Ward), and only its writers can launch. After it, every role and
+check of a task in cordoned mode runs under the cordon. There is no command,
+setting, or approval for the move, and none that undoes it.
 
 - **When it moves.** A daemon that runs from stored settings evaluates each
   served project at start and about once a minute after
@@ -4473,12 +4244,10 @@ for the move, and none that undoes it.
   write. A launch whose proof lapses after the move (a new CLI build, a
   changed suite, a reviewer switched to a harness with no row) is held
   under its own refusal and never sent to a ward; the project stays moved.
-- **Tasks in flight keep the mix.** A task with an admission from before
-  the move, or whose specifier ran in the ward, finishes under the mix:
-  warded specification and review, and the old verification route. The
-  move applies to tasks first admitted after it.
-  A launch of that mix that would start in the ward is refused (The
-  Retired Ward).
+- **Tasks in flight don't move.** The move applies to tasks first admitted
+  after it. A task with an admission from before it, or whose specifier ran in
+  the ward, still resolves its specification and reviews to the ward, so each
+  is refused (The Retired Ward).
 - **Ward mode never moves.** A project whose `execution_mode` is `ward`
   isn't evaluated, and its tasks, like a task put in ward mode (Put A Task
   In Ward Mode), launch nothing new in a moved project too. A daemon
@@ -4497,7 +4266,7 @@ output adds `held_launches`, one entry per held launch with its `vendor`,
 projects use the cordoned `implementation`, `specification`, and `review`
 launches, and ward projects use the warded proof, which is class-wide and
 lists each writer launch it leaves short. A cordoned project not yet
-moved also uses the warded proof, since its specifier still runs in the
+moved also reads the warded proof, since its specifier still resolves to the
 ward. Each entry comes from the adapter's newest row for that class and
 launch, checked as admission checks it, so a later pass clears it and a
 class no project uses is never listed. The field reads project modes only,
@@ -4533,27 +4302,24 @@ The count is a ceiling, not a target: a host whose memory pressure isn't
 normal takes no new launch however few it runs, and a normal reading never
 admits one above the count (Cordoned Launches, The Pressure Hold).
 
-### Send A Task's Cordoned Candidates To Slots
+### Set A Task's Slot Verification
 
-`freesided task-slot-verification` makes the macOS host executor's slots
-verify one task's cordoned candidates instead of cordoned checks, or clears
-that. A candidate goes to the slots when its project's `slot_verification`
-is on or its task has this setting, so clearing the task's doesn't undo the
-project's. It moves only candidates that would be checked as cordoned
-launches (Verify A Cordoned Candidate), and applies at the task's next
-verification. It works with the daemon running or stopped, as
-`task-execution-mode` does. It prints the task, the setting (`null` after a
-clear), and whether a clear `removed` one.
+`freesided task-slot-verification` sets or clears one task's setting that
+routes its cordoned candidates to the macOS host executor's slots. The slot
+executor is retired, so a candidate the setting routes is refused (Verify A
+Cordoned Candidate): clear the setting rather than set it. Clearing the task's
+doesn't undo its project's `slot_verification`. It works with the daemon
+running or stopped, as `task-execution-mode` does. It prints the task, the
+setting (`null` after a clear), and whether a clear `removed` one.
 
 ```sh
-freesided task-slot-verification -db "$DB" -task "$TASK" -set
 freesided task-slot-verification -db "$DB" -task "$TASK" -clear
 ```
 
 It refuses a task the store doesn't hold and a task whose project binds its
-recipe with no project image, which has no slot, and records nothing then. A
-setting made before the project lost its image moves nothing. The task's
-record shows it as `slot_verification`.
+recipe with no project image, and records nothing then. A setting made before
+the project lost its image routes nothing. The task's record shows it as
+`slot_verification`.
 
 ### Store Instance And Project Settings
 
@@ -4606,25 +4372,23 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   (`repository`, `repository_id`, `commit_sha`, `recipe_digest`) names the
   recipe read from GitHub at the audited live tip on first approval, bound by
   its digest. `agent_image` is what a project onboarded before project images
-  were retired still holds: it is stored and checked as before, but the
-  daemon leaves such a project out (Projects Left Out And The Seed Root). A
-  project sets exactly one of the two, so a set that would leave both set is
-  refused; to switch, clear one, then set the other. A binding is refused
-  with `execution_mode` set to `ward`, since the warded writer ran in the
-  project image, and with `slot_verification` on, since a project with no
-  image has no slot. `freesided onboard -no-image`
-  writes the unset `repository`, `allowed_paths`, `approved_recipe`,
-  `recipe_binding`, and (after activation) `enabled` sections through the
-  same write as `set`. The binding's `repository_id` must match the
-  project's `projects` row, and a run also refuses a binding whose
-  repository is not the `repository` section's or whose `recipe_digest` is
-  not `approved_recipe`. An admission pins the binding by value, and every
-  proof binds the digest of the recipe that verified it, re-checked against
-  approved recipes and recorded default-branch recipes at each use. Every
-  candidate of a served project verifies as
-  cordoned checks using `.freeside/verify.json` read from the
-  daemon-observed default-branch commit that anchors the cycle (Verify A
-  Cordoned Candidate).
+  were retired still holds: it is stored and checked as before, but the daemon
+  leaves such a project out (Projects Left Out And The Seed Root). A project
+  sets exactly one of the two, so a set that would leave both set is refused;
+  to switch, clear one, then set the other. A binding is refused with
+  `execution_mode` set to `ward`, since the warded writer ran in the project
+  image, and with `slot_verification` on, which only a project with an image
+  could have. `freesided onboard -no-image` writes the unset `repository`,
+  `allowed_paths`, `approved_recipe`, `recipe_binding`, and (after activation)
+  `enabled` sections through the same write as `set`. The binding's
+  `repository_id` must match the project's `projects` row, and a run also
+  refuses a binding whose repository is not the `repository` section's or
+  whose `recipe_digest` is not `approved_recipe`. An admission pins the
+  binding by value, and every proof binds the digest of the recipe that
+  verified it, re-checked against approved recipes and recorded default-branch
+  recipes at each use. Every candidate of a served project verifies as
+  cordoned checks using `.freeside/verify.json` read from the daemon-observed
+  default-branch commit that anchors the cycle (Verify A Cordoned Candidate).
 - **`retained_recipes` keeps a replaced recipe's evidence readable.** It
   takes a list of sha256 digests the project approved before, none
   repeated, and refuses an empty list; `-clear` removes it. The store
@@ -4646,15 +4410,13 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   `images` section takes an optional `agent_base` beside `exporter` and
   `review`: the digest-pinned Freeside Claude agent base
   (`images/agent-claude/`). A composition with a recipe binding names it as
-  its image (#3705), and the ward's conformance pass proves it; a
-  cordoned writer's or specifier's run starts no image. A composition with a recipe
-  binding and no `images.agent_base` fails at startup and names the
-  setting, and the `agent_base_image` host check fails when the local
-  image store lacks it. It is not the instance's retired `agent_base`
-  section, which named the repository image upkeep built the base from. A `set`
-  replaces the whole `images` value, so it repeats `exporter` and `review`;
-  a value without the key leaves it unset. `import` copies the file's
-  `images.agent_base` when it has one.
+  its image (#3705), though no run starts it. A composition with a recipe
+  binding and no `images.agent_base` fails at startup and names the setting.
+  The image doesn't have to exist locally. It is not the instance's retired
+  `agent_base` section, which named the repository image upkeep built the base
+  from. A `set` replaces the whole `images` value, so it repeats `exporter`
+  and `review`; a value without the key leaves it unset. `import` copies the
+  file's `images.agent_base` when it has one.
 - **`cordon` and `execution_host_launcher` hold the cordon's flags.**
   `cordon` holds what `-cordon-agent-cli`, `-cordon-agent-cli-sha256`,
   `-cordon-codex-cli`, `-cordon-codex-cli-sha256`, `-cordon-projects`,
@@ -4820,23 +4582,21 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   `cordoned_host_process` runs instead on
   `uncordoned_simulator_host_process` with `simulator` on,
   `uncordoned_desktop_host_process` with `desktop_control` on, or
-  `uncordoned_simulator_desktop_host_process` with both; a warded writer
+  `uncordoned_simulator_desktop_host_process` with both; a task in ward mode
   never moves (Cordoned Launches, Uncordoned Classes). `execution_mode`
   can't name an uncordoned class. `freeside-deputy-settings-v1` has no key
   for either, so `import` sets neither.
-- **`slot_verification` sends cordoned candidates to the slot executor.** It
-  takes `{"enabled": true}` or `{"enabled": false}`, and an unset section
-  reads as off. With it on, the `macos_host` commands of a candidate that
-  would be checked as cordoned launches run on the macOS host executor's
-  slots instead, and the verdict records that class. It moves no other
-  candidate: an uncordoned one still runs only as its own checks (Verify A
-  Cordoned Candidate). One task can have it too (Send A Task's Cordoned
-  Candidates To Slots). It needs a project image, so no served project can
-  have it: a `set` in a project with
-  a `recipe_binding` is refused, so is a binding set while it is on, and a
+- **`slot_verification` routes cordoned candidates to the retired slot
+  executor.** It takes `{"enabled": true}` or `{"enabled": false}`, and an
+  unset section reads as off. With it on, a candidate that would be checked as
+  cordoned launches and has a `macos_host` command to run is refused, because
+  nothing serves the slots any more (Verify A Cordoned Candidate). One task
+  can have it too (Set A Task's Slot Verification). It needs a project image,
+  so no served project can have it: a `set` in a project with a
+  `recipe_binding` is refused, so is a binding set while it is on, and a
   stored record that holds both fails the loader. `import` never sets it.
 - **`cordoned_launches` is retired.** Each host's cordoned count replaced
-  it (#2166; Bound Container Memory), and nothing reads it. A stored
+  it (#2166; Bound Cordoned Launches), and nothing reads it. A stored
   revision still folds and shows, and `-clear` removes it, but `set`
   refuses a value and names `freesided execution-host-count`.
 - **`build`, `image_builds`, and `agent_base` are retired.** They configured
@@ -5142,10 +4902,14 @@ no rig to check here, and the per-project checks are the readiness record's
 **Leftover ward work stops execution.** The daemon starts no containers, so
 it can't finish, recover, or stop work an earlier build ran in one. Every
 start that would run agents first reads the database and the state
-directory. If anything below is left, the start runs no agents, keeps
-serving, and names the first leftover on its card (`ward_work_left`):
+directory. If anything below is left, the start runs no agents and names the
+first leftover (`ward_work_left`). A daemon that runs from its stored settings
+keeps serving and shows it on its card; one whose driver came from flags exits
+with it:
 
 - A ward launch or review without a proven end.
+- A shadow review without a proven end, cordoned or not, since no shadow
+  reviewer is left to follow it.
 - An open memory reservation for container work, a verification's included.
 - A ward review intent that isn't closed, or a ward review's workspace.
 - A task that can still be stopped and that ran or was verified in a
@@ -5153,9 +4917,14 @@ serving, and names the first leftover on its card (`ward_work_left`):
 - An interrupted ward proof under `adapter-conformance/`.
 
 A record that can't be read counts as a leftover. To clear one, finish or stop
-that work with the previous Freeside build, then start this one again. A task
-that already finished can reopen this way: a Stop on it stays unproved, so the
-next start refuses.
+that work with the previous Freeside build, then start this one again. Install
+that build by hand: the update's drain has already lifted by then, so
+`undo-update` refuses.
+
+A task that already ended can become a leftover again, and the next start then
+refuses. A Stop on one that ran or was verified in a container stays unproved.
+A `reattempt` of one opens it again, so submit a new task instead, or abandon
+the reattempt to clear it.
 
 Nothing else about containers holds a start. It reads no container CLI,
 service, or image, whichever vendor reviews. A project that hasn't moved to
@@ -5322,9 +5091,6 @@ fixes. The onboarding guard keeps
 refusing a repository the pass served until the next start, even after
 the project is disabled. A pass that fails before it decides, such as on
 a store read, keeps serving what it served and tries again a minute later.
-
-The start's ward conformance pass leaves no
-project out when it fails: `prod` then serves without a driver (#3802).
 
 **The seed root is instance-wide.** One `seed_root` serves every project.
 A run's base checkout is `<seed-root>/<run ID>`, where the run ID derives
@@ -5648,8 +5414,7 @@ freesided auth add \
 - **`-auth-volume`** names the host entry; no volume is created. A name that
   another identity or any recorded generation already uses refuses, whatever
   its letter case. The command doesn't look for a credential volume of that
-  name, and a launch in the ward would mount one and run on the token it
-  holds, so pick a name no volume on this host has.
+  name.
 - **`-agent-cli` and `-agent-cli-sha256`** pin the CLI that makes the probe.
   Use the pair the `cordon` or `judgment` setting names, so a build already
   audited runs it (Subscription-Backed Daemon Judgments).
@@ -5791,10 +5556,10 @@ warning says to sign in again with `freesided auth re-enroll`. A signed-out
 answer also records that the sign-in lapsed. The daemon
 logs one line when it skips Antigravity discovery.
 
-To keep using a Claude credential volume that already exists, enroll its
-identity with `auth adopt` (below), which records the volume it holds. An enrollment runs nothing until an agent in
-the admitted-agent tree names it and a lineup line selects that agent, or
-the routing policy orders the enrollment.
+A Claude token that only a credential volume holds serves no launch: enroll
+its identity again (Host Claude Token Store). An enrollment runs nothing until
+an agent in the admitted-agent tree names it and a lineup line selects that
+agent, or the routing policy orders the enrollment.
 
 **Prepare a root from a deputy settings file.** `freesided auth prepare -db
 "$DB" [-create] -settings <absolute settings.json> -out <absolute directory>`
@@ -5826,8 +5591,7 @@ root that runs it: the token is stored in one root's state directory, so a
 deputy or second root needs its own `auth add`, with its own `-db` and
 `-state-dir`, before its first start. A root names the identity and that name
 in `agent_tree.second_writer` (Run An Unreleased Build With The Deputy). A
-credential volume an earlier build created still serves every root on the
-host, which records the identity over it at start with no new token.
+credential volume an earlier build created serves no root.
 
 **Antigravity.** The Antigravity CLI (`agy`) holds its own Google sign-in in
 a home directory on each execution host, and every call runs as a cordoned
@@ -6565,23 +6329,19 @@ Each entry is named by the enrollment generation's recorded `AuthStoreVolume`
 and consists of `<name>.token` (the raw token bytes) and `<name>.json` (the
 token's SHA-256 digest plus the verified volume digests observed during
 copy-forward, so both `auth add` token digests and `auth adopt` tree digests
-match). When reading a Claude setup token, `credential.CredentialReader` checks
-the host store first and returns the host copy only when it matches the
-generation's recorded digest. Otherwise it logs the fallback reason, reads and
-verifies the credential volume, copies the verified token forward to the host
-store, and returns it; an unverified volume read is never copied, and a failed
-host write logs a warning without failing the read. Startup model discovery
-reads every enabled Claude setup-token enrollment's current generation, so all
-enabled generations copy forward at daemon start even when discovery fails. A
-daemon with neither a `cordon` nor a `judgment` CLI skips that discovery, so
-its tokens copy forward at their first launch instead.
+match). `credential.CredentialReader` returns a Claude setup token only when
+the host entry matches the generation's recorded digest.
 
-`auth add` writes only the host entry. A launch in the ward mounts the
-credential volume, so it refuses an enrollment that has none, before the
-agent's container starts. Preflight, `probe-lineup`, `auth check-volume`, and
-the credential-integrity probe read the host entry first and need no volume.
-They therefore don't notice a deleted or damaged volume that a launch in the
-ward would still mount; `auth check-volume` without `-state-dir` does.
+**The daemon reads only the host store.** An enrollment whose entry is missing
+or doesn't match can't launch until it's enrolled again. The refusal names the
+enrollment and its generation, the daemon logs each such enrollment at start,
+and the others keep working. A missing entry never marks a credential damaged.
+
+**Some operator commands still read a credential volume.** Preflight,
+`probe-lineup`, and `auth check-volume` read the host entry first and fall back
+to the volume of that name through the digest-pinned exporter image. A token
+found only in a volume passes such a check, yet the daemon can't use it;
+`auth host-tokens`, below, checks the host store itself.
 
 `freesided auth host-tokens -db /path/to/freeside.db -state-dir /path/to/state`
 checks each enabled Claude setup-token enrollment's current generation against
@@ -7034,73 +6794,33 @@ readiness re-entry or a handoff's merge check. A command runs when:
 - **The change set can't rule it out**: the set is empty, or it holds a
   path the daemon can't read as UTF-8.
 
-A rename counts on both sides, since the change set has no rename
-detection. A command that doesn't run reaches no room and no workspace.
-The report keeps its step, in recipe order, with exit code 0 and a
-`not_applicable` object holding a `rule_digest` (the command's `paths` and
-the recipe's `run_all_on`) and a `changes_digest` (the sorted, distinct
-changed paths), so anyone holding the approved recipe and the change set
-can re-derive the skip. A report with no skipped step omits the field and
-keeps its bytes. The outcome is `passed` when every command that ran
-exited zero. A skip assumes the step already passes on the base, so a step
-CI never runs on the base can hide a failure the change didn't cause. The
-published Verification section lists a skipped step as `Not run:`, never
-`Passed:`. A class that only skipped commands name needs no room, so a
-recipe whose `macos_host` commands all skip runs without asking the host
-admission gate (below). Decision record:
-`devlog/2026-11-20-1048-path-scoped-recipe-steps.md`.
+A rename counts on both sides, since the change set has no rename detection. A
+command that doesn't run reaches no room and no workspace. The report keeps
+its step, in recipe order, with exit code 0 and a `not_applicable` object
+holding a `rule_digest` (the command's `paths` and the recipe's `run_all_on`)
+and a `changes_digest` (the sorted, distinct changed paths), so anyone holding
+the approved recipe and the change set can re-derive the skip. A report with
+no skipped step omits the field and keeps its bytes. The outcome is `passed`
+when every command that ran exited zero. A skip assumes the step already
+passes on the base, so a step CI never runs on the base can hide a failure the
+change didn't cause. The published Verification section lists a skipped step
+as `Not run:`, never `Passed:`. A class that only skipped commands name needs
+no room, so a recipe whose `macos_host` commands all skip asks for no host
+room. Decision record: `devlog/2026-11-20-1048-path-scoped-recipe-steps.md`.
 
-**The daemon asks for the executor only when a recipe needs it.** Every
-verification job (a first cycle, a remediation round, a readiness re-entry,
-and a handoff's merge check) reads its recipe first (Verify A Cordoned
-Candidate).
-A recipe with no `macos_host` command that runs against the job's change
-set runs as it always has, and the host admission gate is never asked. A
-recipe with one asks the gate for this job before any command runs. The gate admits the job only when the daemon has an
-executor configured and the job's invocation derives from the task's own run,
-successor, or publication. Under `unattended` it also needs the executor's
-`supports_credential_free_host_verification` declaration and a passed
-conformance record for its current configuration digest. Under `attended_dev`
-the class has no capability floor, so an executor with no passed record is
-admitted, and only the pre-job probe confines each command. An
-admission is logged (`host verification admitted`, with the run, invocation,
-backend, configuration digest, and mode) and writes no durable record; the
-verification report names each step's `room`. A refusal runs nothing and
-takes the outcome of its path:
+**The slot executor serves no command.** A candidate still routed to it is
+refused before any command runs (Verify A Cordoned Candidate). The refusal is
+final for that candidate, so a later pass doesn't try again, and it takes the
+outcome of its path:
 
-| Path | Outcome of a refused executor |
+| Path | Outcome of a candidate routed to the slots |
 | --- | --- |
-| First cycle or remediation round | A failed verification whose evidence starts `Host verification refused:` and names the class and the refusal; it blocks with the ordinary rerun actions |
-| Readiness re-entry | The cycle stops with a reason naming the class and the refusal |
+| First cycle or remediation round | A failed verification whose evidence starts `Host verification refused:` and names the class and the fix; it blocks with the ordinary rerun actions |
+| Readiness re-entry | The cycle stops with a reason naming the class and the fix |
 | Handoff merge check | The handoff stops on the same evidence, and nothing is published |
 
-A shutdown that interrupts the gate's store read, or a transient store or
-host failure under it, retries on a later pass instead of failing the
-verification.
-
-**One reservation covers both rooms.** Each verification job (a first
-cycle, remediation round, readiness re-entry, or handoff merge check) takes
-one verification memory reservation (the project's verification size plus
-one VM overhead) before it reads the recipe, and holds it across every
-command, whichever room runs it; commands in these two rooms run one at a
-time, so a container and a slot command are never live together. The
-executor reserves nothing of its own, and its host processes have no memory cap, so the
-reservation is a budget figure for them, not a limit. Release needs both
-rooms' proofs. The image room's is ward's, over every container of every pass
-of the invocation. The executor writes no records for that proof to read, so
-a pass whose slot returns `macverify.ErrAbsenceUnproven` keeps the
-reservation even when ward proves every container gone, and the verification
-retries. That hold covers the pass alone: the executor never re-inspects a
-quarantined slot, so a later pass whose own proofs pass releases while the
-slot's processes may still run (#3000). An executor with no free slot
-(`macverify.ErrNoFreeSlot`) also retries. A busy one, whose leased slot
-frees, retries quietly. One whose every slot is quarantined serves nothing
-until `freesided` restarts, so the job also raises an `execution_failure`
-notice on the run that names the executor root and the quarantined count and
-offers stop. A later verification of that run whose host command the
-executor does not refuse for quarantined slots supersedes it. Decision records:
-`devlog/2026-11-09-2207-verification-room-selection.md` and
-`devlog/2026-11-11-1218-host-slots-quarantined-notice.md`.
+A shutdown or a store failure that interrupts the pass first retries on a
+later one instead of refusing.
 
 **`-protected-path <class>=<pattern>` widens a protected-path class.** Repeat
 it once per pattern. The class is the trust profile's
@@ -7165,23 +6885,9 @@ affected feature. All automation-authority reads still run; ordinary permission
 errors and incomplete audits still refuse onboarding. Enabling those features
 later changes the audit digest and requires the existing profile reapproval.
 
-After each passed full ward conformance suite, the daemon runs a Claude
-adapter contract suite through the production writer launcher. It reads a
-random challenge, follows a separate instruction challenge, writes an output
-file and summary, and checks the transcript, clean session, provider allowlist,
-and unchanged read-only credential store. Only observed capabilities become
-the adapter's proved set. A missing observation holds writer admission; a
-failed or timed-out run supersedes the prior proof with a failed record.
-Codex review adapters receive no new records; their proof and enforcement
-belong to #1980. Historical records remain in the database.
-
-Each full pass spends one bounded writer launch (at most three minutes) on
-the implementer identity's real subscription. This includes startup with
-`-run-conformance`, each image a scheduled doctor pass (24 hours by
-default) re-proves, one launch per image, and the pass that proves an image
-an attempt selects. The implementer's model, effort, and
-enrolled credential generation are used. Other implementer adapters are
-skipped. No synthetic provider substitutes for this observation.
+The daemon proves each cordoned Claude launch with an adapter contract run
+(Cordoned Launches). Records of the retired ward suite and its warded adapter
+proof remain in the database, and no daemon adds one.
 
 The opt-in live test requires Apple `container` running, the pinned Claude
 2.1.319 agent image, the exporter image, and an existing setup token supplied
@@ -7200,67 +6906,53 @@ The default test run skips it.
 
 `freesided doctor -db <path> -backend-configuration-digest <digest>` reports
 that configuration's config-bound conformance and workspace-handoff
-declaration plus
-checkpoint encryption, checkpoint currency, artifact closure, and restore-test
-age. Pass each current policy digest as a repeatable `-approved-recipe`; the
-same set gates both artifact reconstruction and checkpoint closure. Before
-its first backup pass, the daemon rebuilds any missing effect-proposal
-evidence body from its durable proposal rows, so a store written before
-proposal paths persisted those bodies reaches a healthy closure. Each
-unhealthy dimension converges on one blocking `system_health` item; a later
-healthy pass resolves that item. Production driver mode supplies the
-configuration of every image ward holds a proof, a failed pass, or a pass
-in flight for. Both findings are healthy while at least one tracked
-configuration's newest record covers the floor, and their detail names
-every configuration with its own verdict: one configuration's failed or
-running pass holds only that configuration's attempts, at the store gate,
-never every attempt through a blocking item. With the ward off (Cordoned
-Launches, When The Ward Is Off) the daemon's own pass reports both findings
-healthy, with a detail that says the ward isn't in use, and resolves an item
-an earlier pass opened for them. A one-shot `freesided doctor` still judges
-the digest it is given, so a retired ward digest reads unhealthy and opens
-blocking items that the daemon's next pass resolves. The daemon runs the same composition
-at startup and every 24 hours by
-default (`-doctor-interval` overrides the cadence). The production daemon
-accepts the same repeatable `-approved-recipe` flag and supplies that exact set
-to persistence reconstruction and every scheduled doctor pass. A janitor
-pass in progress serves the last completed pass's coverage (#3215), so
-scheduled conformance's authenticated fetch never meets coverage withdrawn
-mid-pass and cannot terminate the daemon that way. Doctor applies the selected mode's full capability floor; unattended
-health therefore requires the networkless-export and enforced-provider-egress
-proofs in addition to the attended handoff floor. The minimum is per backend
-class, and neither host-side class is held to the configured floor. The
-credential-free macOS verification executor
-(`credential_free_host_verification`, package `internal/macverify`) needs
-only its own `supports_credential_free_host_verification` declaration, earned
-by its own conformance pass, and runs only a run's verification job. The
-class is declared, the daemon builds it from its `-macverify-*` flags and
-places each `macos_host` recipe command on its room (Prove the Executor), and
-doctor does not check it. The cordoned host process
-(`cordoned_host_process`, plan §5.7 Cordoned Runs) needs exactly its four
-`supports_cordoned_*` capabilities under `unattended` (secret denial, launch
-denial, daemon protection, and run-end proof) and none under
-`attended_dev`, and it can claim no other class's capability. A daemon
-with a cordon configured writes its conformance record at every start and
-on every scheduled doctor pass (Cordoned Launches). Every conformance record
-names the execution host it proved, and doctor reports one
-`cordoned_conformance` finding per host in `execution_hosts`, each naming
-the class, the host, its newest cordoned record's outcome, generation,
-configuration digest, and time, and the host's conditions. A host is
-healthy when that record passed and the host isn't in `proof_not_current`.
-The daemon's own host must also hold its pass for the configuration it
-runs now, and is left out when the daemon runs no cordon. The findings are
-report-only: they file no `system_health` item, because a failed cordon
-holds only its own class on its own host, never the ward's writers. The
-daemon's pass supplies the digest; a one-shot doctor takes it as
-`-cordon-configuration-digest`, from the `configuration_digest` field of
-the daemon's log record for its latest pass. Pass `-operating-mode
-unattended -review-configuration-digest <digest>` to a one-shot doctor for an
-unattended daemon. Use the `digest` field from that daemon's startup log record
-whose message is `effective reviewer configuration`; it is computed from the
-same effective review image, model, auth, instruction, and workspace inputs
-that unattended admission enforces. The default mode is `attended_dev`, where
-the review-configuration flag is not required.
+declaration plus checkpoint encryption, checkpoint currency, artifact closure,
+and restore-test age. Pass each current policy digest as a repeatable
+`-approved-recipe`; the same set gates both artifact reconstruction and
+checkpoint closure. Before its first backup pass, the daemon rebuilds any
+missing effect-proposal evidence body from its durable proposal rows, so a
+store written before proposal paths persisted those bodies reaches a healthy
+closure. Each unhealthy dimension converges on one blocking `system_health`
+item; a later healthy pass resolves that item. The daemon's own pass reports
+the ward's `conformance` and `workspace_handoff` findings healthy, with a
+detail that says the ward isn't in use, and resolves an item an earlier pass
+opened for them. A one-shot `freesided doctor` still judges the digest it is
+given, so a retired ward digest reads unhealthy and opens blocking items that
+the daemon's next pass resolves. The daemon runs the same composition at
+startup and every 24 hours by default (`-doctor-interval` overrides the
+cadence). The production daemon accepts the same repeatable `-approved-recipe`
+flag and supplies that exact set to persistence reconstruction and every
+scheduled doctor pass. A janitor pass in progress serves the last completed
+pass's coverage (#3215), so scheduled conformance's authenticated fetch never
+meets coverage withdrawn mid-pass and cannot terminate the daemon that way. A
+one-shot doctor applies the selected mode's full capability floor; an
+`unattended` check therefore requires the networkless-export and
+enforced-provider-egress proofs in addition to the attended handoff floor. The
+minimum is per backend class, and no host-side class is held to the configured
+floor. The cordoned host process (`cordoned_host_process`, plan §5.7 Cordoned
+Runs) needs exactly its four `supports_cordoned_*` capabilities under
+`unattended` (secret denial, launch denial, daemon protection, and run-end
+proof) and none under `attended_dev`, and it can claim no other class's
+capability. A daemon with a cordon configured writes its conformance record at
+every start and on every scheduled doctor pass (Cordoned Launches). Every
+conformance record names the execution host it proved, and doctor reports one
+`cordoned_conformance` finding per host in `execution_hosts`, each naming the
+class, the host, its newest cordoned record's outcome, generation,
+configuration digest, and time, and the host's conditions. A host is healthy
+when that record passed and the host isn't in `proof_not_current`. The
+daemon's own host must also hold its pass for the configuration it runs now,
+and is left out when the daemon runs no cordon. The findings are report-only:
+they file no `system_health` item, because a failed cordon holds only its own
+class on its own host. The daemon's pass supplies the digest; a one-shot
+doctor takes it as `-cordon-configuration-digest`, from the
+`configuration_digest` field of the daemon's log record for its latest pass.
+Pass `-operating-mode unattended -review-configuration-digest <digest>` to a
+one-shot doctor for an unattended daemon. Use the `digest` field from that
+daemon's startup log record whose message is `effective reviewer
+configuration`; it is computed from the same effective review image, model,
+auth, instruction, and workspace inputs that unattended admission enforces.
+The default mode is `attended_dev`, where the review-configuration flag is not
+required.
 
 An unattended daemon composed for a project (the deputy, whose settings name
 the project) also keeps a project readiness record for it (#3205), keyed by
@@ -7340,21 +7032,14 @@ marks, and a corruption finding marks only when a second observation under the
 same hold reports the same digests. One that does not reproduce records no
 mark and is listed in the detail as "corruption finding not reproduced"; a
 truncation both observations report still marks. A store the probe cannot
-observe (a missing volume or file, a runtime failure, a live mutation lease, a
-generation that changed during the observation, two observations that disagree
-on the token's length) is listed in the detail as not checked, with a fixed
-reason code, and the pass continues; the cause goes to the daemon log. The
-probe takes no mutation lease, triggers no refresh, and writes to no store;
-for a Claude setup-token generation whose host store entry matches its
-recorded digest, it checks the host entry and starts no container, and falls
-back to observing the credential volume otherwise. When there is no volume, a
-host entry that is damaged or doesn't match is marked corrupt, and a missing
-one is listed as `store_absent`. Once a generation's host entry matches, the
-pass no longer observes its credential volume, so damage to that volume isn't
-marked even though a warded launch still mounts it; run `freesided auth
-check-volume` without `-state-dir`, which would read the host entry instead,
-to check that the volume still holds a valid setup token (it checks
-readability and token format, not the generation's recorded digest).
+observe (a missing file, a live mutation lease, a generation that changed
+during the observation, two observations that disagree on the token's length)
+is listed in the detail as not checked, with a fixed reason code, and the pass
+continues; the cause goes to the daemon log. The probe takes no mutation
+lease, triggers no refresh, and writes to no store. For a Claude setup-token
+generation it reads only the host store entry and starts no container: an
+entry that is damaged or doesn't match its recorded digest is marked corrupt,
+and a missing one is listed as `store_absent` and never marked.
 
 Unlike the other findings, a marked generation files an `advisory`
 `system_health` item (diagnostic code `credential_integrity`, impairing
@@ -7423,22 +7108,21 @@ A task in a project moved to cordoned execution, whose mode resolves to
 `cordoned`, has its routed and shadow reviews admitted under the cordoned
 class on the daemon's host, and the admission records that class and host;
 every other task's reviews resolve to the ward and are refused (The Retired
-Ward). A cordoned review needs a
-passing conformance row for the reviewer's adapter and the `review` launch
-under the cordon, which the start-time proof writes for the Claude adapter
-and, when the host pins a Codex CLI, for the Codex review adapter (A
-Cordoned Codex Review), and the daemon host's proof of the class. A review
-proof stands, is bound for reuse at the next start, and is left alone by a
-retry when its row proves the capabilities review admission requires:
-`read_tools`, `instruction_delivery`, `structured_output`, and
+Ward). A cordoned review needs a passing conformance row for the reviewer's
+adapter and the `review` launch under the cordon, which the start-time proof
+writes for the Claude adapter and, when the host pins a Codex CLI, for the
+Codex review adapter (A Cordoned Codex Review), and the daemon host's proof of
+the class. A review proof stands, is bound for reuse at the next start, and is
+left alone by a retry when its row proves the capabilities review admission
+requires: `read_tools`, `instruction_delivery`, `structured_output`, and
 `context_severance`. It never needs `mutation_tools`, which the writer
-launches still do (#4787). A cordoned review takes one of the host's
-cordoned places and reserves no ward memory. A routed review refused on any
-of these holds the run (`admission_policy_refused`, `backend_not_conformant`,
-or `cordoned_launch_cap`) until an admission succeeds. A shadow review
-refused for a missing row or proof is abandoned with an advisory
-`shadow_review_refused` item, so the routed review goes on; one refused
-for a full count waits as a capacity refusal does.
+launches still do (#4787). A cordoned review takes one of the host's cordoned
+places. A routed review refused on any of these holds the run
+(`admission_policy_refused`, `backend_not_conformant`, or
+`cordoned_launch_cap`) until an admission succeeds. A shadow review refused
+for a missing row or proof is abandoned with an advisory
+`shadow_review_refused` item, so the routed review goes on; one refused for a
+full count waits as a capacity refusal does.
 
 Every line records its `source`: `submit_task`, `cli_submit`,
 `proposal_start`, or `cli_line_change` for an operator's choice, or `router`
@@ -7649,11 +7333,12 @@ approval covers.
   Verification Executor, because the recipe can't name the job's
   `../source-packages` itself: `verify.ParseRecipe` refuses a `..` path
   segment. For `convergence run` it adds `--disable-sandbox` to the swift
-  commands, and the harness listens on the slot's reserved ports, which the
-  room passes in `FREESIDE_VERIFY_PORTS` (Reserved ports). In a tree
-  without `.git` it compares the generated outputs with a snapshot it takes
-  before regenerating, so it fails a schema change whose committed client is
-  stale, which `api digest` misses when the digest constants were refreshed.
+  commands. The harness listens on the ports in `FREESIDE_VERIFY_PORTS` when
+  that is set, as the retired executor did, and picks its own when it isn't,
+  as in a check. In a tree without `.git` it compares the generated outputs
+  with a snapshot it takes before regenerating, so it fails a schema change
+  whose committed client is stale, which `api digest` misses when the digest
+  constants were refreshed.
   The first command always runs. Every other command carries the
   `paths` of the `select_component` call in `pull-request.yml` that runs
   the same check, without that call's `!` README exclusions or
@@ -7673,15 +7358,9 @@ approval covers.
   rules need a daemon at or after #3408. A changed recipe needs no new
   approval once it is on `main`: each cycle reads the default branch's (Verify
   A Cordoned Candidate).
-- **Prerequisites:** the executor installed and proved on the daemon host
-  (Install the macOS Verification Executor, Prove the Executor), and a Swift
-  cache entry and a Go cache entry for the onboarded commit
-  (`freesided swift-cache populate` and `freesided go-cache populate`;
-  `convergence run` builds the daemon's harness offline from the Go
-  entry).
-  A deputy run names the executor in its stored `macos_verification` section
-  (imported from `macos_verification` in `settings.json`; Run An Unreleased
-  Build With The Deputy); without it the `macos_host` commands fail.
+- **Prerequisites:** a proved cordon on the host that takes the checks. The
+  commands run as cordoned checks (Verify A Cordoned Candidate), not on the
+  retired slot executor, which the measurements below were taken on.
 - **Executor measurements:** all five `macos_host` commands pass as slots
   with networking denied. Measured on 2026-11-12 on the reference host
   (macOS 27.2 build 26B123, Xcode 27.2 build 27B52) at `main`
@@ -7825,10 +7504,8 @@ Stop-And-Start Procedure under Onboard A Second Project.
    again, because the ward is retired, and a candidate bound to the old image
    is refused before it is verified (The Retired Ward).
 
-   Pick the digest-pinned Claude agent base for step 6, and check that
-   `container image inspect <agent base ref>` finds it. Without it in the
-   local store, `prod` starts in step 7 without execution for every
-   project.
+   Pick the digest-pinned Claude agent base reference for step 6. The image
+   doesn't have to exist locally.
 2. **Pause and stop.** `freesided execution pause -db "$DB"` finishes
    running work and returns after `execution pause: released; prod runs
    without execution`. Check again that Freeside has no unfinished task,
@@ -8019,22 +7696,14 @@ must match adoption's, but the scheduled usage collection still calls the
 provider under its credential. Name it in `agent_tree` again, or start on a
 fresh root.
 
-`macos_verification` may be absent too, with the same effect on the
-revision; absent configures no macOS verification executor, as an empty
-`-macverify-root` does, so every `macos_host` recipe command fails. When
-present it is an object whose four keys are all required and set: `root`,
-`slots`, `xcode_build`, and `swift`, the values of `-macverify-root`,
-`-macverify-slots`, `-macverify-xcode-build`, and `-macverify-swift` (Prove
-the Executor). `slots` has no default, unlike the flag: list every slot the
-install created. An optional fifth key, `port_base`, is the value of
-`-macverify-port-base` and defaults to 47000 when omitted (Reserved Ports). An
-empty value, an empty or repeated slot, or a `root` that is not an absolute
-clean path is refused by `settings import`, `settings set`, and `prelaunch`; a
-malformed toolchain token is refused when composing from stored settings, as
-for the flags. A configured executor runs its full conformance pass at every
-stored-settings start, after the ward's, because stored execution runs
-conformance, and a failed pass serves driverless under `host_check_failed`.
-Install the executor first (Install the macOS Verification Executor).
+`macos_verification` may be absent too, with the same effect on the revision.
+It named the retired slot executor's install, and no daemon builds an executor
+from it any more, though its values are still checked. When present it is an
+object whose four keys are all required and set: `root`, `slots`,
+`xcode_build`, and `swift`. An optional fifth key, `port_base`, defaults to
+47000 when omitted. An empty value, an empty or repeated slot, or a `root`
+that is not an absolute clean path is refused by `settings import`, `settings
+set`, and `prelaunch`.
 
 Configured filesystem paths must be absolute and clean: no `.` or `..`
 components, repeated separators, or trailing separator. `prompts.vendor_instructions` cannot be
@@ -8044,7 +7713,7 @@ of the host token entry or container volume, not a host path.
 
 | Group | Keys |
 | --- | --- |
-| top level | `listen`, `seed_root`, `approved_recipe`, the optional `retained_recipes`, `manual_submission_config`, `memory_budget_mib` (positive; Bound Container Memory) |
+| top level | `listen`, `seed_root`, `approved_recipe`, the optional `retained_recipes`, `manual_submission_config`, `memory_budget_mib` (positive; The Container Memory Budget) |
 | `images` | `agent`, `exporter`, `review`, and the optional `agent_base` (a no-image project's specifier image; Store Instance And Project Settings): digest-pinned references |
 | `repository` | `repo`, `repository_id`, `base_ref`, `base_sha`, `allowed_paths`, `checkout`, `project`, and the optional `hand_back_label` and `execution_mode` |
 | `prompts` | `prompt_package`, `specification_prompt_package`, `remediation_prompt_package`, `vendor_instructions` |
@@ -8054,7 +7723,7 @@ of the host token entry or container volume, not a host path.
 | `prod` | `app_state_dir`, `app_credentials_dir`, `installed_daemon` |
 | `timeouts` | `writer_stop`, `writer_stall`: Go durations |
 | `build` | `proxy`, `base_build_ref`, `dns` |
-| `macos_verification` | Optional: `root`, `slots`, `xcode_build`, `swift`, all required when present; `port_base`, optional, defaults to 47000 |
+| `macos_verification` | Optional, and unused (the slot executor is retired): `root`, `slots`, `xcode_build`, `swift`, all required when present; `port_base`, optional, defaults to 47000 |
 | `cordon` | Optional: `agent_cli`, `agent_cli_sha256`, `projects`, and the optional `protected_roots`, `codex_cli`, and `codex_cli_sha256`, as the `cordon` instance section holds them |
 | `execution_host_launcher` | Optional: `socket`, as the `execution_host_launcher` instance section holds it |
 
@@ -8667,16 +8336,6 @@ its lineup line when none resolves.
   unless it resumes before `-until`. A resume inside the window passes
   and is named, because the quota park resumes the work then. It
   predicts nothing from usage counts.
-- **`macos_executor`**, when `macos_verification` is set: fails when the
-  read-only `freesided macverify check` of the install, built from the
-  settings' root, slots, and port base with that command's defaults for
-  the rest, reports an unhealthy piece, or when the latest conformance
-  pass for exactly the configuration the settings build failed. No
-  record, one for another configuration, or an unfinished pass passes
-  with a note, because the deputy's stored-settings start runs the full pass
-  and serves driverless under `host_check_failed` on a broken slot. A slot the
-  executor quarantines mid-window is
-  held only in its memory, so no check sees it.
 
 **The walk.** `first_missing` names the first onboarding step the root
 lacks, with its fix, or is null: `agent_tree` (see The First Start in
@@ -8701,8 +8360,7 @@ an operator-feedback turn) starts at the recorded
 base, however far the tip has moved. A run held before its first
 admission follows the tip until it is admitted. A run stored before runs
 recorded a base takes the base of its earliest admission. An attempt with
-no stored tip holds under `input_unavailable`. Each conformance and adapter
-proof
+no stored tip holds under `input_unavailable`. Each cordoned adapter proof
 seeds its workspace at the tip stored when the pass starts. Every start
 reads the tip and stores it before anything is admitted, so a branch that
 moved or was reset while the daemon was down is not recorded as a new
@@ -8710,28 +8368,7 @@ run's base. A start that cannot read the tip starts at the stored one,
 which the tip watch then corrects, and fails when none is stored, as on a
 fresh root. The daemon takes no `-base-sha`.
 
-Ward holds a proof per image. No project has an image of its own, so the only
-one it proves is `images.agent_base`. Each image yields its own
-conformance configuration, and each configuration is judged by its own
-newest record, so proving one image never retires another's. A start
-restores the proof whose configuration's newest record passed; with
-`-run-conformance` it then proves that image at the tip. An unattended start
-that
-neither restores nor runs any proof fails, unless the ward is off (Cordoned
-Launches, When The Ward Is Off); a start with the ward off restores and runs
-no ward proof. When an attempt selects an
-image ward has no proof of, the daemon runs the full suite on that image
-once, and the attempt holds under `backend_not_conformant` until the pass
-is recorded, while attempts on proven images keep starting. Passes run
-one at a time, the doctor's scheduled pass included. A pass that fails
-holds that image's attempts under `backend_not_conformant` and is retried,
-for that image only, after a backoff of five minutes that doubles to an
-hour. A start on an image with no published proof holds that attempt
-alone, so attempts behind it on proven images still start. An attempt
-admitted under one configuration starts only while the daemon yields that
-configuration for its image.
-
-A new daemon binary or backend setting changes that configuration, so an
+A new daemon binary or cordon setting changes a host's configuration, so an
 unattended attempt recorded before the change would otherwise hold under
 `backend_not_conformant` on every pass. When the stage driver has no
 intent for the attempt, the driver never started it, and the dispatch
@@ -8751,37 +8388,6 @@ the task, ends the wait. The item is released when the attempt's entry is
 marked dispatched and expires when the task's workflow closes. A replay
 refused because no passed proof of the running configuration covers the
 attempt holds until one does and raises no item.
-
-The scheduled pass bounds the proofs ward holds. It keeps the images
-attempts selected or started on since the previous scheduled pass, and
-always the most recently selected one, and re-proves each in its own
-pass under its own memory reservation, except that an image whose last
-pass failed waits out its backoff. A failed re-proof fails the scheduled
-doctor pass, which stops the daemon, only when the round leaves ward no
-published proof. A re-proof that failed only because a command it ran,
-such as `container inspect`, exited nonzero runs once more in the same
-pass after the follower's retry backoff. If that retry fails the same way
-and leaves no published proof, the doctor pass's failure is transient:
-the doctor still files its blocking `conformance` item, the next doctor
-pass proves the image again, and the daemon stops only after three
-consecutive failed doctor passes. A real conformance failure still stops
-it on the first. A re-proof whose suite passed but whose adapter proof ran
-out its budget is not a failed re-proof and never runs again in the pass,
-even when the budget's kill exited a command: the adapter proof alone is
-retried after 5, 10, and 20 minutes, from the round's last adapter proof.
-A retry runs the warded adapter proof again only when that proof didn't
-finish, and each cordoned launch's proof, the writer's and the
-specifier's, while its newest row isn't a full pass (Cordoned Launches).
-Each proof settles on its own: one that passes rechecks the writer roles
-while another is still retried.
-The scheduled pass retires every other proof: it
-records a supersession marker for the image's configuration, so the
-store stops admitting under it and a restart does not restore it, and
-the image proves again when an attempt next selects it or starts on it.
-An attempt admitted under a retired configuration holds under
-`backend_not_conformant` while that configuration's next pass runs. A
-scheduled pass that finds the ward off instead retires every ward proof, and
-no pass or retry runs a ward proof again until the daemon restarts.
 
 `freesided preflight` checks its own `-base-sha`, and
 `prelaunch` passes it `repository.base_sha`. The daemon's runs start at the
@@ -8889,13 +8495,18 @@ otherwise raise. Read the verdicts in the task record's
 
 ### Install the macOS Verification Executor
 
+**The executor is retired.** No daemon runs a job on it, and a candidate still
+routed to it is refused (Verify A Cordoned Candidate). Don't install one; on a
+Mac that has one, `sudo freesided macverify remove` takes it off. The rest of
+this section describes the package and its commands until they're removed.
+
 The credential-free macOS verification executor (`internal/macverify`) runs
 one trusted recipe command per job as an unprivileged slot account on the
 daemon host. Its `Room` is the executor's `verify.Room`. The executor needs
 host state only an administrator can create, so `freesided macverify` installs
 it as a one-shot operator step under `sudo`, like the installers in
-`app/README.md`; the daemon never holds root. A conformance pass earns the
-executor's declaration, and a probe before every command re-checks it (Prove
+`app/README.md`; the daemon never holds root. A conformance pass earned the
+executor's declaration, and a probe before every command re-checked it (Prove
 the Executor).
 
 **Launch path.** `freesided` runs as the operator's LaunchAgent, so it has no
@@ -9058,13 +8669,11 @@ anything off the host stay refused.
 
 - **The rules.** Every port is at least 1024 and below the ephemeral range
   (`sysctl net.inet.ip.portrange.first`, 49152 by default), so the kernel
-  never hands one to an unrelated socket. Install and the daemon both refuse a
-  base that breaks a rule, and the daemon refuses to start when its `-listen`
-  port is a reserved one.
-- **The two bases match.** Install's `-port-base` writes `bin/ports.conf`;
-  the daemon takes its base from `-macverify-port-base` (a deputy's
-  `port_base`). Both default to 47000. The room refuses a job whose prepare
-  reports other ports than the daemon's configuration names. The base and the
+  never hands one to an unrelated socket. Install refuses a base that breaks
+  a rule. No cordon reserves these ports any more.
+- **The two bases match.** Install's `-port-base` writes `bin/ports.conf` and
+  defaults to 47000. The room refuses a job whose prepare
+  reports other ports than its own configuration names. The base and the
   port count are part of the configuration digest.
 - **Nothing else may hold them.** Before each job the room checks each of
   the slot's ports: over TCP it connects on loopback and binds on every other
@@ -9269,38 +8878,13 @@ cache directories under `/private/var/folders` stay too.
 
 #### Prove the Executor
 
-The backend declares `supports_credential_free_host_verification` only after
-a passing conformance pass is durably recorded for its configuration digest
-(the daemon binary, profile, anchor rules, slots, root, toolchain pins, and
-reserved ports).
-`macverify.NewSuite` builds the pass and `Suite.Full` runs it; give it
+No daemon runs this pass; the package's own live tests do. The backend
+declares `supports_credential_free_host_verification` only after a passing
+conformance pass is durably recorded for its configuration digest (the daemon
+binary, profile, anchor rules, slots, root, toolchain pins, and reserved
+ports). `macverify.NewSuite` builds the pass and `Suite.Full` runs it; give it
 `WithConformanceRecorder`, since a pass with no recorder never declares.
 Decision record: `devlog/2026-11-09-1830-macos-conformance-probe.md`.
-
-**Configure the daemon.** `freesided` builds the executor from five flags.
-With no `-macverify-root` it configures none, and the gate refuses every
-`macos_host` job.
-
-| Flag | Value |
-| --- | --- |
-| `-macverify-root` | The installed executor root, such as `/Library/Freeside/macverify`; empty (the default) configures no executor |
-| `-macverify-slots` | The slot account names the install created, comma-separated; default `fvslot1,fvslot2` |
-| `-macverify-xcode-build` | The Xcode build number `xcodebuild -version` prints, such as `17F42`; required with a root |
-| `-macverify-swift` | The `swiftlang-` token `swift --version` prints; required with a root |
-| `-macverify-port-base` | The first reserved port, the install's `-port-base`; default 47000 (Reserved Ports) |
-
-An invalid configuration fails startup. Under `-run-conformance` the daemon
-runs `Suite.Full` with the store's recorder at startup, after the ward's
-suite, and a failed pass fails startup. Otherwise it restores the newest
-`credential_free_host_verification` record when that record passed for the
-current configuration digest. A missing, failed, or stale record does not
-stop startup: the daemon logs that the executor declares nothing. Under
-`unattended`, each `macos_host` job is then refused by name until a pass
-under `-run-conformance`; under `attended_dev`, jobs are still admitted.
-Since the digest names the daemon binary, a rebuilt `freesided` needs a fresh
-pass. `freesided deputy` takes the same five values from its stored
-`macos_verification` section (imported from the `macos_verification` key in
-`settings.json`; Run An Unreleased Build With The Deputy).
 
 **The pass.** Full refuses off macOS and records nothing there. Otherwise it
 first withdraws the declaration and records a `superseded` marker, so a pass
@@ -9419,22 +9003,30 @@ selects none, and `freesided onboard` onboards only without one:
   schedules stay in the database and never run, and an open
   `image_upkeep_host_fault` item is concluded at the next start.
 
-**What an older daemon left on disk is yours to delete.** The daemon neither
-reads nor removes these: image build scratch under
-`<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep`, logs under
-`<state dir>/project-image-logs`, build caches under `<state
-dir>/build-caches`, and each loopback `registry:2` container labeled
-`ai.freeside.project-image.registry-port`. Keep a registry while any setting
-pins an image on its port, such as `images.exporter`. A registry or builder
-still running can hold a memory reservation (Release A Held Daemon
-Reservation).
+**What an older daemon left behind is yours to delete.** The daemon neither
+reads nor removes these:
 
-Work that had already started isn't refused. The daemon still follows,
-cancels, recovers, collects, and drains it, and the records of every
-retired class still read. Only `engine.WithSimulatedWard`, which refuses a
-stage driver that starts real runners, admits the ward, for the scenario
-fakes. The verification rooms aren't launches of an agent and keep their
-own rules (Verify A Cordoned Candidate).
+- **Image builds:** scratch under `<seed-root>/project-image-rebuild` and
+  `<seed-root>/image-upkeep`, logs under `<state dir>/project-image-logs`,
+  build caches under `<state dir>/build-caches`, and each loopback
+  `registry:2` container labeled `ai.freeside.project-image.registry-port`.
+- **Ward scratch:** everything under `<state dir>/ward-scratch`.
+- **Containers, volumes, and networks** of ended ward runs. A volume may hold a
+  credential. Check that the host token store has every Claude enrollment's
+  token (`freesided auth host-tokens`) before you delete a credential volume.
+- **Unnamed ward exports:** a `freeside-handoff-<run>-out-<digits>` directory
+  under `<state dir>/ward-exports` that no handoff journal record names. Keep
+  the rest of `ward-exports`: the daemon still reads a finished ward run's
+  export there, and it writes failure evidence there.
+
+**Work that had already started stops the start.** The daemon can't follow,
+cancel, or recover a ward run, so while one is unfinished it runs no agents
+and names it (Leftover ward work stops execution, under Run The Installed
+Daemon From Its Settings). The records of every retired class still read, and
+a finished ward run's export still loads: the daemon checks it against that
+run's completed journal record and refuses one from any other directory. Only
+`engine.WithSimulatedWard`, which refuses a stage driver that starts real
+runners, admits the ward, for the scenario fakes.
 
 Six seams keep room for another backend class, or a VM one, without a
 rewrite. Each has tests that fail when it closes:
@@ -9467,29 +9059,6 @@ the stage driver port, `devlog/2026-11-24-1005-cordon-stage-port.md`,
 for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`, and,
 for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
 
-- **When The Ward Is Off** (#4722). The ward is off when every served
-  project's authority reads moved to
-  cordoned mode (Read A Project's Move To Cordoned Mode). Otherwise it is in
-  use, as it is when a project's settings are refused or can't be read. The
-  daemon decides at start and again at each scheduled pass, where it counts
-  every project it has served since it started, one disabled since included.
-  Once a running daemon finds the ward off, it stays off until a restart,
-  which decides afresh.
-
-  | Check | Ward in use | Ward off |
-  |---|---|---|
-  | Ward backend suite and warded adapter proof | At start with `-run-conformance`, on each scheduled pass, and when an attempt selects an unproven image | Never |
-  | Cordon conformance and cordoned adapter proofs | By their own rules, below | By the same rules; a scheduled pass also proves again a cordoned launch whose newest row isn't a full pass |
-  | The writer-role check at start | Reads the warded adapter row | Reads the cordoned rows |
-
-  Ward off or in use, an attempt that still needs the ward is refused (The
-  Retired Ward), such as one whose task was admitted before its project's
-  move, or the specifier of a project enabled while the daemon runs, until
-  that project moves. `prod`'s first start after its last
-  project gives up its image still runs the ward checks, because a move is
-  recorded only once that start's cordoned checks pass. Its next scheduled
-  pass retires the ward's proofs, and later starts skip the ward checks.
-  Decision record: `devlog/2026-12-14-1500-ward-off-after-cutover.md`.
 - **A Changed CLI Pin** (#4731, #4830). The cordon pins the agent CLI,
   and the Codex CLI when the section names one, by path and SHA-256. The
   installed daemon runs neither from its vendor's path. `refresh-cordon`
@@ -9918,23 +9487,21 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   driver's lifetime ends and closes first in the session group, so no
   context a shutdown cancels reaches a run.
 - **Admission places writers on the cordon by default.** Every admission
-  resolves the task's mode from the task's `task-execution-mode` setting,
-  then the project's `execution_mode` setting, then cordoned mode
+  resolves the task's mode from the task's `task-execution-mode` setting, then
+  the project's `execution_mode` setting, then cordoned mode
   (`domain.ResolveExecutionMode`), and records it as the admission's
-  `execution_mode`. An implementer or remediator attempt takes its class
-  from that mode. The specifier takes the cordon only in a moved project's
-  cordoned mode, and only on the daemon's host (#4419, below); otherwise
-  it resolves to the ward and is refused (The Retired Ward). Clean
-  verification keeps its own room. A cordoned admission records
-  `cordoned_host_process`, `host_open` whatever egress the run's policy
-  asks for, and a null `image_ref`. Under `unattended` its floor is the
-  cordon's four
-  capabilities and it binds its host's cordon's configuration digest,
-  which the store's proof gate and the start authority re-check against
-  that host; under `attended_dev` it needs none. The attempt is offered on
-  every host whose cordon clears the floor, and the store places it on one
-  (Bound Container Memory). `freesided inspect task` shows the class as
-  each admission's `backend`.
+  `execution_mode`. An implementer or remediator attempt takes its class from
+  that mode. The specifier takes the cordon only in a moved project's cordoned
+  mode, and only on the daemon's host (#4419, below); otherwise it resolves to
+  the ward and is refused (The Retired Ward). A cordoned admission records
+  `cordoned_host_process`, `host_open` whatever egress the run's policy asks
+  for, and a null `image_ref`. Under `unattended` its floor is the cordon's
+  four capabilities and it binds its host's cordon's configuration digest,
+  which the store's proof gate and the start authority re-check against that
+  host; under `attended_dev` it needs none. The attempt is offered on every
+  host whose cordon clears the floor, and the store places it on one (Bound
+  Cordoned Launches). `freesided inspect task` shows the class as each
+  admission's `backend`.
 - **A task's mode only tightens.** A task is in ward mode from the first
   admission that finds its project's or its own setting at `ward`, and it
   stays there: every later admission of the task, in this run or a later
@@ -9975,64 +9542,57 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   file's `cordon` key (Store Instance And Project Settings).
   `scripts/prod-onboard.sh` sets either the section or ward mode on
   `prod`.
-- **The adapter build proves its cordoned writer launch** (#4417). An
-  adapter conformance row names the runner class it was proved under and,
-  for a cordoned row, the one launch it proves. A row stored before rows
-  carried a class reads as a warded row that names no launch. Admission
-  reads the newest row for the launch's class and launch: a warded launch
-  reads the warded rows, and a cordoned or uncordoned writer launch reads
-  the cordoned `implementation` row, the launch implementer and remediator
-  both run. A launch with no row, a failed row, or a row short of its
-  capabilities holds under `agent_launch_coverage`, and a newer row of one
-  class never changes what the other class's launches read. A cordoned
-  launch doesn't need `route_store_contract`, which only the ward's store
-  volumes prove. A daemon that composes a cordon checks each cordoned
-  launch at start with `-run-conformance`, before it admits work: it
-  reuses a launch's passing row when that row still stands, the daemon
-  bound its generation, adapter digest, and proof time to the host that
-  proved it, and that host is still present with the same cordon
-  configuration digest; otherwise it
-  proves the launch again (after a cordon setting change, a CLI or
-  daemon update, a new adapter build, or a failed or missing row) on one
-  subscription its writer selection uses and on one host: its own when that cordon can launch,
-  otherwise the first named host, in id order, that can. The proof takes
-  no ward backend and no project image, reads the setup token as a
-  cordoned launch does, and holds no place on the host. A failed proof,
-  one whose session didn't complete among them, records a failed row,
-  which holds cordoned and uncordoned writers and leaves warded work
-  running. A proof no host could launch records nothing. That proof, one
-  that ran out its 3-minute budget, and one whose run couldn't be released
-  yet are retried on the adapter proof's schedule (after 5, 10, and 20
-  minutes), even while an earlier start's pass still stands, and a
-  conformance pass that proves an image, under either setting of
-  `-run-conformance`, proves the launch again while its newest row isn't
-  a full pass. A subscription's failed proof is recorded even when the
-  next subscription's proof couldn't launch. A named host whose tunnel isn't up yet
-  can't launch, so a daemon with only named hosts may prove at its first
-  retry. The cordoned proof's
-  result never fails an image's pass or delays the recheck that follows a
-  warded proof. Before each launch the daemon writes a recovery record
-  under `<state-dir>/cordon-adapter-conformance/`. When a launch's proof
-  passes on a single host whose configuration digest is known and
-  unchanged across the run, the daemon records that row's generation,
-  adapter digest, proof time, host, and configuration digest in
-  `<state-dir>/cordon-adapter-standing.json` beside the recovery
-  directory; a missing, unreadable, or malformed binding file only
-  causes a proof and never skips one or stops the start. The next start, with
-  or without `-run-conformance`, records a failure for a run a stopped
-  daemon left, then ends and releases that run; a record whose seed isn't
-  directly under the daemon's absolute seed root stops the start instead.
-  A host that stops answering mid-launch gets no row: the proof moves
-  to the next host, and the run is ended at the next pass or retry after
-  its host answers, whether or not the launch is still held. Until then
-  the proof doesn't launch on that host again, so a host that stays
-  unreachable keeps one recovery record, not one per attempt. Each
-  proof's log records, warded or cordoned, go to the daemon's logger and
-  name `runner_class`, `launch` (`class-wide` for the warded proof), and
-  `vendor`. A subscription that falls short logs that alone; a record says
-  admission is held only when the row the proof recorded leaves a launch
-  short of what admission requires, and names it in `held_launches`
-  (#4787). Decision records:
+- **The adapter build proves its cordoned writer launch** (#4417). An adapter
+  conformance row names the runner class it was proved under and, for a
+  cordoned row, the one launch it proves. A row stored before rows carried a
+  class reads as a warded row that names no launch. Admission reads the newest
+  row for the launch's class and launch: a cordoned or uncordoned writer
+  launch reads the cordoned `implementation` row, the launch implementer and
+  remediator both run. A launch with no row, a failed row, or a row short of
+  its capabilities holds under `agent_launch_coverage`, and a newer row of one
+  class never changes what the other class's launches read. A cordoned launch
+  doesn't need `route_store_contract`, which only the retired ward's store
+  volumes proved. A daemon that composes a cordon checks each cordoned launch
+  at start with `-run-conformance`, before it admits work: it reuses a
+  launch's passing row when that row still stands, the daemon bound its
+  generation, adapter digest, and proof time to the host that proved it, and
+  that host is still present with the same cordon configuration digest;
+  otherwise it proves the launch again (after a cordon setting change, a CLI
+  or daemon update, a new adapter build, or a failed or missing row) on one
+  subscription its writer selection uses and on one host: its own when that
+  cordon can launch, otherwise the first named host, in id order, that can.
+  The proof takes no ward backend and no project image, reads the setup token
+  as a cordoned launch does, and holds no place on the host. A failed proof,
+  one whose session didn't complete among them, records a failed row, which
+  holds cordoned and uncordoned writers. A proof no host could launch records
+  nothing. That proof, one that ran out its 3-minute budget, and one whose run
+  couldn't be released yet are retried on the adapter proof's schedule (after
+  5, 10, and 20 minutes), even while an earlier start's pass still stands, and
+  each scheduled conformance pass, under either setting of `-run-conformance`,
+  proves the launch again while its newest row isn't a full pass. A
+  subscription's failed proof is recorded even when the next subscription's
+  proof couldn't launch. A named host whose tunnel isn't up yet can't launch,
+  so a daemon with only named hosts may prove at its first retry. Before each
+  launch the daemon writes a recovery record under
+  `<state-dir>/cordon-adapter-conformance/`. When a launch's proof passes on a
+  single host whose configuration digest is known and unchanged across the
+  run, the daemon records that row's generation, adapter digest, proof time,
+  host, and configuration digest in `<state-dir>/cordon-adapter-standing.json`
+  beside the recovery directory; a missing, unreadable, or malformed binding
+  file only causes a proof and never skips one or stops the start. The next
+  start, with or without `-run-conformance`, records a failure for a run a
+  stopped daemon left, then ends and releases that run; a record whose seed
+  isn't directly under the daemon's absolute seed root stops the start
+  instead. A host that stops answering mid-launch gets no row: the proof moves
+  to the next host, and the run is ended at the next pass or retry after its
+  host answers, whether or not the launch is still held. Until then the proof
+  doesn't launch on that host again, so a host that stays unreachable keeps
+  one recovery record, not one per attempt. Each proof's log records, warded
+  or cordoned, go to the daemon's logger and name `runner_class`, `launch`
+  (`class-wide` for the warded proof), and `vendor`. A subscription that falls
+  short logs that alone; a record says admission is held only when the row the
+  proof recorded leaves a launch short of what admission requires, and names
+  it in `held_launches` (#4787). Decision records:
   `devlog/2026-12-09-2151-cordoned-launch-conformance.md`,
   `devlog/2026-12-10-2258-reuse-standing-cordoned-proofs.md`,
   `devlog/2026-12-16-1005-review-proof-covers-its-launch.md`.
@@ -10123,35 +9683,32 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   ```
 
   The launch runs `codex exec --json --ephemeral` with the reviewer line's
-  model and effort, the prompt on stdin, and the run's checkout as its
-  working directory. It ignores the account's Codex configuration and
-  rules, reads no `AGENTS.md` from the checkout, lists no skill from the
-  checkout or the owner's home (`skills.include_instructions=false`), and
-  turns off apps and web search. Codex's own sandbox is off
-  (`-s danger-full-access`), as the Claude CLI's is: a Seatbelt profile can't be applied inside the cordon's,
+  model and effort, the prompt on stdin, and the run's checkout as its working
+  directory. It ignores the account's Codex configuration and rules, reads no
+  `AGENTS.md` from the checkout, lists no skill from the checkout or the
+  owner's home (`skills.include_instructions=false`), and turns off apps and
+  web search. Codex's own sandbox is off (`-s danger-full-access`), as the
+  Claude CLI's is: a Seatbelt profile can't be applied inside the cordon's,
   and the cordon's profile is what contains the run. `CODEX_HOME` is a
-  directory of the run's own, holding the review's instructions and an
-  inert `auth.json`: the snapshot's account id and expiry under unsigned
-  tokens that no provider accepts. The access-only snapshot itself never
-  reaches a path the run can read while the CLI runs (#407). The daemon
-  stages it in the run's given directory, where the launch's rule file
-  denies it to every process, the CLI included; the supervisor, outside
-  the sandbox, reads and removes it before it starts the CLI, and serves
-  a loopback relay at a random path that the CLI uses as its model
-  provider. The relay accepts only `POST` to `/responses` and
-  `/responses/compact`, adds the snapshot's bearer token and account
-  header, drops cookies both ways, and forwards to
-  `https://chatgpt.com/backend-api/codex`; it refuses everything else,
-  the CLI's token refresh among them. The daemon refreshes the review
-  identity's token under its lease, as a warded review does, and refuses
-  a token that won't last an hour; a staged snapshot a failed start or
-  an interrupted run left is removed at the end or by recovery. The
-  snapshot is bound to the admission: the identity is
-  an enabled OpenAI subscription with an account binding, the
-  enrollment generation is the admitted one and unmarked, the store is
-  the generation's, and the host store's account matches, checked again
-  after any rotation under the lease (`internal/credential`). No Ward
-  package or container runs any of it.
+  directory of the run's own, holding the review's instructions and an inert
+  `auth.json`: the snapshot's account id and expiry under unsigned tokens that
+  no provider accepts. The access-only snapshot itself never reaches a path
+  the run can read while the CLI runs (#407). The daemon stages it in the
+  run's given directory, where the launch's rule file denies it to every
+  process, the CLI included; the supervisor, outside the sandbox, reads and
+  removes it before it starts the CLI, and serves a loopback relay at a random
+  path that the CLI uses as its model provider. The relay accepts only `POST`
+  to `/responses` and `/responses/compact`, adds the snapshot's bearer token
+  and account header, drops cookies both ways, and forwards to
+  `https://chatgpt.com/backend-api/codex`; it refuses everything else, the
+  CLI's token refresh among them. The daemon refreshes the review identity's
+  token under its lease, and refuses a token that won't last an hour; a staged
+  snapshot a failed start or an interrupted run left is removed at the end or
+  by recovery. The snapshot is bound to the admission: the identity is an
+  enabled OpenAI subscription with an account binding, the enrollment
+  generation is the admitted one and unmarked, the store is the generation's,
+  and the host store's account matches, checked again after any rotation under
+  the lease (`internal/credential`).
 
   The rule file alone can't keep a file to the CLI: Codex 0.177.4
   applies an `apply_patch` heredoc that a command tool call carries
@@ -10212,9 +9769,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   checks the real one. Decision record:
   `devlog/2026-12-14-1230-proof-skips-recorded-expiry.md`.
   Without a pin, the proof doesn't run and such a review holds under
-  `agent_launch_coverage`. The row names the adapter, whose build is the
-  warded image's Codex CLI; the cordon's pin is its own binary, so a new
-  pin is proved by the next start, not by an image's pass. Decision
+  `agent_launch_coverage`. The row names the adapter, not the cordon's pinned
+  binary, so a new pin is proved by the next start. Decision
   record: `devlog/2026-12-10-1846-cordoned-codex-review.md`.
 
   With a subscription and a pin, this is the only Codex reviewer. Its review
@@ -10380,7 +9936,7 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   under `unattended` any host where this daemon yields no configuration
   for the class or has no passed proof of it (`proof_not_current`), then
   offers each open host, and the store places the launch among them as it
-  does a cordoned one (Bound Container Memory). The admission records that
+  does a cordoned one (Bound Cordoned Launches). The admission records that
   host, and under `unattended` the host's configuration digest and its
   proof's capabilities. The store refuses an uncordoned admission on a host with no
   record or the daemon owner's account
@@ -10559,26 +10115,25 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
 - **Composition.** With `-driver claude`, `-cordon-agent-cli` and
   `-cordon-agent-cli-sha256` configure the backend (empty configures none),
   with `-cordon-projects`, a repeatable `-cordon-protected-root`, and
-  `-cordon-stall-limit`, `-cordon-end-grace`, and
-  `-cordon-end-proof-timeout`. The installed daemon and a deputy take the
-  first four from the `cordon` section or key instead, and the three
-  durations at the flags' defaults. A path that doesn't exist or can't
-  serve the cordon fails the `cordon` host check, so the installed daemon or
-  a deputy serves driverless under `host_check_failed`. The state directory
-  is always protected and holds the launches under `cordon-runs/`. The daemon's other configured
-  directories (`-seed-root`, `-publication-state-dir`,
-  `-publication-credentials-dir`, `-review-input-root`, and
-  `-macverify-root`) are protected too, since the rules allow what they
-  don't deny, and `-db` must sit inside a protected root. The home and per-user directories come from the user
-  database and `confstr`, never `HOME` or `TMPDIR`; the reserved ports are
-  the macOS verification executor's. The full pass runs at every start,
-  with no restore from an earlier record, and again after the ward's on
-  every scheduled doctor pass, each recorded against the daemon's host. A
-  passed pass logs its configuration digest, the value
-  `freesided doctor -cordon-configuration-digest` takes. A failed pass
-  logs why and leaves the class undeclared; only a record the store didn't
-  take, or a proof condition it couldn't write, stops startup or the
-  scheduled pass.
+  `-cordon-stall-limit`, `-cordon-end-grace`, and `-cordon-end-proof-timeout`.
+  The installed daemon and a deputy take the first four from the `cordon`
+  section or key instead, and the three durations at the flags' defaults. A
+  path that doesn't exist or can't serve the cordon fails the `cordon` host
+  check, so the installed daemon or a deputy serves driverless under
+  `host_check_failed`. The state directory is always protected and holds the
+  launches under `cordon-runs/`. The daemon's other configured directories
+  (`-seed-root`, `-publication-state-dir`, `-publication-credentials-dir`, and
+  `-review-input-root`) are protected too, since the rules allow what they
+  don't deny, and `-db` must sit inside a protected root. The home and
+  per-user directories come from the user database and `confstr`, never `HOME`
+  or `TMPDIR`. No port is reserved: a host that had `macos_verification` set
+  repeats its cordon proof once after the update that ended the reservation.
+  The full pass runs at every start, with no restore from an earlier record,
+  and again on every scheduled doctor pass, each recorded against the daemon's
+  host. A passed pass logs its configuration digest, the value `freesided
+  doctor -cordon-configuration-digest` takes. A failed pass logs why and
+  leaves the class undeclared; only a record the store didn't take, or a proof
+  condition it couldn't write, stops startup or the scheduled pass.
 
 The darwin tests launch the test binary as the fake agent, under the real
 rule file, with a fake home under the test's directory; no default test
@@ -10967,15 +10522,19 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   | An uncordoned writer helped and no warded writer did | uncordoned check | uncordoned check |
   | A project with no project image, an adopted head included | check | check |
   | A run bound to an image in a moved project, the task in cordoned mode, the slot setting off | check | check |
-  | A run bound to an image in a moved project, the task in cordoned mode, the slot setting on | check | slot executor |
+  | A run bound to an image in a moved project, the task in cordoned mode, the slot setting on | check, unless a `macos_host` command also runs | refused, and every other command with it |
 
-  The refused row is The Retired Ward's: no command runs. A project with no
+  The refused image row is The Retired Ward's. The slot setting's is final too:
+  the slot executor is retired, and a candidate never moves to checks by
+  itself, because the setting says an operator didn't want it there. Put the
+  project in cordoned mode, clear its `slot_verification` and the task's, and
+  submit the task again. No command runs in either case. A project with no
   image can't have the slot setting on.
 
   The held row waits under `backend_not_conformant`. The slot setting is the
   project's `slot_verification` or the task's own (Store Instance And
-  Project Settings; Send A Task's Cordoned Candidates To Slots). Each
-  verification reads it, so clearing it sends the next one back to checks.
+  Project Settings; Set A Task's Slot Verification). Each
+  verification reads it, so clearing it sends the next one to checks.
   One that changes rooms first proves every check of its earlier class ended
   and holds until then, so no command of it runs in two rooms at once.
   Settings that current policy refuses hold the verification instead of
@@ -11019,21 +10578,20 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   admits the verification afresh under the ordinary rules, on a host's
   current proof.
 - **Two checks run at once when the host has a place to spare.** A cordoned
-  verification asks for a second place when at least two of its commands
-  apply and all of them run as its checks. The write that admits it grants
-  one only if the chosen host still has a free place after the first and no
-  other live launch waits in the cordoned launch order. An uncordoned launch
-  joins no such order, so one that is waiting doesn't stop the grant. With
-  two places, up to two commands run at once, started in recipe order;
-  without, they run one at a time. The verification never waits for a second
-  place, takes one later, or gives one back early: a restart keeps the stored
-  number, and both free together. The report reads as a serial run's. Once a
-  command fails, no later one starts, earlier ones finish, and a later one
-  still running is canceled and left out, so the report and transcript stay
-  in recipe order and end at the first failing command. Verifications that
-  also use a ward room or the slot executor, and uncordoned ones, keep one
-  place. Two commands that use the same fixed path or port outside their
-  workspaces can now collide.
+  verification asks for a second place when at least two of its commands apply
+  and all of them run as its checks. The write that admits it grants one only
+  if the chosen host still has a free place after the first and no other live
+  launch waits in the cordoned launch order. An uncordoned launch joins no
+  such order, so one that is waiting doesn't stop the grant. With two places,
+  up to two commands run at once, started in recipe order; without, they run
+  one at a time. The verification never waits for a second place, takes one
+  later, or gives one back early: a restart keeps the stored number, and both
+  free together. The report reads as a serial run's. Once a command fails, no
+  later one starts, earlier ones finish, and a later one still running is
+  canceled and left out, so the report and transcript stay in recipe order and
+  end at the first failing command. Uncordoned verifications keep one place.
+  Two commands that use the same fixed path or port outside their workspaces
+  can now collide.
 - **What closes a host to a cordoned check.** Each host is judged alone, so
   one that is closed never holds a check another can take, and the task's
   worktree host, then the least loaded, takes it.
@@ -12071,23 +11629,17 @@ through the one driver:
 
 The lineup also decides which credential the call carries. It is the setup
 token of the line's enrollment: the daemon reads it from the host entry that
-enrollment's current generation names, or from the credential volume of that
-name when no entry matches, and the call record's `credential_source` is
-`enrollment`. A record written before #1426 says `interim_flag`, for a token
-file a flag named then, and still loads. The judgment flags below still
-decide the executable. Nothing compares the `-judgment-claude-sha256` pin
-with the audited build; the operator keeps them the same.
+enrollment's current generation names (Host Claude Token Store), and the call
+record's `credential_source` is `enrollment`. A record written before #1426
+says `interim_flag`, for a token file a flag named then, and still loads. The
+judgment flags below still decide the executable. Nothing compares the
+`-judgment-claude-sha256` pin with the audited build; the operator keeps them
+the same.
 
-The daemon reads the host entry first (Host Claude Token Store). It reads a
-volume the way the credential-integrity probe observes one: the digest-pinned
-exporter image with no network and the volume mounted read-only, under the
-identity's shared read hold, and the container is removed afterwards. It
-reads once for each enrollment generation, keeps
+The daemon reads the entry once for each enrollment generation, keeps
 the token in memory, and reads again after a re-enrollment. A read hands back
-no token when there is neither a matching host entry nor a volume with a token
-file, when the bytes are not
-a setup token, when the store matches neither digest the generation could
-have recorded, when another generation became current, or while a refresh or
+no token when there is no matching host entry, when the bytes are not
+a setup token, when another generation became current, or while a refresh or
 enrollment holds the identity. The role is then unbound, as it is with no
 line: its `judgment_role_unbound` item says the stored credential could not
 be read, and the daemon log line `judgment credential not read` names the
@@ -12096,10 +11648,7 @@ The role's next call reads again, so a repaired store binds a role that is
 still called without a restart. The drift auditor's item holds unattended
 admission, so nothing may call that role again: restart the daemon after
 repairing its store. A role is also unbound while its enrollment's identity
-is disabled, which admission refuses before any read. While a volume read
-runs the token is in a private archive under the daemon user's temporary
-directory; `devlog/2026-10-11-0954-judgment-enrollment-credential.md` records
-how long it stays there and what a killed daemon leaves behind.
+is disabled, which admission refuses before any read.
 
 A role with no admissible line does not run. Each of its sites returns its
 declared fail-safe with the fixed reason `judgment role has no admissible
@@ -12169,22 +11718,22 @@ judgment role as the daemon's startup check will and lists each role in the
 manifest as `admitted`, `off`, or `unbound`. An unbound role fails preflight
 and is named in the check, so a run finds a missing line before it starts
 instead of running every site of that role on its fail-safe. The check reads
-each role's stored credential as the daemon will, so an enrollment with
-neither a matching host entry nor a sound credential volume fails preflight
-too. `freesided settings import` imports `judgment.claude_bin`,
-`judgment.claude_sha256`, and `judgment.publication_author_prompt` into the
-stored `judgment` section, while `freesided auth prepare` passes `judgment`'s
-`model`, `effort`, and `publication_author_prompt` to `auth adopt` as
-`-judgment-model`, `-judgment-effort`, and
-`-judgment-publication-author-prompt` (and passes the `writers` group as
-`-<role>-model` and `-<role>-effort`). On a flag-configured `freesided`
-start, enabled judgments require `-judgment-configuration-digest` from
-successful preflight, and a configuration change between preflight and
+each role's stored credential, so an enrollment with neither a matching host
+entry nor a sound credential volume fails preflight too. It accepts a volume's
+token, which the daemon doesn't. `freesided settings import` imports
+`judgment.claude_bin`, `judgment.claude_sha256`, and
+`judgment.publication_author_prompt` into the stored `judgment` section, while
+`freesided auth prepare` passes `judgment`'s `model`, `effort`, and
+`publication_author_prompt` to `auth adopt` as `-judgment-model`,
+`-judgment-effort`, and `-judgment-publication-author-prompt` (and passes the
+`writers` group as `-<role>-model` and `-<role>-effort`). On a flag-configured
+`freesided` start, enabled judgments require `-judgment-configuration-digest`
+from successful preflight, and a configuration change between preflight and
 startup is refused. On a stored-settings start (`prod` and `freesided
-deputy`), the daemon composes judgments from the stored `judgment` section
-and computes the configuration digest at start with no launch manifest. The
-digest no longer covers a token (#1426) or a model (#1964), so one recorded
-before either change does not match: run preflight again after the upgrade.
+deputy`), the daemon composes judgments from the stored `judgment` section and
+computes the configuration digest at start with no launch manifest. The digest
+no longer covers a token (#1426) or a model (#1964), so one recorded before
+either change does not match: run preflight again after the upgrade.
 
 Before deploying a different native CLI pin, run the protocol probe from
 `daemon/` with `FREESIDE_JUDGMENT_CLI` and
@@ -12254,21 +11803,19 @@ stage, review, verification, and judgment adapters to prove quiescence. An
 attempt has a two-minute wait bound; a timeout records `failed_to_stop` and
 retains WIP. Retries never turn a missing local session into proof of exit.
 
-An attempt with no stage intent, such as one held before its launch, confirms
-only when its stored admission names the warded class and the ward proves it
-launched nothing: the driver holds no intent, pipeline, or recovery of it, and
-the ward holds no handoff record and no container, volume, or network of it,
-its pre-job probe's container included. The proof changes nothing, and a read
-it can't finish is a refusal to retry, never a proof. The missing intent alone
-proves nothing. Every other class (cordoned, uncordoned, and host verification)
-and an attempt with no admission has no such proof, so it makes the Stop
+No attempt with no stage intent, such as one held before its launch, can prove
+it launched nothing, since the missing intent alone proves nothing. A cordoned
+or uncordoned attempt, and one with no admission, therefore makes the Stop
 unprovable: the stop records `failed_to_stop`, logs one line that names the
-reason, and isn't retried in that process. A stop settles that way only when
-nothing left could still clear, judged on an inventory taken after the local
-launch paths ended; while another child's failure may clear, it keeps
-retrying. The engine's next pass after a confirmation retires the attempt's
-held intent and records its canceled outcome, which frees its usage-pool slot
-and memory.
+reason, and isn't retried in that process. Work a retired ward run did, a
+container verification's included, can't be proved ended either: that Stop
+records `failed_to_stop` and keeps retrying, and the next start runs no agents
+until the previous build has finished it (Leftover ward work stops execution).
+A stop settles as unprovable only when nothing left could still clear, judged
+on an inventory taken after the local launch paths ended; while another
+child's failure may clear, it keeps retrying. The engine's next pass after a
+confirmation retires the attempt's held intent and records its canceled
+outcome, which frees its usage-pool slot and memory.
 
 A failed stop attempt is retried with exponential backoff, from one second up
 to 256, and its warning is logged again only when the error changes. The coverage

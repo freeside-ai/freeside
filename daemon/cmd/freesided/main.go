@@ -314,7 +314,7 @@ func main() {
 	agentTreeCommit := flags.String("agent-tree-commit", "",
 		"exact commit of -agent-tree whose tree is read; the working tree is never read")
 	runConformance := flags.Bool("run-conformance", false,
-		"run and durably record the full ward suite for this exact Claude configuration before admission")
+		"prove and durably record each cordoned launch's adapter conformance before admission")
 	cordonBackend := cordon.BackendFlags(flags)
 	executionHostLauncherSocket := flags.String("execution-host-launcher-socket", "",
 		"with -driver claude: absolute path of the host launcher's socket on every named execution host, "+
