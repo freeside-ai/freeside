@@ -350,3 +350,16 @@ func TestUnreadableAdmittedProfileMakesFeedbackUndeliverable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func (p *productionPublicationHarness) startHeadChangeReentry(t *testing.T) (domain.AttentionItem, string) {
+	t.Helper()
+	pushed := p.pushToPullRequest(t, "FOLLOWUP.md", "pushed after readiness\n")
+	superseded, started := p.invalidateReady(t, domain.ReadinessInvalidation{
+		Reason: domain.ReadinessInvalidationHeadChanged, Bound: p.replay.HeadSHA, Observed: pushed,
+	})
+	if !started {
+		t.Fatal("a head change started no re-entry")
+	}
+	p.scriptCleanReview(2, p.baseSHA, pushed)
+	return superseded, pushed
+}

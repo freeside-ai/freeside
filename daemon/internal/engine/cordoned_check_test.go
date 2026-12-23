@@ -81,6 +81,20 @@ func (p *fakeCheckPort) snapshot() (checks []CordonedCheck, recovered, released 
 	return slices.Clone(p.checks), slices.Clone(p.recovered), slices.Clone(p.released)
 }
 
+type hostRoomForTest struct{}
+
+func (hostRoomForTest) Run(context.Context, string, []string) (verify.StepResult, error) {
+	return verify.StepResult{}, nil
+}
+
+func verificationTask(runID domain.RunID, producer domain.InvocationID) productionPublicationTask {
+	return productionPublicationTask{
+		RunID:                 runID,
+		ProducingInvocationID: producer,
+		VerificationID:        productionVerificationInvocationIDForProducer(runID, producer),
+	}
+}
+
 func TestSelectVerificationRoute(t *testing.T) {
 	t.Parallel()
 	runID := domain.RunID("run-1")

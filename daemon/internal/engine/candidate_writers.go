@@ -148,3 +148,19 @@ func selectVerificationRoute(
 	}
 	return routeSlotExecutor, ""
 }
+
+func wardInvocationRole(runID domain.RunID, id domain.InvocationID) (domain.RoleName, bool) {
+	switch {
+	case id == productionInvocationID(runID):
+		return domain.RoleImplementer, true
+	case domain.HasOperatorFeedbackInvocationPrefix(id):
+		return domain.RoleRemediator, true
+	}
+	if _, ok := remediationRoundForInvocation(runID, id); ok {
+		return domain.RoleRemediator, true
+	}
+	if specRun, ok := domain.SpecificationRunIDFromInvocationID(id); ok && specRun == runID {
+		return domain.RoleSpecifier, true
+	}
+	return "", false
+}

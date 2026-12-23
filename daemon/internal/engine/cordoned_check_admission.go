@@ -302,3 +302,24 @@ func clearCheckHold(
 	}
 	return nil
 }
+
+func ownVerificationInvocation(task productionPublicationTask) bool {
+	if task.VerificationID == "" {
+		return false
+	}
+	if task.VerificationID == productionVerificationInvocationIDForProducer(task.RunID, task.ProducingInvocationID) {
+		return true
+	}
+	publication := domain.ProductionPublicationInvocationID(task.RunID)
+	if successor := task.Successor; successor != nil {
+		if successor.RunID != task.RunID {
+			return false
+		}
+		if task.VerificationID == reentryVerificationInvocationID(*successor) &&
+			task.PublicationID == successor.PublicationID() {
+			return true
+		}
+		publication = successor.PublicationID()
+	}
+	return task.PublicationID == publication && task.VerificationID == handoffVerificationInvocationID(task)
+}

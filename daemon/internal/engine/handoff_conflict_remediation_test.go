@@ -163,7 +163,7 @@ func TestHandoffStopsOnAMissingHostExecutorAndANoImageHistoryRecipe(t *testing.T
 		firstLine string
 	}{
 		{
-			"host executor", fmt.Errorf("verify: %w", &hostVerificationUnavailable{refusal: errors.New("no executor")}),
+			"host executor", fmt.Errorf("verify: %w", errSlotExecutorRetired),
 			"Host verification refused: ",
 		},
 		{

@@ -623,9 +623,6 @@ lists only the names resolved against it. Entries are relative to
   and `internal/daemonshell/peer_uid_linux.go` (ask tailscaled for the
   listen addresses only when its socket's peer and file are both root, so
   a cordoned run can't answer in its place),
-  `internal/engine/daemon_memory.go` (its `ListLeft` and `held` set
-  decide which reservation ids reach the start sweep and the operator
-  release),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
   setup token it hands the CLI on its own descriptor, the Codex launch's
   rule file that keeps the access snapshot from every process, the relay
@@ -701,8 +698,6 @@ lists only the names resolved against it. Entries are relative to
   the enrollment generation whose credential it runs on),
   `internal/macverify/` (the host
   verification executor's backend and its declaration),
-  `internal/engine/host_verification_admission.go` (admits a verification
-  job onto the host executor and never a ward role),
   `internal/engine/candidate_writers.go` (the rule that picks, from the
   runs that wrote a candidate, which room verifies each of its commands),
   `internal/engine/cordoned_check_admission.go` (admits a verification to
@@ -783,7 +778,8 @@ lists only the names resolved against it. Entries are relative to
   ward), `cmd/freesided/task_execution_mode.go` (the operator command
   that sets or clears it), `internal/domain/task_slot_verification.go` and
   `internal/store/task_slot_verification.go` (a task's setting that sends
-  its cordoned candidates to the slot executor, validated on every read),
+  its cordoned candidates to the retired slot executor, where they are
+  refused, validated on every read),
   `cmd/freesided/task_slot_verification.go` (the operator command that sets
   or clears it), `internal/admissionauth/`
   (the admission and import authority, which re-checks a recorded
@@ -897,7 +893,8 @@ lists only the names resolved against it. Entries are relative to
   committed publication outcome),
   `internal/engine/production_verification.go` (resolves the cycle's
   default-branch recipe for cordoned checks, records a candidate bound to a
-  project image as refused, runs verification, and stores its verdict),
+  project image or routed to the slot executor as refused, runs verification,
+  and stores its verdict),
   `internal/engine/production_remediation_source.go` (authenticates the
   remediation source tree),
   `internal/engine/production_review_gate.go` (decides whether a reviewed

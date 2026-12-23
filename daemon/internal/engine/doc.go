@@ -40,10 +40,6 @@
 //     ready, applied at submissions and re-entries
 //   - review_admission.go review roles and the admission snapshot a review
 //     runs under
-//   - host_verification_admission.go gate admitting verification jobs onto the
-//     credential-free macOS executor (§5.7)
-//   - host_verification_slots.go notice and retirement when every macOS
-//     executor slot is quarantined
 //   - lost_host.go dispatch of attempts recorded on a host declared lost,
 //     which the driver ends without launching
 //   - cordoned_check_admission.go port running verification commands as
@@ -71,9 +67,6 @@
 //   - specifier_triage.go one-per-task triage call before the specifier's
 //     first admission and the escalated line it writes (§5.13)
 //   - machine_capacity.go launch bounds under the instance memory budget
-//   - daemon_memory.go, daemon_memory_held.go
-//     memory reservations for daemon-owned work (queued ahead of task launches
-//     and released only on proof) and the daemon_memory_held alert
 //   - quota_park.go hold on a parked attempt after a quota-window refusal
 //   - ward_retirement.go refusal of launches, new or recorded, that resolve to
 //     a retired runner class
@@ -187,8 +180,6 @@
 //   - cleanup_timeout.go the bound on verification cleanup
 //   - verification_progress.go the step a running verification started most
 //     recently, kept in memory for display
-//   - verification_memory_held.go end-of-task proof for held verification
-//     reservations, its alert, and operator release
 //   - production_remediation_source.go authenticating a remediation source tree
 //   - production_publication_holds.go publication task run holds and retry
 //     pacing

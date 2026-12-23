@@ -85,26 +85,22 @@ type ProductionReplay struct {
 }
 
 type ProductionPublicationConfig struct {
-	WorkDir                           string
-	VerifyScratchDir                  string
-	Transport                         PublicationTransport
-	Publisher                         *publish.Publisher
-	Artifacts                         ArtifactStore
-	ApprovedRecipes                   map[domain.Digest]bool
-	NewRoom                           func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
-	NewBoundRoom                      func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
-	ProveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
-	ProveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
-	ProveReservationAbsent            func(context.Context, domain.InvocationID) error
-	OpenIssues                        *publish.OpenIssueLister
-	ReviewSource                      exec.ReviewSource
-	ReviewLiveTranscripts             ReviewLiveTranscripts
-	ReviewAdmission                   ReviewAdmitter
-	RemediationPromptPackageDigest    domain.Digest
-	ShadowReviewSource                exec.ReviewSource
-	ShadowReviewConfigurationDigest   domain.Digest
-	ShadowReviewDefaultRate           float64
-	ShadowReviewFailure               func(domain.RunID, int, domain.ReviewFailureClass, error)
+	WorkDir                         string
+	VerifyScratchDir                string
+	Transport                       PublicationTransport
+	Publisher                       *publish.Publisher
+	Artifacts                       ArtifactStore
+	ApprovedRecipes                 map[domain.Digest]bool
+	NewRoom                         func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
+	OpenIssues                      *publish.OpenIssueLister
+	ReviewSource                    exec.ReviewSource
+	ReviewLiveTranscripts           ReviewLiveTranscripts
+	ReviewAdmission                 ReviewAdmitter
+	RemediationPromptPackageDigest  domain.Digest
+	ShadowReviewSource              exec.ReviewSource
+	ShadowReviewConfigurationDigest domain.Digest
+	ShadowReviewDefaultRate         float64
+	ShadowReviewFailure             func(domain.RunID, int, domain.ReviewFailureClass, error)
 
 	ReviewRecovery            func(context.Context) error
 	ReviewConfigurationDigest domain.Digest
@@ -181,79 +177,71 @@ type productionVerificationCheckpoint struct {
 }
 
 type productionPublicationWorkflow struct {
-	launchBound                       runnerio.LaunchBound
-	simulatesWard                     bool
-	logger                            *slog.Logger
-	store                             *store.Store
-	attention                         attentionService
-	workDir                           string
-	verifyScratchDir                  string
-	unremovedScratch                  []error
-	transport                         PublicationTransport
-	publisher                         *publish.Publisher
-	artifacts                         ArtifactStore
-	operatorRecipes                   map[domain.Digest]bool
-	newRoom                           func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
-	newBoundRoom                      func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
-	proveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
-	proveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
-	verificationMu                    sync.Mutex
-	verificationReproved              map[domain.InvocationID]bool
-	verificationHeldAlerts            map[domain.InvocationID]bool
-	proveReservationAbsent            func(context.Context, domain.InvocationID) error
-	readinessGate                     ProjectReadinessGate
-	projectAuthority                  ProjectAuthoritySource
-	hostVerificationRoom              func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
-	cordonedChecks                    CordonedCheckPorts
-	hostChecks                        liveHostChecks
-	admitUncordonedCheck              func(context.Context, productionPublicationTask, domain.RunnerBackendClass, int) (domain.CordonedCheckAdmission, error)
-	admitCordonedCheck                func(context.Context, productionPublicationTask, int, bool) (domain.CordonedCheckAdmission, error)
-	proveCordonedReview               func(context.Context) (store.CordonedReviewProof, error)
-	beginTaskWork                     func(context.Context, domain.RunID) (context.Context, func(), error)
-	claimDispatch                     func(context.Context, domain.RunID) error
-	reviewSource                      exec.ReviewSource
-	reviewLive                        ReviewLiveTranscripts
-	reviewAdmitter                    ReviewAdmitter
-	remediationPromptPackage          domain.Digest
-	validateDelivery                  func(context.Context, exec.StartSpec) error
-	feedbackAdmission                 *admitter
-	shadowReviewSource                exec.ReviewSource
-	findingAdjudicator                findingAdjudicator
-	signet                            *signet.Service
-	inference                         *inference.Client
-	openIssues                        *publish.OpenIssueLister
-	reviewRecovery                    func(context.Context) error
-	reviewRecoveryPending             bool
-	reviewConfigurationDigest         domain.Digest
-	shadowReviewConfigurationDigest   domain.Digest
-	shadowReviewDefaultRate           float64
-	shadowReviewFailure               func(domain.RunID, int, domain.ReviewFailureClass, error)
-	reviewHostInstructions            ReviewHostInstructions
-	holdOnly                          bool
-	recipeReadTimeout                 time.Duration
-	holdRetryInterval                 time.Duration
-	now                               func() time.Time
-	pacingMu                          sync.Mutex
-	holdRetryAfter                    map[string]time.Time
-	successorObservationPending       map[string]int
-	reviewRetryAfter                  map[domain.RunID]time.Time
-	closedObservationMu               sync.Mutex
-	closedPublicationRetry            map[domain.RunID]closedPublicationPace
-	reconcileClosedPublication        func(context.Context, domain.RunID) error
-	holdPace                          observationPace
-	afterVerification                 func() error
-	afterPublication                  func() error
-	afterReady                        func() error
-	afterBlocked                      func() error
-	afterTerminal                     func() error
-	afterTaskLockRelease              func() error
-	transitionHook                    DurableTransitionHook
-	running                           *RunningWork
-	verificationProgress              *VerificationProgress
-	passMu                            sync.Mutex
-	runs                              laneRuns
-	outcomes                          publicationOutcomes
-	launchWaits                       launchWaitKeeper
+	launchBound                     runnerio.LaunchBound
+	simulatesWard                   bool
+	logger                          *slog.Logger
+	store                           *store.Store
+	attention                       attentionService
+	workDir                         string
+	verifyScratchDir                string
+	unremovedScratch                []error
+	transport                       PublicationTransport
+	publisher                       *publish.Publisher
+	artifacts                       ArtifactStore
+	operatorRecipes                 map[domain.Digest]bool
+	newRoom                         func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
+	readinessGate                   ProjectReadinessGate
+	projectAuthority                ProjectAuthoritySource
+	cordonedChecks                  CordonedCheckPorts
+	hostChecks                      liveHostChecks
+	admitUncordonedCheck            func(context.Context, productionPublicationTask, domain.RunnerBackendClass, int) (domain.CordonedCheckAdmission, error)
+	admitCordonedCheck              func(context.Context, productionPublicationTask, int, bool) (domain.CordonedCheckAdmission, error)
+	proveCordonedReview             func(context.Context) (store.CordonedReviewProof, error)
+	beginTaskWork                   func(context.Context, domain.RunID) (context.Context, func(), error)
+	claimDispatch                   func(context.Context, domain.RunID) error
+	reviewSource                    exec.ReviewSource
+	reviewLive                      ReviewLiveTranscripts
+	reviewAdmitter                  ReviewAdmitter
+	remediationPromptPackage        domain.Digest
+	validateDelivery                func(context.Context, exec.StartSpec) error
+	feedbackAdmission               *admitter
+	shadowReviewSource              exec.ReviewSource
+	findingAdjudicator              findingAdjudicator
+	signet                          *signet.Service
+	inference                       *inference.Client
+	openIssues                      *publish.OpenIssueLister
+	reviewRecovery                  func(context.Context) error
+	reviewRecoveryPending           bool
+	reviewConfigurationDigest       domain.Digest
+	shadowReviewConfigurationDigest domain.Digest
+	shadowReviewDefaultRate         float64
+	shadowReviewFailure             func(domain.RunID, int, domain.ReviewFailureClass, error)
+	reviewHostInstructions          ReviewHostInstructions
+	holdOnly                        bool
+	recipeReadTimeout               time.Duration
+	holdRetryInterval               time.Duration
+	now                             func() time.Time
+	pacingMu                        sync.Mutex
+	holdRetryAfter                  map[string]time.Time
+	successorObservationPending     map[string]int
+	reviewRetryAfter                map[domain.RunID]time.Time
+	closedObservationMu             sync.Mutex
+	closedPublicationRetry          map[domain.RunID]closedPublicationPace
+	reconcileClosedPublication      func(context.Context, domain.RunID) error
+	holdPace                        observationPace
+	afterVerification               func() error
+	afterPublication                func() error
+	afterReady                      func() error
+	afterBlocked                    func() error
+	afterTerminal                   func() error
+	afterTaskLockRelease            func() error
+	transitionHook                  DurableTransitionHook
+	running                         *RunningWork
+	verificationProgress            *VerificationProgress
+	passMu                          sync.Mutex
+	runs                            laneRuns
+	outcomes                        publicationOutcomes
+	launchWaits                     launchWaitKeeper
 }
 
 func (w *productionPublicationWorkflow) clock() func() time.Time {
@@ -304,9 +292,6 @@ func newProductionPublicationWorkflow(
 		cfg.ShadowReviewDefaultRate != 0 || cfg.ShadowReviewFailure != nil {
 		return nil, errors.New("partial shadow review configuration")
 	}
-	if cfg.NewBoundRoom != nil && (cfg.ProveVerificationAbsent == nil || cfg.ProveVerificationContainersAbsent == nil) {
-		return nil, errors.New("bound verification rooms need an absence proof")
-	}
 	if strings.TrimSpace(cfg.WorkDir) == "" {
 		return nil, errors.New("empty work directory")
 	}
@@ -349,15 +334,11 @@ func newProductionPublicationWorkflow(
 		transport: cfg.Transport, publisher: cfg.Publisher, artifacts: cfg.Artifacts,
 		operatorRecipes: mapsClone(cfg.ApprovedRecipes),
 		newRoom:         cfg.NewRoom, reviewSource: cfg.ReviewSource, reviewLive: cfg.ReviewLiveTranscripts,
-		reviewAdmitter:                    cfg.ReviewAdmission,
-		newBoundRoom:                      cfg.NewBoundRoom,
-		proveVerificationAbsent:           cfg.ProveVerificationAbsent,
-		proveVerificationContainersAbsent: cfg.ProveVerificationContainersAbsent,
-		proveReservationAbsent:            cfg.ProveReservationAbsent,
-		openIssues:                        cfg.OpenIssues,
-		remediationPromptPackage:          cfg.RemediationPromptPackageDigest,
-		shadowReviewSource:                cfg.ShadowReviewSource,
-		reviewRecovery:                    cfg.ReviewRecovery, reviewRecoveryPending: cfg.ReviewRecovery != nil,
+		reviewAdmitter:           cfg.ReviewAdmission,
+		openIssues:               cfg.OpenIssues,
+		remediationPromptPackage: cfg.RemediationPromptPackageDigest,
+		shadowReviewSource:       cfg.ShadowReviewSource,
+		reviewRecovery:           cfg.ReviewRecovery, reviewRecoveryPending: cfg.ReviewRecovery != nil,
 		reviewConfigurationDigest:       cfg.ReviewConfigurationDigest,
 		shadowReviewConfigurationDigest: cfg.ShadowReviewConfigurationDigest,
 		shadowReviewDefaultRate:         cfg.ShadowReviewDefaultRate,
@@ -547,15 +528,10 @@ func (w *productionPublicationWorkflow) startPass(
 		func(ctx context.Context, p pendingPublicationTask) (productionPublicationResult, error) {
 			return w.advanceTask(ctx, p, releasedWaits)
 		})
-	proofs, err := w.reproveEndedVerificationReservations(ctx, pendingRuns, !pendingUnread)
-	if err != nil {
-		joined = errors.Join(joined, fmt.Errorf("re-prove ended verification reservations: %w", err))
-	}
 	checks, err := w.releaseEndedCordonedChecks(ctx, pendingRuns, !pendingUnread)
 	if err != nil {
 		joined = errors.Join(joined, fmt.Errorf("release ended cordoned checks: %w", err))
 	}
-	started = append(started, proofs...)
 	return append(started, checks...), result, joined
 }
 
@@ -1566,16 +1542,6 @@ func (w *productionPublicationWorkflow) reconcileTask(
 	switch progress {
 	case productionPublicationProgressUnverified:
 		checkpoint, err = w.verifyAndCheckpoint(ctx, task, binding, imported, checkoutDir)
-		if verificationMemoryLimit(err) {
-			if err := w.recordVerificationStopped(ctx, task); err != nil {
-				return productionTaskOutcome{}, err
-			}
-			return w.completeBlockedTask(
-				ctx, task, binding.run, binding.checksOnly(), imported, nil,
-				productionBlockMemoryLimit, productionRerunnableBlockActions,
-				publishBlockHoldReason(domain.HoldVerificationMemoryLimit),
-			)
-		}
 		if err != nil {
 			return productionTaskOutcome{}, err
 		}

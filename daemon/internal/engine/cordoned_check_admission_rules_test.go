@@ -252,3 +252,62 @@ func TestAGrantedCheckClearsOnlyTheLaunchHoldItsOwnInvocationRecorded(t *testing
 		})
 	}
 }
+
+func TestACheckGateAcceptsOnlyTheTasksOwnVerifications(t *testing.T) {
+	t.Parallel()
+	e := &Engine{admission: &admitter{environment: AdmissionEnvironment{OperatingMode: domain.ModeAttendedDev}}}
+	const runID domain.RunID = "run-reentry"
+	firstCycle := verificationTask(runID, productionInvocationID(runID))
+	firstCycle.PublicationID = domain.ProductionPublicationInvocationID(runID)
+	handoffOf := func(task productionPublicationTask) productionPublicationTask {
+		task.VerificationID = handoffVerificationInvocationID(task)
+		return task
+	}
+	successor := reentrySuccessorForTest(productionReadyItemID(runID), domain.ReadinessInvalidationBaseAdvanced)
+	reentry := newReentryTask("project-reentry", successor)
+	rerun := firstCycle
+	rerun.reevaluation = &productionReevaluation{CommandID: "cmd-rerun"}
+	for name, task := range map[string]productionPublicationTask{
+		"first cycle":              firstCycle,
+		"remediation round":        verificationTask(runID, remediationInvocationID(runID, 2)),
+		"operator feedback":        verificationTask(runID, operatorFeedbackInvocationID("cmd-1")),
+		"re-evaluation":            rerun,
+		"re-entry":                 reentry,
+		"handoff of a first cycle": handoffOf(firstCycle),
+		"handoff of a re-entry":    handoffOf(reentry),
+	} {
+		if _, err := e.checkJob(task); err != nil {
+			t.Errorf("%s: checkJob = %v, want accepted", name, err)
+		}
+	}
+
+	otherSuccessor := successor
+	otherSuccessor.RunID = "run-other"
+	otherSuccessor.PredecessorItemID = productionReadyItemID("run-other")
+	otherSuccessor.PriorReviewInvocationID = ProductionReviewInvocationID("run-other", 1)
+	forged := firstCycle
+	forged.VerificationID = "verify-something-else"
+	stolen := reentry
+	stolen.VerificationID = reentryVerificationInvocationID(otherSuccessor)
+	borrowed := reentry
+	borrowed.Successor = &otherSuccessor
+	borrowed.PublicationID = otherSuccessor.PublicationID()
+	borrowed.VerificationID = reentryVerificationInvocationID(otherSuccessor)
+	otherPublication := firstCycle
+	otherPublication.PublicationID = domain.ProductionPublicationInvocationID("run-other")
+	strayPublication := reentry
+	strayPublication.PublicationID = domain.ProductionPublicationInvocationID(runID)
+	for name, task := range map[string]productionPublicationTask{
+		"an underived id":                        forged,
+		"another run's producer":                 verificationTask(runID, productionInvocationID("run-other")),
+		"another run's re-entry id":              stolen,
+		"another run's successor":                borrowed,
+		"another run's successor's handoff":      handoffOf(borrowed),
+		"another publication's handoff":          handoffOf(otherPublication),
+		"re-entry id beside a stray publication": strayPublication,
+	} {
+		if _, err := e.checkJob(task); !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Errorf("%s: checkJob = %v, want ErrParentKeyMismatch", name, err)
+		}
+	}
+}

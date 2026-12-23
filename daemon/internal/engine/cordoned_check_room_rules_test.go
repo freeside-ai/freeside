@@ -326,3 +326,21 @@ func TestAnUnprovenBaseCheckKeepsThePlace(t *testing.T) {
 		t.Fatalf("released %v, want the proven base run released and the place given back", released)
 	}
 }
+
+func TestAWaitingReevaluationKeepsOnlyItsOwnRunsPlaces(t *testing.T) {
+	t.Parallel()
+	f := newCordonedCheckRoomReleaseFixture(t)
+	f.workflow.workDir = t.TempDir()
+	entry := seedReevaluationBoundary(t, f.store, "", "run-waiting-reevaluation", "project-waiting-reevaluation",
+		reevaluationBoundaryCase{action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true})
+	if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, _, err := tx.EnqueueOutbox(t.Context(), entry.IdempotencyKey, entry.Kind, entry.Payload)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.workflow.reconcile(t.Context(), true)
+	if !f.ended(t) {
+		t.Fatal("another run's waiting re-evaluation kept an ended check's place")
+	}
+}

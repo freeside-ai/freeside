@@ -16,7 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 var ErrInvocationLost = errors.New("invocation ended without an accepted result")
@@ -62,8 +61,6 @@ type Engine struct {
 	startedRoots            sync.Map
 	artifacts               ArtifactStore
 	admission               *admitter
-	hostVerification        exec.ConfigurationBoundBackend
-	newHostVerificationRoom func() (verify.Room, error)
 	cordonedChecks          CordonedCheckPorts
 	derive                  AdmissionDerivation
 	projectAuthoritySource  ProjectAuthoritySource
@@ -230,7 +227,6 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 		e.productionPublication.signet = e.signet
 		e.productionPublication.validateDelivery = e.productionDeliveryValidator
 		e.productionPublication.feedbackAdmission = e.admission
-		e.productionPublication.hostVerificationRoom = e.admitHostVerificationRoom
 		e.productionPublication.cordonedChecks = e.cordonedChecks
 		e.productionPublication.admitCordonedCheck = e.admitCordonedCheck
 		e.productionPublication.proveCordonedReview = e.cordonedReviewProof

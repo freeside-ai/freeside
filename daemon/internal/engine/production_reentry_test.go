@@ -15,11 +15,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func reentrySuccessorForTest(
@@ -391,29 +389,8 @@ func TestOnlyImageVerificationIsRefusedOutsideTheSimulatedWard(t *testing.T) {
 	}
 }
 
-func TestReentryStopsOnAVerificationMemoryLimitKill(t *testing.T) {
+func TestAStoredMemoryLimitBlockStillReads(t *testing.T) {
 	t.Parallel()
-	task := newReentryTask("project-reentry", reentrySuccessorForTest(
-		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced))
-	base := task.Successor.Reentry.BaseSHA
-	kill := func(class runnerio.LaunchClass) error {
-		return fmt.Errorf("clean re-entry verification: %w", &ward.MemoryLimitError{
-			Class: class, Size: runnerio.DefaultLaunchSize(class), Cause: errors.New("exited 137"),
-		})
-	}
-	reason, stop := reentryMemoryLimitReason(task, base, kill(runnerio.LaunchVerification))
-	if !stop || !strings.Contains(reason, task.HeadSHA) || !strings.Contains(reason, base) ||
-		!strings.Contains(reason, runnerio.PolicyVerificationMemoryMiB) {
-		t.Errorf("stop = %t, reason = %q", stop, reason)
-	}
-	for _, cause := range []error{
-		nil, kill(runnerio.LaunchWriter), kill(runnerio.LaunchReview), verify.ErrGitPlumbing,
-		productionPublicationRetryableError(errors.New("runtime unavailable")),
-	} {
-		if reason, stop := reentryMemoryLimitReason(task, base, cause); stop || reason != "" {
-			t.Errorf("%v: stop = %t, reason = %q; want no memory-limit stop", cause, stop, reason)
-		}
-	}
 	facts, err := definitivePublishBlockFacts(productionBlockMemoryLimit)
 	if err != nil || facts.HoldReason == nil || *facts.HoldReason != domain.HoldVerificationMemoryLimit ||
 		facts.TrustRule != nil {
