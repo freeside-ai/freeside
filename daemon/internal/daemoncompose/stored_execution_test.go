@@ -535,7 +535,7 @@ func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
 
 	t.Run("refuses both lock and prod gate", func(t *testing.T) {
 		t.Parallel()
-		stateDir, leaseRoot := gateDirs(t)
+		stateDir := gateDir(t)
 		lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 		if err != nil {
 			t.Fatal(err)
@@ -543,7 +543,7 @@ func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
 		defer func() { _ = lock.Close() }()
 		dbPath := openStoredStartDB(t, nil, nil)
 		_, err = Start(t.Context(), nil, baseOptions(t, dbPath, AppAuthority{
-			Lock: lock, Prod: &ProdAuthorityGate{LeaseRoot: leaseRoot},
+			Lock: lock, Prod: true,
 		}))
 		if err == nil || !strings.Contains(err.Error(), "exclusive") {
 			t.Fatalf("both lock and prod: err = %v, want exclusive refusal", err)
@@ -573,7 +573,7 @@ func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			stateDir, _ := gateDirs(t)
+			stateDir := gateDir(t)
 			lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 			if err != nil {
 				t.Fatal(err)
@@ -623,7 +623,7 @@ func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
 
 	t.Run("composes from stored settings and leaves caller lock held on composition failure", func(t *testing.T) {
 		t.Parallel()
-		stateDir, _ := gateDirs(t)
+		stateDir := gateDir(t)
 		lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 		if err != nil {
 			t.Fatal(err)

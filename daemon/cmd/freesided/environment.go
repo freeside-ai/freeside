@@ -10,8 +10,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
@@ -297,7 +295,7 @@ func checkEnvironment(env environment, home string, paths environmentPaths, list
 	exempt := map[string]bool{}
 	if paths.ProdAppAuthority {
 		if env != environmentEphemeral {
-			return fmt.Errorf("-prod-app-authority requires -environment ephemeral, not %s", env)
+			return fmt.Errorf("prod's App authority requires the ephemeral environment, not %s", env)
 		}
 		if err := requireProdAppDirectories(roots[environmentProd], paths); err != nil {
 			return err
@@ -364,7 +362,7 @@ func requireProdAppDirectories(prodRoot string, paths environmentPaths) error {
 		{"publication-credentials-dir", paths.PublicationCredentialsDir, filepath.Join(prodRoot, "credentials")},
 	} {
 		if dir.path == "" {
-			return fmt.Errorf("-prod-app-authority requires -%s %q", dir.flag, dir.want)
+			return fmt.Errorf("using prod's App authority requires %s %q", dir.flag, dir.want)
 		}
 		got, err := os.Stat(dir.path)
 		if err != nil {
@@ -375,7 +373,7 @@ func requireProdAppDirectories(prodRoot string, paths environmentPaths) error {
 			return fmt.Errorf("prod App directory %q: %w", dir.want, err)
 		}
 		if !got.IsDir() || !os.SameFile(got, want) {
-			return fmt.Errorf("-%s %q is not prod's App directory %q; -prod-app-authority accepts only that directory", dir.flag, dir.path, dir.want)
+			return fmt.Errorf("%s %q is not prod's App directory %q, the only one a deputy may use", dir.flag, dir.path, dir.want)
 		}
 	}
 	return nil
@@ -409,25 +407,6 @@ func checkDeputyProdAppAuthority(
 	return checkProdDriverless(ctx, probe, appStateDir)
 }
 
-func checkProdAppAuthority(ctx context.Context, env environment, home, accountHome, rigTokenFile, leaseRoot, prodDaemon string) error {
-	if env != environmentEphemeral {
-		return fmt.Errorf("-prod-app-authority requires -environment ephemeral, not %s", env)
-	}
-	if prodDaemon == "" {
-		return errors.New("-prod-app-authority requires -prod-daemon naming the installed prod daemon")
-	}
-	if err := requireOtherDaemon(prodDaemon); err != nil {
-		return err
-	}
-	if err := authenticateProductionRigLease(rigTokenFile, leaseRoot); err != nil {
-		return err
-	}
-	if err := requireOneProdRoot(home, accountHome); err != nil {
-		return err
-	}
-	return checkProdPublicationFormats(ctx, prodDaemon)
-}
-
 func checkProdDriverless(
 	ctx context.Context,
 	probe func(context.Context, string) (executionMode, bool, error),
@@ -436,39 +415,10 @@ func checkProdDriverless(
 	mode, running, err := probe(ctx, filepath.Join(appStateDir, "freeside.db"))
 	switch {
 	case err != nil:
-		return fmt.Errorf("-prod-app-authority cannot prove prod runs without a driver: %w", err)
+		return fmt.Errorf("deputy cannot prove prod runs without a driver: %w", err)
 	case running && mode != executionDisabled:
-		return fmt.Errorf("-prod-app-authority refuses while prod runs with -driver %s; "+
+		return fmt.Errorf("deputy refuses while prod runs with -driver %s; "+
 			"run freesided execution pause, or stop it", mode)
-	}
-	return nil
-}
-
-func authenticateProductionRigLease(rigTokenFile, leaseRoot string) error {
-	if rigTokenFile == "" {
-		return errors.New("-prod-app-authority requires -rig-token-file naming the live production rig lease")
-	}
-	acquisition, err := daemoncompose.ReadRigAcquisition(rigTokenFile)
-	if err != nil {
-		return err
-	}
-	manifest, err := daemonlock.AuthenticateRig(acquisition.Manifest.Resources.StateRoot, acquisition.Token)
-	if err != nil {
-		return fmt.Errorf("-prod-app-authority requires a live production rig lease: %w", err)
-	}
-	resolvedLeaseRoot, err := filepath.EvalSymlinks(leaseRoot)
-	if err != nil {
-		return fmt.Errorf("resolve production rig lease root %q: %w", leaseRoot, err)
-	}
-	if manifest.Resources.LeaseRoot != resolvedLeaseRoot {
-		return fmt.Errorf("rig lease under %q is not the production rig lease under %q", manifest.Resources.LeaseRoot, resolvedLeaseRoot)
-	}
-	present, err := daemonlock.RigManifestPresent(resolvedLeaseRoot)
-	if err != nil {
-		return fmt.Errorf("check the production rig manifest under %q: %w", resolvedLeaseRoot, err)
-	}
-	if !present {
-		return fmt.Errorf("the production rig lease under %q has no manifest, so prod would not see it", resolvedLeaseRoot)
 	}
 	return nil
 }
@@ -497,14 +447,14 @@ func requireOneProdRoot(home, accountHome string) error {
 	fromAccount := supervisedRoots(accountHome)[environmentProd]
 	homeInfo, err := os.Stat(fromHome)
 	if err != nil {
-		return fmt.Errorf("-prod-app-authority requires prod's root: %w", err)
+		return fmt.Errorf("deputy requires prod's root: %w", err)
 	}
 	accountInfo, err := os.Stat(fromAccount)
 	if err != nil {
-		return fmt.Errorf("-prod-app-authority requires prod's root: %w", err)
+		return fmt.Errorf("deputy requires prod's root: %w", err)
 	}
 	if !os.SameFile(homeInfo, accountInfo) {
-		return fmt.Errorf("$HOME names prod root %q but the account home names %q; -prod-app-authority needs one prod root", fromHome, fromAccount)
+		return fmt.Errorf("$HOME names prod root %q but the account home names %q; deputy needs one prod root", fromHome, fromAccount)
 	}
 	return nil
 }

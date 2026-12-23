@@ -39,7 +39,7 @@ func newCordonedInstallation(t *testing.T) cordonedInstallation {
 	f := cordonedInstallation{
 		adopt: adopt, instructions: filepath.Join(root, "review-instructions.md"),
 		prod: storedProdFixture{
-			root: root, dbPath: adopt.dbPath, appState: filepath.Join(root, "daemon"), leaseRoot: t.TempDir(),
+			root: root, dbPath: adopt.dbPath, appState: filepath.Join(root, "daemon"),
 			logger: slog.New(slog.NewTextHandler(t.Output(), nil)),
 		},
 	}

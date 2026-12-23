@@ -173,7 +173,7 @@ func (c *publishedControlSocket) Publish() error {
 
 func TestStartServesWhileStartChecksRun(t *testing.T) {
 	t.Parallel()
-	stateDir, _ := gateDirs(t)
+	stateDir := gateDir(t)
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 	if err != nil {
 		t.Fatal(err)

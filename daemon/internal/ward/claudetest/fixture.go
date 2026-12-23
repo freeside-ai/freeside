@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
@@ -234,33 +232,11 @@ func RunNetworklessProbe(t *testing.T, input map[string][]byte) []byte {
 	if !strings.Contains(image, "@sha256:") {
 		t.Fatal("a cached digest-pinned image is required")
 	}
-	acquisition, err := os.ReadFile(os.Getenv("FREESIDE_RIG_ACQUISITION")) //nolint:gosec // explicit operator-selected acquisition file for this opt-in probe
-	if err != nil {
-		t.Fatal("read rig acquisition:", err)
-	}
-	var rig struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(acquisition, &rig); err != nil {
-		t.Fatal("decode rig acquisition:", err)
-	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		t.Fatal(err)
 	}
 	name := "freeside-handoff-c" + hex.EncodeToString(random[:])[:31] + "-observer"
-	if _, err := daemonlock.BindRigRuntimeResources(os.Getenv("FREESIDE_STATE_DIR"), rig.Token, []string{name}, nil, nil); err != nil {
-		t.Fatal("register probe resource:", err)
-	}
-	authorization, err := daemonlock.AuthorizeRig(os.Getenv("FREESIDE_STATE_DIR"), rig.Token)
-	if err != nil {
-		t.Fatal("hold probe authorization:", err)
-	}
-	t.Cleanup(func() {
-		if err := authorization.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	bin, err := exec.LookPath("container")
 	if err != nil {
 		t.Fatal(err)

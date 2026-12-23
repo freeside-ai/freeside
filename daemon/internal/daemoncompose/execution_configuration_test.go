@@ -24,10 +24,10 @@ func TestExecutionConfigurationNoticeConverges(t *testing.T) {
 		{state: ExecutionNotConfigured},
 		{state: ExecutionAuthorityInUse},
 		{state: ExecutionAuthorityInUse},
-		{state: ExecutionRigLeasePresent},
+		{state: ExecutionPaused},
 		{state: ExecutionConfigured},
 		{state: ExecutionConfigured},
-		{state: ExecutionRigLeasePresent},
+		{state: ExecutionPaused},
 		{ExecutionSettingsRefused, "the agent image is unset"},
 		{ExecutionSettingsRefused, "the agent image is unset"},
 		{ExecutionSettingsRefused, "the seed root is unset"},
@@ -66,6 +66,37 @@ func TestExecutionConfigurationNoticeConverges(t *testing.T) {
 	}
 	if err := convergeExecutionConfiguration(ctx, st, "", "", nil); err == nil {
 		t.Fatal("zero execution state accepted")
+	}
+}
+
+func TestAnOlderBuildsRigLeaseCardClosesAtTheNextStart(t *testing.T) {
+	t.Parallel()
+	for _, state := range []ExecutionState{ExecutionConfigured, ExecutionAuthorityInUse} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				return putPauseCard(ctx, tx, ExecutionConfigurationItemPrefix, "rig_lease_present",
+					"Agent execution is off: a production rig lease existed.", pauseEpoch)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := convergeExecutionConfiguration(ctx, st, state, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Read(ctx, func(tx *store.ReadTx) error {
+				open, err := tx.ListOpenAttentionItems(ctx, domain.AttentionSystemHealth)
+				for _, item := range open {
+					if item.HealthDiagnostic != nil && item.HealthDiagnostic.Code == "rig_lease_present" {
+						t.Errorf("card %s is still open", item.ID)
+					}
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

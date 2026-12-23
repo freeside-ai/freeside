@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
@@ -238,10 +237,6 @@ func TestRunDeputyStartsWithoutSettingsJSONHoldsLockAndServesDriverless(t *testi
 				if _, err := os.Stat(absent); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("%s was created: %v", absent, err)
 				}
-			}
-			leaseRoot := filepath.Join(f.home, ".freeside", "rig-locks")
-			if present, err := daemonlock.RigManifestPresent(leaseRoot); err != nil || present {
-				t.Fatalf("rig manifest present = %v, %v; deputy must take no rig lease", present, err)
 			}
 			var health systemHealth
 			client, err := newControlClient(f.dbPath)
@@ -516,13 +511,12 @@ func TestDeputyDaemonConfigUsesStoredExecutionAndHeldLock(t *testing.T) {
 	}
 	defer func() { _ = lock.Close() }()
 	cfg := deputyDaemonConfig("/deputy/daemon/freeside.db", "/deputy/daemon", "/prod", "127.0.0.1:7340", 8192, lock, nil)
-	if cfg.Environment != environmentEphemeral || cfg.Claude != nil || cfg.ProdAuthority != nil ||
+	if cfg.Environment != environmentEphemeral || cfg.Claude != nil || cfg.ProdAuthority ||
 		cfg.AuthorityLock != lock || cfg.StoredExecution == nil || cfg.MemoryBudgetMiB != 8192 {
 		t.Fatalf("deputy config = %+v", cfg)
 	}
 	launch := cfg.StoredExecution.Launch
-	if launch.StateDir != "/deputy/daemon" || launch.RigTokenFile != "" ||
-		launch.AppStateDir != "/prod/daemon" || launch.AppCredentialsDir != "/prod/credentials" ||
+	if launch.StateDir != "/deputy/daemon" || launch.AppStateDir != "/prod/daemon" || launch.AppCredentialsDir != "/prod/credentials" ||
 		launch.OperatingMode != domain.ModeUnattended || !launch.RunConformance {
 		t.Fatalf("deputy stored launch = %+v", launch)
 	}

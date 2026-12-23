@@ -137,7 +137,7 @@ func TestCrashLoopRetriesFailedRecoveryAfterResumeInSameProcess(t *testing.T) {
 	third := time.Now().UTC()
 	cfg := config{
 		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
-		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		ProdAuthority:   true,
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
 		startedAt:       third,
 	}
@@ -329,7 +329,7 @@ func TestAHeldDatabaseLockDoesNotRepeatTheStartChecks(t *testing.T) {
 		Logger: slog.New(betweenPassesHandler{
 			Handler: slog.NewTextHandler(io.Discard, nil), onDriverlessRetry: holdLockBriefly,
 		}),
-		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		ProdAuthority:   true,
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
 		seams: daemoncompose.StartSeams{BeforeCompose: func(context.Context, *daemoncompose.Daemon) error {
 			starts++

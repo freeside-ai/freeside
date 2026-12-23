@@ -151,11 +151,11 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	if cfg.AppAuthority.Prod != nil && cfg.AppAuthority.Lock != nil {
+	if cfg.AppAuthority.Prod && cfg.AppAuthority.Lock != nil {
 		return nil, errors.New("app authority: a held lock and prod's gated order are exclusive")
 	}
 	if cfg.StoredExecution != nil && (cfg.Claude != nil ||
-		(cfg.AppAuthority.Prod == nil && cfg.AppAuthority.Lock == nil) || len(cfg.ManualProjects) > 0) {
+		(!cfg.AppAuthority.Prod && cfg.AppAuthority.Lock == nil) || len(cfg.ManualProjects) > 0) {
 		return nil, errors.New("stored execution: needs prod's gated order or a held App authority lock " +
 			"and excludes a configured driver and a manual-submission file, which it reads from the settings")
 	}
@@ -296,12 +296,12 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		gated = stored.state
 	}
 	storedProceeds := cfg.StoredExecution != nil && gated == ""
-	pausable := cfg.AppAuthority.Prod != nil && (cfg.Claude != nil || cfg.StoredExecution != nil)
+	pausable := cfg.AppAuthority.Prod && (cfg.Claude != nil || cfg.StoredExecution != nil)
 	var authorityStateDir string
 	if pausable {
 		authorityStateDir = appStateRoot(cfg)
 	}
-	if cfg.AppAuthority.Prod != nil && (cfg.Claude != nil || storedProceeds) {
+	if cfg.AppAuthority.Prod && (cfg.Claude != nil || storedProceeds) {
 		if authorityLock != nil {
 			return nil, errors.New("app authority: a held lock and prod's gated order are exclusive")
 		}
@@ -313,7 +313,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			gated = ExecutionPaused
 		} else {
 			stateDir := appStateRoot(cfg)
-			gated, authorityLock, err = gateProdAppAuthority(stateDir, cfg.AppAuthority.Prod.LeaseRoot)
+			gated, authorityLock, err = gateProdAppAuthority(stateDir)
 			if err != nil {
 				return nil, err
 			}
@@ -676,7 +676,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	if pausable {
 		waiter := executionPauseWaiter{
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
-			leaseRoot: cfg.AppAuthority.Prod.LeaseRoot, stateDir: authorityStateDir, retryStateDir: retryStateDir,
+			stateDir: authorityStateDir, retryStateDir: retryStateDir,
 			now: nowOrWallClock(cfg.Now), logger: logger,
 		}
 		d.Go(func() {

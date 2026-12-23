@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,14 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
 func TestExporterInputScriptsLive(t *testing.T) {
 	if os.Getenv("FREESIDE_INPUT_SCRIPT_LIVE") != "1" {
-		t.Skip("set FREESIDE_INPUT_SCRIPT_LIVE=1, FREESIDE_WARD_EXPORTER_IMAGE, FREESIDE_RIG_ACQUISITION and FREESIDE_STATE_DIR; requires a held rig and the cached exporter image")
+		t.Skip("set FREESIDE_INPUT_SCRIPT_LIVE=1 and FREESIDE_WARD_EXPORTER_IMAGE; requires the cached exporter image")
 	}
 	image := os.Getenv("FREESIDE_WARD_EXPORTER_IMAGE")
 	if image == "" {
@@ -33,33 +31,11 @@ func TestExporterInputScriptsLive(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("cross-compile ward tests: %v: %s", err, out)
 	}
-	acquisition, err := os.ReadFile(os.Getenv("FREESIDE_RIG_ACQUISITION")) //nolint:gosec // explicit operator-selected acquisition file for this opt-in probe
-	if err != nil {
-		t.Fatal("read rig acquisition:", err)
-	}
-	var rig struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(acquisition, &rig); err != nil {
-		t.Fatal("decode rig acquisition:", err)
-	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		t.Fatal(err)
 	}
 	name := "freeside-handoff-c" + hex.EncodeToString(random[:])[:31] + "-observer"
-	if _, err := daemonlock.BindRigRuntimeResources(os.Getenv("FREESIDE_STATE_DIR"), rig.Token, []string{name}, nil, nil); err != nil {
-		t.Fatal("register probe resource:", err)
-	}
-	authorization, err := daemonlock.AuthorizeRig(os.Getenv("FREESIDE_STATE_DIR"), rig.Token)
-	if err != nil {
-		t.Fatal("hold probe authorization:", err)
-	}
-	t.Cleanup(func() {
-		if err := authorization.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	bin, err := exec.LookPath("container")
 	if err != nil {
 		t.Fatal(err)

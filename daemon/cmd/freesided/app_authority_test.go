@@ -37,13 +37,14 @@ func openTestAuthorityStore(t *testing.T, stateDir string) (*publish.Installatio
 	return publish.NewInstallationAuthorityStore(lock)
 }
 
-func holdAppAuthority(t *testing.T, stateDir string) {
+func holdAppAuthority(t *testing.T, stateDir string) *publish.AuthorityWriterLock {
 	t.Helper()
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lock.Close() })
+	return lock
 }
 
 func TestSetupRefusesWhileAnotherHolderHasTheAppAuthority(t *testing.T) {

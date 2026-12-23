@@ -104,7 +104,6 @@ func checkProjectRecord(record domain.ProjectSettingsRecord) (domain.ProjectSett
 
 type RunLaunch struct {
 	StateDir              string
-	RigTokenFile          string
 	AppStateDir           string
 	AppCredentialsDir     string
 	ProviderEndpoints     []string
@@ -140,7 +139,7 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		RecipeBinding: recipeBinding,
 		ContainerBin:  instance.HostTools.Container, SeedRoot: instance.SeedRoot,
 		WriterStopTimeout: settings.WriterStopTimeout, WriterStallInterval: settings.WriterStallInterval,
-		StateDir: launch.StateDir, RigTokenFile: launch.RigTokenFile,
+		StateDir:                       launch.StateDir,
 		Judgments:                      newJudgmentConfig(instance.Judgment),
 		ProviderEndpoints:              launch.ProviderEndpoints,
 		PromptPackageFile:              instance.Prompts.PromptPackage,

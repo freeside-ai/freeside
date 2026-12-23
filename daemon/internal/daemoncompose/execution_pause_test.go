@@ -164,8 +164,8 @@ func TestExecutionPauseWaiterReleasesOnceNothingRuns(t *testing.T) {
 				defer mu.Unlock()
 				return signet.RestartReadinessResponse{Blockers: blockers}, nil
 			},
-			restart:   func() { restarts.Add(1) },
-			leaseRoot: t.TempDir(), now: time.Now, logger: slog.New(slog.DiscardHandler),
+			restart: func() { restarts.Add(1) },
+			now:     time.Now, logger: slog.New(slog.DiscardHandler),
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -212,16 +212,15 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 		if released, err := releaseExecutionPause(ctx, st, time.Now()); err != nil || !released {
 			t.Fatalf("release = %t, %v", released, err)
 		}
-		stateDir, leaseRoot := gateDirs(t)
-		manifest := filepath.Join(leaseRoot, "production-rig.json")
+		stateDir := gateDir(t)
 		var restarts atomic.Int32
 		waiter := executionPauseWaiter{
 			store: st,
 			readiness: func(context.Context) (signet.RestartReadinessResponse, error) {
 				return signet.RestartReadinessResponse{}, nil
 			},
-			restart:   func() { restarts.Add(1) },
-			leaseRoot: leaseRoot, stateDir: stateDir, now: time.Now, logger: slog.New(slog.DiscardHandler),
+			restart:  func() { restarts.Add(1) },
+			stateDir: stateDir, now: time.Now, logger: slog.New(slog.DiscardHandler),
 		}
 		done := make(chan error, 1)
 		go func() { done <- waiter.run(ctx) }()
@@ -240,40 +239,27 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 		synctest.Sleep(executionPauseInterval)
 		requireUnused("at the hour", 1, 0)
 
-		if err := os.WriteFile(manifest, []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Sleep(executionPauseInterval)
-		requireUnused("with a lease", 0, 1)
-		if err := os.Remove(manifest); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Sleep(executionPauseUnusedAfter - executionPauseInterval)
-		requireUnused("an hour after the lease was last seen, less a tick", 0, 1)
-		synctest.Sleep(executionPauseInterval)
-		requireUnused("an hour after the lease was last seen", 1, 1)
-
 		deputyLock, err := publish.AcquireAuthorityWriterLock(stateDir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		synctest.Sleep(executionPauseInterval)
-		requireUnused("with a deputy holding the App authority writer lock", 0, 2)
+		requireUnused("with a deputy holding the App authority writer lock", 0, 1)
 		synctest.Sleep(2 * executionPauseUnusedAfter)
-		requireUnused("while the deputy still holds the writer lock past an hour", 0, 2)
+		requireUnused("while the deputy still holds the writer lock past an hour", 0, 1)
 		if err := deputyLock.Close(); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Sleep(executionPauseUnusedAfter - executionPauseInterval)
-		requireUnused("an hour after the writer lock was released, less a tick", 0, 2)
+		requireUnused("an hour after the writer lock was released, less a tick", 0, 1)
 		synctest.Sleep(executionPauseInterval)
-		requireUnused("an hour after the writer lock was released", 1, 2)
+		requireUnused("an hour after the writer lock was released", 1, 1)
 
 		if _, err := ResumeExecution(ctx, st, "cli:operator", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Sleep(executionPauseUnusedAfter + executionPauseInterval)
-		requireUnused("after resume", 0, 3)
+		requireUnused("after resume", 0, 2)
 		if got := restarts.Load(); got != 0 {
 			t.Fatalf("restarts = %d, want none", got)
 		}
@@ -287,7 +273,7 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Parallel()
 	newWaiter := func(
-		st *store.Store, leaseRoot, retryStateDir string, restarts *atomic.Int32, logger *slog.Logger,
+		st *store.Store, retryStateDir string, restarts *atomic.Int32, logger *slog.Logger,
 	) executionPauseWaiter {
 		if logger == nil {
 			logger = slog.New(slog.DiscardHandler)
@@ -298,7 +284,6 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 				return signet.RestartReadinessResponse{}, nil
 			},
 			restart:       func() { restarts.Add(1) },
-			leaseRoot:     leaseRoot,
 			stateDir:      retryStateDir,
 			retryStateDir: retryStateDir,
 			now:           time.Now,
@@ -309,7 +294,7 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Run("lock held then freed", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			st := openPauseStore(t)
-			stateDir, leaseRoot := gateDirs(t)
+			stateDir := gateDir(t)
 			holder, err := publish.AcquireAuthorityWriterLock(stateDir)
 			if err != nil {
 				t.Fatal(err)
@@ -318,7 +303,7 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 
 			var restarts atomic.Int32
 			var logs bytes.Buffer
-			waiter := newWaiter(st, leaseRoot, stateDir, &restarts,
+			waiter := newWaiter(st, stateDir, &restarts,
 				slog.New(slog.NewTextHandler(&logs, nil)))
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
@@ -350,52 +335,17 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 		})
 	})
 
-	t.Run("manifest holds back free lock", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			st := openPauseStore(t)
-			stateDir, leaseRoot := gateDirs(t)
-			lease, err := acquireGateTestRig(leaseRoot, os.Getpid())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = lease.Close() }()
-
-			var restarts atomic.Int32
-			waiter := newWaiter(st, leaseRoot, stateDir, &restarts, nil)
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan error, 1)
-			go func() { done <- waiter.run(ctx) }()
-
-			synctest.Sleep(2 * executionPauseInterval)
-			if got := restarts.Load(); got != 0 {
-				t.Fatalf("with manifest present: restarts = %d, want 0", got)
-			}
-			if err := lease.Close(); err != nil {
-				t.Fatal(err)
-			}
-			synctest.Sleep(executionPauseInterval)
-			if got := restarts.Load(); got != 1 {
-				t.Fatalf("after manifest removed: restarts = %d, want 1", got)
-			}
-			requireLockFree(t, stateDir)
-			cancel()
-			if err := <-done; err != nil {
-				t.Fatalf("waiter = %v, want nil on cancel", err)
-			}
-		})
-	})
-
 	t.Run("pause wins over free lock", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			st := openPauseStore(t)
-			stateDir, leaseRoot := gateDirs(t)
+			stateDir := gateDir(t)
 			if err := RequestExecutionPause(t.Context(), st, "cli:operator", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 
 			var restarts atomic.Int32
 			var logs bytes.Buffer
-			waiter := newWaiter(st, leaseRoot, stateDir, &restarts,
+			waiter := newWaiter(st, stateDir, &restarts,
 				slog.New(slog.NewTextHandler(&logs, nil)))
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
@@ -420,13 +370,13 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Run("blocked requested pause holds back free lock", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			st := openPauseStore(t)
-			stateDir, leaseRoot := gateDirs(t)
+			stateDir := gateDir(t)
 			if err := RequestExecutionPause(t.Context(), st, "cli:operator", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 
 			var restarts atomic.Int32
-			waiter := newWaiter(st, leaseRoot, stateDir, &restarts, nil)
+			waiter := newWaiter(st, stateDir, &restarts, nil)
 			waiter.readiness = func(context.Context) (signet.RestartReadinessResponse, error) {
 				return signet.RestartReadinessResponse{
 					Blockers: []domain.RestartBlocker{{Kind: domain.AllRestartBlockerKinds[0], Count: 1}},
@@ -452,7 +402,7 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Run("released pause never retries", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			st := openPauseStore(t)
-			stateDir, leaseRoot := gateDirs(t)
+			stateDir := gateDir(t)
 			if err := RequestExecutionPause(t.Context(), st, "cli:operator", time.Now()); err != nil {
 				t.Fatal(err)
 			}
@@ -461,7 +411,7 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 			}
 
 			var restarts atomic.Int32
-			waiter := newWaiter(st, leaseRoot, stateDir, &restarts, nil)
+			waiter := newWaiter(st, stateDir, &restarts, nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- waiter.run(ctx) }()
@@ -480,11 +430,10 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Run("empty retry state dir never retries", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			st := openPauseStore(t)
-			_, leaseRoot := gateDirs(t)
 
 			var restarts atomic.Int32
 			var logs bytes.Buffer
-			waiter := newWaiter(st, leaseRoot, "", &restarts,
+			waiter := newWaiter(st, "", &restarts,
 				slog.New(slog.NewTextHandler(&logs, nil)))
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
@@ -507,12 +456,12 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 	t.Run("check error warns and keeps running", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			st := openPauseStore(t)
-			stateDir, leaseRoot := gateDirs(t)
+			stateDir := gateDir(t)
 			missingDir := filepath.Join(stateDir, "missing")
 
 			var restarts atomic.Int32
 			var logs bytes.Buffer
-			waiter := newWaiter(st, leaseRoot, missingDir, &restarts,
+			waiter := newWaiter(st, missingDir, &restarts,
 				slog.New(slog.NewTextHandler(&logs, nil)))
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
@@ -609,8 +558,8 @@ func TestExecutionPauseWaiterStopsOnAFailedRead(t *testing.T) {
 			readiness: func(context.Context) (signet.RestartReadinessResponse, error) {
 				return signet.RestartReadinessResponse{}, readErr
 			},
-			restart:   func() { t.Error("restart requested after a failed read") },
-			leaseRoot: t.TempDir(), now: time.Now, logger: slog.New(slog.DiscardHandler),
+			restart: func() { t.Error("restart requested after a failed read") },
+			now:     time.Now, logger: slog.New(slog.DiscardHandler),
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
@@ -620,24 +569,19 @@ func TestExecutionPauseWaiterStopsOnAFailedRead(t *testing.T) {
 	})
 }
 
-func TestExecutionPauseWaiterServesOnWhenTheLeaseRootIsUnreadable(t *testing.T) {
+func TestExecutionPauseWaiterServesOnWhenTheAppStateDirectoryIsMissing(t *testing.T) {
 	t.Parallel()
 	st := openPauseStore(t)
 	releasedPause(t, st)
-	file := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	var log bytes.Buffer
 	waiter := executionPauseWaiter{
-		store:     st,
-		stateDir:  t.TempDir(),
-		leaseRoot: filepath.Join(file, "below"),
-		now:       func() time.Time { return pauseEpoch.Add(2 * executionPauseUnusedAfter) },
-		logger:    slog.New(slog.NewTextHandler(&log, nil)),
+		store:    st,
+		stateDir: filepath.Join(t.TempDir(), "missing"),
+		now:      func() time.Time { return pauseEpoch.Add(2 * executionPauseUnusedAfter) },
+		logger:   slog.New(slog.NewTextHandler(&log, nil)),
 	}
-	leaseSeen := pauseEpoch
-	if message, err := waiter.step(t.Context(), &leaseSeen); err != nil || message != "" {
+	authorityLastUsed := pauseEpoch
+	if message, err := waiter.step(t.Context(), &authorityLastUsed); err != nil || message != "" {
 		t.Fatalf("step = %q, %v; want no restart and no error", message, err)
 	}
 	if !strings.Contains(log.String(), "cannot check whether the App authority is in use") {

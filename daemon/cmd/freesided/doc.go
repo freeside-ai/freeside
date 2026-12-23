@@ -32,13 +32,13 @@
 // # Deputy and App Authority
 //
 // freesided deputy composes from stored settings under a caller-held App
-// authority writer lock, without taking a Ward rig lease or running start-time
-// adoption or preflight. launchd starts prod with the account's own home, so
-// deputy environment checks inspect both $HOME and that home before taking the
-// writer lock, checking prod's formats and driverless state, verifying any
-// stored review.input_root, opening task runtime coverage, concluding legacy
-// deputy-preflight cards, and starting through daemoncompose's stored-execution
-// path; it stops its readiness watch before closing the store.
+// authority writer lock, without running start-time adoption. launchd starts
+// prod with the account's own home, so deputy environment checks inspect both
+// $HOME and that home before taking the writer lock, checking prod's formats
+// and driverless state, verifying any stored review.input_root, opening task
+// runtime coverage, concluding legacy deputy-preflight cards, and starting
+// through daemoncompose's stored-execution path; it stops its readiness watch
+// before closing the store.
 //
 // A Codex login placed in the review store by hand is spent by the first
 // refresh and leaves the reviewer unenrolled, so only enroll-codex creates
@@ -53,12 +53,12 @@
 // adopt and a few deputy paths, so auth prepare can run it against prod's or a
 // deputy's database.
 //
-// A -prod-app-authority run proves the rig lease, one prod root, and prod's
-// state formats before granting the path-check exemption, takes the App
-// authority writer lock, and then probes prod for a driver: a prod holding the
-// lock is refused, while a prod that starts later finds the lease and serves
-// driverless. prod takes the lock in gated order after opening its database
-// and serves driverless rather than exiting when it cannot.
+// The App authority writer lock is what keeps two daemons off one App
+// authority. A deputy takes it before it probes prod for a driver, so a prod
+// that holds the lock refuses the deputy, and a prod that starts later finds
+// the lock held and serves driverless. prod takes the lock in gated order after
+// opening its database and serves driverless rather than exiting when it
+// cannot.
 //
 // # Submission
 //

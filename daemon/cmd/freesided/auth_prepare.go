@@ -22,7 +22,6 @@ type deputyPaths struct {
 	StateRoot   string
 	Settings    string
 	DB          string
-	Acquisition string
 	Patch       string
 	AdoptReport string
 	AdoptLog    string
@@ -34,7 +33,6 @@ func newDeputyPaths(stateRoot string) deputyPaths {
 		StateRoot:   stateRoot,
 		Settings:    filepath.Join(stateRoot, "settings.json"),
 		DB:          filepath.Join(stateRoot, "freeside.db"),
-		Acquisition: filepath.Join(stateRoot, "rig-acquisition.json"),
 		Patch:       filepath.Join(stateRoot, "agent-tree.patch"),
 		AdoptReport: filepath.Join(stateRoot, "auth-adopt.json"),
 		AdoptLog:    filepath.Join(stateRoot, "auth-adopt.log"),

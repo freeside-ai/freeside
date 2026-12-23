@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -89,9 +88,6 @@ func parseExecutionCommand(args []string, stderr io.Writer) (executionPauseComma
 }
 
 func runExecutionCommand(ctx context.Context, cfg executionPauseCommandConfig, stdout, stderr io.Writer) error {
-	if cfg.Action == executionPauseResume {
-		defer noteRigLease(stderr)
-	}
 	handle, client, err := openCommandStore(ctx, cfg.DBPath, store.Options{}, storeExisting)
 	if err != nil {
 		return fmt.Errorf("execution %s: %w", cfg.Action, err)
@@ -198,17 +194,6 @@ func resumeExecutionOffline(ctx context.Context, st *store.Store, stdout io.Writ
 		_, err = fmt.Fprintln(stdout, "execution resume: no pause was in force")
 	}
 	return err
-}
-
-func noteRigLease(stderr io.Writer) {
-	root, err := daemonlock.DefaultRigLeaseRoot()
-	if err != nil {
-		return
-	}
-	if present, err := daemonlock.RigManifestPresent(root); err == nil && present {
-		_, _ = fmt.Fprintln(stderr, "execution resume: a production rig lease exists, so prod comes back without "+
-			"execution; once the lease holder ends, or after freesided rig recover for a stale lease, resume again")
-	}
 }
 
 func (p *pairingControl) registerExecutionPauseRoute(mux *http.ServeMux, control *daemoncompose.ExecutionPauseControl) {

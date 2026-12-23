@@ -64,10 +64,8 @@ lists only the names resolved against it. Entries are relative to
   that forward trusts, and prints the daemon's public key), and
   `cmd/freeside-launcher-build/` (computes the launcher build hash that
   decides which host launchers the daemon treats as its own build).
-- **Rig cleanup namespace:** `internal/wardname/` (the one definition of
-  the runtime names rig cleanup and stale recovery may act on),
-  and `internal/daemonlock/rig.go` (admits a bound name only through those
-  patterns).
+- **Retired ward's runtime namespace:** `internal/wardname/` (the one
+  definition of the runtime names ward creates and cleans up).
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
   `internal/acp/` (decides which of an Antigravity session's calls run, and

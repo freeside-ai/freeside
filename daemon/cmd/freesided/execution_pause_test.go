@@ -20,14 +20,14 @@ import (
 )
 
 type pausableProd struct {
-	dbPath, stateDir, leaseRoot string
+	dbPath, stateDir string
 }
 
-func newPausableProd(t *testing.T, leaseRoot string) pausableProd {
+func newPausableProd(t *testing.T) pausableProd {
 	t.Helper()
 	root := t.TempDir()
 	p := pausableProd{
-		dbPath: filepath.Join(root, "freeside.db"), stateDir: filepath.Join(root, "app-state"), leaseRoot: leaseRoot,
+		dbPath: filepath.Join(root, "freeside.db"), stateDir: filepath.Join(root, "app-state"),
 	}
 	if err := os.Mkdir(p.stateDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func (p pausableProd) start(t *testing.T) *daemon {
 	h, err := run(t.Context(), nil, config{
 		Environment: environmentProd, DBPath: p.dbPath, ListenAddr: "127.0.0.1:0",
 		Claude:        &daemoncompose.ClaudeDriverConfig{StateRoot: p.stateDir},
-		ProdAuthority: &daemoncompose.ProdAuthorityGate{LeaseRoot: p.leaseRoot},
+		ProdAuthority: true,
 	})
 	if err != nil {
 		t.Fatalf("prod did not start: %v", err)
@@ -123,11 +123,11 @@ func execution(t *testing.T, dbPath string, action executionPauseAction) (stdout
 
 func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	t.Parallel()
-	lease, leaseRoot, _ := acquireTestRig(t)
-	p := newPausableProd(t, leaseRoot)
+	p := newPausableProd(t)
+	deputy := holdAppAuthority(t, p.stateDir)
 
 	h := p.start(t)
-	requireOnlyDriverlessCard(t, h, "rig_lease_present", false)
+	requireOnlyDriverlessCard(t, h, "app_authority_in_use", false)
 	stdout, _ := execution(t, p.dbPath, executionPauseRequest)
 	if !strings.Contains(stdout, `"state":"released"`) {
 		t.Fatalf("pause output %q never reported the release", stdout)
@@ -135,7 +135,7 @@ func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	requireRestartRequested(t, h)
 	closeDaemon(t, h)
 
-	if err := lease.Close(); err != nil {
+	if err := deputy.Close(); err != nil {
 		t.Fatal(err)
 	}
 	h = p.start(t)
@@ -154,11 +154,7 @@ func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 	requireRestartRequested(t, h)
 	closeDaemon(t, h)
 
-	deputy, err := publish.AcquireAuthorityWriterLock(p.stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = deputy.Close() }()
+	deputy = holdAppAuthority(t, p.stateDir)
 	h = p.start(t)
 	defer closeDaemon(t, h)
 	requireOnlyDriverlessCard(t, h, "app_authority_in_use", false)
@@ -171,8 +167,8 @@ func TestExecutionPauseHandsTheAuthorityToADeputy(t *testing.T) {
 
 func TestExecutionPauseResumesOffline(t *testing.T) {
 	t.Parallel()
-	lease, leaseRoot, _ := acquireTestRig(t)
-	p := newPausableProd(t, leaseRoot)
+	p := newPausableProd(t)
+	holdAppAuthority(t, p.stateDir)
 	ctx := t.Context()
 	st, err := store.OpenExisting(ctx, p.dbPath, store.Options{})
 	if err != nil {
@@ -202,11 +198,7 @@ func TestExecutionPauseResumesOffline(t *testing.T) {
 	}
 	h := p.start(t)
 	defer closeDaemon(t, h)
-	requireOnlyDriverlessCard(t, h, "rig_lease_present", false)
-	if err := lease.Close(); err != nil {
-		t.Fatal(err)
-	}
-	requireLockFree(t, p.stateDir)
+	requireOnlyDriverlessCard(t, h, "app_authority_in_use", false)
 	requireNoRestartRequested(t, h, 7*time.Second)
 }
 
@@ -259,11 +251,11 @@ func requireLockFree(t *testing.T, stateDir string) {
 
 func TestExecutionPauseFailedStartReleasesTheLock(t *testing.T) {
 	t.Parallel()
-	p := newPausableProd(t, t.TempDir())
+	p := newPausableProd(t)
 	h, err := run(t.Context(), nil, config{
 		Environment: environmentProd, DBPath: p.dbPath, ListenAddr: "127.0.0.1:0",
 		Claude:        &daemoncompose.ClaudeDriverConfig{StateRoot: p.stateDir},
-		ProdAuthority: &daemoncompose.ProdAuthorityGate{LeaseRoot: p.leaseRoot},
+		ProdAuthority: true,
 	})
 	if err == nil {
 		closeDaemon(t, h)
@@ -274,8 +266,8 @@ func TestExecutionPauseFailedStartReleasesTheLock(t *testing.T) {
 
 func TestExecutionStatusLeavesNoPauseBehind(t *testing.T) {
 	t.Parallel()
-	_, leaseRoot, _ := acquireTestRig(t)
-	p := newPausableProd(t, leaseRoot)
+	p := newPausableProd(t)
+	holdAppAuthority(t, p.stateDir)
 	h := p.start(t)
 	defer closeDaemon(t, h)
 	for range 2 {

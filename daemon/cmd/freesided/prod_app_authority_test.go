@@ -2,16 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
@@ -77,12 +73,12 @@ func TestProdAppAuthorityAcceptsOnlyProdAppDirectories(t *testing.T) {
 			p.PublicationCredentialsDir = filepath.Join(devRoot, "credentials")
 		}, "not prod's App directory"},
 		{"copy outside the root", environmentEphemeral, func(p *environmentPaths) { p.PublicationStateDir = copyOutside }, "not prod's App directory"},
-		{"state without credentials", environmentEphemeral, func(p *environmentPaths) { p.PublicationCredentialsDir = "" }, "-publication-credentials-dir"},
-		{"credentials without state", environmentEphemeral, func(p *environmentPaths) { p.PublicationStateDir = "" }, "-publication-state-dir"},
+		{"state without credentials", environmentEphemeral, func(p *environmentPaths) { p.PublicationCredentialsDir = "" }, "requires publication-credentials-dir"},
+		{"credentials without state", environmentEphemeral, func(p *environmentPaths) { p.PublicationStateDir = "" }, "requires publication-state-dir"},
 		{"other paths stay refused", environmentEphemeral, func(p *environmentPaths) { p.StateDir = state }, "-state-dir"},
 		{"database stays refused", environmentEphemeral, func(p *environmentPaths) { p.DB = filepath.Join(state, "freeside.db") }, "-db"},
-		{"prod tier", environmentProd, func(*environmentPaths) {}, "requires -environment ephemeral"},
-		{"dev tier", environmentDev, func(*environmentPaths) {}, "requires -environment ephemeral"},
+		{"prod tier", environmentProd, func(*environmentPaths) {}, "requires the ephemeral environment"},
+		{"dev tier", environmentDev, func(*environmentPaths) {}, "requires the ephemeral environment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -133,75 +129,6 @@ func TestRequireOneProdRoot(t *testing.T) {
 	}
 }
 
-func acquireTestRig(t *testing.T) (lease *daemonlock.RigLease, leaseRoot, tokenFile string) {
-	t.Helper()
-	root := t.TempDir()
-	leaseRoot = filepath.Join(root, "rig-locks")
-	stateRoot := filepath.Join(root, "state")
-	lease, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "operator", Host: "rig-host", PID: os.Getpid()},
-		StateRoot: stateRoot, DatabasePath: filepath.Join(stateRoot, "freeside.db"),
-		ListenAddress: "127.0.0.1:8677", SeedRoot: filepath.Join(root, "seed"),
-		LeaseRoot: leaseRoot,
-		Now:       func() time.Time { return time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC) },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lease.Close() })
-	tokenFile = writeAcquisition(t, lease.Token(), lease.Manifest())
-	return lease, leaseRoot, tokenFile
-}
-
-func writeAcquisition(t *testing.T, token string, manifest daemonlock.RigManifest) string {
-	t.Helper()
-	body, err := json.Marshal(daemoncompose.RigHoldOutput{Token: token, Manifest: manifest})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "rig.json")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func TestAuthenticateProductionRigLease(t *testing.T) {
-	t.Parallel()
-	lease, leaseRoot, tokenFile := acquireTestRig(t)
-	if err := authenticateProductionRigLease(tokenFile, leaseRoot); err != nil {
-		t.Fatalf("live lease: %v", err)
-	}
-	if err := authenticateProductionRigLease("", leaseRoot); err == nil || !strings.Contains(err.Error(), "-rig-token-file") {
-		t.Fatalf("missing token file error = %v", err)
-	}
-	wrongToken := writeAcquisition(t, strings.Repeat("0", 64), lease.Manifest())
-	if err := authenticateProductionRigLease(wrongToken, leaseRoot); err == nil {
-		t.Fatal("wrong token accepted")
-	}
-	otherRoot := t.TempDir()
-	if err := authenticateProductionRigLease(tokenFile, otherRoot); err == nil || !strings.Contains(err.Error(), "not the production rig lease") {
-		t.Fatalf("lease under another root error = %v", err)
-	}
-	if err := lease.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := authenticateProductionRigLease(tokenFile, leaseRoot); err == nil {
-		t.Fatal("released lease accepted")
-	}
-}
-
-func TestAuthenticateProductionRigLeaseRequiresTheManifest(t *testing.T) {
-	t.Parallel()
-	_, leaseRoot, tokenFile := acquireTestRig(t)
-	if err := os.Remove(filepath.Join(leaseRoot, "production-rig.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := authenticateProductionRigLease(tokenFile, leaseRoot); err == nil || !strings.Contains(err.Error(), "no manifest") {
-		t.Fatalf("lease without a manifest error = %v", err)
-	}
-}
-
 func TestRequireOtherDaemon(t *testing.T) {
 	t.Parallel()
 	self, err := os.Executable()
@@ -216,27 +143,6 @@ func TestRequireOtherDaemon(t *testing.T) {
 	}
 	if err := requireOtherDaemon(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing daemon accepted")
-	}
-}
-
-func TestCheckProdAppAuthorityRefusesBeforeTheLease(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	for _, tc := range []struct {
-		name       string
-		env        environment
-		prodDaemon string
-		want       string
-	}{
-		{"prod tier", environmentProd, "/bin/true", "requires -environment ephemeral"},
-		{"dev tier", environmentDev, "/bin/true", "requires -environment ephemeral"},
-		{"no prod daemon", environmentEphemeral, "", "-prod-daemon"},
-		{"no rig token", environmentEphemeral, "/usr/bin/true", "-rig-token-file"},
-	} {
-		err := checkProdAppAuthority(context.Background(), tc.env, home, home, "", t.TempDir(), tc.prodDaemon)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: error = %v, want %q", tc.name, err, tc.want)
-		}
 	}
 }
 
