@@ -1,8 +1,11 @@
 package claudeinference
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -60,6 +63,46 @@ func TestHostLaunchesKeepTheTokenOnItsDescriptor(t *testing.T) {
 			if string(out.Version) != "2.1.267 (Claude Code)\n" || string(out.Stdout) != `{"type":"result"}` ||
 				string(out.Stderr) != "stderr line\n" || out.ExitStatus != 1 {
 				t.Fatalf("output = %+v", out)
+			}
+		})
+	}
+}
+
+func TestHostLaunchesKeepAClaudeBundle(t *testing.T) {
+	contents := filepath.Join(t.TempDir(), "claude.app", "Contents")
+	for _, name := range []string{"Info.plist", filepath.Join("_CodeSignature", "CodeResources")} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(contents, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(contents, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable := filepath.Join(contents, "MacOS", "claude")
+	if err := os.Mkdir(filepath.Dir(executable), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`#!/bin/sh
+contents="${0%/*}/.."
+test "$(cat "$contents/Info.plist")" = Info.plist || exit 1
+test "$(cat "$contents/_CodeSignature/CodeResources")" = _CodeSignature/CodeResources || exit 1
+echo '2.1.347 (Claude Code)'
+`)
+	execfixture.Write(t, executable, body, 0o700)
+	link := filepath.Join(t.TempDir(), "claude")
+	if err := os.Symlink(executable, link); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(body)
+	for name, binary := range map[string]string{"direct": executable, "linked": link} {
+		t.Run(name, func(t *testing.T) {
+			d, err := New(Config{Binary: binary, SHA256: hex.EncodeToString(digest[:])})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := d.Initialize(t.Context(), launchToken)
+			if err != nil || out.ExitStatus != 0 {
+				t.Fatalf("initialize = %+v, %v", out, err)
 			}
 		})
 	}

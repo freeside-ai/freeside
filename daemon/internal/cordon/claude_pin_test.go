@@ -629,6 +629,32 @@ func TestClaudeBundlePinKeepsItsSignedFilesTogether(t *testing.T) {
 	}
 }
 
+func TestPreparePrivateClaudeCopyRefusesABundleMissingASignedFile(t *testing.T) {
+	t.Parallel()
+	for _, missing := range claudeBundleCompanions {
+		t.Run(filepath.Base(missing), func(t *testing.T) {
+			t.Parallel()
+			app := filepath.Join(t.TempDir(), claudeAppName)
+			for _, name := range claudeBundleCompanions {
+				path := filepath.Join(app, "Contents", name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if name == missing {
+					continue
+				}
+				if err := os.WriteFile(path, []byte("signed"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			executable := filepath.Join(app, "Contents", "MacOS", claudeName)
+			if path, err := PreparePrivateClaudeCopy(executable, t.TempDir()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a bundle without %s prepared %q, %v", missing, path, err)
+			}
+		})
+	}
+}
+
 func TestRetainedClaudeServesTheFirstProofAfterItsSourceGoes(t *testing.T) {
 	t.Parallel()
 	for name, bundled := range map[string]bool{"standalone": false, "bundled": true} {

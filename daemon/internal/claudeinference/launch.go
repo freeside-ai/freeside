@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
@@ -75,8 +74,8 @@ func (d *Driver) launch(ctx context.Context, launch hostLaunch, credential infer
 			out, err = ProbeOutput{}, launch.fail("remove scratch directory")
 		}
 	}()
-	binary := filepath.Join(root, "claude")
-	if err := d.writePrivateBinary(binary); err != nil {
+	binary, err := d.writePrivateCLI(root)
+	if err != nil {
 		return ProbeOutput{}, err
 	}
 	versionCtx, cancelVersion := context.WithTimeout(callCtx, probeVersionTimeout)

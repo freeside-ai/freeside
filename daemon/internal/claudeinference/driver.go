@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
@@ -131,6 +132,18 @@ func (d *Driver) writePrivateBinary(path string) error {
 	return errors.Join(copyErr, closeErr)
 }
 
+func (d *Driver) writePrivateCLI(dir string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(d.config.Binary)
+	if err != nil {
+		return "", errors.New("claude inference executable unavailable")
+	}
+	path, err := cordon.PreparePrivateClaudeCopy(resolved, dir)
+	if err != nil {
+		return "", err
+	}
+	return path, d.writePrivateBinary(path)
+}
+
 func (d *Driver) Complete(ctx context.Context, req inference.Request, credential inference.Secret) (inference.Response, error) {
 	result, _, err := d.CompleteAndConfirm(ctx, req, credential)
 	return result, err
@@ -168,8 +181,8 @@ func (d *Driver) CompleteAndConfirm(ctx context.Context, req inference.Request, 
 			err = failure(inference.DriverCauseCleanupFailed)
 		}
 	}()
-	binary := filepath.Join(root, "claude")
-	if err := d.writePrivateBinary(binary); err != nil {
+	binary, err := d.writePrivateCLI(root)
+	if err != nil {
 		return inference.Response{}, true, failure(inference.DriverCauseLaunchSetupFailed)
 	}
 	token, err := credentialPipe(credential)
