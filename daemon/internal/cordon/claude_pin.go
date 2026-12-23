@@ -52,6 +52,24 @@ func retainedClaudeBundled(state, digest, source string) bool {
 	return bundled
 }
 
+func PreparePrivateClaudeCopy(executable, dir string) (string, error) {
+	app, bundled := claudeBundle(executable)
+	if !bundled {
+		return filepath.Join(dir, claudeName), nil
+	}
+	contents := filepath.Join(dir, claudeAppName, "Contents")
+	macOS := filepath.Join(contents, "MacOS")
+	if err := os.MkdirAll(macOS, 0o700); err != nil {
+		return "", err
+	}
+	for _, name := range claudeBundleCompanions {
+		if err := copyCompanion(filepath.Join(app, "Contents", name), filepath.Join(contents, name)); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(macOS, claudeName), nil
+}
+
 func (c Config) checkAgentPin() error {
 	if c.launcherPin {
 		return c.RetainLauncherClaude()
@@ -229,7 +247,7 @@ func copyCompanion(source, target string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400) //nolint:gosec // G304: a fresh file in a staging directory this repair created
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400) //nolint:gosec // G304: a fresh file in a private directory the caller created
 	if err != nil {
 		return err
 	}

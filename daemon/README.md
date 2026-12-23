@@ -11520,12 +11520,14 @@ bullet per recipe command Freeside ran at the head, the independent review's
 outcome with each declined or deferred finding and its recorded reason, and a
 closing line that labels the rest of the description as its author's account.
 
-The adapter pins and privately copies the native CLI, supplies allowlisted
-fields through stdin, and launches with safe mode, no tools or MCP, no saved
-session, and an empty temporary home/configuration directory. It does not give
-the model a repository workspace. It rejects incomplete responses, missing or
-contradictory usage, model substitution, and invalid judgment JSON. Calls have
-one turn, the site's deadline and output-token limit, and one shared in-flight
+The adapter pins and privately copies the native CLI (an app bundle's
+executable with the two files its signature binds, since macOS kills it
+without them), supplies allowlisted fields through stdin, and launches with
+safe mode, no tools or MCP, no saved session, and an empty temporary
+home/configuration directory. It does not give the model a repository
+workspace. It rejects incomplete responses, missing or contradictory usage,
+model substitution, and invalid judgment JSON. Calls have one turn, the site's
+deadline and output-token limit, and one shared in-flight
 slot across judgment sites. Compute units mean generated tokens; input bytes
 have their own site limit. Classifier, adjudicator, and drift auditor calls
 can cancel an active task namer, then wait within their own deadline for its process and

@@ -122,8 +122,8 @@ func probePinnedCLI(t *testing.T, driver *Driver, effort string) {
 	})))
 	defer server.Close()
 	root := t.TempDir()
-	copyPath := root + "/claude"
-	if err := driver.writePrivateBinary(copyPath); err != nil {
+	copyPath, err := driver.writePrivateCLI(root)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(root+"/CLAUDE.md", []byte("repository-canary must not be read"), 0o600); err != nil {
@@ -173,8 +173,8 @@ func streamCompletion(t *testing.T, w http.ResponseWriter, model, text string) {
 func runPinnedLaunch(t *testing.T, driver *Driver, args []string, stdin string, env ...string) []byte {
 	t.Helper()
 	root := t.TempDir()
-	copyPath := root + "/claude"
-	if err := driver.writePrivateBinary(copyPath); err != nil {
+	copyPath, err := driver.writePrivateCLI(root)
+	if err != nil {
 		t.Fatal(err)
 	}
 	token, err := credentialPipe(liveSyntheticToken)
