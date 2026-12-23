@@ -242,10 +242,7 @@ func storedRunConfig(projects []RunSettings, launch RunLaunch) ClaudeDriverConfi
 
 func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverConfig, error) {
 	cfg := storedRunConfig(projects, launch)
-	if cfg.Judgments == (JudgmentConfig{}) {
-		return cfg, nil
-	}
-	_, digest, err := ComposeJudgments(cfg.Judgments)
+	judgments, err := cfg.Judgments.withDigest()
 	if err != nil {
 		return ClaudeDriverConfig{}, &HostCheckError{
 			Check: "judgment_configuration", Evidence: err.Error(),
@@ -254,7 +251,7 @@ func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverC
 			Err: err,
 		}
 	}
-	cfg.Judgments.ExpectedDigest = digest
+	cfg.Judgments = judgments
 	return cfg, nil
 }
 

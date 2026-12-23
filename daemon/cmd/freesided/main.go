@@ -254,7 +254,6 @@ func main() {
 	listScenariosOnly := flags.Bool("list-scenarios", false, "print the scenarios -driver scenario plays, one per line, and exit")
 	var judgmentsConfig daemoncompose.JudgmentConfig
 	judgmentFlags(flags, &judgmentsConfig)
-	flags.StringVar(&judgmentsConfig.ExpectedDigest, "judgment-configuration-digest", "", "required preflight digest when subscription judgments are enabled")
 	seedWalkingSkeleton := flags.Bool("seed-walking-skeleton", false,
 		"seed the 1A.0 walking-skeleton demo run under the fake driver (off by default so a production store stays empty, #1127)")
 	seedFixture := flags.String("seed-fixture", "",

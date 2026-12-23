@@ -107,7 +107,6 @@ type RunLaunch struct {
 	RigTokenFile          string
 	AppStateDir           string
 	AppCredentialsDir     string
-	JudgmentDigest        string
 	ProviderEndpoints     []string
 	ReviewWorkspaceSizeMB int64
 	RunConformance        bool
@@ -142,7 +141,7 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ContainerBin:  instance.HostTools.Container, SeedRoot: instance.SeedRoot,
 		WriterStopTimeout: settings.WriterStopTimeout, WriterStallInterval: settings.WriterStallInterval,
 		StateDir: launch.StateDir, RigTokenFile: launch.RigTokenFile,
-		Judgments:                      newJudgmentConfig(instance.Judgment, launch.JudgmentDigest),
+		Judgments:                      newJudgmentConfig(instance.Judgment),
 		ProviderEndpoints:              launch.ProviderEndpoints,
 		PromptPackageFile:              instance.Prompts.PromptPackage,
 		SpecificationPromptPackageFile: instance.Prompts.SpecificationPromptPackage,
@@ -189,13 +188,12 @@ func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, laun
 	return ExecutionHostsConfig{LauncherSocket: section.Socket, LauncherBuild: launcherBuild}
 }
 
-func newJudgmentConfig(judgment *domain.JudgmentSettings, expectedDigest string) JudgmentConfig {
+func newJudgmentConfig(judgment *domain.JudgmentSettings) JudgmentConfig {
 	if judgment == nil {
 		return JudgmentConfig{}
 	}
 	return JudgmentConfig{
 		CLI:                     claudeinference.Config{Binary: judgment.ClaudeBin, SHA256: judgment.ClaudeSHA256},
 		PublicationAuthorPrompt: judgment.PublicationAuthorPrompt,
-		ExpectedDigest:          expectedDigest,
 	}
 }

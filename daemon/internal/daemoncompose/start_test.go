@@ -321,3 +321,38 @@ func requestDrainFromAnotherBuild(t *testing.T, dbPath string) {
 		t.Fatal(err)
 	}
 }
+
+func TestStartFromFlagsRunsJudgmentsAndHoldsTheCLIToItsPin(t *testing.T) {
+	t.Parallel()
+	start := func(t *testing.T, judgments JudgmentConfig) (composing bool, err error) {
+		t.Helper()
+		root := t.TempDir()
+		stop := errors.New("composition reached")
+		_, err = Start(t.Context(), nil, StartOptions{
+			DBPath: filepath.Join(root, "freeside.db"), StateDir: root, ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			Claude:      &ClaudeDriverConfig{OperatingMode: domain.ModeAttendedDev, StateDir: root, Judgments: judgments},
+			OpenControl: func(string, string) (ControlSocket, error) { return noopControlSocket{}, nil },
+			StartSeams: StartSeams{Now: time.Now, BeforeCompose: func(context.Context, *Daemon) error {
+				return stop
+			}},
+		})
+		return errors.Is(err, stop), err
+	}
+	pinned, _ := judgmentFixture(t)
+	if composing, err := start(t, pinned); !composing {
+		t.Fatalf("a start with a matching CLI pin and no digest = %v, want it to reach composition", err)
+	}
+	bound, err := pinned.withDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime, _, err := composeProductionJudgments(t.TempDir(), bound); err != nil || runtime.Driver == nil {
+		t.Fatalf("judgments composed from flags = %+v, %v; want a driver", runtime, err)
+	}
+	unmatched := pinned
+	unmatched.CLI.SHA256 = strings.Repeat("0", 64)
+	if composing, err := start(t, unmatched); composing || err == nil || !strings.Contains(err.Error(), "pin changed") {
+		t.Fatalf("a start with a CLI its pin doesn't match = %v, want the pin refusal before composition", err)
+	}
+}

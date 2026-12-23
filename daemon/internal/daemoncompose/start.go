@@ -371,6 +371,13 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 				return fmt.Errorf("%w: %w", errCrashLoopRecovery, err)
 			}
 		}
+		if cfg.StoredExecution == nil {
+			judgments, err := claude.Judgments.withDigest()
+			if err != nil {
+				return nil, composeErr(fmt.Errorf("compose subscription judgments: %w", err))
+			}
+			claude.Judgments = judgments
+		}
 		claude.AuthorityLock = authorityLock
 		claude.Cordon.Database = cfg.DBPath
 		cfg.Claude = &claude
