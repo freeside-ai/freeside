@@ -615,7 +615,7 @@ lists only the names resolved against it. Entries are relative to
 `daemon/`, so one outside it starts with `../`:
 
 - **Runner containment, egress, and credential volumes:**
-  `internal/ward/`, `internal/wardstore/`, `internal/buildproxy/`,
+  `internal/ward/`, `internal/wardstore/`,
   `internal/daemonshell/tailscale_cli.go` (chooses the only Tailscale CLI
   the daemon starts, and refuses one a cordoned run on its host could
   replace), `internal/daemonshell/tailscaled_socket.go` and
@@ -623,15 +623,6 @@ lists only the names resolved against it. Entries are relative to
   and `internal/daemonshell/peer_uid_linux.go` (ask tailscaled for the
   listen addresses only when its socket's peer and file are both root, so
   a cordoned run can't answer in its place),
-  `internal/projectimage/apple.go` (the host-side image provenance and
-  allowlist gates), `internal/projectimage/oci_evidence.go` (decodes
-  and verifies the untrusted image archive),
-  `internal/projectimage/registry_retire.go` (decides whether a retained
-  registry may be deleted, and deletes it),
-  `internal/projectimage/registry_builds.go` (the record of who built on a
-  port, which that decision reads), and
-  `internal/projectimage/builder_vm.go` (stops the image builder and
-  force-deletes the containers a build's reservation label marks),
   `internal/engine/daemon_memory.go` (its `ListLeft` and `held` set
   decide which reservation ids reach the start sweep and the operator
   release),
@@ -876,12 +867,6 @@ lists only the names resolved against it. Entries are relative to
 - **GitHub tokens outside `publish`:** files that reveal or send an
   installation token, decide where a token-bearing request may go, open
   the keystore, or choose which token source a component gets.
-  `internal/projectimage/source.go` (sends the clone token in
-  `http.extraHeader`), `internal/projectimage/identity.go` (sends it to
-  read the repository's identity, redirects refused),
-  `internal/projectimage/auth.go` (refuses any token but the exact
-  read-only set for the repository), `internal/projectimage/builder.go`
-  (`Options.Tokens`, the source clone and identity requests use),
   `internal/specify/fetcher.go` (sends an issue-read token on in-scope
   research fetches), `cmd/freesided/prelaunch.go` (builds an
   issue-inspection token source and sends its token to read one issue),
@@ -1045,8 +1030,6 @@ lists only the names resolved against it. Entries are relative to
   read the pre-update database check walks proofs with),
   `internal/domain/artifact.go`, and `internal/procbound/killgroup*.go`
   (decides whether a canceled step's group reads as done).
-- **Stored build caches:** `internal/buildcache/` (seals cache directories,
-  checks records and bytes on unpack, and deletes caches during retention).
 - **Approvals, decision binding, and trust records:**
   `internal/store/decision_surface.go`, `internal/store/trust.go`,
   `internal/domain/publication_successor.go` and
@@ -1098,17 +1081,10 @@ lists only the names resolved against it. Entries are relative to
   since nothing builds project images any more),
   `internal/domain/host_loss.go` and `internal/signet/host_loss.go` (what
   declaring a host lost covers, and the accepting write that compares it
-  with the launches the host holds),
-  `internal/projectimage/rebuild_gate.go` (repository manifests gate image
-  rebuilds), `internal/projectimage/base_inputs.go` (reads the manifests
-  and recipe those gates decide from, one listing per commit),
-  `internal/projectimage/adoption_params.go` (re-derives from
-  the tip's tree the recipe digest, registry hosts, and Swift manifest
-  digests an adoption card proposes),
+  with the launches the host holds), and
   `internal/domain/image_policy_adoption.go` (`GateImagePolicyAdoption`,
   which decides which refusal a card may answer and what its approval
-  records), and `internal/projectimage/preparation_gate.go` (re-gates a decoded
-  preparation command before it reaches the root launch argv).
+  records).
   The Antigravity call approval joins them, since it decides which calls
   the daemon starts on the owner's Google plan with no person behind them:
   `internal/domain/antigravity_call_approval.go` (the call kinds and the
@@ -1189,9 +1165,7 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/admitted_agent_base.go` (the write-once base record,
   whose content address is re-derived on read, and the pointer that
   advances only to a recorded base of its harness),
-  `internal/projectimage/agent_base.go` (refuses a Containerfile whose
-  images aren't digest pinned and proves the built base before it is
-  published and tagged), `internal/domain/agent_base_bump.go` (the fixed bump task text and its
+  `internal/domain/agent_base_bump.go` (the fixed bump task text and its
   submission identity), and `internal/store/task_submission.go` (the
   daemon-origin gate, which accepts a submission only against a recorded
   repair refusal, or a recorded bump occurrence and, on write, the fixed

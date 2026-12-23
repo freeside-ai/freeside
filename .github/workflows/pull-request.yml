@@ -123,7 +123,6 @@ jobs:
           select_component scripts scripts/ app/scripts/ .githooks/ \
             app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
             .claude/skills/ .agents/skills/ skills/ mise.toml mise.lock \
-            daemon/internal/projectimage/go_toolchain.go \
             .github/workflows/
           select_component convergence app/ daemon/ api/openapi.yaml \
             scripts/run-convergence.sh scripts/run-ephemeral-client.sh \
@@ -138,7 +137,6 @@ jobs:
           if [[ $select_all == true ]] || changed_under scripts/ app/scripts/ \
             .githooks/ app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
             .claude/skills/ .agents/skills/ skills/ mise.toml mise.lock \
-            daemon/internal/projectimage/go_toolchain.go \
             .github/workflows/scripts-ci.yml; then
             scripts_mac_installer=true
           fi

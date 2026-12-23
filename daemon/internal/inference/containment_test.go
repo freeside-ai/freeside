@@ -12,7 +12,7 @@ import (
 
 func TestInferenceImportsNoExecutionCapability(t *testing.T) {
 	forbidden := []string{
-		"/internal/exec", "/internal/ward", "/internal/projectimage", "/internal/verify",
+		"/internal/exec", "/internal/ward", "/internal/verify",
 		"os/exec", "github.com/apple/container",
 	}
 	entries, err := os.ReadDir(".")

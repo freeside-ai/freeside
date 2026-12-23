@@ -635,12 +635,9 @@ run_pinned_check '' -- daemon build
 assert_rc 0
 assert_tool_record $'go build\ngo build\ngo build'
 
-begin_case "mise.toml, mise.lock, CI, and the project image pin the same tool releases"
+begin_case "mise.toml, mise.lock, and CI pin the same tool releases"
 repo=$SCRIPT_DIR/..
 workflow_value() { sed -n "s/^ *$2: \"\{0,1\}v\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$repo/.github/workflows/$1"; }
-image_value() {
-  sed -n "s/^[[:space:]]*$1 *= *\"\([^\"]*\)\"$/\1/p" "$repo/daemon/internal/projectimage/go_toolchain.go"
-}
 lock_version() {
   awk -v section="[[tools.$1]]" '/^\[/ { found = $0 == section }
     found && $1 == "version" { gsub(/"/, "", $3); print $3 }' "$repo/mise.lock"
@@ -661,14 +658,11 @@ assert_same_pin() {
   done
   pass=$((pass + 1))
 }
-for pinned in 'shellcheck shellcheck scripts-ci.yml SHELLCHECK' 'vacuum vacuum api-ci.yml VACUUM' \
-  'golangci-lint golangciLint daemon-ci.yml GOLANGCI_LINT'; do
-  read -r tool image_name workflow ci_name <<<"$pinned"
+for pinned in 'shellcheck scripts-ci.yml SHELLCHECK' 'vacuum api-ci.yml VACUUM' \
+  'golangci-lint daemon-ci.yml GOLANGCI_LINT'; do
+  read -r tool workflow ci_name <<<"$pinned"
   assert_same_pin "$tool version" "$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" "$repo/mise.toml")" \
-    "$(lock_version "$tool")" "$(workflow_value "$workflow" "${ci_name}_VERSION")" \
-    "$(image_value "${image_name}Version")"
-  assert_same_pin "$tool linux-arm64 sha256" "$(lock_sum "$tool" linux-arm64)" \
-    "$(image_value "${image_name}ArchiveSHA256")"
+    "$(lock_version "$tool")" "$(workflow_value "$workflow" "${ci_name}_VERSION")"
   if [[ $tool != golangci-lint ]]; then
     assert_same_pin "$tool linux-x64 sha256" "$(lock_sum "$tool" linux-x64)" \
       "$(workflow_value "$workflow" "${ci_name}_SHA256")"
