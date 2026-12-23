@@ -126,9 +126,13 @@ func listRetainedCodexModels(
 	return func(
 		ctx context.Context, snapshot runnerio.CodexAccessSnapshot, account string,
 	) (runnerio.ModelReport, error) {
+		scratch, err := codexUsageScratchParent(cfg.StateDir)
+		if err != nil {
+			return runnerio.ModelReport{}, err
+		}
 		pin := cfg.Cordon.CodexCLISHA256
 		return codex.ModelLister{
-			CLI: cordon.RetainedCodexCLI(cfg.StateDir, cfg.Cordon.CodexCLI, pin), SHA256: pin,
+			CLI: cordon.RetainedCodexCLI(cfg.StateDir, cfg.Cordon.CodexCLI, pin), SHA256: pin, ScratchParent: scratch,
 		}.List(ctx, snapshot, account)
 	}
 }

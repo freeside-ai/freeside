@@ -33,8 +33,9 @@ var (
 )
 
 type ModelLister struct {
-	CLI    string
-	SHA256 string
+	CLI           string
+	SHA256        string
+	ScratchParent string
 }
 
 func (l ModelLister) Supported() bool { return UsageReader(l).Supported() }

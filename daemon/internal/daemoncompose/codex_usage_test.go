@@ -236,7 +236,7 @@ func TestCodexUsageRefusesUnverifiedStore(t *testing.T) {
 				claims = `{"exp":1,"exp":4102444800}`
 			}
 			cfg := seedCodexUsage(t, st, account, claims)
-			reader := codexUsageCollector(st, cfg)
+			reader := codexUsageCollector(st, t.TempDir(), cfg)
 			reader.Read = func(context.Context, runnerio.CodexAccessSnapshot, runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
 				t.Fatal("released unverified credential")
 				return runnerio.UsageCollection{}, nil

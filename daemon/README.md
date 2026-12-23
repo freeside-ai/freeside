@@ -565,22 +565,42 @@ ancillary calls, and reset-credit operations. A refresh attempt invalidates
 the result. The available credit count, when reported, appears separately
 in the attempt detail.
 
-An abrupt daemon kill can leave the private temporary directory with a
-still-valid access snapshot. Treat residual `freeside-usage-*` directories
-as sensitive. Never attach their contents to a report. See #4814.
+Each read, and each Codex model list, stages its files in its own
+`<state dir>/codex-usage/freeside-usage-*` directory and removes it when it
+ends. The daemon creates `codex-usage` with mode `0700`. A read fails if that
+path is a symlink, belongs to another user, or is open to group or others.
+
+An abrupt daemon kill skips that removal and can leave a still-valid access
+snapshot. The daemon's next start removes each leftover directory, the
+snapshot first, before it opens the database. It does this even when
+execution is paused or not configured. A live read holds a lock on its
+directory, so the start keeps a locked one. It also keeps anything it can't
+prove is a private directory of the daemon's own user, and logs the path.
+Three cases stay manual:
+
+- **The daemon stays down:** the snapshot stays until the next start. Its
+  token works until it expires.
+- **The start kept an entry or logged a failure:** look for `kept a Codex
+  usage directory` and `could not clear leftover Codex usage snapshots` in
+  the daemon's log. Check who owns the path before you remove it.
+- **An earlier build left it:** that build staged its files in the system
+  temporary directory (`$TMPDIR`). Check for `freeside-usage-*` directories
+  there, and remove them while no such build is running.
+
+Treat every leftover as sensitive. Never attach its contents to a report.
 
 ### Verify a CLI Pin Offline
 
 Set the two variables to the absolute executable path and the independently
 verified lowercase SHA-256 from the installation. Run from the repo root.
-The test uses synthetic credentials and a loopback responder. It needs to
-start its own Seatbelt profile outside any enclosing sandbox.
+The tests use synthetic credentials and a loopback responder. They need to
+start their own Seatbelt profile outside any enclosing sandbox.
 
 ```sh
 FREESIDE_CODEX_USAGE_LIVE_CLI="$CODEX_CLI" \
 FREESIDE_CODEX_USAGE_LIVE_SHA256="$CODEX_CLI_SHA256" \
 bash scripts/check.sh daemon test -- ./internal/exec/codex \
-  -run '^TestPinnedUsageLoopback$' -count=1 -v
+  -run '^TestPinned(UsageLoopback|ModelListLoopback)$' -count=1 -v
 ```
 
 ### Compare With a Live Subscription

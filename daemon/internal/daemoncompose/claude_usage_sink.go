@@ -37,7 +37,7 @@ func productionCodexUsage(st *store.Store, cfg StartOptions) runnerio.UsageColle
 		return cfg.pausedCodexUsage
 	}
 	if cfg.Claude != nil || cfg.StoredExecution == nil {
-		return codexUsageCollector(st, cfg.Claude)
+		return codexUsageCollector(st, cfg.StateDir, cfg.Claude)
 	}
 	var inputs ClaudeDriverConfig
 	ctx := context.Background()
@@ -65,7 +65,7 @@ func productionCodexUsage(st *store.Store, cfg StartOptions) runnerio.UsageColle
 	if err != nil {
 		return invalidCodexUsageSettings{}
 	}
-	return codexUsageCollector(st, &inputs)
+	return codexUsageCollector(st, cfg.StateDir, &inputs)
 }
 
 type invalidCodexUsageSettings struct{}
@@ -74,13 +74,21 @@ func (invalidCodexUsageSettings) CollectUsage(context.Context, runnerio.UsageCol
 	return runnerio.UsageCollection{}, errors.New("cannot verify the stored Codex usage settings. Check the cordon and review settings and restart the daemon")
 }
 
-func codexUsageCollector(st *store.Store, cfg *ClaudeDriverConfig) *credential.CodexUsageCollector {
+func codexUsageCollector(st *store.Store, stateDir string, cfg *ClaudeDriverConfig) *credential.CodexUsageCollector {
 	collector := &credential.CodexUsageCollector{Store: st}
 	if cfg != nil && cfg.ReviewInputRoot != "" {
 		reader := codex.UsageReader{CLI: cfg.Cordon.CodexCLI, SHA256: cfg.Cordon.CodexCLISHA256}
 		collector.InputRoot = cfg.ReviewInputRoot
 		if reader.Supported() {
-			collector.Read = reader.Read
+			collector.Read = func(
+				ctx context.Context, snapshot runnerio.CodexAccessSnapshot, req runnerio.UsageCollectionRequest,
+			) (runnerio.UsageCollection, error) {
+				scratch, err := codexUsageScratchParent(stateDir)
+				if err != nil {
+					return runnerio.UsageCollection{}, err
+				}
+				return codex.UsageReader{CLI: reader.CLI, SHA256: reader.SHA256, ScratchParent: scratch}.Read(ctx, snapshot, req)
+			}
 		}
 	}
 	return collector

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -275,6 +276,35 @@ func TestStartHoldsSubmissionsThroughComposition(t *testing.T) {
 	}
 	if !routed || atRoutes != nil {
 		t.Errorf("full control routes registered %v with the gate at %v, want them after the checks", routed, atRoutes)
+	}
+}
+
+func TestStartRemovesALeftoverCodexSnapshot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	home := filepath.Join(root, "codex-usage", "freeside-usage-left", "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte("synthetic"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Start(t.Context(), nil, StartOptions{
+		DBPath: filepath.Join(root, "freeside.db"), StateDir: root, ListenAddr: "127.0.0.1:0",
+		DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+		OpenControl: func(string, string) (ControlSocket, error) {
+			return &gateAtRoutesControlSocket{atRoutes: func() {}}, nil
+		},
+		StartSeams: StartSeams{Now: time.Now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(filepath.Join(root, "codex-usage")); err != nil || len(left) != 0 {
+		t.Fatalf("left after the start = %v, %v, want nothing", left, err)
 	}
 }
 
