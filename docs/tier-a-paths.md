@@ -396,7 +396,9 @@ lists only the names resolved against it. Entries are relative to
 - **Kept reviewer output:** `internal/signet/review_evidence.go`, which
   serves a routed reviewer's kept output only when the credential screen
   in `internal/reviewjournal/review_evidence.go` passes, and otherwise
-  withholds it whole.
+  withholds it whole, and `internal/signet/reviewer_text.go`, which runs
+  that screen over a card's reason and the finding and adjudication text it
+  carries.
 - **Batch object reads:** `internal/gitrun/objects.go` (carries untrusted
   object bytes into agent-tree admission and the import and verification
   gates).

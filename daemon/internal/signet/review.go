@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -212,7 +213,7 @@ func runReviewFactsFromInputs(
 			return nil, fmt.Errorf("review round has two terminal facts: %w", domain.ErrParentKeyMismatch)
 		}
 		r.State, r.CompletedAt = domain.ReviewFailed, &failure.ObservedAt
-		r.Failure = &ReviewRoundFailure{Class: failure.Class, Reason: failure.Reason}
+		r.Failure = &ReviewRoundFailure{Class: failure.Class, Reason: reviewjournal.ServableText(failure.Reason)}
 	}
 	if retryErr == nil {
 		r, err := bind(retry.InvocationID, retry.RunID, retry.Round, retry.BaseSHA, retry.HeadSHA)
