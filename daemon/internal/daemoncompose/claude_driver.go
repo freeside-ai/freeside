@@ -36,7 +36,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -58,8 +57,6 @@ type ClaudeDriverConfig struct {
 	RigTokenFile                       string
 	WriterStopTimeout                  time.Duration
 	WriterStallInterval                time.Duration
-	Rebuild                            projectimage.BuildInputs
-	ImageBuildLimit                    int
 	ProviderEndpoints                  []string
 	PromptPackageFile                  string
 	SpecificationPromptPackageFile     string
@@ -109,13 +106,6 @@ type ClaudeDriverConfig struct {
 var errBackendConformanceUnavailable = errors.New("exact passing backend conformance proof is unavailable")
 
 func (c ClaudeDriverConfig) Validate() error {
-	if c.Rebuild.BaseBuildRef == "" {
-		if c.Rebuild.BuildProxy != "" || len(c.Rebuild.DNS) != 0 {
-			return fmt.Errorf("-build-proxy and -build-dns configure the project-image rebuild and need -base-build-ref")
-		}
-	} else if err := c.Rebuild.Validate(); err != nil {
-		return fmt.Errorf("project-image rebuild flags: %w", err)
-	}
 	if err := c.validateWriterImage(); err != nil {
 		return err
 	}

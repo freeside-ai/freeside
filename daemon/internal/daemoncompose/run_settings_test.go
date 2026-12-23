@@ -129,18 +129,6 @@ func TestNewClaudeDriverConfigCarriesTheSettingsRevisions(t *testing.T) {
 	}
 }
 
-func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
-	t.Parallel()
-	var settings daemoncompose.RunSettings
-	if cfg := daemoncompose.NewClaudeDriverConfig(settings, daemoncompose.RunLaunch{}); cfg.ImageBuildLimit != 1 {
-		t.Fatalf("unset limit = %d, want 1", cfg.ImageBuildLimit)
-	}
-	settings.Instance.ImageBuilds = &domain.ImageBuildSettings{MaxConcurrent: 3}
-	if cfg := daemoncompose.NewClaudeDriverConfig(settings, daemoncompose.RunLaunch{}); cfg.ImageBuildLimit != 3 {
-		t.Fatalf("limit = %d, want 3", cfg.ImageBuildLimit)
-	}
-}
-
 func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	t.Parallel()
 	var settings daemoncompose.RunSettings
@@ -225,7 +213,7 @@ func TestLoadRunSettingsRefusesWhatCurrentPolicyRefuses(t *testing.T) {
 		}, want: "review.auth_mode"},
 		"bad rebuild ref": {instance: map[domain.InstanceSettingsSection]string{
 			domain.InstanceSectionBuild: `{"proxy":"","base_build_ref":"not a ref","dns":[]}`,
-		}, want: "build:"},
+		}, want: "build.base_build_ref"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -439,15 +427,38 @@ func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 	}
 }
 
-func TestSettingsGateRefusesABuildProxyWithoutABaseRef(t *testing.T) {
+func TestSettingsGateChecksTheRetiredBuildSection(t *testing.T) {
 	t.Parallel()
-	settings, _, err := domain.DecodeInstanceSection(domain.InstanceSectionBuild,
-		json.RawMessage(`{"proxy":"https://proxy.example.test","base_build_ref":"","dns":[]}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if err := daemoncompose.CheckInstanceSettingsSection(settings, domain.InstanceSectionBuild); err == nil ||
-		!strings.Contains(err.Error(), "build.proxy") {
-		t.Fatalf("gate = %v, want a refusal naming build.proxy", err)
+	for name, tc := range map[string]struct {
+		value string
+		want  string
+	}{
+		"empty":                {`{"proxy":"","base_build_ref":"","dns":[]}`, ""},
+		"proxy alone":          {`{"proxy":"http://192.168.64.1:3128","base_build_ref":"","dns":[]}`, ""},
+		"every value":          {`{"proxy":"http://192.168.64.1:3128/","base_build_ref":"local/agent:test","dns":["192.168.64.1"]}`, ""},
+		"digest-pinned ref":    {`{"proxy":"","base_build_ref":"agent@sha256:aa","dns":[]}`, "build.base_build_ref"},
+		"flag as DNS server":   {`{"proxy":"","base_build_ref":"local/agent:test","dns":["--flag"]}`, "build.dns"},
+		"https proxy":          {`{"proxy":"https://proxy.example.test","base_build_ref":"","dns":[]}`, "build.proxy"},
+		"proxy with a query":   {`{"proxy":"http://proxy.example.test?a=b","base_build_ref":"","dns":[]}`, "build.proxy"},
+		"proxy with a login":   {`{"proxy":"http://operator:do-not-print@proxy.example.test","base_build_ref":"","dns":[]}`, "build.proxy"},
+		"login beside the ref": {`{"proxy":"http://operator:do-not-print@proxy.example.test","base_build_ref":"local/agent:test","dns":[]}`, "build.proxy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			settings, _, err := domain.DecodeInstanceSection(domain.InstanceSectionBuild, json.RawMessage(tc.value))
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			err = daemoncompose.CheckInstanceSettingsSection(settings, domain.InstanceSectionBuild)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("gate refused %s: %v", tc.value, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "do-not-print") {
+				t.Fatalf("gate = %v, want a refusal naming %s without its value", err, tc.want)
+			}
+		})
 	}
 }

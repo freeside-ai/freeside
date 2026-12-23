@@ -9,7 +9,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -83,21 +82,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		"allowed paths":              func(c *ClaudeDriverConfig) { c.AllowedPaths = nil },
 		"match-everything allowlist": func(c *ClaudeDriverConfig) { c.AllowedPaths = []string{"**/*"} },
 		"malformed allowlist":        func(c *ClaudeDriverConfig) { c.AllowedPaths = []string{"daemon/[abc"} },
-		"build proxy without base build ref": func(c *ClaudeDriverConfig) {
-			c.Rebuild.BuildProxy = "http://192.168.64.1:3128"
-		},
-		"build dns without base build ref": func(c *ClaudeDriverConfig) { c.Rebuild.DNS = []string{"192.168.64.1"} },
-		"base build ref shape": func(c *ClaudeDriverConfig) {
-			c.Rebuild.BaseBuildRef = "ghcr.io/x/agent@sha256:" + strings.Repeat("a", 64)
-		},
-		"build proxy scheme": func(c *ClaudeDriverConfig) {
-			c.Rebuild = projectimage.BuildInputs{
-				BaseBuildRef: "local/agent:test", BuildProxy: "https://192.168.64.1:3128",
-			}
-		},
-		"build dns shape": func(c *ClaudeDriverConfig) {
-			c.Rebuild = projectimage.BuildInputs{BaseBuildRef: "local/agent:test", DNS: []string{"--flag"}}
-		},
 		"half-set settings revisions": func(c *ClaudeDriverConfig) {
 			c.SettingsRevisions = &domain.SettingsRevisions{Instance: 3}
 		},
@@ -134,13 +118,6 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 	stored.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
 	if err := stored.Validate(); err != nil {
 		t.Fatalf("config from stored settings rejected: %v", err)
-	}
-	rebuilding := valid
-	rebuilding.Rebuild = projectimage.BuildInputs{
-		BaseBuildRef: "local/agent:test", BuildProxy: "http://192.168.64.1:3128", DNS: []string{"192.168.64.1"},
-	}
-	if err := rebuilding.Validate(); err != nil {
-		t.Fatalf("valid rebuild inputs rejected: %v", err)
 	}
 	for name, edit := range tests {
 		t.Run(name, func(t *testing.T) {

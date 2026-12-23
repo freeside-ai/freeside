@@ -1399,7 +1399,6 @@ func deputyPreflightConfig(
 		PublicationCredentialsDir: settings.Prod.AppCredentialsDir,
 		ReviewWorkspaceSizeMB:     unattendedReviewWorkspaceSizeMB,
 		ProjectID:                 settings.Repository.Project,
-		BuildProxy:                settings.Build.Proxy,
 		AllowedPaths:              settings.Repository.AllowedPaths,
 		Launch:                    true,
 		SettingsDigest:            settings.Digest,

@@ -17,7 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -403,17 +402,9 @@ func (s *loadedDeputySettings) validate() error {
 			return err
 		}
 	}
-	if s.Build.BaseBuildRef == "" {
-		if len(s.Build.DNS) != 0 {
-			return errors.New("build.dns requires build.base_build_ref")
-		}
-		if err := projectimage.ValidateBuildProxy(s.Build.Proxy); err != nil {
-			return fmt.Errorf("build.proxy: %w", err)
-		}
-	} else if err := s.rebuildInputs().Validate(); err != nil {
-		return fmt.Errorf("build: %w", err)
-	}
-	return nil
+	return daemoncompose.CheckInstanceSettingsSection(
+		domain.InstanceSettings{Build: s.buildSettings()}, domain.InstanceSectionBuild,
+	)
 }
 
 func (s *loadedDeputySettings) runSettings(containerBin string) daemoncompose.RunSettings {
@@ -435,9 +426,7 @@ func (s *loadedDeputySettings) runSettings(containerBin string) daemoncompose.Ru
 			AuthSnapshot: s.Review.AuthSnapshot, Instructions: s.Review.Instructions,
 		},
 		Timeouts: domain.TimeoutSettings{WriterStop: s.Timeouts.WriterStop, WriterStall: s.Timeouts.WriterStall},
-		Build: domain.BuildSettings{
-			Proxy: s.Build.Proxy, BaseBuildRef: s.Build.BaseBuildRef, DNS: slices.Clone(s.Build.DNS),
-		},
+		Build:    s.buildSettings(),
 	}
 	if s.Judgment.ClaudeBin != "" {
 		instance.Judgment = &domain.JudgmentSettings{
@@ -514,11 +503,10 @@ func (s *loadedDeputySettings) keysNotImported() []string {
 	return keys
 }
 
-func (s *loadedDeputySettings) rebuildInputs() projectimage.BuildInputs {
-	if s.Build.BaseBuildRef == "" {
-		return projectimage.BuildInputs{}
+func (s *loadedDeputySettings) buildSettings() domain.BuildSettings {
+	return domain.BuildSettings{
+		Proxy: s.Build.Proxy, BaseBuildRef: s.Build.BaseBuildRef, DNS: slices.Clone(s.Build.DNS),
 	}
-	return projectimage.BuildInputs{BaseBuildRef: s.Build.BaseBuildRef, BuildProxy: s.Build.Proxy, DNS: s.Build.DNS}
 }
 
 func nonNegativeDuration(raw string) (time.Duration, error) {

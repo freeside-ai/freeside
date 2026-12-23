@@ -225,18 +225,6 @@
       "evidence": "Codex access snapshot is ready until 2026-08-17T14:00:00Z"
     },
     {
-      "group": "composition",
-      "name": "build_egress_configuration",
-      "status": "passed",
-      "evidence": "managed host-side project-image build proxy is selected"
-    },
-    {
-      "group": "composition",
-      "name": "build_egress_reachability",
-      "status": "not_run",
-      "evidence": "live build-egress reachability is intentionally not exercised by this read-only preflight"
-    },
-    {
       "group": "inputs",
       "name": "launch_binding",
       "status": "passed",

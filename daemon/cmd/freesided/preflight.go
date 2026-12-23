@@ -35,7 +35,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -148,7 +147,6 @@ type compositionManifest struct {
 	ShadowReviewConfigurationDigest domain.Digest                  `json:"shadow_review_configuration_digest,omitempty"`
 	ReviewInstructionsPresent       bool                           `json:"review_instructions_present"`
 	ReviewInstructionsDigest        domain.Digest                  `json:"review_instructions_digest,omitempty"`
-	BuildEgressDigest               domain.Digest                  `json:"build_egress_configuration_digest"`
 	AllowedPaths                    []string                       `json:"allowed_paths"`
 	AgentLineupRevision             domain.Digest                  `json:"agent_lineup_revision,omitempty"`
 	ClaudeAuthVolume                string                         `json:"claude_auth_volume"`
@@ -203,7 +201,6 @@ type preflightConfig struct {
 	PublicationPath             string
 	WorkUnitPath                string
 	ProjectID                   domain.ProjectID
-	BuildProxy                  string
 	AllowedPaths                []string
 	PublicationAuthor           engine.ProductionCommitAuthor
 	Launch                      bool
@@ -473,7 +470,6 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 	flags.StringVar(&cfg.PublicationPath, "publication", "", "publication metadata file (required)")
 	flags.StringVar(&cfg.WorkUnitPath, "work-unit", "", "work-unit declaration file (required with -submission-id)")
 	flags.StringVar((*string)(&cfg.ProjectID), "project", "", "project id (required)")
-	flags.StringVar(&cfg.BuildProxy, "build-proxy", "", "image-build proxy URL overriding the managed build proxy")
 	flags.Func("allowed-paths", "comma-separated explicit production path allowlist (required)", func(raw string) error {
 		cfg.AllowedPaths = engine.SplitNonEmpty(raw)
 		return nil
@@ -493,7 +489,7 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 		cfg.PublicationStateDir == "" || cfg.PublicationCredentialsDir == "" ||
 		cfg.ReviewWorkspaceSizeMB <= 0 || cfg.TaskPath == "" || cfg.PolicyPath == "" ||
 		cfg.PublicationPath == "" || cfg.ProjectID == "" {
-		return preflightConfig{}, errors.New("all production composition flags except -work-unit, -agent-image, and -build-proxy are required")
+		return preflightConfig{}, errors.New("all production composition flags except -work-unit and -agent-image are required")
 	}
 	if !slices.Contains(daemoncompose.ReviewAuthModes, cfg.ReviewAuthMode) {
 		return preflightConfig{}, errors.New("-review-auth-mode is not subscription, api_key, or setup_token")
@@ -529,7 +525,7 @@ func newCompositionManifest(cfg preflightConfig, daemonBuild string, now time.Ti
 		"review_configuration", "shadow_review_configuration", "source_implementation_identity", "review_instructions", "seed_root",
 		"publication_authority",
 		"exporter_image", "implementer_image", "reviewer_image", "claude_credentials",
-		"codex_credentials", "build_egress_configuration", "build_egress_reachability",
+		"codex_credentials",
 	}
 	if cfg.SecondAuthIdentityID != "" {
 		names = append(names, secondClaudeCredentialCheck)
@@ -562,13 +558,12 @@ func newCompositionManifest(cfg preflightConfig, daemonBuild string, now time.Ti
 		Version: compositionManifestVersion, Status: compositionPassed,
 		DaemonBuild: daemonBuild, ServerURL: cfg.ServerURL,
 		Repository: cfg.Repo, RepositoryID: cfg.RepositoryID, BaseRef: cfg.BaseRef, BaseSHA: cfg.BaseSHA,
-		BuildEgressDigest: domain.Digest(contentaddr.Sum([]byte(cfg.BuildProxy))),
-		AllowedPaths:      slices.Clone(cfg.AllowedPaths),
-		ClaudeAuthVolume:  cfg.AuthVolume,
-		SettingsDigest:    cfg.SettingsDigest,
-		Project:           launchProject(cfg),
-		Images:            images,
-		Checks:            checks,
+		AllowedPaths:     slices.Clone(cfg.AllowedPaths),
+		ClaudeAuthVolume: cfg.AuthVolume,
+		SettingsDigest:   cfg.SettingsDigest,
+		Project:          launchProject(cfg),
+		Images:           images,
+		Checks:           checks,
 	}
 	manifest.ClaudeSecondAuthVolume = cfg.SecondAuthVolume
 	return manifest
@@ -957,15 +952,6 @@ func evaluateComposition(
 			passCheck(manifest, "publication_author_inputs", "trusted-base instruction bundle and PR template fit their separate author field limits")
 		}
 	}
-
-	if err := projectimage.ValidateBuildProxy(cfg.BuildProxy); err != nil {
-		failCheck(manifest, "build_egress_configuration", "configured project-image build proxy has an unsupported shape", "configure an unauthenticated HTTP build proxy (#519)")
-	} else if cfg.BuildProxy == "" {
-		passCheck(manifest, "build_egress_configuration", "managed host-side project-image build proxy is selected")
-	} else {
-		passCheck(manifest, "build_egress_configuration", "supported host-only HTTP build proxy is configured")
-	}
-	notRunCheck(manifest, "build_egress_reachability", "live build-egress reachability is intentionally not exercised by this read-only preflight")
 	return shadowReviewProtectedAccessBlocked
 }
 
@@ -2027,7 +2013,7 @@ func (productionPreflightEnvironment) AuthenticateRig(stateRoot, token string) (
 func (productionPreflightEnvironment) InspectImage(
 	ctx context.Context, containerBin, ref string, tools []string, versionTool string,
 ) imageInspection {
-	digest, err := projectimage.InspectImageDigest(ctx, containerBin, ref)
+	digest, err := daemoncompose.InspectImageDigest(ctx, containerBin, ref)
 	if err != nil {
 		return imageInspection{Error: err}
 	}

@@ -763,9 +763,6 @@ func TestPreflightFailureFixtures(t *testing.T) {
 		{"missing topic key", func(_ *[]string, env *fakePreflightEnvironment) {
 			env.topicError = errors.New("missing")
 		}, "topic_key"},
-		{"unavailable build egress", func(args *[]string, _ *fakePreflightEnvironment) {
-			*args = append(*args, "-build-proxy", "https://proxy.example.test")
-		}, "build_egress_configuration"},
 		{"profile review mismatch", func(_ *[]string, env *fakePreflightEnvironment) {
 			env.database.ReviewError = errors.New("mismatch")
 		}, "review_configuration"},
@@ -1201,10 +1198,9 @@ func TestProductionPreflightResolvesTheAdoptedSecondWriter(t *testing.T) {
 	}
 }
 
-func TestPreflightManifestExcludesCredentialAndProxySecrets(t *testing.T) {
+func TestPreflightManifestExcludesCredentialSecrets(t *testing.T) {
 	t.Parallel()
 	args, environment := preflightFixture(t)
-	args = append(args, "-build-proxy", "http://operator:do-not-print@proxy.example.test")
 	environment.codexError = errors.New("access_token=do-not-print")
 	var stdout bytes.Buffer
 	_ = runPreflightCommandWithEnvironment(

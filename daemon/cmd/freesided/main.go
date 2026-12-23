@@ -29,7 +29,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
@@ -297,13 +296,6 @@ func main() {
 	exporterImage := flags.String("exporter-image", "", "digest-pinned export helper image")
 	containerBin := flags.String("container-bin", "container", "Apple container CLI path")
 	seedRoot := flags.String("seed-root", "", "daemon-owned exact-base checkout root")
-	baseBuildRef := flags.String("base-build-ref", "",
-		"local tag of the approved agent base image; enables rebuilding a project image "+
-			"when a candidate changes its dependencies within the project's declared policy")
-	buildProxy := flags.String("build-proxy", "",
-		"with -base-build-ref: build-only HTTP proxy URL without credentials, overriding the managed build proxy")
-	var buildDNS repeatedStringFlag
-	flags.Var(&buildDNS, "build-dns", "with -base-build-ref: build DNS server; repeatable")
 	writerStopTimeout := flags.Duration("writer-stop-timeout", 0,
 		"max time the implementation writer container may run before it must reach stopped; 0 uses the ward default (10m)")
 	writerStallInterval := flags.Duration("writer-stall-interval", 0,
@@ -537,9 +529,6 @@ func main() {
 			AgentImage: domain.ImageRef(*agentImage), ExporterImage: *exporterImage,
 			ContainerBin: *containerBin, SeedRoot: *seedRoot,
 			WriterStopTimeout: *writerStopTimeout, WriterStallInterval: *writerStallInterval,
-			Rebuild: projectimage.BuildInputs{
-				BaseBuildRef: *baseBuildRef, BuildProxy: *buildProxy, DNS: buildDNS,
-			},
 			StateDir: *stateDir, RigTokenFile: *rigTokenFile, Judgments: judgmentsConfig,
 			ProviderEndpoints:              strings.Split(*providerEndpoints, ","),
 			PromptPackageFile:              *promptPackage,
