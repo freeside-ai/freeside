@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# tier-a-entries.sh — read the Tier A path list out of AGENTS.md.
+# tier-a-entries.sh — read the Tier A path list, docs/tier-a-paths.md.
 #
 # Sourced, not executed. check-tier-a-paths.sh and tier-a-lookup.sh both
-# read the `### Tier A Paths` section through tier_a_entries, so the check
-# that every entry resolves and the lookup that says which entry lists a
-# path can't disagree about what the list says (#3639).
+# read the list at $TIER_A_LIST, relative to the repository root, through
+# tier_a_entries, so the check that every entry resolves and the lookup that
+# says which entry lists a path can't disagree about what the list says
+# (#3639).
 #
-#   tier_a_entries <agents-file>
+#   tier_a_entries <list-file>
 #
 # prints one "<bullet-number><TAB><label><TAB><kind><TAB><path>" line per
 # path entry, in document order. <label> is the bullet's bold lead without
@@ -29,21 +30,20 @@
 # A bare .go or .sql name after a directory in the same bullet resolves
 # against the most recent one, then becomes a glob or file. Anything else
 # backticked is a Go identifier such as a function or field name, and is
-# dropped. Callers check the heading exists first: a missing heading and an
-# empty section both print nothing.
+# dropped. A list with no entries prints nothing, which callers refuse.
 #
-# The section runs from its heading to the next heading of level 1 to 3; a
-# deeper heading only closes the current item, so a subsection can't hide
-# the items after it. It is read as Markdown reads it: an item starts with a
-# `-`, `*`, `+`, or `1.` marker and takes in its indented lines (also after
-# a blank line) and any unindented line that directly follows it (a lazy
-# continuation). Other unindented text is prose and skipped. A code span may
-# open with several backticks.
+# The whole file is the list. A heading of any level only closes the current
+# item, so none can hide the items after it. The file is read as Markdown
+# reads it: an item starts with a `-`, `*`, `+`, or `1.` marker and takes in
+# its indented lines (also after a blank line) and any unindented line that
+# directly follows it (a lazy continuation). Other unindented text is prose
+# and skipped. A code span may open with several backticks.
 
-TIER_A_HEADING='### Tier A Paths'
+# shellcheck disable=SC2034
+TIER_A_LIST=docs/tier-a-paths.md
 
-tier_a_entries() { # <agents-file>
-  awk -v heading="$TIER_A_HEADING" '
+tier_a_entries() { # <list-file>
+  awk '
     function bare(span) { return span !~ /\// && span ~ /\.(go|sql)$/ }
     function out(kind, path) { print n "\t" label "\t" kind "\t" path }
     function emit(    text, spans, k, i, dir, context, span, path) {
@@ -87,16 +87,7 @@ tier_a_entries() { # <agents-file>
       sub(/[ \t]*:$/, "", rest)
       return rest
     }
-    /^#+([ \t]|$)/ {
-      level = $0
-      sub(/[^#].*$/, "", level)
-      if (in_section && length(level) <= 3) { close_item(); exit }
-      if ($0 == heading) in_section = 1
-      if (in_section) close_item()
-      blank = 0
-      next
-    }
-    !in_section { next }
+    /^#+([ \t]|$)/ { close_item(); blank = 0; next }
     /^[ \t]*$/ { blank = 1; next }
     /^([-*+]|[0-9]+[.)])[ \t]/ {
       emit(); n++; item = $0; open = 1; blank = 0

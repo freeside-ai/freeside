@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-tier-a-lookup.sh — fixtures for the Tier A path lookup.
 #
-# Builds a synthetic repo root holding only an AGENTS.md, since the lookup
+# Builds a synthetic repo root holding only the path list, since the lookup
 # matches the entries' text and not the tree, plus one synthetic git repo
 # for range mode. No network. Exit code: 0 when every assertion passes, 1
 # otherwise.
@@ -27,11 +27,9 @@ OUT=''
 RC=0
 
 ROOT=$TMP/root
-mkdir -p "$ROOT"
-cat >"$ROOT/AGENTS.md" <<'MD'
-# Project
-
-### Tier A Paths
+mkdir -p "$ROOT/docs"
+cat >"$ROOT/docs/tier-a-paths.md" <<'MD'
+# Tier A Paths
 
 All under `daemon/`:
 
@@ -48,9 +46,9 @@ All under `daemon/`:
 - **Signed Mac releases:** `../scripts/mac-release.py` and
   `../app/Sources/Release*.swift`.
 
-### Worked Examples
+# Later Heading
 
-- `internal/after_section/` is outside the section.
+- **After a heading:** `internal/after_heading/`.
 MD
 
 run_lookup() {
@@ -149,12 +147,24 @@ assert_contains "daemon/scripts/mac-release.py: $NO_MATCH"
 assert_contains "app/Sources/Other.swift: $NO_MATCH"
 assert_contains "internal/importer/x.go: $NO_MATCH"
 
-begin_case "an unlisted path, and one outside the section, match nothing"
-run_lookup --root "$ROOT" app/x.swift daemon/internal/other/x.go daemon/internal/after_section/x.go
+begin_case "an unlisted path matches nothing"
+run_lookup --root "$ROOT" app/x.swift daemon/internal/other/x.go
 assert_rc 0
 assert_contains "app/x.swift: $NO_MATCH"
 assert_contains "daemon/internal/other/x.go: $NO_MATCH"
-assert_contains "daemon/internal/after_section/x.go: $NO_MATCH"
+
+begin_case "an entry after a later heading is still read"
+run_lookup --root "$ROOT" daemon/internal/after_heading/x.go
+assert_rc 0
+assert_contains 'daemon/internal/after_heading/x.go: Tier A: entry internal/after_heading/ (After a heading)'
+
+begin_case "the list itself gets its own line"
+run_lookup --root "$ROOT" docs/tier-a-paths.md docs/other.md
+assert_rc 0
+assert_contains 'docs/tier-a-paths.md: the Tier A list itself; changing which paths it lists needs a decision note (AGENTS.md, Agent Setup)'
+assert_not_contains "docs/tier-a-paths.md: $NO_MATCH"
+assert_not_contains ': Tier A: entry'
+assert_contains "docs/other.md: $NO_MATCH"
 
 begin_case "the default root is the working directory"
 set +e
@@ -167,8 +177,8 @@ assert_contains 'daemon/internal/importer/x.go: Tier A: entry internal/importer/
 begin_case "range mode reports both sides of a rename and an added file"
 REPO=$TMP/repo
 git init -q -b main "$REPO"
-cp "$ROOT/AGENTS.md" "$REPO/AGENTS.md"
-mkdir -p "$REPO/daemon/internal/importer" "$REPO/daemon/internal/other"
+mkdir -p "$REPO/docs" "$REPO/daemon/internal/importer" "$REPO/daemon/internal/other"
+cp "$ROOT/docs/tier-a-paths.md" "$REPO/docs/tier-a-paths.md"
 echo one >"$REPO/daemon/internal/importer/old.go"
 git -C "$REPO" add -A
 git -C "$REPO" commit -q -m base
@@ -213,22 +223,29 @@ run_lookup --root "$ROOT" --range HEAD
 assert_rc 2
 assert_contains 'usage:'
 
-begin_case "a missing AGENTS.md is an environment error"
+begin_case "a missing list is an environment error"
 mkdir -p "$TMP/empty"
 run_lookup --root "$TMP/empty" daemon/x.go
 assert_rc 2
-assert_contains 'AGENTS.md not found'
+assert_contains 'docs/tier-a-paths.md not found'
 
-begin_case "a section with no path entries is an environment error"
-mkdir -p "$TMP/no-entries"
-cat >"$TMP/no-entries/AGENTS.md" <<'MD'
-### Tier A Paths
+begin_case "a list only in AGENTS.md is an environment error"
+mkdir -p "$TMP/agents-only"
+cp "$ROOT/docs/tier-a-paths.md" "$TMP/agents-only/AGENTS.md"
+run_lookup --root "$TMP/agents-only" daemon/internal/importer/x.go
+assert_rc 2
+assert_contains 'docs/tier-a-paths.md not found'
+
+begin_case "a list with no path entries is an environment error"
+mkdir -p "$TMP/no-entries/docs"
+cat >"$TMP/no-entries/docs/tier-a-paths.md" <<'MD'
+# Tier A Paths
 
 - `CredentialMode` only.
 MD
 run_lookup --root "$TMP/no-entries" daemon/x.go
 assert_rc 2
-assert_contains 'yields no path entries'
+assert_contains 'docs/tier-a-paths.md yields no path entries'
 
 echo
 echo "passed $pass assertion(s), failed $fail"

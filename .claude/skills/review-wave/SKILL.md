@@ -137,9 +137,10 @@ in order:
    findings recorded on the tracker; and every earlier round's findings
    with their current state.
 6. Each merged PR's touched paths, so hunt targets name real packages
-   and files, not guessed ones. Mark which touched files are on the
-   Tier A Paths list (AGENTS.md, Assurance Tiers); `_test.go` and
-   `testdata/` files don't count by path.
+   and files, not guessed ones. Mark which touched files
+   `docs/tier-a-paths.md` lists, with
+   `bash scripts/tier-a-lookup.sh <path>...`; `_test.go` and `testdata/`
+   files don't count by path.
 7. How the work landed. Units start without comparing scope and
    conflicts resolve at landing (AGENTS.md, Coordination), so list:
    - each package or file that more than one unit PR changed where

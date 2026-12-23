@@ -1,9 +1,9 @@
 name: tier-a paths
 
-# Fails when an AGENTS.md Tier A Paths entry matches no file
+# Fails when a docs/tier-a-paths.md entry matches no file
 # (scripts/check-tier-a-paths.sh). It runs on every PR, not only when the
 # scripts component is selected: the list goes stale from a daemon/ rename
-# or an AGENTS.md edit, which never select scripts.
+# or an edit to the list, which never select scripts.
 
 on:
   # Run on every PR through pull-request.yml and report through required.
