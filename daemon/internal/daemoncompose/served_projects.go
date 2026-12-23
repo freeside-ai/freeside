@@ -299,10 +299,16 @@ func leftOutForRepository(project, first ServedProject) LeftOutProject {
 	}
 }
 
+func ImageProjectFix(project domain.ProjectID, repo string) string {
+	return fmt.Sprintf("clear its image with `freesided settings set -project %s -section agent_image -clear`, "+
+		"then run `freesided onboard %s -no-image -project %s` with its review flags; "+
+		"daemon/README.md, Cut Freeside Over To No Project Image, lists the other settings to change first",
+		project, repo, project)
+}
+
 func leftOutForImage(project ServedProject) LeftOutProject {
 	const cause = "it runs on a project image, and project images are retired"
-	fix := fmt.Sprintf("clear its image with `freesided settings set -project %s -section agent_image -clear`, "+
-		"then run `freesided onboard %s -no-image -project %s`", project.ProjectID, project.Repo, project.ProjectID)
+	fix := ImageProjectFix(project.ProjectID, project.Repo)
 	return LeftOutProject{
 		ProjectID: project.ProjectID, Cause: cause, Fix: fix,
 		Err: fmt.Errorf("project %s is left out: %s; %s: %w", project.ProjectID, cause, fix, domain.ErrWardRetired),

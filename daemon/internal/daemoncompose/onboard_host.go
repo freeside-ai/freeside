@@ -3,17 +3,12 @@ package daemoncompose
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -23,28 +18,18 @@ var ErrOnboardHostClosing = errors.New("daemon is shutting down")
 
 var ErrOnboardBusy = errors.New("another onboarding command is running in this daemon; wait for it to finish or interrupt it")
 
-var ErrOnboardBuildNotConfigured = errors.New("this daemon has no image-build wiring configured")
-
 type OnboardHostConfig struct {
-	DBPath         string
 	Store          *store.Store
 	Authority      *publish.InstallationAuthorityStore
 	Keystore       *publish.Keystore
 	Janitor        *publish.InstallationJanitor
-	Rebuild        *engine.ProjectImageRebuild
-	Running        *engine.RunningWork
-	Memory         *engine.DaemonMemory
 	StateDir       string
 	CredentialsDir string
-	GitPath        string
-	ContainerPath  string
-	TempDir        string
 	ServedRepos    []int64
 	Client         *http.Client
 	APIBase        string
 	RemoteBase     string
 	Now            func() time.Time
-	NewBuilder     func(tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error)
 }
 
 type OnboardHost struct {
@@ -69,13 +54,9 @@ type OnboardHost struct {
 
 func composeOnboardSessions(
 	parent context.Context,
-	dbPath string,
 	st *store.Store,
 	execution ExecutionState,
 	wiring *ClaudeComposition,
-	rebuild *engine.ProjectImageRebuild,
-	memory *engine.DaemonMemory,
-	running *engine.RunningWork,
 	now func() time.Time,
 ) (*OnboardHost, SessionCloser) {
 	if wiring == nil {
@@ -84,37 +65,23 @@ func composeOnboardSessions(
 	if execution != ExecutionConfigured {
 		return nil, wiring.Closer
 	}
-	host := newOnboardHost(parent, dbPath, st, wiring, rebuild, memory, running, now)
+	host := newOnboardHost(parent, st, wiring, now)
 	return host, sessionGroup{host, wiring.Closer}
 }
 
 func newOnboardHost(
 	parent context.Context,
-	dbPath string,
 	st *store.Store,
 	wiring *ClaudeComposition,
-	rebuild *engine.ProjectImageRebuild,
-	memory *engine.DaemonMemory,
-	running *engine.RunningWork,
 	now func() time.Time,
 ) *OnboardHost {
-	tempDir := ""
-	if rebuild != nil {
-		tempDir = filepath.Join(wiring.served.SeedRoot, projectImageRebuildScratchDir)
-	}
 	return NewOnboardHost(parent, OnboardHostConfig{
-		DBPath:         dbPath,
 		Store:          st,
 		Authority:      wiring.authority,
 		Keystore:       wiring.keystore,
 		Janitor:        wiring.rawJanitor,
-		Rebuild:        rebuild,
-		Running:        running,
-		Memory:         memory,
 		StateDir:       wiring.served.StateRoot,
 		CredentialsDir: wiring.served.CredentialsDir,
-		ContainerPath:  wiring.ContainerBin,
-		TempDir:        tempDir,
 		ServedRepos:    wiring.served.servedRepositoryIDs(),
 		Now:            now,
 	})
@@ -124,9 +91,6 @@ func NewOnboardHost(parent context.Context, cfg OnboardHostConfig) *OnboardHost 
 	daemonCtx, cancel := context.WithCancel(parent)
 	if cfg.Now == nil {
 		cfg.Now = time.Now
-	}
-	if cfg.GitPath == "" {
-		cfg.GitPath = "git"
 	}
 	if cfg.APIBase == "" {
 		cfg.APIBase = DefaultGitHubAPIBase
@@ -274,83 +238,4 @@ func (h *OnboardHost) RequestJanitorPass(ctx context.Context, minInterval time.D
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func (h *OnboardHost) NewImageBuilder(
-	tokens publish.TokenSource, stderr io.Writer,
-) (operations.ProjectImageBuilder, error) {
-	if h.Rebuild == nil {
-		return gatedOnboardBuilder{}, nil
-	}
-	var (
-		builder operations.ProjectImageBuilder
-		err     error
-	)
-	if h.NewBuilder != nil {
-		builder, err = h.NewBuilder(tokens, stderr)
-	} else {
-		builder, err = projectimage.New(projectimage.Options{
-			GitPath:       h.GitPath,
-			ContainerPath: h.ContainerPath,
-			TempDir:       h.TempDir,
-			Log:           stderr,
-			Tokens:        tokens,
-			DatabasePath:  h.DBPath,
-			CredentialDir: GitCredentialDir(h.CredentialsDir),
-			LogDir:        filepath.Join(h.StateDir, "project-image-logs"),
-			Heartbeat:     time.Minute,
-			Record: func(recordCtx context.Context, image domain.ProjectImage) error {
-				return h.Store.WriteInternal(recordCtx, func(tx *store.InternalTx) error {
-					return tx.RecordProjectImage(recordCtx, image)
-				})
-			},
-			LookupRecordedRef: func(lookupCtx context.Context, ref string) (bool, error) {
-				recorded := false
-				err := h.Store.Read(lookupCtx, func(tx *store.ReadTx) error {
-					var lookupErr error
-					recorded, lookupErr = tx.ProjectImageRefRecorded(lookupCtx, domain.ImageRef(ref))
-					return lookupErr
-				})
-				return recorded, err
-			},
-			LookupRecordedBase: func(lookupCtx context.Context, ref string) (bool, error) {
-				found := false
-				err := h.Store.Read(lookupCtx, func(tx *store.ReadTx) error {
-					var lookupErr error
-					_, found, lookupErr = tx.FindAdmittedAgentBaseByImage(lookupCtx, domain.ImageRef(ref))
-					return lookupErr
-				})
-				return found, err
-			},
-			Registry:      registryMemory{memory: h.Memory},
-			ManageBuilder: true,
-		})
-	}
-	if err != nil {
-		return nil, err
-	}
-	return gatedOnboardBuilder{
-		rebuild: h.Rebuild,
-		store:   h.Store,
-		running: h.Running,
-		builder: builder,
-	}, nil
-}
-
-type gatedOnboardBuilder struct {
-	rebuild *engine.ProjectImageRebuild
-	store   *store.Store
-	running *engine.RunningWork
-	builder operations.ProjectImageBuilder
-}
-
-func (b gatedOnboardBuilder) Build(
-	ctx context.Context, req projectimage.Request,
-) (domain.ProjectImage, error) {
-	if b.rebuild == nil || b.builder == nil {
-		return domain.ProjectImage{}, ErrOnboardBuildNotConfigured
-	}
-	return b.rebuild.RunBuild(ctx, b.store, b.running, func(buildCtx context.Context) (domain.ProjectImage, error) {
-		return b.builder.Build(buildCtx, req)
-	})
 }

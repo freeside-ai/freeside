@@ -20,7 +20,6 @@ import (
 const (
 	prelaunchWindowCredentialExpiry = "credential_expiry" //nolint:gosec // G101: a check name, not a credential
 	prelaunchWindowUsage            = "usage_windows"
-	prelaunchWindowProjectImage     = "project_image"
 	prelaunchWindowMacosExecutor    = "macos_executor"
 )
 
@@ -34,7 +33,7 @@ func skipWindow(record *prelaunchRecord, window *prelaunchWindow, why string) {
 		return
 	}
 	for _, name := range []string{
-		prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowProjectImage, prelaunchWindowMacosExecutor,
+		prelaunchWindowCredentialExpiry, prelaunchWindowUsage, prelaunchWindowMacosExecutor,
 	} {
 		record.skip(prelaunchGroupWindow, name, why)
 	}
@@ -65,7 +64,6 @@ func checkPrelaunchWindow(
 			checkPrelaunchUsageWindows(ctx, record, st, roles, window)
 		}
 	}
-	checkPrelaunchProjectImageUpkeep(ctx, record, st, settings)
 	checkPrelaunchMacosExecutor(ctx, record, st, settings, window)
 }
 
@@ -419,100 +417,6 @@ func prelaunchSelectionHold(
 		}
 	}
 	return hold, true, true, nil
-}
-
-func checkPrelaunchProjectImageUpkeep(
-	ctx context.Context, record *prelaunchRecord, st *store.Store, settings loadedDeputySettings,
-) {
-	repositoryID := settings.Repository.RepositoryID
-	var (
-		image                domain.ProjectImage
-		imageFound, tipFound bool
-		observation          domain.RepositoryTipObservation
-		refusal              *domain.ImageUpkeepRefusal
-		pointerRecorded      bool
-	)
-	err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if _, image, pointerRecorded, err = tx.GetAdmittedImagePointer(
-			ctx, repositoryID, domain.HarnessClientClaudeCode); err != nil {
-			return err
-		}
-		imageFound = pointerRecorded
-		if !imageFound {
-			if image, imageFound, err = tx.GetProjectImageByRef(ctx, domain.ImageRef(settings.Images.Agent)); err != nil {
-				return err
-			}
-		}
-		if observation, tipFound, err = tx.GetRepositoryTipObservation(ctx, repositoryID); err != nil || !tipFound || !imageFound {
-			return err
-		}
-		refusals, err := tx.ListImageUpkeepRefusals(ctx, repositoryID)
-		if err != nil {
-			return err
-		}
-		adoptions, err := tx.ListImagePolicyAdoptions(ctx, repositoryID)
-		if err != nil {
-			return err
-		}
-		for _, candidate := range slices.Backward(refusals) {
-			answered := slices.ContainsFunc(adoptions, func(adoption domain.ImagePolicyAdoption) bool {
-				return adoption.RefusalRecordID == candidate.ID
-			})
-			if candidate.TipSHA == observation.TipSHA && candidate.MeasuredFromImageID == image.ID &&
-				candidate.Harness == domain.HarnessClientClaudeCode && !answered {
-				refusal = &candidate
-				return nil
-			}
-		}
-		return nil
-	})
-	source := "images.agent"
-	if pointerRecorded {
-		source = "the admitted-image pointer"
-	}
-	switch {
-	case err != nil:
-		record.fail(prelaunchGroupWindow, prelaunchWindowProjectImage, "the store read failed: "+err.Error(),
-			"restore the database, or use a fresh root")
-	case !imageFound:
-		record.skip(prelaunchGroupWindow, prelaunchWindowProjectImage, "no project image is recorded for images.agent yet")
-	case !tipFound:
-		record.pass(prelaunchGroupWindow, prelaunchWindowProjectImage, "no default-branch tip is recorded yet; upkeep measures "+
-			"the tip once the deputy runs")
-	case observation.Repository != settings.Repository.Repo || observation.Branch != settings.Repository.BaseRef:
-		record.pass(prelaunchGroupWindow, prelaunchWindowProjectImage, fmt.Sprintf(
-			"the recorded tip is of %s@%s, not the settings' %s@%s; upkeep measures the settings' tip once the deputy runs",
-			observation.Repository, observation.Branch, settings.Repository.Repo, settings.Repository.BaseRef))
-	case refusal != nil:
-		record.fail(prelaunchGroupWindow, prelaunchWindowProjectImage, fmt.Sprintf(
-			"image upkeep refused tip %s of %s@%s (%s, recorded %s) for image %s from %s, so attempts at that tip hold "+
-				"from the start until it is answered; the tip was observed %s and the live tip may have moved since",
-			observation.TipSHA, observation.Repository, observation.Branch, refusal.Class,
-			formatPrelaunchTime(refusal.RecordedAt), image.ImageRef, source, formatPrelaunchTime(observation.ObservedAt)),
-			imageUpkeepRefusalFix(refusal.Class))
-	default:
-		record.pass(prelaunchGroupWindow, prelaunchWindowProjectImage, fmt.Sprintf(
-			"no upkeep refusal holds tip %s of %s@%s, observed %s, for image %s from %s", observation.TipSHA,
-			observation.Repository, observation.Branch, formatPrelaunchTime(observation.ObservedAt), image.ImageRef, source))
-	}
-}
-
-func imageUpkeepRefusalFix(class domain.ImageUpkeepRefusalClass) string {
-	switch class {
-	case domain.ImageUpkeepRefusalPolicy:
-		return "answer the image-policy adoption card in a paired client"
-	case domain.ImageUpkeepRefusalRepair:
-		return "land the image-repair maintenance task the daemon opens for it, or fix the repository's image inputs at the tip"
-	case domain.ImageUpkeepRefusalHostFault:
-		return "repair the builder or container runtime the refusal names; upkeep retries the tip on its next pass"
-	case domain.ImageUpkeepRefusalSwiftPackageDelta:
-		return "answer the image-policy adoption card for the tip's Swift manifests in a paired client; " +
-			"when no card opens, the tip carries a Swift input no image serves, so change the repository's inputs"
-	case domain.ImageUpkeepRefusalGoModuleDelta, domain.ImageUpkeepRefusalUnsupportedNPMInput:
-		return "change the repository's inputs or the project image so a rebuild accepts the tip; the daemon opens no task for it"
-	}
-	return "run `freesided inspect` on this root and answer the refusal"
 }
 
 func checkPrelaunchMacosExecutor(

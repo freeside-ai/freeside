@@ -53,8 +53,7 @@
     },
     {
       "role": "implementer",
-      "requested": "registry.test/agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "resolved_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "requested": ""
     },
     {
       "role": "reviewer",
@@ -150,8 +149,8 @@
     },
     {
       "name": "implementer_image",
-      "status": "passed",
-      "evidence": "implementer image resolved exact digest sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and passed required tool probes; it serves base cccccccccccccccccccccccccccccccccccccccc"
+      "status": "not_run",
+      "evidence": "the project runs on no project image"
     },
     {
       "name": "reviewer_image",

@@ -12,8 +12,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -465,67 +463,6 @@ func (f *conformanceFollower) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return fmt.Errorf("stop the conformance follower: %w", ctx.Err())
 	}
-}
-
-func SelectAmongRecordedImages(
-	pointed domain.ProjectImage, images []domain.ProjectImage, repo, baseSHA string, proved []domain.ImageRef,
-	baseInputs func(domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error),
-) (domain.ProjectImage, bool, error) {
-	if pointed.Repository != repo {
-		return domain.ProjectImage{}, false, fmt.Errorf(
-			"admitted image repository %q disagrees with configured %q: %w",
-			pointed.Repository, repo, domain.ErrRepositoryIdentityMismatch)
-	}
-	selected, found, err := engine.SelectProjectImage(engine.ProjectImageSelection{
-		Proved: proved, Pointed: pointed, Images: images, BaseSHA: baseSHA,
-		BaseInputs: baseInputs, Preparation: projectimage.PreparationDigest(),
-	})
-	if errors.Is(err, engine.ErrBaseInputsPending) || errors.Is(err, engine.ErrRunBaseLeftBranch) {
-		return domain.ProjectImage{}, false, fmt.Errorf("select project image: %w", err)
-	}
-	if err != nil {
-		return domain.ProjectImage{}, false, fmt.Errorf("select project image: %w",
-			errors.Join(exec.ErrInputUnavailable, err))
-	}
-	return selected, found, nil
-}
-
-type WriterImageCheck struct {
-	Seed           domain.ProjectImage
-	SeedFound      bool
-	AgentImage     domain.ImageRef
-	Pointer        domain.ProjectImage
-	PointerFound   bool
-	Images         []domain.ProjectImage
-	Repo           string
-	RepositoryID   int64
-	BaseSHA        string
-	ApprovedRecipe domain.Digest
-	BaseInputs     func(domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error)
-}
-
-func CheckWriterImage(in WriterImageCheck) (image domain.ProjectImage, serves bool, err error) {
-	if _, err := projectimage.ResolvePreparation(in.Seed, in.SeedFound, in.AgentImage,
-		in.Repo, in.RepositoryID); err != nil {
-		return domain.ProjectImage{}, false, err
-	}
-	pointed := in.Seed
-	if in.PointerFound {
-		pointed = in.Pointer
-	}
-	selected, serves, err := SelectAmongRecordedImages(pointed, in.Images, in.Repo, in.BaseSHA, nil, in.BaseInputs)
-	if err != nil {
-		return domain.ProjectImage{}, false, err
-	}
-	image = pointed
-	if serves {
-		image = selected
-	}
-	if image.RecipeDigest != in.ApprovedRecipe {
-		return domain.ProjectImage{}, false, fmt.Errorf("project-image recipe %s disagrees with approved recipe %s: %w",
-			image.RecipeDigest, in.ApprovedRecipe, projectimage.ErrComposition)
-	}
-	return image, serves, nil
 }
 
 type proofRestorer interface {

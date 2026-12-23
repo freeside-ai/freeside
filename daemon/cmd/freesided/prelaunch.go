@@ -104,19 +104,18 @@ func (g prelaunchGroup) valid() bool {
 type prelaunchPrerequisite string
 
 const (
-	prelaunchNeedsAgentTree      prelaunchPrerequisite = "agent_tree"
-	prelaunchNeedsTrustProfile   prelaunchPrerequisite = "trust_profile"
-	prelaunchNeedsProjectImage   prelaunchPrerequisite = "project_image"
-	prelaunchNeedsApprovedRecipe prelaunchPrerequisite = "approved_recipe"
+	prelaunchNeedsAgentTree    prelaunchPrerequisite = "agent_tree"
+	prelaunchNeedsTrustProfile prelaunchPrerequisite = "trust_profile"
+	prelaunchNeedsNoImage      prelaunchPrerequisite = "no_image_project"
 )
 
 var AllPrelaunchPrerequisites = []prelaunchPrerequisite{
-	prelaunchNeedsAgentTree, prelaunchNeedsTrustProfile, prelaunchNeedsProjectImage, prelaunchNeedsApprovedRecipe,
+	prelaunchNeedsAgentTree, prelaunchNeedsTrustProfile, prelaunchNeedsNoImage,
 }
 
 func (p prelaunchPrerequisite) valid() bool {
 	switch p {
-	case prelaunchNeedsAgentTree, prelaunchNeedsTrustProfile, prelaunchNeedsProjectImage, prelaunchNeedsApprovedRecipe:
+	case prelaunchNeedsAgentTree, prelaunchNeedsTrustProfile, prelaunchNeedsNoImage:
 		return true
 	default:
 		return false
@@ -336,12 +335,13 @@ type prelaunchInputs struct {
 }
 
 type prelaunchState struct {
-	present          bool
-	read             bool
-	trustRead        bool
-	trustProfile     bool
-	projectImage     *domain.ProjectImage
-	projectImageRead bool
+	present       bool
+	read          bool
+	trustRead     bool
+	trustProfile  bool
+	projectRead   bool
+	projectImage  domain.ImageRef
+	recipeUnbound bool
 }
 
 func evaluatePrelaunch(ctx context.Context, cfg prelaunchConfig, paths deputyPaths, host prelaunchHost) prelaunchRecord {
@@ -817,14 +817,20 @@ func checkPrelaunchIdentities(
 				state.trustProfile = true
 			}
 		}
-		image, found, err := tx.GetProjectImageByRef(ctx, domain.ImageRef(settings.Images.Agent))
+		project, err := tx.ProjectSettingsRecord(ctx, settings.Repository.Project)
 		if err != nil {
 			return err
 		}
-		state.projectImageRead = true
-		if found {
-			state.projectImage = &image
+		binding, err := project.RecipeBinding()
+		if err != nil {
+			return err
 		}
+		image, imageSet, err := project.AgentImage()
+		if err != nil {
+			return err
+		}
+		state.projectRead, state.projectImage = true, image
+		state.recipeUnbound = !imageSet && binding == nil
 		return nil
 	})
 	switch {
@@ -899,7 +905,7 @@ func runPrelaunchUnderLease(
 		record.pass(prelaunchGroupRig, "installed_daemon", "prod's App authority is usable under the lease")
 	}
 
-	manifest := composePrelaunchManifest(ctx, record, settings, paths, lease, authority, tokenFile, host, now)
+	manifest := composePrelaunchManifest(ctx, record, settings, paths, lease, authority, state, tokenFile, host, now)
 	checkPrelaunchLaunchBinding(record, manifest, inputs, settings.Repository.Project)
 	if cfg.NoLive {
 		record.skip(prelaunchGroupLive, "target_issue", "-no-live")
@@ -951,9 +957,11 @@ func releasePrelaunchLease(ctx context.Context, rig rigHost, paths deputyPaths, 
 
 func composePrelaunchManifest(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
-	lease *daemonlock.RigLease, authority *publish.AuthorityWriterLock, tokenFile string, host prelaunchHost, now time.Time,
+	lease *daemonlock.RigLease, authority *publish.AuthorityWriterLock, state prelaunchState, tokenFile string,
+	host prelaunchHost, now time.Time,
 ) *compositionManifest {
 	cfg := deputyPreflightConfig(settings, paths, lease, authority)
+	cfg.AgentImage = string(state.projectImage)
 	cfg.RigTokenFile = tokenFile
 	manifest, err := composePreflight(ctx, cfg, host.preflight, now, host.build)
 	if err != nil {
@@ -1235,22 +1243,21 @@ func firstPrelaunchMissing(
 				"once with the digest it returns; see docs/production-walkthrough.md", settings.Repository.Repo, paths.DB, digest),
 		}
 	}
-	if !state.projectImageRead {
+	switch project := settings.Repository.Project; {
+	case !state.projectRead:
 		return nil
-	}
-	if state.projectImage == nil {
+	case state.projectImage != "":
 		return &prelaunchMissing{
-			Prerequisite: prelaunchNeedsProjectImage,
-			Evidence:     "no project-image provenance is recorded for images.agent " + settings.Images.Agent,
-			Fix:          "set images.agent to the approving onboarding's project_image.image_ref",
+			Prerequisite: prelaunchNeedsNoImage,
+			Evidence: fmt.Sprintf("project %s runs on project image %s, and project images are retired",
+				project, state.projectImage),
+			Fix: daemoncompose.ImageProjectFix(project, settings.Repository.Repo),
 		}
-	}
-	if state.projectImage.RecipeDigest != settings.ApprovedRecipe {
+	case state.recipeUnbound:
 		return &prelaunchMissing{
-			Prerequisite: prelaunchNeedsApprovedRecipe,
-			Evidence: fmt.Sprintf("images.agent was built for recipe %s, not approved_recipe %s",
-				state.projectImage.RecipeDigest, settings.ApprovedRecipe),
-			Fix: "set approved_recipe to the onboarding's project_image.recipe_digest, " + string(state.projectImage.RecipeDigest),
+			Prerequisite: prelaunchNeedsNoImage,
+			Evidence:     fmt.Sprintf("project %s is not onboarded to run without a project image", project),
+			Fix:          fmt.Sprintf("run `freesided onboard %s -no-image -project %s`", settings.Repository.Repo, project),
 		}
 	}
 	return nil
@@ -1378,9 +1385,9 @@ func deputyPreflightConfig(
 		RigTokenFile:  paths.Acquisition,
 		ServerURL:     "http://" + lease.Manifest().Resources.ListenAddress,
 		ContainerBin:  deputyContainerBin,
-		AgentImage:    settings.Images.Agent, ExporterImage: settings.Images.Exporter,
-		ReviewImage: settings.Images.Review,
-		Repo:        settings.Repository.Repo, RepositoryCheckout: settings.Repository.Checkout,
+		ExporterImage: settings.Images.Exporter,
+		ReviewImage:   settings.Images.Review,
+		Repo:          settings.Repository.Repo, RepositoryCheckout: settings.Repository.Checkout,
 		RepositoryID: settings.Repository.RepositoryID,
 		BaseRef:      settings.Repository.BaseRef, BaseSHA: settings.Repository.BaseSHA,
 		ApprovedRecipe: settings.ApprovedRecipe, RetainedRecipes: slices.Clone(settings.RetainedRecipes),

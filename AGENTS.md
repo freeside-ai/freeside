@@ -691,11 +691,9 @@ lists only the names resolved against it. Entries are relative to
 - **Rig cleanup namespace:** `internal/wardname/` (the one definition of
   the runtime names rig cleanup and stale recovery may act on),
   `internal/daemonlock/rig.go` (admits a bound name only through those
-  patterns), `cmd/freesided/rig.go` (deletes the recorded containers
+  patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
   and lineup probe networks a stale or held rig left, and decides which
-  remaining names reach a review journal), and
-  `cmd/freesided/project_image_registry.go` (reads each listed database for
-  references and runs the retirement).
+  remaining names reach a review journal).
 - **Image scratch cleanup:**
   `internal/daemoncompose/image_scratch_sweep.go` (deletes leftover per-pass
   project-image rebuild and image-upkeep scratch directories under the seed
@@ -899,7 +897,7 @@ lists only the names resolved against it. Entries are relative to
   janitor, or token source a component gets join them:
   `cmd/freesided/onboard.go`, `cmd/freesided/onboard_control.go` (validates
   in-daemon onboarding requests and serves the onboarding control route over
-  the running daemon's App authority, keystore, janitor, and build gate),
+  the running daemon's App authority, keystore, and janitor),
   `cmd/freesided/setup.go` (also hands the registration code to the exchange
   for the App key), and `cmd/freesided/preflight.go`.
   The App authority's single-writer gate joins them:
@@ -907,9 +905,8 @@ lists only the names resolved against it. Entries are relative to
   which takes the writer lock before it opens the keystore and runs
   without a driver when it can't), `internal/daemoncompose/onboard_host.go`
   (lends an executing `prod`'s live App authority store, keystore, janitor,
-  scheduler, and `ProjectImageRebuild.RunBuild` gate to the onboarding control
-  route, and cancels and joins running onboarding commands before releasing the
-  writer lock), `internal/daemoncompose/execution_pause.go`
+  and scheduler to the onboarding control route, and cancels and joins running
+  onboarding commands before releasing the writer lock), `internal/daemoncompose/execution_pause.go`
   (releases a pause, after which `prod` never takes the lock), and
   `cmd/freesided/execution_pause.go` (the operator commands and the
   control route that request and clear the pause). The project readiness

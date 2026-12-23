@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,118 +26,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
-func TestParseOnboardConfigRefusesLoopbackRegistry(t *testing.T) {
-	t.Parallel()
-	baseArgs := []string{
-		"example/repo",
-		"-db", "/tmp/freeside.db",
-		"-state-dir", "/tmp/freeside-state",
-		"-registration-id", "11",
-		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
-		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
-		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
-	}
-	for _, registry := range []string{"127.0.0.1:5523", "localhost:5000/team", "[::1]:5000"} {
-		_, err := parseOnboardConfig(append(slices.Clone(baseArgs), "-registry", registry), io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "-local-registry-port") {
-			t.Fatalf("parseOnboardConfig(-registry %s) = %v, want a refusal naming -local-registry-port",
-				registry, err)
-		}
-	}
-	cfg, err := parseOnboardConfig(append(slices.Clone(baseArgs), "-registry", "registry.example.test/team"), io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "registry.example.test/team"; cfg.Registry != want {
-		t.Fatalf("Registry = %q, want %q", cfg.Registry, want)
-	}
-}
-
-func TestParseOnboardConfigBuildEgress(t *testing.T) {
-	t.Parallel()
-	baseArgs := []string{
-		"example/repo",
-		"-db", "/tmp/freeside.db",
-		"-state-dir", "/tmp/freeside-state",
-		"-registration-id", "11",
-		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
-		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
-		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
-	}
-	t.Run("provided values preserve order", func(t *testing.T) {
-		cfg, err := parseOnboardConfig(append(baseArgs,
-			"-dns", "1.1.1.1",
-			"-build-proxy", "http://192.168.64.1:53536",
-			"-dns", "8.8.8.8",
-		), io.Discard)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := []string{"1.1.1.1", "8.8.8.8"}; !slices.Equal(cfg.DNS, want) {
-			t.Fatalf("DNS = %v, want %v", cfg.DNS, want)
-		}
-		if want := "http://192.168.64.1:53536"; cfg.BuildProxy != want {
-			t.Fatalf("BuildProxy = %q, want %q", cfg.BuildProxy, want)
-		}
-	})
-	t.Run("absent values stay zero", func(t *testing.T) {
-		cfg, err := parseOnboardConfig(baseArgs, io.Discard)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.DNS != nil {
-			t.Fatalf("DNS = %v, want nil", cfg.DNS)
-		}
-		if cfg.BuildProxy != "" {
-			t.Fatalf("BuildProxy = %q, want empty", cfg.BuildProxy)
-		}
-	})
-	t.Run("both toolchain directories together", func(t *testing.T) {
-		cfg, err := parseOnboardConfig(append(slices.Clone(baseArgs),
-			"-go-module-dir", "daemon", "-swift-package-dir", "app"), io.Discard)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.GoModuleDir != "daemon" || cfg.SwiftPackageDir != "app" {
-			t.Fatalf("GoModuleDir, SwiftPackageDir = %q, %q, want daemon, app", cfg.GoModuleDir, cfg.SwiftPackageDir)
-		}
-	})
-	t.Run("recovery is an explicit fresh request", func(t *testing.T) {
-		cfg, err := parseOnboardConfig(append(slices.Clone(baseArgs), "-recover-installation", "33"), io.Discard)
-		if err != nil || cfg.RecoverInstallationID != 33 || cfg.InstallationID != 0 {
-			t.Fatalf("recovery config = %+v, %v", cfg, err)
-		}
-		for _, extra := range [][]string{
-			{"-resume"}, {"-replace-intent"}, {"-approve", "prior-digest"}, {"-installation-id", "33"},
-		} {
-			args := append(slices.Clone(baseArgs), "-recover-installation", "33")
-			if _, err := parseOnboardConfig(append(args, extra...), io.Discard); err == nil {
-				t.Fatalf("accepted incompatible recovery flags: %v", extra)
-			}
-		}
-	})
-	t.Run("intent replacement is a fresh request", func(t *testing.T) {
-		cfg, err := parseOnboardConfig(append(slices.Clone(baseArgs), "-replace-intent"), io.Discard)
-		if err != nil || !cfg.ReplaceIntent {
-			t.Fatalf("replacement config = %+v, %v", cfg, err)
-		}
-		for _, extra := range [][]string{{"-resume"}, {"-approve", "prior-digest"}} {
-			args := append(slices.Clone(baseArgs), "-replace-intent")
-			if _, err := parseOnboardConfig(append(args, extra...), io.Discard); err == nil {
-				t.Fatalf("accepted incompatible replacement flags: %v", extra)
-			}
-		}
-	})
-}
-
 func TestParseOnboardConfigInstallWait(t *testing.T) {
 	t.Parallel()
 	baseArgs := []string{
@@ -147,12 +34,9 @@ func TestParseOnboardConfigInstallWait(t *testing.T) {
 		"-state-dir", "/tmp/freeside-state",
 		"-registration-id", "11",
 		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
 		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
 		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
+		"-no-image", "-allowed-path", "src/**",
 	}
 	t.Run("absent flag lasts one hour", func(t *testing.T) {
 		cfg, err := parseOnboardConfig(baseArgs, io.Discard)
@@ -182,12 +66,9 @@ func TestParseOnboardConfigExternalReviewers(t *testing.T) {
 		"-state-dir", "/tmp/freeside-state",
 		"-registration-id", "11",
 		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
 		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
 		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
+		"-no-image", "-allowed-path", "src/**",
 	}
 	t.Run("absent flag admits nobody", func(t *testing.T) {
 		cfg, err := parseOnboardConfig(baseArgs, io.Discard)
@@ -246,12 +127,9 @@ func TestParseOnboardConfigProtectedPaths(t *testing.T) {
 		"-state-dir", "/tmp/freeside-state",
 		"-registration-id", "11",
 		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
 		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
 		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
+		"-no-image", "-allowed-path", "src/**",
 	}
 	t.Run("absent flag widens nothing", func(t *testing.T) {
 		cfg, err := parseOnboardConfig(baseArgs, io.Discard)
@@ -312,12 +190,6 @@ func TestParseOnboardConfigProtectedPaths(t *testing.T) {
 
 func TestOnboardRejectsNonCanonicalProtectedPathsBeforeStoreWork(t *testing.T) {
 	t.Parallel()
-	recipePath := filepath.Join(t.TempDir(), "verify.json")
-	if err := os.WriteFile(
-		recipePath, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
 	for _, tt := range []struct {
 		name     string
 		patterns []string
@@ -335,12 +207,9 @@ func TestOnboardRejectsNonCanonicalProtectedPathsBeforeStoreWork(t *testing.T) {
 				"-state-dir", t.TempDir(),
 				"-registration-id", "11",
 				"-repository-id", "44",
-				"-commit", "0123456789012345678901234567890123456789",
 				"-base-ref", "main",
-				"-base-image", "example.invalid/agent@sha256:test",
-				"-base-build-ref", "local/agent:test",
 				"-review-config-digest", "sha256:review",
-				"-recipe", recipePath,
+				"-no-image", "-allowed-path", "src/**",
 			}
 			for _, pattern := range tt.patterns {
 				args = append(args, "-protected-path", "verification_control="+pattern)
@@ -379,12 +248,9 @@ func TestParseOnboardConfigRepositoryPosition(t *testing.T) {
 		"-state-dir", "/tmp/freeside-state",
 		"-registration-id", "11",
 		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
 		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
 		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
+		"-no-image", "-allowed-path", "src/**",
 	}
 	t.Run("flags first matches repository first", func(t *testing.T) {
 		repositoryFirst, err := parseOnboardConfig(append([]string{"example/repo"}, flagArgs...), io.Discard)
@@ -403,7 +269,7 @@ func TestParseOnboardConfigRepositoryPosition(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"no arguments", nil},
+		{"no other arguments", []string{"-no-image"}},
 		{"flags without a repository", flagArgs},
 	} {
 		t.Run("requires repository with "+tt.name, func(t *testing.T) {
@@ -429,7 +295,7 @@ func TestParseOnboardConfigNoImage(t *testing.T) {
 		"-review-config-digest", "sha256:review", "-allowed-path", "src/**",
 	}
 	cfg, err := parseOnboardConfig(minimal, io.Discard)
-	if err != nil || !cfg.NoImage || cfg.Project != "repo" || !slices.Equal(cfg.AllowedPaths, []string{"src/**"}) ||
+	if err != nil || cfg.Project != "repo" || !slices.Equal(cfg.AllowedPaths, []string{"src/**"}) ||
 		cfg.StateDir != "" || cfg.RegistrationID != 0 || cfg.RepositoryID != 0 || cfg.BaseRef != "" {
 		t.Fatalf("minimal config = %+v, %v; want defaults resolved later", cfg, err)
 	}
@@ -440,36 +306,30 @@ func TestParseOnboardConfigNoImage(t *testing.T) {
 	if err != nil || cfgExplicit.Project != "project-x" || !slices.Equal(cfgExplicit.AllowedPaths, []string{"src/**", "docs/**"}) {
 		t.Fatalf("explicit config = %+v, %v", cfgExplicit, err)
 	}
-	imageBase := []string{
-		"example/repo", "-db", "/tmp/freeside.db", "-state-dir", "/tmp/freeside-state",
-		"-registration-id", "11", "-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789", "-base-ref", "main",
-		"-review-config-digest", "sha256:review",
-	}
-	refusals := map[string]struct {
+	for name, tc := range map[string]struct {
 		args []string
 		want string
 	}{
-		"commit with -no-image":       {append(slices.Clone(minimal), "-commit", "0123456789012345678901234567890123456789"), "drop -commit"},
-		"source with -no-image":       {append(slices.Clone(minimal), "-source", "/tmp/source"), "drop -source"},
-		"recipe with -no-image":       {append(slices.Clone(minimal), "-recipe", "/tmp/verify.json"), "drop -recipe"},
-		"match-everything allowed":    {append(slices.Clone(minimal), "-allowed-path", "**"), "explicit declared paths"},
-		"match-everything slash":      {append(slices.Clone(minimal), "-allowed-path", "**/*"), "explicit declared paths"},
-		"project with an image":       {append(slices.Clone(imageBase), "-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-project", "project-x"), "-project names the project -no-image binds"},
-		"allowed-path with an image":  {append(slices.Clone(imageBase), "-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-allowed-path", "src/**"), "-allowed-path names the project's allowed_paths"},
-		"neither image nor -no-image": {append(slices.Clone(imageBase), "-source", "/tmp/source"), "-base-image is required"},
-	}
-	for _, name := range onboardImageFlags {
-		refusals["-"+name] = struct {
-			args []string
-			want string
-		}{append(slices.Clone(minimal), "-"+name, "1"), "-no-image builds no project image; drop -" + name}
-	}
-	for name, tc := range refusals {
+		"match-everything allowed": {append(slices.Clone(minimal), "-allowed-path", "**"), "explicit declared paths"},
+		"match-everything slash":   {append(slices.Clone(minimal), "-allowed-path", "**/*"), "explicit declared paths"},
+		"image flag":               {append(slices.Clone(minimal), "-base-image", "example.invalid/agent@sha256:test"), "flag provided but not defined: -base-image"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseOnboardConfig(tc.args, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	withoutNoImage := slices.DeleteFunc(slices.Clone(minimal), func(arg string) bool { return arg == "-no-image" })
+	for name, args := range map[string][]string{
+		"no flag":         withoutNoImage,
+		"image flags":     append(slices.Clone(withoutNoImage), "-base-image", "example.invalid/agent@sha256:test", "-registry", "example.invalid/team"),
+		"-no-image=false": append(slices.Clone(withoutNoImage), "-no-image=false"),
+	} {
+		t.Run("retired image onboarding with "+name, func(t *testing.T) {
+			if _, err := parseOnboardConfig(args, io.Discard); !errors.Is(err, operations.ErrImageOnboardingRetired) {
+				t.Fatalf("err = %v, want %v", err, operations.ErrImageOnboardingRetired)
 			}
 		})
 	}
@@ -631,12 +491,6 @@ func TestOnboardStoreCanPassSubmitTopicKeyGate(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "freeside.db")
-	recipePath := filepath.Join(root, "verify.json")
-	if err := os.WriteFile(
-		recipePath, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -647,15 +501,12 @@ func TestOnboardStoreCanPassSubmitTopicKeyGate(t *testing.T) {
 		"-credentials-dir", filepath.Join(root, "credentials"),
 		"-registration-id", "11",
 		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
 		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
 		"-review-config-digest", "sha256:review",
-		"-recipe", recipePath,
+		"-no-image", "-allowed-path", "src/**",
 	}, io.Discard, io.Discard)
-	const want = "-account, positive -account-id, and non-negative -installation-id are required until the repository is trusted"
-	if err == nil || err.Error() != want {
+	const want = "installation authority snapshot is unusable"
+	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("runOnboardCommand error = %v, want %q", err, want)
 	}
 	if _, err := os.Stat(dbPath); err != nil {
@@ -711,12 +562,6 @@ func TestOnboardRefusesOutOfOrder(t *testing.T) {
 			if err := os.Mkdir(stateDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			recipePath := filepath.Join(root, "verify.json")
-			if err := os.WriteFile(
-				recipePath, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600,
-			); err != nil {
-				t.Fatal(err)
-			}
 			st, _, err := openStoreWithTopicKey(t.Context(), dbPath, store.Options{})
 			if err != nil {
 				t.Fatal(err)
@@ -744,9 +589,8 @@ func TestOnboardRefusesOutOfOrder(t *testing.T) {
 				"example/repo",
 				"-db", dbPath, "-state-dir", stateDir, "-credentials-dir", filepath.Join(root, "credentials"),
 				"-registration-id", "11", "-repository-id", "44",
-				"-commit", "0123456789012345678901234567890123456789", "-base-ref", "main",
-				"-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test",
-				"-review-config-digest", "sha256:review", "-recipe", recipePath,
+				"-base-ref", "main",
+				"-review-config-digest", "sha256:review", "-no-image", "-allowed-path", "src/**",
 			}, io.Discard, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("runOnboardCommand error = %v, want a refusal naming %q", err, tc.want)
@@ -782,24 +626,15 @@ func TestOnboardRejectsInvalidPolicyFlagsBeforeStoreWork(t *testing.T) {
 	} {
 		t.Run(tc.flag, func(t *testing.T) {
 			t.Parallel()
-			recipePath := filepath.Join(t.TempDir(), "verify.json")
-			if err := os.WriteFile(
-				recipePath, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600,
-			); err != nil {
-				t.Fatal(err)
-			}
 			err := runOnboardCommand(t.Context(), []string{
 				"example/repo",
 				"-db", filepath.Join(t.TempDir(), "missing", "freeside.db"),
 				"-state-dir", t.TempDir(),
 				"-registration-id", "11",
 				"-repository-id", "44",
-				"-commit", "0123456789012345678901234567890123456789",
 				"-base-ref", "main",
-				"-base-image", "example.invalid/agent@sha256:test",
-				"-base-build-ref", "local/agent:test",
 				"-review-config-digest", "sha256:review",
-				"-recipe", recipePath,
+				"-no-image", "-allowed-path", "src/**",
 				tc.flag, "bogus",
 			}, io.Discard, io.Discard)
 			if err == nil || err.Error() != tc.want {
@@ -817,12 +652,9 @@ func TestParseOnboardConfigAutomationChanges(t *testing.T) {
 		"-state-dir", "/tmp/freeside-state",
 		"-registration-id", "11",
 		"-repository-id", "44",
-		"-commit", "0123456789012345678901234567890123456789",
 		"-base-ref", "main",
-		"-base-image", "example.invalid/agent@sha256:test",
-		"-base-build-ref", "local/agent:test",
 		"-review-config-digest", "sha256:review",
-		"-recipe", "/tmp/verify.json",
+		"-no-image", "-allowed-path", "src/**",
 	}
 	for _, tc := range []struct {
 		name string
@@ -937,81 +769,6 @@ func TestTrustedInstallationChecksEveryLocalRegistration(t *testing.T) {
 	}
 }
 
-func TestMovedTipCommandReviewsTheTip(t *testing.T) {
-	t.Parallel()
-	const tip = "2223456789012345678901234567890123456789"
-	for name, args := range map[string][]string{
-		"separate values": {
-			"example/repo", "-db", "/root/freeside.db", "-commit", "0123", "-approve", "sha256:old",
-			"-resume", "-dns", "1.1.1.1",
-		},
-		"joined values": {
-			"example/repo", "-db", "/root/freeside.db", "--commit=0123", "-approve=sha256:old",
-			"-resume", "-dns", "1.1.1.1",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got := movedTipCommand(append(slices.Clone(args), "-no-image", "-project", "project-x"), tip)
-			want := "freesided onboard example/repo -db /root/freeside.db -commit " + tip +
-				" -resume -dns 1.1.1.1 -no-image -project project-x"
-			if got != want {
-				t.Fatalf("movedTipCommand = %q, want %q", got, want)
-			}
-		})
-	}
-	if got := movedTipCommand([]string{"-source", "/a b/it's"}, tip); got != `freesided onboard -source '/a b/it'\''s'` {
-		t.Fatalf("quoted command = %q", got)
-	}
-}
-
-func TestOnboardRecipeReadsTheMovedTip(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	t.Run("recipe file", func(t *testing.T) {
-		t.Parallel()
-		file := []byte(`{"commands":[["npm","test"]],"capture":"none"}`)
-		read := onboardRecipe(onboardConfig{RecipePath: "/operator/verify.json"}, file)
-		got, err := read(ctx, "2223456789012345678901234567890123456789")
-		if err != nil || !bytes.Equal(got, file) {
-			t.Fatalf("recipe file at another commit = %q, %v; want %q", got, err, file)
-		}
-	})
-	t.Run("source checkout", func(t *testing.T) {
-		t.Parallel()
-		checkout := t.TempDir()
-		deputyTestGit(t, checkout, "init", "-q")
-		commit := func(recipe string) string {
-			t.Helper()
-			if err := os.MkdirAll(filepath.Join(checkout, ".freeside"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(checkout, ".freeside", "verify.json"), []byte(recipe), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			deputyTestGit(t, checkout, "add", ".freeside/verify.json")
-			deputyTestGit(t, checkout, "commit", "-q", "-m", "recipe")
-			return deputyTestGit(t, checkout, "rev-parse", "HEAD")
-		}
-		const (
-			reviewed = `{"commands":[["npm","test"]],"capture":"none"}`
-			tip      = `{"commands":[["npm","run","check"]],"capture":"none"}`
-		)
-		reviewedCommit, tipCommit := commit(reviewed), commit(tip)
-		read := onboardRecipe(onboardConfig{SourceDir: checkout, BaseRef: "main"}, []byte(reviewed))
-		for commitSHA, want := range map[string]string{reviewedCommit: reviewed, tipCommit: tip} {
-			got, err := read(ctx, commitSHA)
-			if err != nil || string(got) != want {
-				t.Fatalf("recipe at %s = %q, %v; want %q", commitSHA, got, err, want)
-			}
-		}
-		_, err := read(ctx, "2223456789012345678901234567890123456789")
-		if err == nil || !strings.Contains(err.Error(), "fetch main into the -source checkout") {
-			t.Fatalf("recipe at an unfetched commit: err = %v", err)
-		}
-	})
-}
-
 func TestParseExternalReviewerKeepsSeparatorsInTheLogin(t *testing.T) {
 	t.Parallel()
 	reviewer, err := parseExternalReviewer("github:41:we:ird=bot=drive_round")
@@ -1041,43 +798,5 @@ func TestProtectedPathClassesNameTheirConfigFields(t *testing.T) {
 		if got := fields["extra_"+class+"_patterns"]; !slices.Equal(got, []string{"docs/**"}) {
 			t.Errorf("class %s set %s, want extra_%s_patterns", class, encoded, class)
 		}
-	}
-}
-
-func TestOnboardBaseInputsReadsTheRequestedCommitFromTheSourceCheckout(t *testing.T) {
-	t.Parallel()
-	checkout := t.TempDir()
-	deputyTestGit(t, checkout, "init", "-q")
-	commit := func(lock string) string {
-		t.Helper()
-		for name, content := range map[string]string{"package.json": `{"scripts":{}}`, "package-lock.json": lock} {
-			if err := os.WriteFile(filepath.Join(checkout, name), []byte(content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		deputyTestGit(t, checkout, "add", "package.json", "package-lock.json")
-		deputyTestGit(t, checkout, "commit", "-q", "-m", "inputs")
-		return deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	}
-	const (
-		requestedLock = `{"lockfileVersion":3,"name":"requested"}`
-		laterLock     = `{"lockfileVersion":3,"name":"later"}`
-	)
-	requested := commit(requestedLock)
-	later := commit(laterLock)
-	read := onboardBaseInputs("git", checkout)
-	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
-	for commitSHA, lock := range map[string]string{requested: requestedLock, later: laterLock} {
-		inputs, err := read(t.Context(), commitSHA, layout)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256([]byte(lock))
-		if inputs.CommitSHA != commitSHA || inputs.PackageLockSHA256 != hex.EncodeToString(sum[:]) {
-			t.Errorf("inputs at %s = %+v, want that commit's package-lock.json", commitSHA, inputs)
-		}
-	}
-	if _, err := onboardBaseInputs("git", "")(t.Context(), requested, layout); err == nil {
-		t.Fatal("base inputs read with no -source checkout")
 	}
 }

@@ -401,8 +401,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		workflow              *engine.Engine
 		claudeWiring          *ClaudeComposition
 		upkeeps               imageUpkeeps
-		claudeRebuild         *engine.ProjectImageRebuild
-		claudeMemory          *engine.DaemonMemory
 		scenarioWiring        *ScenarioComposition
 		settleDiscovery       func()
 		releaseDaemon         func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
@@ -522,7 +520,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			return nil, composeErr(err)
 		}
 		claudeWiring, workflow, upkeeps = claude.ClaudeWiring, claude.Workflow, claude.ImageUpkeeps
-		claudeRebuild, claudeMemory = claude.Rebuild, claude.Memory
 		served := claudeWiring.served
 		cfg.Claude, claudeStartup.Claude = &served, &served
 		settleDiscovery = claude.SettleDiscovery
@@ -579,7 +576,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		}
 	}
 	onboardHost, sessions := composeOnboardSessions(
-		ctx, cfg.DBPath, st, execution, claudeWiring, claudeRebuild, claudeMemory, running, cfg.Now,
+		ctx, st, execution, claudeWiring, cfg.Now,
 	)
 	hostChecks := composeHostChecks(ctx, st, execution, claudeWiring, workflow)
 	if hostChecks != nil {

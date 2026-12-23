@@ -21,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -32,12 +31,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
-	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
-	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -53,8 +48,7 @@ const (
 	onboardTestNewRepoID    = int64(55)
 	onboardTestNoImgRepoID  = int64(66)
 	onboardTestReviewDigest = "sha256:review"
-	onboardTestBaseImage    = "ghcr.io/example/agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	onboardTestBaseBuildRef = "local/agent:test"
+	onboardTestTipSHA       = "cccccccccccccccccccccccccccccccccccccccc"
 	onboardTestRecipeBody   = `{"commands":[["go","test","./..."]],"capture":"none"}`
 )
 
@@ -222,66 +216,25 @@ func (f *onboardGitHubFixture) handleRepoAudit(w http.ResponseWriter, r *http.Re
 	}
 }
 
-type fakeOnboardImageBuilder struct {
-	st         *store.Store
-	stderr     io.Writer
-	beforeDone func(ctx context.Context, stderr io.Writer) error
-}
+type onboardCommandHook func(ctx context.Context, stderr io.Writer) error
 
-func (b fakeOnboardImageBuilder) Build(ctx context.Context, req projectimage.Request) (domain.ProjectImage, error) {
-	if b.stderr != nil {
-		_, _ = fmt.Fprintf(b.stderr, "project-image: building %s at %s\n", req.Repository, req.CommitSHA)
-	}
-	if b.beforeDone != nil {
-		if err := b.beforeDone(ctx, b.stderr); err != nil {
-			return domain.ProjectImage{}, err
+func (hook onboardCommandHook) runBeforeApproval(ctx context.Context, cfg onboardConfig, env onboardEnv) error {
+	if hook != nil && cfg.Approval != "" {
+		if _, err := fmt.Fprintf(env.stderr, "test hook: approving %s\n", cfg.Repository); err != nil {
+			return fmt.Errorf("test hook: %w", err)
+		}
+		if err := hook(ctx, env.stderr); err != nil {
+			return fmt.Errorf("test hook: %w", err)
 		}
 	}
-	imageName := req.ImageName
-	if imageName == "" {
-		imageName = "project"
-	}
-	registry := strings.TrimSuffix(req.Registry, "/")
-	if registry == "" {
-		registry = "ghcr.io/example"
-	}
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository:         req.Repository,
-		RepositoryID:       req.RepositoryID,
-		CommitSHA:          req.CommitSHA,
-		RecipeDigest:       verify.RecipeDigest(req.Recipe),
-		PreparationCommand: []string{projectimage.PreparationPath},
-		BaseImageRef:       req.BaseImageRef,
-		ImageRef: domain.ImageRef(
-			registry + "/" + imageName + "@sha256:" + strings.Repeat("d", 64),
-		),
-		Environment: &domain.ProjectImageEnvironment{
-			PackageJSONSHA256: strings.Repeat("1", 64),
-			PackageLockSHA256: strings.Repeat("2", 64),
-			PreparationDigest: projectimage.PreparationDigest(),
-		},
-	})
-	if err != nil {
-		return domain.ProjectImage{}, err
-	}
-	if err := b.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordProjectImage(ctx, image)
-	}); err != nil {
-		return domain.ProjectImage{}, err
-	}
-	return image, nil
+	return runOnboardWithEnv(ctx, cfg, env)
 }
 
 type daemonOnboardFixture struct {
-	root       string
-	dbPath     string
-	stateDir   string
-	credsDir   string
-	tempDir    string
-	container  string
-	recipePath string
-	sourceDir  string
-	commitSHA  string
+	root     string
+	dbPath   string
+	stateDir string
+	credsDir string
 
 	st            *store.Store
 	dbLock        *daemonlock.Lock
@@ -291,8 +244,6 @@ type daemonOnboardFixture struct {
 	janitor       *publish.InstallationJanitor
 	sched         *scheduler.Scheduler
 	running       *engine.RunningWork
-	memory        *engine.DaemonMemory
-	rebuild       *engine.ProjectImageRebuild
 	host          *daemoncompose.OnboardHost
 	pairing       *pairingControl
 	github        *onboardGitHubFixture
@@ -302,69 +253,27 @@ type daemonOnboardOptions struct {
 	stopped       bool
 	env           environment
 	noHost        bool
-	noRebuild     bool
-	credsDir      string
 	servedRepos   []int64
 	quarantined   bool
-	builderHook   func(ctx context.Context, stderr io.Writer) error
+	commandHook   onboardCommandHook
 	storeOpts     store.Options
 	extraRepos    []onboardGitHubRepo
 	readinessGate engine.ProjectReadinessGate
 	onboardDeps   onboardControlDeps
 	wrapControl   func(http.Handler) http.Handler
-	sourceDir     string
-	commitSHA     string
-	recipePath    string
 }
-
-var onboardSourceRepos repotemplate.Cache[string]
 
 func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnboardFixture {
 	t.Helper()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "daemon", "freeside.db")
 	stateDir := filepath.Join(root, "state")
-	credsDir := opts.credsDir
-	if credsDir == "" {
-		credsDir = filepath.Join(root, "credentials")
-	}
-	tempDir := filepath.Join(root, "rebuild-temp")
-	for _, dir := range []string{filepath.Dir(dbPath), stateDir, credsDir, tempDir} {
+	credsDir := filepath.Join(root, "credentials")
+	for _, dir := range []string{filepath.Dir(dbPath), stateDir, credsDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	containerBin := filepath.Join(root, "bin", "container")
-	if err := os.MkdirAll(filepath.Dir(containerBin), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	execfixture.Write(t, containerBin, []byte("#!/bin/sh\nexit 0\n"), 0o700)
-	recipePath := opts.recipePath
-	if recipePath == "" {
-		recipePath = filepath.Join(root, "verify.json")
-		if err := os.WriteFile(recipePath, []byte(onboardTestRecipeBody), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sourceDir, commitSHA := opts.sourceDir, opts.commitSHA
-	if sourceDir == "" {
-		sourceDir, commitSHA = onboardSourceRepos.Copy(t, onboardTestRecipeBody, func() (string, string) {
-			dir := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(dir, ".freeside"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, ".freeside", "verify.json"), []byte(onboardTestRecipeBody), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			deputyTestGit(t, dir, "init", "-q")
-			deputyTestGit(t, dir, "config", "maintenance.auto", "false")
-			deputyTestGit(t, dir, "config", "gc.auto", "0")
-			deputyTestGit(t, dir, "add", ".")
-			deputyTestGit(t, dir, "commit", "-qm", "recipe")
-			return dir, strings.TrimSpace(deputyTestGit(t, dir, "rev-parse", "HEAD"))
-		})
-	}
-
 	seedTemplateStore(t, dbPath)
 	var dbLock *daemonlock.Lock
 	if !opts.stopped {
@@ -430,17 +339,15 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 	}
 
 	repos := append([]onboardGitHubRepo{
-		{id: onboardTestServedRepoID, owner: "example", name: "served", branch: "main", tipSHA: commitSHA},
-		{id: onboardTestNewRepoID, owner: "example", name: "second", branch: "main", tipSHA: commitSHA},
-		{id: onboardTestNoImgRepoID, owner: "example", name: "noimg", branch: "main", tipSHA: commitSHA},
+		{id: onboardTestServedRepoID, owner: "example", name: "served", branch: "main", tipSHA: onboardTestTipSHA},
+		{id: onboardTestNewRepoID, owner: "example", name: "second", branch: "main", tipSHA: onboardTestTipSHA},
+		{id: onboardTestNoImgRepoID, owner: "example", name: "noimg", branch: "main", tipSHA: onboardTestTipSHA},
 	}, opts.extraRepos...)
 	github := newOnboardGitHubFixture(t, []int64{onboardTestServedRepoID}, repos...)
 
 	if opts.stopped {
 		return &daemonOnboardFixture{
 			root: root, dbPath: dbPath, stateDir: stateDir, credsDir: credsDir,
-			tempDir: tempDir, container: containerBin, recipePath: recipePath,
-			sourceDir: sourceDir, commitSHA: commitSHA,
 			st: st, authorityLock: authorityLock, authority: authority,
 			keystore: ks, github: github,
 		}
@@ -480,49 +387,23 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 	})
 
 	running := engine.NewRunningWork()
-	memory := &engine.DaemonMemory{
-		Store: st,
-		Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone},
-		Now:   time.Now,
-	}
-	var rebuild *engine.ProjectImageRebuild
-	if !opts.noRebuild {
-		rebuild = &engine.ProjectImageRebuild{
-			BuildLimit: 1,
-			Memory:     memory,
-			Inputs:     projectimage.BuildInputs{BaseBuildRef: onboardTestBaseBuildRef},
-		}
-	}
-
 	served := opts.servedRepos
 	if served == nil {
 		served = []int64{onboardTestServedRepoID}
 	}
 	var host *daemoncompose.OnboardHost
 	if !opts.noHost {
-		hostTemp := tempDir
-		if opts.noRebuild {
-			hostTemp = ""
-		}
 		host = daemoncompose.NewOnboardHost(t.Context(), daemoncompose.OnboardHostConfig{
 			Store:          st,
 			Authority:      authority,
 			Keystore:       ks,
 			Janitor:        janitor,
-			Rebuild:        rebuild,
-			Running:        running,
-			Memory:         memory,
 			StateDir:       stateDir,
 			CredentialsDir: credsDir,
-			ContainerPath:  containerBin,
-			TempDir:        hostTemp,
 			ServedRepos:    served,
 			Client:         github.server.Client(),
 			APIBase:        github.server.URL,
 			RemoteBase:     "https://github.com",
-			NewBuilder: func(_ publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error) {
-				return fakeOnboardImageBuilder{st: st, stderr: stderr, beforeDone: opts.builderHook}, nil
-			},
 		})
 		host.SetScheduler(sched)
 		t.Cleanup(func() { _ = host.Close(context.Background()) })
@@ -537,6 +418,7 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 		t.Fatal(err)
 	}
 	pairing.onboardDeps = opts.onboardDeps
+	pairing.onboardDeps.run = opts.commandHook.runBeforeApproval
 	pairing.configure("http://127.0.0.1:0", func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error) {
 		return "", domain.PairingCode{}, errors.New("unused")
 	})
@@ -571,37 +453,18 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 
 	return &daemonOnboardFixture{
 		root: root, dbPath: dbPath, stateDir: stateDir, credsDir: credsDir,
-		tempDir: tempDir, container: containerBin, recipePath: recipePath,
-		sourceDir: sourceDir, commitSHA: commitSHA,
 		st: st, dbLock: dbLock, authorityLock: authorityLock, authority: authority,
-		keystore: ks, janitor: janitor, sched: sched, running: running, memory: memory,
-		rebuild: rebuild, host: host, pairing: pairing, github: github,
+		keystore: ks, janitor: janitor, sched: sched, running: running,
+		host: host, pairing: pairing, github: github,
 	}
 }
 
-func (f *daemonOnboardFixture) baseArgs(repo string, repoID int64) []string {
-	return []string{
-		repo,
-		"-db", f.dbPath,
-		"-state-dir", f.stateDir,
-		"-credentials-dir", f.credsDir,
-		"-registration-id", strconv.FormatInt(onboardTestRegID, 10),
-		"-repository-id", strconv.FormatInt(repoID, 10),
-		"-account", "example",
-		"-account-id", strconv.FormatInt(onboardTestAccountID, 10),
-		"-installation-id", strconv.FormatInt(onboardTestInstID, 10),
-		"-commit", f.commitSHA,
-		"-base-ref", "main",
-		"-base-image", onboardTestBaseImage,
-		"-base-build-ref", onboardTestBaseBuildRef,
-		"-registry", "ghcr.io/example",
-		"-image-name", "project",
-		"-review-config-digest", onboardTestReviewDigest,
-		"-recipe", f.recipePath,
-	}
+func (f *daemonOnboardFixture) args(repo string, repoID int64) []string {
+	_, name, _ := strings.Cut(repo, "/")
+	return f.projectArgs(repo, repoID, "project-"+name)
 }
 
-func (f *daemonOnboardFixture) noImageArgs(repo string, repoID int64, project string) []string {
+func (f *daemonOnboardFixture) projectArgs(repo string, repoID int64, project string) []string {
 	return []string{
 		repo,
 		"-db", f.dbPath,
@@ -618,23 +481,11 @@ func (f *daemonOnboardFixture) noImageArgs(repo string, repoID int64, project st
 }
 
 func (f *daemonOnboardFixture) recoverArgs(repo string, repoID int64) []string {
-	return []string{
-		repo,
-		"-db", f.dbPath,
-		"-state-dir", f.stateDir,
-		"-credentials-dir", f.credsDir,
-		"-registration-id", strconv.FormatInt(onboardTestRegID, 10),
-		"-repository-id", strconv.FormatInt(repoID, 10),
+	return append(f.args(repo, repoID),
 		"-account", "example",
 		"-account-id", strconv.FormatInt(onboardTestAccountID, 10),
-		"-commit", f.commitSHA,
-		"-base-ref", "main",
-		"-base-image", onboardTestBaseImage,
-		"-base-build-ref", onboardTestBaseBuildRef,
-		"-review-config-digest", onboardTestReviewDigest,
-		"-recipe", f.recipePath,
 		"-recover-installation", strconv.FormatInt(onboardTestInstID, 10),
-	}
+	)
 }
 
 func runStoppedOnboard(
@@ -654,33 +505,21 @@ func runStoppedOnboard(
 	if cfg.StateDir == "" {
 		return errors.New("-state-dir is required")
 	}
-	var recipe []byte
-	if !cfg.NoImage {
-		recipe, err = readOnboardRecipe(ctx, cfg)
-		if err != nil {
-			return err
-		}
+	cfg, err = resolveNoImageConfig(ctx, st, authority, ks, cfg)
+	if err != nil {
+		return err
 	}
-	if cfg.NoImage {
-		cfg, err = resolveNoImageConfig(ctx, st, authority, ks, cfg)
-		if err != nil {
-			return err
-		}
-		if err := operations.CheckNoImageProject(
-			ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
-		); err != nil {
-			return err
-		}
+	if err := operations.CheckNoImageProject(
+		ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
+	); err != nil {
+		return err
 	}
 	env := newStoppedDaemonOnboardEnv(
 		st, authority, ks,
 		github.server.Client(), github.server.URL, "https://github.com",
 		stdout, stderr,
 	)
-	env.newBuilder = func(_ onboardConfig, st *store.Store, _ publish.TokenSource, buildStderr io.Writer) (operations.ProjectImageBuilder, error) {
-		return fakeOnboardImageBuilder{st: st, stderr: buildStderr}, nil
-	}
-	return runOnboardWithEnv(ctx, cfg, args, recipe, env)
+	return runOnboardWithEnv(ctx, cfg, env)
 }
 
 func (f *daemonOnboardFixture) run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -688,6 +527,19 @@ func (f *daemonOnboardFixture) run(ctx context.Context, args []string, stdout, s
 		return runOnboardCommand(ctx, args, stdout, stderr)
 	}
 	return runStoppedOnboard(ctx, f.st, f.authority, f.keystore, f.github, args, stdout, stderr)
+}
+
+func (f *daemonOnboardFixture) sendDirect(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	canonical, err := canonicalDatabasePath(f.dbPath)
+	if err != nil {
+		return err
+	}
+	client, err := newControlClient(canonical)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return callOnboardStream(ctx, client, args, stdout, stderr)
 }
 
 type onboardIntentOutput struct {
@@ -751,10 +603,7 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		},
 	})
 	stopped := newDaemonOnboardFixture(t, daemonOnboardOptions{
-		stopped:    true,
-		sourceDir:  live.sourceDir,
-		commitSHA:  live.commitSHA,
-		recipePath: live.recipePath,
+		stopped: true,
 	})
 
 	runBothIntent := func(label string, liveArgs, stoppedArgs []string) onboardIntentOutput {
@@ -791,8 +640,8 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		return rawLive, rawStopped, liveErr.String()
 	}
 
-	liveArgs := live.baseArgs("example/second", onboardTestNewRepoID)
-	stoppedArgs := stopped.baseArgs("example/second", onboardTestNewRepoID)
+	liveArgs := live.args("example/second", onboardTestNewRepoID)
+	stoppedArgs := stopped.args("example/second", onboardTestNewRepoID)
 	intent1 := runBothIntent("first intent", liveArgs, stoppedArgs)
 	if intent1.Status != "installation_pending" ||
 		intent1.Pending.DurableIntentRevision <= 0 ||
@@ -825,13 +674,11 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 
 	liveFlagsFirst := append(slices.Clone(liveArgs[1:]), "-resume", "-approve", string(reviewResult.ApprovalDigest), liveArgs[0])
 	stoppedFlagsFirst := append(slices.Clone(stoppedArgs[1:]), "-resume", "-approve", string(stoppedReviewResult.ApprovalDigest), stoppedArgs[0])
-	approveResult, _, liveApproveErr := runBothResult("-approve", liveFlagsFirst, stoppedFlagsFirst)
-	if approveResult.Status != "complete" || approveResult.ProjectImage == nil ||
+	approveResult, _, _ := runBothResult("-approve", liveFlagsFirst, stoppedFlagsFirst)
+	if approveResult.Status != "complete" || approveResult.RecipeBinding == nil ||
+		approveResult.RecipeBinding.ProjectID != "project-second" ||
 		approveResult.Profile.RepositoryID != onboardTestNewRepoID {
-		t.Fatalf("approve result = %+v, want complete with project image", approveResult)
-	}
-	if !strings.Contains(liveApproveErr, "project-image: building example/second") {
-		t.Fatalf("approve stderr = %q, want streamed build notice", liveApproveErr)
+		t.Fatalf("approve result = %+v, want complete with a recipe binding", approveResult)
 	}
 
 	for _, f := range []*daemonOnboardFixture{live, stopped} {
@@ -845,14 +692,14 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	liveNoImgArgs := live.noImageArgs("example/noimg", onboardTestNoImgRepoID, "project-noimg")
-	stoppedNoImgArgs := stopped.noImageArgs("example/noimg", onboardTestNoImgRepoID, "project-noimg")
+	liveNoImgArgs := live.projectArgs("example/noimg", onboardTestNoImgRepoID, "project-noimg")
+	stoppedNoImgArgs := stopped.projectArgs("example/noimg", onboardTestNoImgRepoID, "project-noimg")
 	noImgReview, stoppedNoImgReview, _ := runBothResult("-no-image review", liveNoImgArgs, stoppedNoImgArgs)
 	noImgApprove, _, _ := runBothResult("-no-image approve",
 		append(slices.Clone(liveNoImgArgs), "-approve", string(noImgReview.ApprovalDigest)),
 		append(slices.Clone(stoppedNoImgArgs), "-approve", string(stoppedNoImgReview.ApprovalDigest)),
 	)
-	if noImgApprove.Status != "complete" || noImgApprove.ProjectImage != nil ||
+	if noImgApprove.Status != "complete" ||
 		noImgApprove.RecipeBinding == nil || noImgApprove.RecipeBinding.ProjectID != "project-noimg" {
 		t.Fatalf("-no-image approve = %+v", noImgApprove)
 	}
@@ -882,24 +729,6 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 			t.Fatalf("active trust profile for %s differs:\nin-daemon: %+v\nstopped:   %+v", repo, liveProfile, stoppedProfile)
 		}
 	}
-	var liveImages, stoppedImages []domain.ProjectImage
-	if err := live.st.Read(t.Context(), func(tx *store.ReadTx) error {
-		var err error
-		liveImages, err = tx.ListProjectImages(t.Context(), onboardTestNewRepoID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := stopped.st.Read(t.Context(), func(tx *store.ReadTx) error {
-		var err error
-		stoppedImages, err = tx.ListProjectImages(t.Context(), onboardTestNewRepoID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(liveImages) != 1 || !reflect.DeepEqual(liveImages, stoppedImages) {
-		t.Fatalf("admitted project images differ:\nin-daemon: %+v\nstopped:   %+v", liveImages, stoppedImages)
-	}
 	readBinding := func(st *store.Store) *domain.RecipeBinding {
 		t.Helper()
 		var rec domain.ProjectSettingsRecord
@@ -924,11 +753,7 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 
 	t.Run("minimal no-image flags through running daemon", func(t *testing.T) {
 		t.Parallel()
-		f := newDaemonOnboardFixture(t, daemonOnboardOptions{
-			sourceDir:  live.sourceDir,
-			commitSHA:  live.commitSHA,
-			recipePath: live.recipePath,
-		})
+		f := newDaemonOnboardFixture(t, daemonOnboardOptions{})
 		openArgs := []string{
 			"example/noimg", "-db", f.dbPath, "-no-image",
 			"-repository-id", strconv.FormatInt(onboardTestNoImgRepoID, 10),
@@ -993,17 +818,11 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 		liveRec := newDaemonOnboardFixture(t, daemonOnboardOptions{
 			quarantined: true,
 			servedRepos: []int64{999},
-			sourceDir:   live.sourceDir,
-			commitSHA:   live.commitSHA,
-			recipePath:  live.recipePath,
 		})
 		stoppedRec := newDaemonOnboardFixture(t, daemonOnboardOptions{
 			stopped:     true,
 			quarantined: true,
 			servedRepos: []int64{999},
-			sourceDir:   live.sourceDir,
-			commitSHA:   live.commitSHA,
-			recipePath:  live.recipePath,
 		})
 		var liveOut, stoppedOut bytes.Buffer
 		if err := liveRec.run(t.Context(), liveRec.recoverArgs("example/second", onboardTestNewRepoID), &liveOut, io.Discard); err != nil {
@@ -1119,8 +938,6 @@ func assertOnboardWroteNothing(
 func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 	t.Parallel()
 	altDir := t.TempDir()
-	otherTool := filepath.Join(t.TempDir(), "other-tool")
-	execfixture.Write(t, otherTool, []byte("#!/bin/sh\nexit 0\n"), 0o700)
 	for _, tc := range []struct {
 		name      string
 		opts      daemonOnboardOptions
@@ -1129,6 +946,7 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 		projectID domain.ProjectID
 		mutate    func(t *testing.T, f *daemonOnboardFixture)
 		editArgs  func(t *testing.T, f *daemonOnboardFixture, args []string) []string
+		direct    bool
 		want      []string
 	}{
 		{
@@ -1146,7 +964,7 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 			repoName: "example/served",
 			repoID:   onboardTestServedRepoID,
 			editArgs: func(_ *testing.T, f *daemonOnboardFixture, _ []string) []string {
-				return f.baseArgs("example/served", onboardTestServedRepoID)
+				return f.args("example/served", onboardTestServedRepoID)
 			},
 			want: []string{"already served", "stop-and-start"},
 		},
@@ -1169,61 +987,13 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 			want: []string{"-credentials-dir", "stop-and-start"},
 		},
 		{
-			name: "defaulted -credentials-dir disagrees with custom daemon credentials dir",
-			opts: daemonOnboardOptions{credsDir: filepath.Join(altDir, "custom-creds")},
-			editArgs: func(_ *testing.T, _ *daemonOnboardFixture, args []string) []string {
-				i := slices.Index(args, "-credentials-dir")
-				return append(args[:i], args[i+2:]...)
+			name:   "image request from an older client",
+			direct: true,
+			editArgs: func(_ *testing.T, f *daemonOnboardFixture, args []string) []string {
+				i := slices.Index(args, "-no-image")
+				return append(slices.Delete(args, i, i+1), "-base-image", "example.invalid/agent@sha256:test", "-registry", "example.invalid/team")
 			},
-			want: []string{"-credentials-dir", "stop-and-start"},
-		},
-		{
-			name: "mismatched -git",
-			editArgs: func(_ *testing.T, _ *daemonOnboardFixture, args []string) []string {
-				return append(args, "-git", otherTool)
-			},
-			want: []string{"-git", "stop-and-start"},
-		},
-		{
-			name: "mismatched -container",
-			editArgs: func(_ *testing.T, _ *daemonOnboardFixture, args []string) []string {
-				return append(args, "-container", otherTool)
-			},
-			want: []string{"-container", "stop-and-start"},
-		},
-		{
-			name: "mismatched -temp-dir",
-			editArgs: func(_ *testing.T, _ *daemonOnboardFixture, args []string) []string {
-				return append(args, "-temp-dir", altDir)
-			},
-			want: []string{"-temp-dir", "stop-and-start"},
-		},
-		{
-			name: "non-regular -recipe FIFO",
-			editArgs: func(t *testing.T, _ *daemonOnboardFixture, args []string) []string {
-				fifo := filepath.Join(t.TempDir(), "recipe.fifo")
-				if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				i := slices.Index(args, "-recipe")
-				args[i+1] = fifo
-				return args
-			},
-			want: []string{"-recipe", "regular file", "stop-and-start"},
-		},
-		{
-			name: "-recipe under /dev/fd",
-			editArgs: func(t *testing.T, f *daemonOnboardFixture, args []string) []string {
-				file, err := os.Open(f.recipePath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = file.Close() })
-				i := slices.Index(args, "-recipe")
-				args[i+1] = fmt.Sprintf("/dev/fd/%d", file.Fd())
-				return args
-			},
-			want: []string{"-recipe", "/dev", "regular file", "stop-and-start"},
+			want: []string{"project images are retired", "freesided onboard <owner/name> -no-image"},
 		},
 		{
 			name: "execution pause in force",
@@ -1255,14 +1025,6 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 			want: []string{"stop-and-start"},
 		},
 		{
-			name: "image approval with no image-build wiring",
-			opts: daemonOnboardOptions{noRebuild: true},
-			editArgs: func(_ *testing.T, _ *daemonOnboardFixture, args []string) []string {
-				return append(args, "-approve", "sha256:0123456789abcdef")
-			},
-			want: []string{"no image-build wiring", "stop-and-start"},
-		},
-		{
 			name:      "no-image project bound to another repository",
 			repoName:  "example/noimg",
 			repoID:    onboardTestNoImgRepoID,
@@ -1284,7 +1046,7 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 				}
 			},
 			editArgs: func(_ *testing.T, f *daemonOnboardFixture, _ []string) []string {
-				return f.noImageArgs("example/noimg", onboardTestNoImgRepoID, "project-bound")
+				return f.projectArgs("example/noimg", onboardTestNoImgRepoID, "project-bound")
 			},
 			want: []string{"project-bound", "example/served"},
 		},
@@ -1398,13 +1160,17 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 			if repoName == "" {
 				repoName, repoID = "example/second", onboardTestNewRepoID
 			}
-			args := f.baseArgs(repoName, repoID)
+			args := f.args(repoName, repoID)
 			if tc.editArgs != nil {
 				args = tc.editArgs(t, f, slices.Clone(args))
 			}
 			before := captureOnboardWriteSnapshot(t, f, repoName, repoID, tc.projectID)
 			var out bytes.Buffer
-			err := runOnboardCommand(t.Context(), args, &out, io.Discard)
+			send := runOnboardCommand
+			if tc.direct {
+				send = f.sendDirect
+			}
+			err := send(t.Context(), args, &out, io.Discard)
 			if err == nil {
 				t.Fatalf("refused onboard succeeded with output: %s", out.String())
 			}
@@ -1416,18 +1182,6 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 			assertOnboardWroteNothing(t, f, before, repoName, repoID, tc.projectID)
 		})
 	}
-
-	t.Run("no image-build wiring still allows intent recording", func(t *testing.T) {
-		t.Parallel()
-		f := newDaemonOnboardFixture(t, daemonOnboardOptions{noRebuild: true})
-		var out bytes.Buffer
-		if err := runOnboardCommand(t.Context(), f.baseArgs("example/second", onboardTestNewRepoID), &out, io.Discard); err != nil {
-			t.Fatalf("intent recording without rebuild: %v", err)
-		}
-		if !strings.Contains(out.String(), `"installation_pending"`) {
-			t.Fatalf("output = %s, want installation_pending", out.String())
-		}
-	})
 }
 
 func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
@@ -1436,8 +1190,8 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		servedProject = domain.ProjectID("project-served")
 		newProject    = domain.ProjectID("project-second")
 	)
-	buildEntered := make(chan struct{})
-	releaseBuild := make(chan struct{})
+	commandEntered := make(chan struct{})
+	releaseCommand := make(chan struct{})
 	readinessGate := func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) error {
 		if project == servedProject {
 			return nil
@@ -1449,10 +1203,10 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 	}
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
 		readinessGate: readinessGate,
-		builderHook: func(ctx context.Context, _ io.Writer) error {
-			close(buildEntered)
+		commandHook: func(ctx context.Context, _ io.Writer) error {
+			close(commandEntered)
 			select {
-			case <-releaseBuild:
+			case <-releaseCommand:
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()
@@ -1571,7 +1325,7 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		t.Fatalf("Task A invocation %s did not start in driver", invA)
 	}
 
-	args := f.baseArgs("example/second", onboardTestNewRepoID)
+	args := f.args("example/second", onboardTestNewRepoID)
 	var reviewOut bytes.Buffer
 	if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
 		t.Fatalf("review: %v", err)
@@ -1587,51 +1341,35 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 			io.Discard, io.Discard,
 		)
 	}()
-	<-buildEntered
-
-	readiness, err := attention.RestartReadiness(t.Context())
-	if err != nil {
-		t.Fatalf("RestartReadiness: %v", err)
-	}
-	if readiness.Ready || !slices.ContainsFunc(readiness.Blockers, func(b domain.RestartBlocker) bool {
-		return b.Kind == domain.RestartBlockerImageBuild && b.Count == 1
-	}) {
-		t.Fatalf("RestartReadiness during onboarding build = %+v, want image_build count 1", readiness)
-	}
-	if _, details, _, err := attention.RestartReadinessReport(t.Context(), false); err != nil ||
-		!slices.ContainsFunc(details, func(d store.RestartBlockerDetail) bool {
-			return d.Kind == domain.RestartBlockerImageBuild && strings.HasPrefix(d.ID, "reservation:")
-		}) {
-		t.Fatalf("restart blockers during onboarding build = %+v, %v; want the build's reservation", details, err)
-	}
+	<-commandEntered
 
 	runB := domain.RunID("run-served-b")
 	submitWork(t, servedProject, runB)
 	if _, err := workflow.Reconcile(t.Context()); err != nil {
-		t.Fatalf("Reconcile during onboarding build: %v", err)
+		t.Fatalf("Reconcile during onboarding: %v", err)
 	}
 	invB, ok := findAttemptInvocation(t, runB)
 	if !ok {
-		t.Fatal("Task B on served project did not start while onboarding build was running")
+		t.Fatal("Task B on served project did not start while onboarding was running")
 	}
 	if _, started := driver.StartSpec(invB); !started {
-		t.Fatalf("Task B invocation %s did not start in driver during onboarding build", invB)
+		t.Fatalf("Task B invocation %s did not start in driver during onboarding", invB)
 	}
 	inspA, err := driver.Inspect(t.Context(), invA)
 	if err != nil || inspA.Status != "running" {
-		t.Fatalf("Task A status during onboarding build = %+v, %v; want running", inspA, err)
+		t.Fatalf("Task A status during onboarding = %+v, %v; want running", inspA, err)
 	}
 
 	runNew := domain.RunID("run-new-early")
 	submitWork(t, newProject, runNew)
 	if _, err := workflow.Reconcile(t.Context()); err != nil {
-		t.Fatalf("Reconcile new project during build: %v", err)
+		t.Fatalf("Reconcile new project during onboarding: %v", err)
 	}
 	if invNew, started := findAttemptInvocation(t, runNew); started {
 		t.Fatalf("unserved new project started invocation %s while onboarding was in progress", invNew)
 	}
 
-	close(releaseBuild)
+	close(releaseCommand)
 	if err := <-approveDone; err != nil {
 		t.Fatalf("onboarding approve: %v", err)
 	}
@@ -1645,11 +1383,11 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 
 func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 	t.Parallel()
-	buildEntered := make(chan struct{})
+	commandEntered := make(chan struct{})
 	handlerCanceled := make(chan struct{})
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
-		builderHook: func(ctx context.Context, _ io.Writer) error {
-			close(buildEntered)
+		commandHook: func(ctx context.Context, _ io.Writer) error {
+			close(commandEntered)
 			<-ctx.Done()
 			close(handlerCanceled)
 			return ctx.Err()
@@ -1662,7 +1400,7 @@ func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	args := f.baseArgs("example/second", onboardTestNewRepoID)
+	args := f.args("example/second", onboardTestNewRepoID)
 	var reviewOut bytes.Buffer
 	if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
 		t.Fatalf("review: %v", err)
@@ -1681,9 +1419,9 @@ func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 		done <- runOnboardCommand(cliCtx, append(slices.Clone(args), "-approve", string(review.ApprovalDigest)), io.Discard, stderrWriter)
 	}()
 
-	<-buildEntered
+	<-commandEntered
 	var gotNotice string
-	for !strings.Contains(gotNotice, "project-image: building example/second") {
+	for !strings.Contains(gotNotice, "test hook: approving example/second") {
 		gotNotice += <-stderrCh
 	}
 
@@ -1696,12 +1434,12 @@ func TestOnboardInDaemonStreamsStderrAndCancelsOnInterrupt(t *testing.T) {
 
 func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	t.Parallel()
-	buildEntered := make(chan struct{})
+	commandEntered := make(chan struct{})
 	releaseHandler := make(chan struct{})
 	handlerSawCancel := make(chan struct{})
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
-		builderHook: func(ctx context.Context, _ io.Writer) error {
-			close(buildEntered)
+		commandHook: func(ctx context.Context, _ io.Writer) error {
+			close(commandEntered)
 			<-ctx.Done()
 			close(handlerSawCancel)
 			<-releaseHandler
@@ -1715,7 +1453,7 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	args := f.baseArgs("example/second", onboardTestNewRepoID)
+	args := f.args("example/second", onboardTestNewRepoID)
 	var reviewOut bytes.Buffer
 	if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
 		t.Fatalf("review: %v", err)
@@ -1747,7 +1485,7 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	go func() {
 		cmdDone <- runOnboardCommand(t.Context(), approveArgs, io.Discard, io.Discard)
 	}()
-	<-buildEntered
+	<-commandEntered
 
 	closeDone := make(chan error, 1)
 	go func() {
@@ -1803,9 +1541,9 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 	if err := json.Unmarshal(rerunOut.Bytes(), &rerunResult); err != nil {
 		t.Fatalf("decode rerun result: %v", err)
 	}
-	if rerunResult.Status != "complete" || rerunResult.ProjectImage == nil ||
+	if rerunResult.Status != "complete" || rerunResult.RecipeBinding == nil ||
 		rerunResult.Profile.RepositoryID != onboardTestNewRepoID {
-		t.Fatalf("rerun result = %+v, want complete with project image", rerunResult)
+		t.Fatalf("rerun result = %+v, want complete with a recipe binding", rerunResult)
 	}
 	if err := reopenedSt.Read(t.Context(), func(tx *store.ReadTx) error {
 		profile, err := tx.LatestTrustProfile(t.Context(), "example/second")
@@ -1823,12 +1561,12 @@ func TestOnboardInDaemonShutdownCancelsAndJoinsBeforeUnlock(t *testing.T) {
 
 func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 	t.Parallel()
-	buildEntered := make(chan struct{})
+	commandEntered := make(chan struct{})
 	writeErrCh := make(chan error, 1)
 	ctxErrCh := make(chan error, 1)
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
-		builderHook: func(ctx context.Context, stderr io.Writer) error {
-			close(buildEntered)
+		commandHook: func(ctx context.Context, stderr io.Writer) error {
+			close(commandEntered)
 			_, wErr := stderr.Write(bytes.Repeat([]byte("x"), 4<<20))
 			writeErrCh <- wErr
 			ctxErrCh <- ctx.Err()
@@ -1842,7 +1580,7 @@ func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	args := f.baseArgs("example/second", onboardTestNewRepoID)
+	args := f.args("example/second", onboardTestNewRepoID)
 	var reviewOut bytes.Buffer
 	if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
 		t.Fatalf("review: %v", err)
@@ -1882,7 +1620,7 @@ func TestOnboardInDaemonShutdownUnblocksStoppedReaderClient(t *testing.T) {
 		t.Fatalf("write raw request: %v", err)
 	}
 
-	<-buildEntered
+	<-commandEntered
 	if err := f.host.Close(context.Background()); err != nil {
 		t.Fatalf("host.Close: %v", err)
 	}
@@ -1926,9 +1664,9 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const grace = 50 * time.Millisecond
-			buildEntered := make(chan struct{})
+			commandEntered := make(chan struct{})
 			sawCancel := make(chan struct{})
-			releaseBuild := make(chan struct{})
+			releaseCommand := make(chan struct{})
 			deadlineCh := make(chan time.Time, 16)
 			var recordDeadlines atomic.Bool
 
@@ -1946,13 +1684,13 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 						return err
 					},
 				},
-				builderHook: func(ctx context.Context, stderr io.Writer) error {
-					close(buildEntered)
+				commandHook: func(ctx context.Context, stderr io.Writer) error {
+					close(commandEntered)
 					<-ctx.Done()
 					close(sawCancel)
-					<-releaseBuild
+					<-releaseCommand
 					if tc.writeStderr {
-						if _, err := io.WriteString(stderr, "project-image: teardown complete\n"); err != nil {
+						if _, err := io.WriteString(stderr, "test hook: teardown complete\n"); err != nil {
 							return fmt.Errorf("post-cancel stderr write failed: %w", err)
 						}
 					}
@@ -1966,7 +1704,7 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			args := f.baseArgs("example/second", onboardTestNewRepoID)
+			args := f.args("example/second", onboardTestNewRepoID)
 			var reviewOut bytes.Buffer
 			if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
 				t.Fatalf("review: %v", err)
@@ -1985,7 +1723,7 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 					&approveOut, &approveErr,
 				)
 			}()
-			<-buildEntered
+			<-commandEntered
 			recordDeadlines.Store(true)
 
 			closeDone := make(chan error, 1)
@@ -2003,7 +1741,7 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 				timer := time.NewTimer(rem + time.Millisecond)
 				<-timer.C
 			}
-			close(releaseBuild)
+			close(releaseCommand)
 
 			if err := <-closeDone; err != nil {
 				t.Fatalf("host.Close: %v", err)
@@ -2012,11 +1750,11 @@ func TestOnboardInDaemonCancelSlowUnwindDeliversFinalError(t *testing.T) {
 			if cmdErr == nil {
 				t.Fatal("canceled onboarding command unexpectedly succeeded")
 			}
-			if !strings.Contains(cmdErr.Error(), "build project image") ||
+			if !strings.Contains(cmdErr.Error(), "test hook") ||
 				!strings.Contains(cmdErr.Error(), "context canceled") {
-				t.Fatalf("CLI error = %q, want command's own canceled build error", cmdErr.Error())
+				t.Fatalf("CLI error = %q, want the command's own canceled error", cmdErr.Error())
 			}
-			if tc.writeStderr && !strings.Contains(approveErr.String(), "project-image: teardown complete") {
+			if tc.writeStderr && !strings.Contains(approveErr.String(), "test hook: teardown complete") {
 				t.Fatalf("CLI stderr = %q, want post-cancel teardown stderr", approveErr.String())
 			}
 			select {
@@ -2106,17 +1844,17 @@ func TestOnboardWriteDeadlineSerializesCancelAndClose(t *testing.T) {
 
 func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	t.Parallel()
-	buildEntered := make(chan struct{})
+	commandEntered := make(chan struct{})
 	sawCancel := make(chan struct{})
 	releaseUnwind := make(chan struct{})
 	var calls atomic.Int32
 	var controlRequests sync.WaitGroup
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
-		builderHook: func(ctx context.Context, _ io.Writer) error {
+		commandHook: func(ctx context.Context, _ io.Writer) error {
 			if calls.Add(1) > 1 {
 				return nil
 			}
-			close(buildEntered)
+			close(commandEntered)
 			<-ctx.Done()
 			close(sawCancel)
 			<-releaseUnwind
@@ -2137,7 +1875,7 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	args := f.baseArgs("example/second", onboardTestNewRepoID)
+	args := f.args("example/second", onboardTestNewRepoID)
 	var reviewOut bytes.Buffer
 	if err := runOnboardCommand(t.Context(), args, &reviewOut, io.Discard); err != nil {
 		t.Fatalf("review: %v", err)
@@ -2153,9 +1891,9 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	go func() {
 		cmd1Done <- runOnboardCommand(cli1Ctx, append(slices.Clone(args), "-approve", string(review.ApprovalDigest)), io.Discard, io.Discard)
 	}()
-	<-buildEntered
+	<-commandEntered
 
-	secondArgs := f.baseArgs("example/noimg", onboardTestNoImgRepoID)
+	secondArgs := f.args("example/noimg", onboardTestNoImgRepoID)
 	before := captureOnboardWriteSnapshot(t, f, "example/noimg", onboardTestNoImgRepoID, "")
 	err := runOnboardCommand(t.Context(), secondArgs, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "another onboarding command is running") ||
@@ -2914,13 +2652,8 @@ func TestAbsolutizeOnboardArgs(t *testing.T) {
 		"-db", "./local.db",
 		"-state-dir=rel/state",
 		"-credentials-dir", "rel/creds",
-		"-recipe", "rel/verify.json",
-		"-source=rel/src",
-		"-temp-dir", "rel/tmp",
-		"-git", "git",
-		"-container", "./bin/container",
-		"-go-module-dir", "daemon",
-		"-swift-package-dir=app",
+		"-no-image",
+		"-allowed-path", "src/**",
 		"-resume",
 		"example/repo",
 	}
@@ -2932,13 +2665,8 @@ func TestAbsolutizeOnboardArgs(t *testing.T) {
 		"-db", "/canonical/freeside.db",
 		"-state-dir=" + filepath.Join(wd, "rel/state"),
 		"-credentials-dir", filepath.Join(wd, "rel/creds"),
-		"-recipe", filepath.Join(wd, "rel/verify.json"),
-		"-source=" + filepath.Join(wd, "rel/src"),
-		"-temp-dir", filepath.Join(wd, "rel/tmp"),
-		"-git", "git",
-		"-container", filepath.Join(wd, "bin/container"),
-		"-go-module-dir", "daemon",
-		"-swift-package-dir=app",
+		"-no-image",
+		"-allowed-path", "src/**",
 		"-resume",
 		"example/repo",
 	}
@@ -3005,7 +2733,7 @@ func newSynctestOnboardHarness(
 	t *testing.T,
 	f *daemonOnboardFixture,
 	recorder *publish.StoreRecorder,
-	builderHook func(ctx context.Context, stderr io.Writer) error,
+	commandHook onboardCommandHook,
 ) *synctestOnboardHarness {
 	t.Helper()
 	canonicalDB, err := canonicalDatabasePath(f.dbPath)
@@ -3029,39 +2757,21 @@ func newSynctestOnboardHarness(
 	if err := janitor.RunScheduledPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	running := engine.NewRunningWork()
-	memory := &engine.DaemonMemory{
-		Store: f.st,
-		Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone},
-		Now:   time.Now,
-	}
-	rebuild := &engine.ProjectImageRebuild{
-		BuildLimit: 1,
-		Memory:     memory,
-		Inputs:     projectimage.BuildInputs{BaseBuildRef: onboardTestBaseBuildRef},
-	}
 	host := daemoncompose.NewOnboardHost(t.Context(), daemoncompose.OnboardHostConfig{
 		Store:          f.st,
 		Authority:      f.authority,
 		Keystore:       f.keystore,
 		Janitor:        janitor,
-		Rebuild:        rebuild,
-		Running:        running,
-		Memory:         memory,
 		StateDir:       f.stateDir,
 		CredentialsDir: f.credsDir,
-		ContainerPath:  f.container,
-		TempDir:        f.tempDir,
 		ServedRepos:    []int64{onboardTestServedRepoID},
 		Client:         ghClient,
 		APIBase:        "https://api.github.test",
 		RemoteBase:     "https://github.com",
 		Now:            time.Now,
-		NewBuilder: func(_ publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error) {
-			return fakeOnboardImageBuilder{st: f.st, stderr: stderr, beforeDone: builderHook}, nil
-		},
 	})
 	pairing := &pairingControl{dbPath: canonicalDB}
+	pairing.onboardDeps.run = commandHook.runBeforeApproval
 	mux := http.NewServeMux()
 	pairing.registerOnboardRoute(mux, host)
 	ln := newPipeListener()
@@ -3209,7 +2919,7 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 			resCh := make(chan writeResult, 1)
 			h := newSynctestOnboardHarness(t, f, recorder, func(ctx context.Context, stderr io.Writer) error {
 				started := time.Now()
-				_, wErr := io.WriteString(stderr, "project-image: step 1\n")
+				_, wErr := io.WriteString(stderr, "test hook: step 1\n")
 				resCh <- writeResult{
 					writeErr: wErr,
 					elapsed:  time.Since(started),
@@ -3219,7 +2929,7 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 			})
 			defer h.cleanup()
 
-			args := f.baseArgs("example/second", onboardTestNewRepoID)
+			args := f.args("example/second", onboardTestNewRepoID)
 			digest := h.reviewApprovalDigest(t, args)
 
 			conn, resp, reader := h.post(t, append(slices.Clone(args), "-approve", string(digest)))
@@ -3229,8 +2939,8 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 			}()
 
 			firstLine, err := reader.ReadBytes('\n')
-			if err != nil || !strings.Contains(string(firstLine), "project-image: building example/second") {
-				t.Fatalf("first stderr frame = (%q, %v), want build start notice", firstLine, err)
+			if err != nil || !strings.Contains(string(firstLine), "test hook: approving example/second") {
+				t.Fatalf("first stderr frame = (%q, %v), want the hook's start notice", firstLine, err)
 			}
 
 			var got writeResult
@@ -3265,7 +2975,7 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 			h := newSynctestOnboardHarness(t, f, recorder, nil)
 			defer h.cleanup()
 
-			args := f.baseArgs("example/second", onboardTestNewRepoID)
+			args := f.args("example/second", onboardTestNewRepoID)
 			conn, resp, _ := h.post(t, args)
 			defer func() {
 				_ = resp.Body.Close()
@@ -3294,7 +3004,7 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newSynctestOnboardHarness(t, f, recorder, func(_ context.Context, stderr io.Writer) error {
 				for i := 1; i <= 3; i++ {
-					if _, err := fmt.Fprintf(stderr, "project-image: step %d\n", i); err != nil {
+					if _, err := fmt.Fprintf(stderr, "test hook: step %d\n", i); err != nil {
 						return err
 					}
 				}
@@ -3302,7 +3012,7 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 			})
 			defer h.cleanup()
 
-			args := f.baseArgs("example/second", onboardTestNewRepoID)
+			args := f.args("example/second", onboardTestNewRepoID)
 			digest := h.reviewApprovalDigest(t, args)
 
 			started := time.Now()
@@ -3341,14 +3051,14 @@ func TestOnboardInDaemonStreamWriteDeadline(t *testing.T) {
 			if err := json.Unmarshal([]byte(result.Output), &got); err != nil {
 				t.Fatalf("decode onboard result: %v", err)
 			}
-			if got.Status != "complete" || got.ProjectImage == nil {
-				t.Fatalf("slow reader onboard result = %+v, want complete with project image", got)
+			if got.Status != "complete" || got.RecipeBinding == nil {
+				t.Fatalf("slow reader onboard result = %+v, want complete with a recipe binding", got)
 			}
 			for _, want := range []string{
-				"project-image: building example/second",
-				"project-image: step 1",
-				"project-image: step 2",
-				"project-image: step 3",
+				"test hook: approving example/second",
+				"test hook: step 1",
+				"test hook: step 2",
+				"test hook: step 3",
 			} {
 				if !strings.Contains(stderrText.String(), want) {
 					t.Fatalf("stderr %q missing %q", stderrText.String(), want)
@@ -3382,7 +3092,7 @@ func TestOnboardRefusesStaleControlFileWithHeldLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	args := f.baseArgs("example/second", onboardTestNewRepoID)
+	args := f.args("example/second", onboardTestNewRepoID)
 	before := captureOnboardWriteSnapshot(t, f, "example/second", onboardTestNewRepoID, "")
 
 	var out bytes.Buffer
@@ -3438,7 +3148,7 @@ func TestOnboardRouteRefusesAnotherDatabase(t *testing.T) {
 				t.Fatal(err)
 			}
 			client.dbPath = envelopeDB
-			args := f.baseArgs("example/second", onboardTestNewRepoID)
+			args := f.args("example/second", onboardTestNewRepoID)
 			args[slices.Index(args, "-db")+1] = tc.argsDB(f)
 			before := captureOnboardWriteSnapshot(t, f, "example/second", onboardTestNewRepoID, "")
 			var out bytes.Buffer

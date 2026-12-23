@@ -25,7 +25,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -40,7 +39,6 @@ type fakePreflightEnvironment struct {
 	imageMissing         map[string]bool
 	imageVersions        map[string]string
 	imageCalls           map[string]int
-	writerImageRefs      []string
 	topicError           error
 	seedError            error
 	authVolumeError      error
@@ -139,9 +137,6 @@ func (e *fakePreflightEnvironment) InspectImage(
 		role = "exporter"
 	}
 	e.imageCalls[role]++
-	if role == "claude" {
-		e.writerImageRefs = append(e.writerImageRefs, ref)
-	}
 	if e.imageMissing[role] {
 		return imageInspection{Error: errors.New("inspect image " + ref + ": exit status 1\nError: image not found")}
 	}
@@ -404,130 +399,6 @@ func TestPreflightLaunchManifestGolden(t *testing.T) {
 	golden.Assert(t, "preflight-launch-manifest", append(body, '\n'))
 }
 
-func TestPreflightProbesSelectedWriterImage(t *testing.T) {
-	t.Parallel()
-	fixture := newCompositionImageFixture(t)
-	const lock = `{"lockfileVersion":2}`
-	base := compositionCommit(t, fixture.root, map[string]string{"package-lock.json": lock})
-	rebuilt := fixture.rebuild(t, base, lock, "e")
-	unserved := compositionCommit(t, fixture.root, map[string]string{"package.json": `{"scripts":{"build":"tsc"}}`})
-	for _, tc := range []struct {
-		name     string
-		pointer  *domain.ProjectImage
-		images   []domain.ProjectImage
-		base     string
-		want     domain.ProjectImage
-		hold     bool
-		probeErr bool
-	}{
-		{"seed fallback holds", nil, []domain.ProjectImage{fixture.image}, base, fixture.image, true, false},
-		{"pointer serves", &rebuilt, []domain.ProjectImage{fixture.image, rebuilt}, base, rebuilt, false, false},
-		{"recorded rebuild serves", &fixture.image, []domain.ProjectImage{fixture.image, rebuilt}, base, rebuilt, false, false},
-		{"seed fallback selects rebuild", nil, []domain.ProjectImage{fixture.image, rebuilt}, base, rebuilt, false, false},
-		{"pointer holds", &rebuilt, []domain.ProjectImage{fixture.image, rebuilt}, unserved, rebuilt, true, false},
-		{"hold still requires probes", &rebuilt, []domain.ProjectImage{fixture.image, rebuilt}, unserved, rebuilt, true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			args, environment := preflightFixture(t)
-			cfg, err := parsePreflightConfig(args, io.Discard)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Repo, cfg.RepositoryID = fixture.image.Repository, fixture.image.RepositoryID
-			cfg.AgentImage, cfg.BaseSHA = string(fixture.image.ImageRef), tc.base
-			cfg.RepositoryCheckout, cfg.ApprovedRecipe = fixture.root, fixture.image.RecipeDigest
-			environment.database.ProfileRepo = cfg.Repo
-			environment.database.ProjectImage = fixture.image
-			environment.database.ProjectImages = tc.images
-			if tc.pointer != nil {
-				environment.database.AdmittedImage, environment.database.AdmittedImageFound = *tc.pointer, true
-			}
-			if tc.probeErr {
-				environment.imageErrors["claude"] = errors.New("required tool absent")
-			}
-			manifest, err := composePreflight(t.Context(), cfg, environment,
-				time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC), "2dce6570ee23")
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantStatus := compositionPassed
-			if tc.probeErr {
-				wantStatus = compositionFailed
-			}
-			if manifest.Status != wantStatus {
-				t.Fatalf("manifest status = %s, want %s: %+v", manifest.Status, wantStatus, manifest.Checks)
-			}
-			if !slices.Equal(environment.writerImageRefs, []string{string(tc.want.ImageRef)}) {
-				t.Fatalf("writer probes = %v, want only %s", environment.writerImageRefs, tc.want.ImageRef)
-			}
-			wantInspected := ""
-			if tc.want.ImageRef != fixture.image.ImageRef {
-				wantInspected = string(tc.want.ImageRef)
-			}
-			image := manifest.Images[1]
-			if image.Requested != cfg.AgentImage || image.Inspected != wantInspected ||
-				image.ResolvedDigest != imageDigestFromRef(string(tc.want.ImageRef)) {
-				t.Fatalf("implementer image = %+v, want inspected %q", image, wantInspected)
-			}
-			for _, check := range manifest.Checks {
-				if check.Name != "implementer_image" {
-					continue
-				}
-				if check.Status != wantStatus {
-					t.Fatalf("implementer check = %+v", check)
-				}
-				if !tc.probeErr && tc.hold && (!strings.Contains(check.Evidence, "image_upkeep_pending") ||
-					!strings.Contains(check.Evidence, tc.base) || !strings.Contains(check.Evidence, "writer attempts will hold")) {
-					t.Fatalf("hold evidence = %q", check.Evidence)
-				}
-				return
-			}
-			t.Fatal("manifest has no implementer_image check")
-		})
-	}
-}
-
-func TestProductionPreflightReadsWriterImageRecords(t *testing.T) {
-	t.Parallel()
-	fixture := newCompositionImageFixture(t)
-	rebuilt := fixture.rebuild(t, fixture.buildCommit, compositionPackageLock, "e")
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	st := storetest.Open(t, dbPath, store.Options{})
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-		for _, image := range []domain.ProjectImage{fixture.image, rebuilt} {
-			if err := tx.RecordProjectImage(t.Context(), image); err != nil {
-				return err
-			}
-		}
-		return tx.AdvanceAdmittedImagePointer(t.Context(), domain.AdmittedImagePointer{
-			Repository: rebuilt.Repository, RepositoryID: rebuilt.RepositoryID, Harness: domain.HarnessClientClaudeCode,
-			ImageID: rebuilt.ID, ImageRef: rebuilt.ImageRef,
-			AdvancedAt: time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC),
-		})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	cfg := fixture.config(fixture.image, fixture.buildCommit)
-	cfg.DBPath = dbPath
-	inspection := (productionPreflightEnvironment{}).InspectDatabase(t.Context(), cfg, "")
-	if inspection.OpenError != nil || inspection.ProjectImageError != nil {
-		t.Fatalf("database inspection: open=%v image=%v", inspection.OpenError, inspection.ProjectImageError)
-	}
-	if !inspection.ProjectImageFound || inspection.ProjectImage.ID != fixture.image.ID ||
-		!inspection.AdmittedImageFound || inspection.AdmittedImage.ID != rebuilt.ID {
-		t.Fatalf("seed=%s found=%t pointer=%s found=%t", inspection.ProjectImage.ID,
-			inspection.ProjectImageFound, inspection.AdmittedImage.ID, inspection.AdmittedImageFound)
-	}
-	if len(inspection.ProjectImages) != 2 || inspection.ProjectImages[0].ID != fixture.image.ID ||
-		inspection.ProjectImages[1].ID != rebuilt.ID {
-		t.Fatalf("recorded images = %+v", inspection.ProjectImages)
-	}
-}
-
 func TestPreflightCoversEnabledShadowReviewConfiguration(t *testing.T) {
 	t.Parallel()
 	args, environment := preflightFixture(t)
@@ -708,8 +579,7 @@ func assertNoPostShadowApprovalDatabaseProbes(t *testing.T, inspection databaseI
 	t.Helper()
 	if inspection.ShadowReviewAuthorized || inspection.CredentialError != nil ||
 		inspection.ReviewCredentialError != nil ||
-		inspection.ReviewReenrollmentError != nil || inspection.ProjectImageError != nil ||
-		inspection.ProjectImageFound {
+		inspection.ReviewReenrollmentError != nil {
 		t.Fatalf("post-approval database probes ran: %+v", inspection)
 	}
 }
@@ -833,11 +703,8 @@ func TestPreflightFailureFixtures(t *testing.T) {
 		mutate func(*[]string, *fakePreflightEnvironment)
 		check  string
 	}{
-		{"stale image", func(_ *[]string, env *fakePreflightEnvironment) {
-			env.imageErrors["claude"] = errors.New("stale")
-		}, "implementer_image"},
-		{"unrecorded implementer image", func(_ *[]string, env *fakePreflightEnvironment) {
-			env.database.ProjectImageFound = false
+		{"project that runs on a project image", func(args *[]string, _ *fakePreflightEnvironment) {
+			*args = append(*args, "-agent-image", "registry.test/agent@sha256:"+strings.Repeat("a", 64))
 		}, "implementer_image"},
 		{"configured path boundary mismatch", func(args *[]string, _ *fakePreflightEnvironment) {
 			for i := range *args {
@@ -881,15 +748,9 @@ func TestPreflightFailureFixtures(t *testing.T) {
 				}
 			}
 		}, "review_instructions"},
-		{"implementer image whose CLI predates the pin", func(_ *[]string, env *fakePreflightEnvironment) {
-			env.imageVersions["claude"] = "2.1.220 (Claude Code)"
-		}, "implementer_image"},
 		{"reviewer image whose CLI predates the pin", func(_ *[]string, env *fakePreflightEnvironment) {
 			env.imageVersions["codex"] = "codex-cli 0.146.0"
 		}, "reviewer_image"},
-		{"implementer image whose CLI prints no version line", func(_ *[]string, env *fakePreflightEnvironment) {
-			env.imageVersions["claude"] = ""
-		}, "implementer_image"},
 		{"reviewer image whose CLI prints an unparseable version", func(_ *[]string, env *fakePreflightEnvironment) {
 			env.imageVersions["codex"] = "0.162.1"
 		}, "reviewer_image"},
@@ -987,21 +848,20 @@ func TestPreflightFailureFixtures(t *testing.T) {
 			}
 			for cli, reported := range environment.imageVersions {
 				assertVersionMismatch(t, manifest, tt.check, reported, pinnedHarnessBuild(cli))
-				other := "reviewer_image"
-				if tt.check == "reviewer_image" {
-					other = "implementer_image"
-				}
-				for _, name := range []string{"exporter_image", other} {
-					if status := checkStatus(manifest, name); status != compositionPassed {
-						t.Fatalf("%s status = %s, want passed", name, status)
-					}
-				}
-				if cli == "claude" && checkStatus(manifest, "shadow_reviewer_image") != "" {
-					assertVersionMismatch(t, manifest, "shadow_reviewer_image", reported, pinnedHarnessBuild(cli))
+				if status := checkStatus(manifest, "exporter_image"); status != compositionPassed {
+					t.Fatalf("exporter_image status = %s, want passed", status)
 				}
 			}
-			if tt.name == "unrecorded implementer image" && environment.imageCalls["claude"] != 0 {
-				t.Fatalf("unrecorded implementer image executed %d probes", environment.imageCalls["claude"])
+			if tt.check == "implementer_image" {
+				want := daemoncompose.ImageProjectFix("project-test", "owner/repo")
+				if !slices.ContainsFunc(manifest.Checks, func(check compositionCheck) bool {
+					return check.Name == tt.check && check.Remediation == want
+				}) {
+					t.Fatalf("implementer_image does not name the fix %q: %+v", want, manifest.Checks)
+				}
+				if environment.imageCalls["claude"] != 0 {
+					t.Fatalf("the retired project image was probed %d times", environment.imageCalls["claude"])
+				}
 			}
 			if tt.name == "daemon conflict" || tt.name == "prod with a driver" || tt.name == "prod that does not answer" {
 				if environment.repositoryCalls != 0 {
@@ -1429,19 +1289,6 @@ func preflightFixture(t *testing.T) ([]string, *fakePreflightEnvironment) {
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	reviewDigest := domain.Digest("sha256:" + strings.Repeat("b", 64))
-	projectImage, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "owner/repo", RepositoryID: 42, CommitSHA: strings.Repeat("c", 40),
-		RecipeDigest: reviewDigest, PreparationCommand: []string{projectimage.PreparationPath},
-		BaseImageRef: domain.ImageRef("registry.test/base@" + digest),
-		ImageRef:     domain.ImageRef("registry.test/agent@" + digest),
-		Environment: &domain.ProjectImageEnvironment{
-			PackageJSONSHA256: strings.Repeat("1", 64), PackageLockSHA256: strings.Repeat("2", 64),
-			PreparationDigest: projectimage.PreparationDigest(),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	reviewInstructions := filepath.Join(root, "review-instructions.md")
 	if err := os.WriteFile(reviewInstructions, []byte("Review the change."), 0o600); err != nil {
 		t.Fatal(err)
@@ -1461,13 +1308,10 @@ func preflightFixture(t *testing.T) ([]string, *fakePreflightEnvironment) {
 			SchemaVersion: 81, ExpectedSchemaVersion: 81,
 			ProfileDigest: reviewDigest, ProfileRepo: "owner/repo", ProfileRepositoryID: 42,
 			ReviewAuthStoreVolume: reviewSnapshot, ReviewRefreshStrategy: domain.RefreshOnDemand,
-			ProjectImage: projectImage, ProjectImageFound: true,
-			ProjectImages: []domain.ProjectImage{projectImage},
 		},
 	}
 	args := []string{
 		"-rig-token-file", rigPath, "-server-url", "http://127.0.0.1:8677",
-		"-agent-image", "registry.test/agent@" + digest,
 		"-exporter-image", "registry.test/exporter@" + digest,
 		"-review-image", "registry.test/reviewer@" + digest,
 		"-repo", "owner/repo", "-repository-checkout", root,
@@ -1644,7 +1488,7 @@ func TestPreflightCoversAClaudeReviewer(t *testing.T) {
 		checkStatus(manifest, "codex_credentials") != "" || environment.codexCalls != 0 {
 		t.Fatalf("credential checks = %+v, codex probes %d", manifest.Checks, environment.codexCalls)
 	}
-	if environment.imageCalls["claude"] != 2 || environment.imageCalls["codex"] != 0 ||
+	if environment.imageCalls["claude"] != 1 || environment.imageCalls["codex"] != 0 ||
 		checkStatus(manifest, "reviewer_image") != compositionPassed {
 		t.Fatalf("image probes = %v; checks %+v", environment.imageCalls, manifest.Checks)
 	}

@@ -33,7 +33,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
@@ -239,12 +238,6 @@ type databaseInspection struct {
 	ReviewReenrollmentError      error
 	ReviewAuthStoreVolume        string
 	ReviewRefreshStrategy        domain.RefreshStrategy
-	ProjectImage                 domain.ProjectImage
-	ProjectImageFound            bool
-	AdmittedImage                domain.ProjectImage
-	AdmittedImageFound           bool
-	ProjectImages                []domain.ProjectImage
-	ProjectImageError            error
 }
 
 type imageInspection struct {
@@ -438,7 +431,7 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 	flags.StringVar(&cfg.ServerURL, "server-url", "", "operator client URL for the leased listener (required)")
 	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
 	judgmentFlags(flags, &cfg.Judgments)
-	flags.StringVar(&cfg.AgentImage, "agent-image", "", "digest-pinned implementer image (required)")
+	flags.StringVar(&cfg.AgentImage, "agent-image", "", "the project image a project onboarded before their retirement still names; omit it for a no-image project")
 	flags.StringVar(&cfg.ExporterImage, "exporter-image", "", "digest-pinned exporter image (required)")
 	flags.StringVar(&cfg.ReviewImage, "review-image", "", "digest-pinned reviewer image (required)")
 	flags.StringVar(&cfg.Repo, "repo", "", "managed owner/name repository (required)")
@@ -491,7 +484,7 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 	if flags.NArg() != 0 {
 		return preflightConfig{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
 	}
-	if cfg.RigTokenFile == "" || cfg.ServerURL == "" || cfg.AgentImage == "" ||
+	if cfg.RigTokenFile == "" || cfg.ServerURL == "" ||
 		cfg.ExporterImage == "" || cfg.ReviewImage == "" || cfg.Repo == "" || cfg.RepositoryCheckout == "" ||
 		cfg.RepositoryID <= 0 || cfg.BaseRef == "" || cfg.BaseSHA == "" ||
 		cfg.ApprovedRecipe == "" || cfg.AgentTreeCheckout == "" || cfg.AgentTreeCommit == "" ||
@@ -500,7 +493,7 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 		cfg.PublicationStateDir == "" || cfg.PublicationCredentialsDir == "" ||
 		cfg.ReviewWorkspaceSizeMB <= 0 || cfg.TaskPath == "" || cfg.PolicyPath == "" ||
 		cfg.PublicationPath == "" || cfg.ProjectID == "" {
-		return preflightConfig{}, errors.New("all production composition flags except -work-unit and -build-proxy are required")
+		return preflightConfig{}, errors.New("all production composition flags except -work-unit, -agent-image, and -build-proxy are required")
 	}
 	if !slices.Contains(daemoncompose.ReviewAuthModes, cfg.ReviewAuthMode) {
 		return preflightConfig{}, errors.New("-review-auth-mode is not subscription, api_key, or setup_token")
@@ -821,6 +814,13 @@ func evaluateComposition(
 		}
 	}
 
+	if cfg.AgentImage == "" {
+		notRunCheck(manifest, "implementer_image", "the project runs on no project image")
+	} else {
+		failCheck(manifest, "implementer_image", "the project runs on a project image, and project images are retired",
+			daemoncompose.ImageProjectFix(cfg.ProjectID, cfg.Repo))
+	}
+
 	reviewerCLI := cfg.Agents.ReviewProvider.CLI
 	imageChecks := []struct {
 		check       string
@@ -831,7 +831,6 @@ func evaluateComposition(
 		index       int
 	}{
 		{"exporter_image", "exporter", cfg.ExporterImage, ward.RequiredObserverTools(), "", 0},
-		{"implementer_image", "implementer", cfg.AgentImage, []string{"sh", "git", "claude"}, "claude", 1},
 		{"reviewer_image", "reviewer", cfg.ReviewImage, []string{"sh", "git", reviewerCLI}, reviewerCLI, 2},
 	}
 	if cfg.ShadowReviewImage != "" {
@@ -872,43 +871,6 @@ func evaluateComposition(
 			failCheck(manifest, image.check, image.role+" image reference is not a canonical digest pin", "rebuild and re-pin the "+image.role+" image")
 			continue
 		}
-		selection := ""
-		if image.role == "implementer" {
-			if database.OpenError != nil {
-				notRunCheck(manifest, image.check, "project-image provenance could not be read from the production database")
-				continue
-			}
-			writer, serves, err := selectPreflightWriterImage(ctx, database, cfg)
-			switch {
-			case errors.Is(err, exec.ErrInputUnavailable):
-				failCheck(manifest, image.check, fmt.Sprintf(
-					"base %s could not be read from the repository checkout to select the writer image", cfg.BaseSHA,
-				), "fetch the -base-sha commit into -repository-checkout")
-				continue
-			case errors.Is(err, domain.ErrRepositoryIdentityMismatch):
-				failCheck(manifest, image.check, "admitted image pointer names an image recorded for another repository than -repo",
-					"correct -repo and -repository-id to the repository the admitted image pointer belongs to")
-				continue
-			case err != nil:
-				failCheck(manifest, image.check, "implementer image has no matching approved project-image provenance", "build and record an image for this repository, recipe, and approved preparation command whose environment inputs match this base")
-				continue
-			}
-			image.ref = string(writer.ImageRef)
-			if image.ref != cfg.AgentImage {
-				manifest.Images[image.index].Inspected = image.ref
-			}
-			switch {
-			case !serves:
-				selection = fmt.Sprintf("; no recorded image serves base %s, so a daemon whose observed tip is that base "+
-					"starts ward on the admitted image, and writer attempts will hold under image_upkeep_pending until "+
-					"image upkeep records an image for the base", cfg.BaseSHA)
-			case image.ref != cfg.AgentImage:
-				selection = fmt.Sprintf("; a run at base %s selects recorded image %s over the configured seed",
-					cfg.BaseSHA, image.ref)
-			default:
-				selection = fmt.Sprintf("; it serves base %s", cfg.BaseSHA)
-			}
-		}
 		inspection := environment.InspectImage(ctx, cfg.ContainerBin, image.ref, image.tools, image.versionTool)
 		manifest.Images[image.index].ResolvedDigest = inspection.Digest
 		expected := imageDigestFromRef(image.ref)
@@ -937,8 +899,8 @@ func evaluateComposition(
 			}
 		}
 		passCheck(manifest, image.check, fmt.Sprintf(
-			"%s image resolved exact digest %s and passed required tool probes%s",
-			image.role, inspection.Digest, selection,
+			"%s image resolved exact digest %s and passed required tool probes",
+			image.role, inspection.Digest,
 		))
 	}
 
@@ -1117,22 +1079,6 @@ func validateCompositionRepositoryBase(cfg preflightConfig) error {
 		return errors.New("approved recipe is not a canonical digest")
 	}
 	return nil
-}
-
-func selectPreflightWriterImage(
-	ctx context.Context, database databaseInspection, cfg preflightConfig,
-) (image domain.ProjectImage, serves bool, err error) {
-	if database.ProjectImageError != nil {
-		return domain.ProjectImage{}, false, errors.Join(projectimage.ErrComposition, database.ProjectImageError)
-	}
-	return daemoncompose.CheckWriterImage(daemoncompose.WriterImageCheck{
-		Seed: database.ProjectImage, SeedFound: database.ProjectImageFound, AgentImage: domain.ImageRef(cfg.AgentImage),
-		Pointer: database.AdmittedImage, PointerFound: database.AdmittedImageFound, Images: database.ProjectImages,
-		Repo: cfg.Repo, RepositoryID: cfg.RepositoryID, BaseSHA: cfg.BaseSHA, ApprovedRecipe: cfg.ApprovedRecipe,
-		BaseInputs: func(layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-			return projectimage.ObserveBaseInputs(ctx, "git", cfg.RepositoryCheckout, cfg.BaseSHA, layout)
-		},
-	})
 }
 
 func evaluateDaemonConflict(
@@ -2017,14 +1963,6 @@ func (productionPreflightEnvironment) InspectDatabase(
 		case runnerio.CodexAuthAPIKey:
 		case runnerio.CodexAuthCLIHeld:
 			inspection.ReviewCredentialError = errors.New("preflight does not inspect a CLI-held review identity")
-		}
-		inspection.ProjectImage, inspection.ProjectImageFound, inspection.ProjectImageError = tx.GetProjectImageByRef(ctx, domain.ImageRef(cfg.AgentImage))
-		if inspection.ProjectImageError == nil {
-			_, inspection.AdmittedImage, inspection.AdmittedImageFound, inspection.ProjectImageError = tx.GetAdmittedImagePointer(
-				ctx, cfg.RepositoryID, domain.HarnessClientClaudeCode)
-		}
-		if inspection.ProjectImageError == nil {
-			inspection.ProjectImages, inspection.ProjectImageError = tx.ListProjectImages(ctx, cfg.RepositoryID)
 		}
 		return nil
 	})

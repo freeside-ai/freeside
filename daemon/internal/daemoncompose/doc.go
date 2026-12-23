@@ -90,9 +90,6 @@
 //     reserves each call site's full bound per call, 20 is the call ceiling
 //     when every call uses the largest bound (120 seconds).
 //
-// CheckWriterImage runs selection without a proved image: a restored proof can
-// change which serving image is picked, never whether one serves, because the
-// pointer or record-order rule can pick every image the proved-image rule can.
 // ComposeJudgments commits its digest to configuration only and reads no
 // credentials; each call uses its enrollment generation's token, which is
 // recorded on the call. A held-work notice from freesided raise-item uses an ID

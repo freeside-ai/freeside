@@ -24,7 +24,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/publish/publishtest"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -101,7 +100,7 @@ func newPrelaunchFixture(t *testing.T) *prelaunchFixture {
 		if err := tx.RecordTrustProfile(t.Context(), testPrelaunchTrustProfile(t), prelaunchTestNow); err != nil {
 			return err
 		}
-		return tx.RecordProjectImage(t.Context(), prelaunchProjectImage(t, settings, settings.ApprovedRecipe))
+		return appendPrelaunchProjectSection(t, tx, prelaunchOnboardedSection)
 	})
 
 	_, f.preflight = preflightFixture(t)
@@ -110,7 +109,6 @@ func newPrelaunchFixture(t *testing.T) *prelaunchFixture {
 		SeedRoot: settings.SeedRoot, LeaseRoot: leaseRoot,
 	}
 	f.preflight.database.ProfileRepo, f.preflight.database.ProfileRepositoryID = "acme/widgets", 42
-	f.preflight.database.ProjectImage = prelaunchProjectImage(t, settings, settings.ApprovedRecipe)
 	f.preflight.database.ReviewAuthStoreVolume = adopt.storePath
 	f.prober = passingLineupProber()
 	f.host = prelaunchHost{
@@ -225,20 +223,6 @@ func testPrelaunchTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 		t.Fatal(err)
 	}
 	return profile
-}
-
-func prelaunchProjectImage(t *testing.T, settings loadedDeputySettings, recipe domain.Digest) domain.ProjectImage {
-	t.Helper()
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "acme/widgets", RepositoryID: 42, CommitSHA: settings.Repository.BaseSHA,
-		RecipeDigest: recipe, PreparationCommand: []string{projectimage.PreparationPath},
-		BaseImageRef: domain.ImageRef("registry.local/base@sha256:" + strings.Repeat("f", 64)),
-		ImageRef:     domain.ImageRef(settings.Images.Agent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return image
 }
 
 func findPrelaunchCheck(record prelaunchRecord, group prelaunchGroup, name string) prelaunchCheck {
@@ -423,14 +407,17 @@ func TestPrelaunchNamesTheFirstMissingPrerequisite(t *testing.T) {
 			f.writeSettings(t)
 		}, prelaunchNeedsAgentTree, "The First Start"},
 		"no trust profile": {func(t *testing.T, f *prelaunchFixture) {
-			f.resetStore(t, false, "")
+			f.resetStore(t, false, &prelaunchOnboardedSection)
 		}, prelaunchNeedsTrustProfile, "freesided onboard acme/widgets -db "},
-		"no project image": {func(t *testing.T, f *prelaunchFixture) {
-			f.resetStore(t, true, "")
-		}, prelaunchNeedsProjectImage, "project_image.image_ref"},
-		"image for another recipe": {func(t *testing.T, f *prelaunchFixture) {
-			f.resetStore(t, true, approveShadowReviewDigest("e"))
-		}, prelaunchNeedsApprovedRecipe, string(approveShadowReviewDigest("e"))},
+		"project never onboarded": {func(t *testing.T, f *prelaunchFixture) {
+			f.resetStore(t, true, nil)
+		}, prelaunchNeedsNoImage, "freesided onboard acme/widgets -no-image -project project-widgets"},
+		"project on a project image": {func(t *testing.T, f *prelaunchFixture) {
+			f.resetStore(t, true, &domain.ProjectSettingsInput{
+				Section: domain.ProjectSectionAgentImage,
+				Value:   json.RawMessage(`"registry.local/agent@sha256:` + strings.Repeat("a", 64) + `"`),
+			})
+		}, prelaunchNeedsNoImage, daemoncompose.ImageProjectFix("project-widgets", "acme/widgets")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -468,7 +455,20 @@ func TestPrelaunchNamesTheFirstMissingPrerequisite(t *testing.T) {
 	}
 }
 
-func (f *prelaunchFixture) resetStore(t *testing.T, profile bool, recipe domain.Digest) {
+var prelaunchOnboardedSection = domain.ProjectSettingsInput{
+	Section: domain.ProjectSectionRecipeBinding,
+	Value: json.RawMessage(`{"repository":"acme/widgets","repository_id":42,"commit_sha":"` +
+		strings.Repeat("c", 40) + `","recipe_digest":"sha256:` + strings.Repeat("b", 64) + `"}`),
+}
+
+func appendPrelaunchProjectSection(t *testing.T, tx *store.WriteTx, section domain.ProjectSettingsInput) error {
+	t.Helper()
+	section.ProjectID, section.SetBy = "project-widgets", "cli:test"
+	_, err := tx.AppendProjectSettingsRevision(t.Context(), section, prelaunchTestNow)
+	return err
+}
+
+func (f *prelaunchFixture) resetStore(t *testing.T, profile bool, section *domain.ProjectSettingsInput) {
 	t.Helper()
 	for _, path := range []string{f.paths.DB, f.paths.DB + "-wal", f.paths.DB + "-shm"} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -491,8 +491,8 @@ func (f *prelaunchFixture) resetStore(t *testing.T, profile bool, recipe domain.
 				return err
 			}
 		}
-		if recipe != "" {
-			return tx.RecordProjectImage(t.Context(), prelaunchProjectImage(t, settings, recipe))
+		if section != nil {
+			return appendPrelaunchProjectSection(t, tx, *section)
 		}
 		return nil
 	})
@@ -1319,7 +1319,7 @@ func TestPrelaunchMatchesTheManagedRepositoryCaseInsensitively(t *testing.T) {
 func TestPrelaunchSkipsTheTargetIssueWithoutATrustProfile(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
-	f.resetStore(t, false, "")
+	f.resetStore(t, false, nil)
 	record, body, _, _ := f.run(t, f.args())
 	check := findPrelaunchCheck(record, prelaunchGroupLive, "target_issue")
 	if check.Status != compositionNotRun || !strings.Contains(check.Evidence, "no active trust profile") ||
@@ -1748,9 +1748,9 @@ func TestFirstPrelaunchMissingNamesNothingItCouldNotRead(t *testing.T) {
 		record prelaunchRecord
 		state  prelaunchState
 	}{
-		"agent tree unreadable":       {treeUnreadable, prelaunchState{}},
-		"trust profiles unread":       {prelaunchRecord{}, prelaunchState{present: true, read: true}},
-		"project image record unread": {prelaunchRecord{}, prelaunchState{present: true, read: true, trustRead: true, trustProfile: true}},
+		"agent tree unreadable":   {treeUnreadable, prelaunchState{}},
+		"trust profiles unread":   {prelaunchRecord{}, prelaunchState{present: true, read: true}},
+		"project settings unread": {prelaunchRecord{}, prelaunchState{present: true, read: true, trustRead: true, trustProfile: true}},
 	} {
 		if missing := firstPrelaunchMissing(tc.record, false, loadedDeputySettings{}, deputyPaths{}, tc.state, nil); missing != nil {
 			t.Errorf("%s: first missing %+v, want none", name, missing)
