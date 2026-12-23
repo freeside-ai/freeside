@@ -949,7 +949,7 @@ func TestShadowReviewRefusedForGoodLeavesItsMemoryWait(t *testing.T) {
 		t.Fatalf("hold = %+v, want the shadow review waiting for memory", hold)
 	}
 
-	recordBudget(t, st, size-1)
+	w.launchBound.BudgetMiB = size - 1
 	_, err = w.ensureReviewAdmission(ctx, domain.RoleShadowReviewer, runID, id)
 	if !launchMemoryRefusal(err) || reviewCapacityRefusal(err) {
 		t.Fatalf("admission under the lowered budget = %v, want a refusal for good", err)

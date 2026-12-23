@@ -539,10 +539,7 @@ func (w *productionPublicationWorkflow) reserveVerification(
 	if binding.checksOnly() {
 		return began, nil
 	}
-	bound, err := currentLaunchBound(ctx, w.store, w.launchBound)
-	if err != nil {
-		return nil, err
-	}
+	bound := w.launchBound
 	if !bound.Budgeted() {
 		return began, nil
 	}
@@ -559,11 +556,7 @@ func (w *productionPublicationWorkflow) reserveVerification(
 			if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, task.RunID); err != nil {
 				return err
 			}
-			gate, err := launchBoundAt(ctx, &tx.ReadTx, w.launchBound)
-			if err != nil {
-				return err
-			}
-			if err := tx.RequireMachineCapacity(ctx, gate.BudgetMiB, reservation, now); err != nil {
+			if err := tx.RequireMachineCapacity(ctx, bound.BudgetMiB, reservation, now); err != nil {
 				return err
 			}
 			hold, present, err := tx.GetRunHold(ctx, task.RunID)
@@ -607,9 +600,8 @@ func (e *verificationReservationRefused) Unwrap() error { return e.err }
 
 func (w *productionPublicationWorkflow) releaseVerification(ctx context.Context, task productionPublicationTask) error {
 	ctx = context.WithoutCancel(ctx)
-	bound, err := currentLaunchBound(ctx, w.store, w.launchBound)
-	if err != nil || !bound.Budgeted() {
-		return err
+	if !w.launchBound.Budgeted() {
+		return nil
 	}
 	return w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.ReleaseVerificationReservation(ctx, task.verificationInvocationID(), w.now().UTC())

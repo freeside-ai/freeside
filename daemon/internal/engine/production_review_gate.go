@@ -1963,14 +1963,10 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 		if err := tx.RequireCordonedReviewPlace(ctx, admission, proof); err != nil {
 			return err
 		}
-		bound, err := launchBoundAt(ctx, &tx.ReadTx, w.launchBound)
-		if err != nil {
-			return err
-		}
-		if reservation, reserve, err := reviewReservation(bound, runID, id); err != nil {
+		if reservation, reserve, err := reviewReservation(w.launchBound, runID, id); err != nil {
 			return err
 		} else if reserve && !admission.Cordoned() {
-			if err := tx.RequireMachineCapacity(ctx, bound.BudgetMiB, reservation, w.now().UTC()); err != nil {
+			if err := tx.RequireMachineCapacity(ctx, w.launchBound.BudgetMiB, reservation, w.now().UTC()); err != nil {
 				return err
 			}
 		}

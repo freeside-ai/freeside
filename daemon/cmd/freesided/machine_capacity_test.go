@@ -59,7 +59,7 @@ func TestResolveMemoryBudgetFailsWhenProdCannotReadPhysicalMemory(t *testing.T) 
 	}
 }
 
-func TestRunRefusesARecordedBudgetNoLaunchFits(t *testing.T) {
+func TestStartReadsItsBudgetFromTheFlagNotTheRecordedOne(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
@@ -81,14 +81,23 @@ func TestRunRefusesARecordedBudgetNoLaunchFits(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	h, err := run(t.Context(), nil, config{
+	second, err := run(t.Context(), nil, config{
 		Environment: environmentEphemeral, DBPath: dbPath, ListenAddr: "127.0.0.1:0", MemoryBudgetMiB: 8192,
 	})
-	if err == nil {
-		_ = h.Close()
-		t.Fatal("a start under a recorded budget no launch fits succeeded")
+	if err != nil {
+		t.Fatalf("a recorded budget no launch fits stopped the start: %v", err)
 	}
-	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "freesided set-memory-budget") {
-		t.Fatalf("start = %v, want a never-fits refusal naming the command", err)
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refused, err := run(t.Context(), nil, config{
+		Environment: environmentEphemeral, DBPath: dbPath, ListenAddr: "127.0.0.1:0", MemoryBudgetMiB: 1024,
+	})
+	if err == nil {
+		_ = refused.Close()
+		t.Fatal("a start under a -memory-budget-mib no launch fits succeeded")
+	}
+	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "-memory-budget-mib 1024") {
+		t.Fatalf("start = %v, want a never-fits refusal naming the flag", err)
 	}
 }

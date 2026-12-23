@@ -495,7 +495,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			return nil, composeErr(err)
 		}
 	}
-	bound, err := cfg.startupLaunchBound(parent, st, cfg.ManualProjects)
+	bound, err := cfg.startupLaunchBound()
 	if err != nil {
 		return nil, composeErr(err)
 	}

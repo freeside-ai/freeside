@@ -1,19 +1,13 @@
 package daemoncompose
 
 import (
-	"bytes"
 	"errors"
-	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func TestLaunchBoundOfAComposition(t *testing.T) {
@@ -46,48 +40,17 @@ func TestPolicySizeBoundSkipsAnUnrecordedRuntime(t *testing.T) {
 	}
 }
 
-func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
+func TestStartupLaunchBoundFitsEachProjectsPolicy(t *testing.T) {
 	t.Parallel()
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	declared := StartOptions{MemoryBudgetMiB: 4096}
-	bound, err := declared.startupLaunchBound(t.Context(), st, nil)
-	if err != nil || bound.BudgetMiB != 4096 {
-		t.Fatalf("bound with none recorded = %+v, %v; want the declared 4096", bound, err)
-	}
-	recordBudget := func(budgetMiB int) {
-		t.Helper()
-		if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-			return tx.RecordMemoryBudget(t.Context(), budgetMiB, time.Now().UTC())
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	recordBudget(8192)
-	var logs bytes.Buffer
-	declared.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	bound, err = declared.startupLaunchBound(t.Context(), st, nil)
-	if err != nil || bound != (runnerio.LaunchBound{BudgetMiB: 8192, RuntimeVersion: runnerio.RuntimeNone}) {
-		t.Fatalf("bound = %+v, %v; want the recorded 8192", bound, err)
-	}
-	if line := logs.String(); !strings.Contains(line, "recorded_budget_mib=8192") ||
-		!strings.Contains(line, "declared_budget_mib=4096") {
-		t.Fatalf("start log = %q, want both budgets", line)
-	}
-	if bound, err := (StartOptions{}).startupLaunchBound(t.Context(), st, nil); err != nil || bound.BudgetMiB != 8192 {
-		t.Fatalf("unbudgeted start bound = %+v, %v; want the recorded 8192", bound, err)
-	}
-
-	recordBudget(1024)
-	_, err = declared.startupLaunchBound(t.Context(), st, nil)
-	if !errors.Is(err, domain.ErrLaunchNeverFits) {
-		t.Fatalf("recorded 1024 MiB start = %v, want ErrLaunchNeverFits", err)
-	}
-	recordBudget(4096)
 	projects := map[domain.ProjectID]engine.ManualInitiator{
 		"project-big": {PolicyKeys: []domain.PolicyKey{{Key: runnerio.PolicyWriterMemoryMiB, Value: "8192"}}},
 	}
-	_, err = (StartOptions{MemoryBudgetMiB: 16384}).startupLaunchBound(t.Context(), st, projects)
-	if !errors.Is(err, domain.ErrLaunchNeverFits) {
-		t.Fatalf("recorded 4096 MiB start with an 8192 MiB project = %v, want ErrLaunchNeverFits", err)
+	_, err := StartOptions{MemoryBudgetMiB: 4096, ManualProjects: projects}.startupLaunchBound()
+	if !errors.Is(err, domain.ErrLaunchNeverFits) || !strings.Contains(err.Error(), "-memory-budget-mib 4096 MiB") {
+		t.Fatalf("4096 MiB start with an 8192 MiB project = %v, want ErrLaunchNeverFits naming the flag", err)
+	}
+	if bound, err := (StartOptions{MemoryBudgetMiB: 16384, ManualProjects: projects}).startupLaunchBound(); err != nil ||
+		bound.BudgetMiB != 16384 {
+		t.Fatalf("16384 MiB start = %+v, %v", bound, err)
 	}
 }

@@ -14,15 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-func recordBudget(t *testing.T, st *store.Store, budgetMiB int) {
-	t.Helper()
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-		return tx.RecordMemoryBudget(t.Context(), budgetMiB, time.Now().UTC())
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func launchWaiting(t *testing.T, st *store.Store, id domain.InvocationID) bool {
 	t.Helper()
 	var waiting bool
@@ -68,19 +59,24 @@ func scriptSpecification(t *testing.T, driver *fake.StageDriver, id domain.Invoc
 	}
 }
 
-func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
+func TestBudgetTooSmallRefusesAWaitingDispatchForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
 	scriptSpecification(t, driver, id, 0)
 	f.submit(t)
-	engine := f.newEngine(t, driver)
+	reconcileUnder := func(budgetMiB int) error {
+		t.Helper()
+		f.launchBound.BudgetMiB = budgetMiB
+		_, err := f.newEngine(t, driver).Reconcile(ctx)
+		return err
+	}
 	fillMemory(t, f.store, runID, 3072, 2048, *f.now)
-	if _, err := engine.Reconcile(ctx); err != nil {
+	if err := reconcileUnder(3072); err != nil {
 		t.Fatal(err)
 	}
 	if hold := storedRunHold(t, f.store, runID); hold == nil || hold.Reason != domain.HoldMachineCapacity ||
@@ -88,14 +84,13 @@ func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 		t.Fatalf("hold = %+v, want the dispatch waiting for memory", hold)
 	}
 
-	recordBudget(t, f.store, 1024)
-	if _, err := engine.Reconcile(ctx); err != nil {
+	if err := reconcileUnder(1024); err != nil {
 		t.Fatalf("a launch the lowered budget refuses stopped the pass: %v", err)
 	}
 	item, found := memoryNotice(t, f.store, runID)
 	if !found || item.Status != domain.StatusOpen ||
 		!strings.Contains(item.Reason, "2048 MiB declared plus 0 MiB per-VM overhead exceeds the 1024 MiB budget") ||
-		!strings.Contains(item.Reason, "freesided set-memory-budget") {
+		!strings.Contains(item.Reason, "-memory-budget-mib") {
 		t.Fatalf("notice = %+v, %t", item, found)
 	}
 	if hold := storedRunHold(t, f.store, runID); hold != nil {
@@ -108,8 +103,7 @@ func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 		t.Fatal("the refused dispatch started")
 	}
 
-	recordBudget(t, f.store, 3072)
-	if _, err := engine.Reconcile(ctx); err != nil {
+	if err := reconcileUnder(3072); err != nil {
 		t.Fatal(err)
 	}
 	if hold := storedRunHold(t, f.store, runID); hold == nil || hold.Reason != domain.HoldMachineCapacity ||
@@ -119,136 +113,9 @@ func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 	if item, _ := memoryNotice(t, f.store, runID); item.Status == domain.StatusOpen {
 		t.Fatal("a dispatch the budget fits again left its can-never-fit notice open")
 	}
-
-	recordBudget(t, f.store, 8192)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, started := driver.StartSpec(id); !started {
-		t.Fatal("the raised budget did not admit the dispatch")
-	}
 }
 
-func TestRaisedBudgetAdmitsAWaitingDispatch(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
-	driver := f.newDriver(t)
-	runID := domain.RunID("specification-run")
-	id := specificationInvocationID(runID, 1)
-	scriptSpecification(t, driver, id, 0)
-	f.submit(t)
-	engine := f.newEngine(t, driver)
-	fillMemory(t, f.store, runID, 3072, 2048, *f.now)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !launchWaiting(t, f.store, id) {
-		t.Fatal("the dispatch did not wait for memory")
-	}
-
-	recordBudget(t, f.store, 4096)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, started := driver.StartSpec(id); !started {
-		t.Fatal("the raised budget did not admit the dispatch")
-	}
-	if hold := storedRunHold(t, f.store, runID); hold != nil {
-		t.Fatalf("the admitted dispatch still holds: %+v", hold)
-	}
-	if launchWaiting(t, f.store, id) {
-		t.Fatal("the admitted dispatch still waits for memory")
-	}
-}
-
-func TestLoweredBudgetKeepsARunningDispatch(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: runnerio.RuntimeNone}
-	driver := f.newDriver(t)
-	runID := domain.RunID("specification-run")
-	id := specificationInvocationID(runID, 1)
-	scriptSpecification(t, driver, id, 100)
-	f.submit(t)
-	engine := f.newEngine(t, driver)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, started := driver.StartSpec(id); !started {
-		t.Fatal("the dispatch did not start under the startup budget")
-	}
-
-	recordBudget(t, f.store, 1024)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, found := memoryNotice(t, f.store, runID); found {
-		t.Fatal("the lowered budget raised a notice on running work")
-	}
-	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		stored, found, err := tx.LookupExecutionAdmission(ctx, id)
-		if err != nil || !found {
-			return errors.Join(err, errors.New("no recorded admission"))
-		}
-		run, err := tx.GetRun(ctx, runID)
-		if err != nil {
-			return err
-		}
-		memory, err := engine.executionMemory(ctx, &tx.ReadTx, run, stored)
-		if err != nil {
-			return err
-		}
-		if memory == nil || memory.BudgetMiB != 1024 {
-			return errors.New("the replay was not gated under the recorded budget")
-		}
-		return tx.RequireExecutionMemory(ctx, stored, memory)
-	}); err != nil {
-		t.Fatalf("replayed admission under the lowered budget: %v", err)
-	}
-	next := domain.LaunchReservation{
-		InvocationID: "inv-next", RunID: runID, Kind: domain.ReservationVerification, MemoryMiB: 512,
-	}
-	var refusal *domain.MachineCapacityError
-	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.RequireMachineCapacity(ctx, 1024, next, *f.now)
-	}); !errors.As(err, &refusal) || refusal.Hold.ReservedMiB != 2048 {
-		t.Fatalf("next launch = %v, want a wait counting the running 2048 MiB", err)
-	}
-}
-
-func TestRecordedBudgetBoundsAnUnbudgetedInstance(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
-	driver := f.newDriver(t)
-	runID := domain.RunID("specification-run")
-	id := specificationInvocationID(runID, 1)
-	scriptSpecification(t, driver, id, 0)
-	f.submit(t)
-	engine := f.newEngine(t, driver)
-	recordBudget(t, f.store, 1024)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if item, found := memoryNotice(t, f.store, runID); !found ||
-		!strings.Contains(item.Reason, "2048 MiB declared plus 0 MiB per-VM overhead exceeds the 1024 MiB budget") {
-		t.Fatalf("notice = %+v, %t; want a refusal under the recorded budget", item, found)
-	}
-
-	recordBudget(t, f.store, 2048)
-	if _, err := engine.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, started := driver.StartSpec(id); !started {
-		t.Fatal("a recorded budget of exactly the launch's size did not admit it")
-	}
-}
-
-func TestLoweredBudgetRefusesAWaitingVerificationForGood(t *testing.T) {
+func TestBudgetTooSmallRefusesAWaitingVerificationForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
@@ -284,7 +151,7 @@ func TestLoweredBudgetRefusesAWaitingVerificationForGood(t *testing.T) {
 		t.Fatalf("hold = %+v, want machine_capacity", hold)
 	}
 
-	recordBudget(t, f.store, size-1)
+	w.launchBound.BudgetMiB = size - 1
 	if err := reserve(); !launchMemoryRefusal(err) {
 		t.Fatalf("reserve under the lowered budget = %v, want a refusal for good", err)
 	}
@@ -298,21 +165,16 @@ func TestLoweredBudgetRefusesAWaitingVerificationForGood(t *testing.T) {
 		t.Fatal("the refused job still holds a place in the memory order")
 	}
 
-	recordBudget(t, f.store, budget)
+	w.launchBound.BudgetMiB = budget
 	if err := reserve(); !errors.Is(err, domain.ErrMachineCapacity) || !launchWaiting(t, f.store, id) {
 		t.Fatalf("reserve = %v, want the job waiting for memory again", err)
 	}
 	if item, _ := memoryNotice(t, f.store, runID); item.Status == domain.StatusOpen {
 		t.Fatal("a job the budget fits again left its can-never-fit notice open")
 	}
-
-	recordBudget(t, f.store, 2*budget)
-	if err := reserve(); err != nil {
-		t.Fatalf("reserve under the raised budget: %v", err)
-	}
 }
 
-func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
+func TestBudgetTooSmallRefusesAWaitingReviewForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
@@ -343,7 +205,7 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 		t.Fatal("the review did not join the memory order")
 	}
 
-	recordBudget(t, f.store, size-1)
+	w.launchBound.BudgetMiB = size - 1
 	_, err = w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
 	if !launchMemoryRefusal(err) || reviewCapacityRefusal(err) {
 		t.Fatalf("admission under the lowered budget = %v, want a refusal for good", err)
@@ -361,7 +223,7 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 		t.Fatal("the lowered budget raised no notice")
 	}
 
-	recordBudget(t, f.store, budget)
+	w.launchBound.BudgetMiB = budget
 	_, err = w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
 	if !errors.Is(err, domain.ErrMachineCapacity) {
 		t.Fatalf("admission = %v, want a wait for memory again", err)
@@ -375,10 +237,5 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 	}
 	if item, _ := memoryNotice(t, f.store, runID); item.Status == domain.StatusOpen {
 		t.Fatal("a review the budget fits again left its can-never-fit notice open")
-	}
-
-	recordBudget(t, f.store, 2*budget)
-	if _, err := w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id); err != nil {
-		t.Fatalf("admission under the raised budget: %v", err)
 	}
 }
