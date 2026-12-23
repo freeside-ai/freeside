@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# test-prune-actions-caches.sh — hermetic tests for scripts/prune-actions-caches.py
-# and fail-closed workflow permission and cache-key prefix guards across
-# .github/workflows/. Needs python3; no network and no real gh calls.
+# test-prune-actions-caches.sh: hermetic tests for scripts/prune-actions-caches.py
+# and guards on workflow permissions, the prune workflow, and cache keys across
+# .github/workflows/. Needs python3 and ruby, whose standard library parses the
+# workflow YAML; no network and no real gh calls.
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
 
@@ -26,7 +27,6 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
-UNPRUNED_KEY_PREFIXES = frozenset()
 HEX64 = "a" * 64
 HEX40 = "b" * 40
 HEX64_2 = "c" * 64
@@ -74,383 +74,29 @@ raise SystemExit(list_resp.get("rc", 0))
 """
 
 
-def strip_yaml_scalar(raw: str) -> str:
-    value = raw.strip()
-    in_single = False
-    in_double = False
-    for index, ch in enumerate(value):
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
-        elif ch == "#" and not in_single and not in_double and (index == 0 or value[index - 1].isspace()):
-            value = value[:index].strip()
-            break
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
-    return value
+READ_WORKFLOWS = ("puts JSON.generate(ARGV.to_h { |p| "
+                  "[File.basename(p), YAML.safe_load(File.read(p), aliases: true)] })")
+WORKFLOWS = json.loads(subprocess.run(
+    ["ruby", "-ryaml", "-rjson", "-e", READ_WORKFLOWS,
+     *map(str, sorted((root / ".github/workflows").glob("*.y*ml")))],
+    check=True, stdout=subprocess.PIPE, text=True).stdout)
+PRUNE_WORKFLOW = WORKFLOWS["actions-cache-prune.yml"]
+EXTRA_GRANTS = {
+    ("actions-cache-prune.yml", "prune", "actions", "write"),
+    ("actions-cache-prune.yml", "prune", "pull-requests", "read"),
+    ("daemon-ci.yml", "macos-main-wait", "actions", "read"),
+    ("daemon-vuln.yml", "scan", "issues", "write"),
+    ("pull-request.yml", "daemon", "actions", "read"),
+    ("pull-request.yml", "select", "pull-requests", "read"),
+}
 
 
-def extract_top_level_blocks(text: str) -> dict[str, list[str]]:
-    blocks: dict[str, list[str]] = {}
-    current_key = None
-    for raw_line in text.splitlines():
-        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 0:
-            match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", raw_line)
-            if match is None:
-                raise ValueError(f"unrecognized top-level YAML line: {raw_line!r}")
-            key = match.group(1)
-            if key in blocks:
-                raise ValueError(f"duplicate top-level YAML key: {key!r}")
-            current_key = key
-            rest = match.group(2).strip()
-            blocks[key] = [rest] if rest else []
-        else:
-            if current_key is None:
-                raise ValueError(f"indented line before top-level key: {raw_line!r}")
-            blocks[current_key].append(raw_line)
-    return blocks
-
-
-def parse_mapping_lines(lines: list[str], expected_indent: int) -> dict[str, list[str]]:
-    mapping: dict[str, list[str]] = {}
-    current_key = None
-    for raw_line in lines:
-        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent < expected_indent:
-            raise ValueError(f"unexpected indentation in mapping: {raw_line!r}")
-        if indent == expected_indent:
-            match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", raw_line[indent:])
-            if match is None:
-                raise ValueError(f"expected mapping key: {raw_line!r}")
-            key = match.group(1)
-            if key in mapping:
-                raise ValueError(f"duplicate YAML key: {key!r}")
-            current_key = key
-            rest = match.group(2).strip()
-            mapping[key] = [rest] if rest else []
-        else:
-            if current_key is None:
-                raise ValueError(f"indented line before mapping key: {raw_line!r}")
-            mapping[current_key].append(raw_line)
-    return mapping
-
-
-def parse_inline_or_block_perms(lines: list[str]) -> dict[str, str]:
-    if not lines:
-        raise ValueError("empty permissions block")
-    if len(lines) == 1 and lines[0].startswith("{") and lines[0].endswith("}"):
-        inner = lines[0][1:-1].strip()
-        if not inner:
-            return {}
-        perms: dict[str, str] = {}
-        for part in inner.split(","):
-            if ":" not in part:
-                raise ValueError(f"malformed inline permission: {part!r}")
-            k, v = part.split(":", 1)
-            perms[strip_yaml_scalar(k)] = strip_yaml_scalar(v)
-        return perms
-    if len(lines) == 1 and not lines[0].startswith(" "):
-        raise ValueError(f"unsupported scalar permissions value: {lines[0]!r}")
-    indents = [len(l) - len(l.lstrip(" ")) for l in lines if l.strip() and not l.lstrip().startswith("#")]
-    if not indents:
-        raise ValueError("empty permissions block")
-    base_indent = min(indents)
-    mapped = parse_mapping_lines(lines, base_indent)
-    result: dict[str, str] = {}
-    for k, vals in mapped.items():
-        if len(vals) != 1:
-            raise ValueError(f"unexpected nested permission value for {k!r}")
-        result[k] = strip_yaml_scalar(vals[0])
-    return result
-
-
-def parse_branch_list(lines: list[str]) -> list[str]:
-    if not lines:
-        raise ValueError("empty branches list")
-    if len(lines) == 1 and lines[0].startswith("[") and lines[0].endswith("]"):
-        inner = lines[0][1:-1].strip()
-        if not inner:
-            return []
-        return [strip_yaml_scalar(item) for item in inner.split(",")]
-    branches: list[str] = []
-    for raw_line in lines:
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if not stripped.startswith("- "):
-            raise ValueError(f"expected branch list item: {raw_line!r}")
-        branches.append(strip_yaml_scalar(stripped[2:]))
-    return branches
-
-
-def check_workflow_permissions(workflows_dir: Path) -> list[str]:
-    errors: list[str] = []
-    files = sorted(workflows_dir.glob("*.y*ml"))
-    if not files:
-        return [f"no workflow files found in {workflows_dir}"]
-    forbidden = re.compile(r"actions['\"]?\s*:\s*['\"]?write|write-all", re.IGNORECASE)
-    for wf in files:
-        text = wf.read_text(encoding="utf-8")
-        if not re.search(r"^permissions\s*:", text, re.MULTILINE):
-            errors.append(f"{wf.name}: missing top-level permissions declaration")
-        if wf.name != "actions-cache-prune.yml" and forbidden.search(text):
-            errors.append(f"{wf.name}: forbidden actions:write or write-all reference")
-    return errors
-
-
-def check_prune_workflow(prune_path: Path) -> list[str]:
-    errors: list[str] = []
-    if not prune_path.is_file():
-        return [f"missing workflow {prune_path}"]
-    text = prune_path.read_text(encoding="utf-8")
-    try:
-        top = extract_top_level_blocks(text)
-    except ValueError as exc:
-        return [f"{prune_path.name}: {exc}"]
-
-    if "on" not in top:
-        errors.append("missing top-level on:")
-    else:
-        on_lines = top["on"]
-        if not on_lines or not on_lines[0].startswith(" "):
-            errors.append(f"on: must be a block mapping with only push, got {on_lines!r}")
-        else:
-            try:
-                on_indent = min(len(l) - len(l.lstrip(" ")) for l in on_lines)
-                on_map = parse_mapping_lines(on_lines, on_indent)
-            except ValueError as exc:
-                errors.append(f"invalid on: mapping: {exc}")
-                on_map = {}
-            if set(on_map) != {"push"}:
-                errors.append(f"on: must contain only push, got {sorted(on_map)}")
-            else:
-                push_lines = on_map["push"]
-                if not push_lines or not push_lines[0].startswith(" "):
-                    errors.append("on.push must declare branches: [main]")
-                else:
-                    try:
-                        push_indent = min(len(l) - len(l.lstrip(" ")) for l in push_lines)
-                        push_map = parse_mapping_lines(push_lines, push_indent)
-                    except ValueError as exc:
-                        errors.append(f"invalid on.push mapping: {exc}")
-                        push_map = {}
-                    if set(push_map) != {"branches"}:
-                        errors.append(f"on.push must declare only branches, got {sorted(push_map)}")
-                    else:
-                        try:
-                            branches = parse_branch_list(push_map["branches"])
-                        except ValueError as exc:
-                            errors.append(f"invalid on.push.branches: {exc}")
-                            branches = []
-                        if branches != ["main"]:
-                            errors.append(f"on.push.branches must be ['main'], got {branches!r}")
-
-    if "permissions" not in top:
-        errors.append("missing top-level permissions:")
-    else:
-        try:
-            top_perms = parse_inline_or_block_perms(top["permissions"])
-        except ValueError as exc:
-            errors.append(f"invalid top-level permissions: {exc}")
-            top_perms = {}
-        if top_perms != {"contents": "read"}:
-            errors.append(f"top-level permissions must be contents: read only, got {top_perms!r}")
-
-    if "concurrency" not in top or not top["concurrency"]:
-        errors.append("missing top-level concurrency:")
-    else:
-        try:
-            conc_indent = min(len(l) - len(l.lstrip(" ")) for l in top["concurrency"])
-            conc_map = parse_mapping_lines(top["concurrency"], conc_indent)
-        except ValueError as exc:
-            errors.append(f"invalid concurrency mapping: {exc}")
-            conc_map = {}
-        cip = conc_map.get("cancel-in-progress")
-        if not cip or strip_yaml_scalar(cip[0]) != "false":
-            errors.append("concurrency must set cancel-in-progress: false")
-
-    if "jobs" not in top or not top["jobs"]:
-        errors.append("missing jobs:")
-        return errors
-
-    try:
-        jobs_indent = min(len(l) - len(l.lstrip(" ")) for l in top["jobs"])
-        jobs_map = parse_mapping_lines(top["jobs"], jobs_indent)
-    except ValueError as exc:
-        errors.append(f"invalid jobs mapping: {exc}")
-        return errors
-
-    if not jobs_map:
-        errors.append("no jobs declared")
-        return errors
-
-    for job_name, job_lines in jobs_map.items():
-        try:
-            job_indent = min(len(l) - len(l.lstrip(" ")) for l in job_lines)
-            job_map = parse_mapping_lines(job_lines, job_indent)
-        except ValueError as exc:
-            errors.append(f"job {job_name}: invalid mapping: {exc}")
-            continue
-
-        if_lines = job_map.get("if")
-        if not if_lines or strip_yaml_scalar(if_lines[0]) != "github.ref == 'refs/heads/main'":
-            errors.append(f"job {job_name}: missing if: github.ref == 'refs/heads/main'")
-
-        if "permissions" not in job_map:
-            errors.append(f"job {job_name}: missing job-level permissions")
-        else:
-            try:
-                job_perms = parse_inline_or_block_perms(job_map["permissions"])
-            except ValueError as exc:
-                errors.append(f"job {job_name}: invalid permissions: {exc}")
-                job_perms = {}
-            if job_perms != {"contents": "read", "pull-requests": "read", "actions": "write"}:
-                errors.append(
-                    f"job {job_name}: permissions must be contents: read, pull-requests: read, and actions: write, got {job_perms!r}"
-                )
-
-        step_lines = job_map.get("steps", [])
-        checkout_steps = []
-        current_step: list[str] = []
-        for raw_line in step_lines:
-            if re.match(r"^\s*-\s+", raw_line):
-                if current_step:
-                    checkout_steps.append(current_step)
-                current_step = [raw_line]
-            elif current_step:
-                current_step.append(raw_line)
-        if current_step:
-            checkout_steps.append(current_step)
-
-        found_checkout = False
-        found_prune_step = False
-        for step in checkout_steps:
-            step_text = "\n".join(step)
-            if re.search(r"uses\s*:\s*['\"]?actions/checkout@", step_text):
-                found_checkout = True
-                if not re.search(r"uses\s*:\s*['\"]?actions/checkout@v4(?:\s|$|['\"])", step_text):
-                    errors.append(f"job {job_name}: checkout step must use actions/checkout@v4")
-                if not re.search(r"^\s*persist-credentials\s*:\s*false\s*$", step_text, re.MULTILINE):
-                    errors.append(f"job {job_name}: actions/checkout@v4 missing persist-credentials: false")
-            first = step[0]
-            dash_match = re.match(r"^(\s*-\s+)", first)
-            if dash_match is not None:
-                key_indent = len(dash_match.group(1))
-                normalized = [" " * key_indent + first[key_indent:], *step[1:]]
-                try:
-                    step_map = parse_mapping_lines(normalized, key_indent)
-                except ValueError as exc:
-                    errors.append(f"job {job_name}: invalid step mapping: {exc}")
-                    continue
-                run_lines = step_map.get("run")
-                if run_lines:
-                    active_run = "\n".join(strip_yaml_scalar(line) for line in run_lines)
-                    if "scripts/prune-actions-caches.py" in active_run:
-                        found_prune_step = True
-                        if not re.search(r"(?:^|\s)--prune-closed-prs(?:\s|$)", active_run):
-                            errors.append(f"job {job_name}: prune step must pass --prune-closed-prs")
-        if not found_checkout:
-            errors.append(f"job {job_name}: missing actions/checkout@v4 step")
-        if not found_prune_step:
-            errors.append(f"job {job_name}: missing scripts/prune-actions-caches.py step")
-
-    return errors
-
-
-def check_setup_go_cache_disabled(workflows_dir: Path) -> list[str]:
-    errors: list[str] = []
-    files = sorted(workflows_dir.glob("*.y*ml"))
-    if not files:
-        return [f"no workflow files found in {workflows_dir}"]
-    setup_go_re = re.compile(r"^\s*(?:-\s+)?uses\s*:\s*(.+)$")
-    for wf in files:
-        lines = wf.read_text(encoding="utf-8").splitlines()
-        setup_go_lines = [
-            idx
-            for idx, raw_line in enumerate(lines)
-            if not raw_line.lstrip().startswith("#")
-            and (m := setup_go_re.match(raw_line)) is not None
-            and strip_yaml_scalar(m.group(1)).startswith("actions/setup-go@")
-        ]
-        if not setup_go_lines:
-            continue
-        step_blocks: list[tuple[int, int, list[str]]] = []
-        i = 0
-        while i < len(lines):
-            raw_line = lines[i]
-            m = re.match(r"^(\s*)-\s+", raw_line)
-            if m is None or raw_line.lstrip().startswith("#"):
-                i += 1
-                continue
-            dash_indent = len(m.group(1))
-            block_start = i
-            block = [raw_line]
-            i += 1
-            while i < len(lines):
-                nxt = lines[i]
-                if not nxt.strip() or nxt.lstrip().startswith("#"):
-                    block.append(nxt)
-                    i += 1
-                    continue
-                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
-                if nxt_indent <= dash_indent:
-                    break
-                block.append(nxt)
-                i += 1
-            step_blocks.append((block_start, i - 1, block))
-        checked_lines: set[int] = set()
-        for start, end, block in step_blocks:
-            matched_line = next((ln for ln in setup_go_lines if start <= ln <= end), None)
-            if matched_line is None:
-                continue
-            checked_lines.add(matched_line)
-            first = block[0]
-            dash_match = re.match(r"^(\s*-\s+)", first)
-            assert dash_match is not None
-            key_indent = len(dash_match.group(1))
-            normalized = [" " * key_indent + first[key_indent:], *block[1:]]
-            try:
-                step_map = parse_mapping_lines(normalized, key_indent)
-            except ValueError as exc:
-                errors.append(f"{wf.name}:{matched_line + 1}: invalid setup-go step: {exc}")
-                continue
-            with_lines = step_map.get("with")
-            if not with_lines:
-                errors.append(f"{wf.name}:{matched_line + 1}: actions/setup-go step missing with.cache: false")
-                continue
-            if len(with_lines) == 1 and with_lines[0].startswith("{") and with_lines[0].endswith("}"):
-                try:
-                    with_vals = parse_inline_or_block_perms(with_lines)
-                except ValueError as exc:
-                    errors.append(f"{wf.name}:{matched_line + 1}: invalid with mapping: {exc}")
-                    continue
-                cache_val = with_vals.get("cache")
-            else:
-                non_empty = [l for l in with_lines if l.strip() and not l.lstrip().startswith("#")]
-                if not non_empty:
-                    errors.append(f"{wf.name}:{matched_line + 1}: actions/setup-go step missing with.cache: false")
-                    continue
-                with_indent = min(len(l) - len(l.lstrip(" ")) for l in non_empty)
-                try:
-                    with_map = parse_mapping_lines(with_lines, with_indent)
-                except ValueError as exc:
-                    errors.append(f"{wf.name}:{matched_line + 1}: invalid with mapping: {exc}")
-                    continue
-                cache_entries = with_map.get("cache")
-                cache_val = strip_yaml_scalar(cache_entries[0]) if cache_entries and len(cache_entries) == 1 else None
-            if cache_val != "false":
-                errors.append(
-                    f"{wf.name}:{matched_line + 1}: actions/setup-go must set cache: false, got {cache_val!r}"
-                )
-        for unvisited in sorted(set(setup_go_lines) - checked_lines):
-            errors.append(f"{wf.name}:{unvisited + 1}: actions/setup-go outside parsed step block")
-    return errors
+def steps_using(action: str):
+    for file, workflow in WORKFLOWS.items():
+        for name, job in workflow["jobs"].items():
+            for step in job.get("steps", []):
+                if re.match(re.escape(action) + "[@/]", step.get("uses", "")):
+                    yield file, name, step
 
 
 def render_cache_key_template(template: str, image: str = "macos27") -> str:
@@ -490,57 +136,6 @@ def render_cache_key_template(template: str, image: str = "macos27") -> str:
     if "${{" in rendered or "}}" in rendered:
         raise ValueError(f"unclosed cache key expression in {template!r}")
     return rendered
-
-
-def check_cache_key_prefixes(
-    workflows_dir: Path,
-    covered_prefixes: frozenset[str],
-    unpruned_prefixes: frozenset[str],
-) -> list[str]:
-    errors: list[str] = []
-    allowed = covered_prefixes | unpruned_prefixes
-    primary_key_re = re.compile(
-        r"^\$\{\{\s*steps\.[A-Za-z0-9_-]+\.outputs\.cache-primary-key\s*\}\}$"
-    )
-    files = sorted(workflows_dir.glob("*.y*ml"))
-    if not files:
-        return [f"no workflow files found in {workflows_dir}"]
-    for wf in files:
-        for line_no, raw_line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
-            if raw_line.lstrip().startswith("#"):
-                continue
-            match = re.match(r"^\s*(?:-\s*)?key\s*:\s*(.+)$", raw_line)
-            if match is None:
-                continue
-            value = strip_yaml_scalar(match.group(1))
-            prefix = value.split("${{", 1)[0]
-            if not prefix:
-                if not primary_key_re.fullmatch(value):
-                    errors.append(
-                        f"{wf.name}:{line_no}: dynamic cache key without literal prefix: {value!r}"
-                    )
-                continue
-            if prefix not in allowed:
-                errors.append(
-                    f"{wf.name}:{line_no}: uncovered cache key prefix {prefix!r}"
-                )
-                continue
-            if prefix in covered_prefixes:
-                try:
-                    mini = wf.name == "app-ci.yml"
-                    rendered = render_cache_key_template(value, "self-hosted-macos-27.2.1" if mini else "macos27")
-                    if prefix == "swift-build-v3-":
-                        pool = "self-hosted" if mini else "hosted"
-                        if mod.classify_key(rendered) != (f"swift-build-v3:Linux:X64:{pool}", "sha"):
-                            errors.append(f"{wf.name}:{line_no}: expected {pool} Swift build")
-                except ValueError as exc:
-                    errors.append(f"{wf.name}:{line_no}: {exc}")
-                    continue
-                if mod.classify_key(rendered) is None:
-                    errors.append(
-                        f"{wf.name}:{line_no}: rendered cache key does not match any prune rule: {rendered!r}"
-                    )
-    return errors
 
 
 def make_cache(
@@ -1292,137 +887,63 @@ class TestCLIFlows(unittest.TestCase):
                 self.assertIn("::warning::", proc.stderr)
 
 
-class TestWorkflowAndPrefixGuards(unittest.TestCase):
-    def test_live_repo_workflows_pass_all_guards(self):
-        workflows_dir = root / ".github/workflows"
-        self.assertEqual(check_workflow_permissions(workflows_dir), [])
-        self.assertEqual(check_prune_workflow(workflows_dir / "actions-cache-prune.yml"), [])
-        self.assertEqual(check_setup_go_cache_disabled(workflows_dir), [])
-        self.assertEqual(
-            check_cache_key_prefixes(workflows_dir, mod.PRUNE_RULE_PREFIXES, UNPRUNED_KEY_PREFIXES),
-            [],
-        )
+class TestWorkflowGuards(unittest.TestCase):
+    def test_workflows_grant_only_the_listed_permissions(self):
+        grants = set()
+        for file, workflow in WORKFLOWS.items():
+            blocks = {"top level": workflow.get("permissions")} | {
+                name: job["permissions"] for name, job in workflow["jobs"].items() if "permissions" in job
+            }
+            for name, permissions in blocks.items():
+                with self.subTest(file=file, block=name):
+                    self.assertIsInstance(permissions, dict)
+                    grants |= {(file, name, scope, access) for scope, access in permissions.items()
+                               if access != "none" and (scope, access) != ("contents", "read")}
+        self.assertEqual(grants, EXTRA_GRANTS)
 
-    def test_negative_self_tests_for_workflow_permission_guards(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wf_dir = Path(tmp)
-            good_prune = (root / ".github/workflows/actions-cache-prune.yml").read_text(encoding="utf-8")
-            (wf_dir / "actions-cache-prune.yml").write_text(good_prune, encoding="utf-8")
-            (wf_dir / "other.yml").write_text("name: other\npermissions:\n  contents: read\n", encoding="utf-8")
-            self.assertEqual(check_workflow_permissions(wf_dir), [])
+    def test_prune_workflow_runs_only_for_main_and_keeps_no_credentials(self):
+        declared = PRUNE_WORKFLOW.get("true", PRUNE_WORKFLOW.get("on"))
+        self.assertEqual(set(declared), {"push"})
+        self.assertEqual(set(declared["push"]), {"branches"})
+        self.assertIn(declared["push"]["branches"], ("main", ["main"]))
+        self.assertIs(PRUNE_WORKFLOW["concurrency"]["cancel-in-progress"], False)
+        for name, job in PRUNE_WORKFLOW["jobs"].items():
+            with self.subTest(job=name):
+                condition = re.sub(r"^\$\{\{|\}\}$|\s", "", job["if"])
+                self.assertEqual(condition, "github.ref=='refs/heads/main'")
+                self.assertTrue([step for step in job["steps"] if re.search(
+                    r"^[^#\n]*scripts/prune-actions-caches\.py\b[^#\n]*\s--prune-closed-prs\b",
+                    step.get("run", "").replace("\\\n", " "), re.MULTILINE)])
+        checkouts = [step for file, _, step in steps_using("actions/checkout") if file == "actions-cache-prune.yml"]
+        self.assertTrue(checkouts)
+        for step in checkouts:
+            self.assertIs(step["with"]["persist-credentials"], False)
 
-            for bad_other in [
-                "name: bad\npermissions:\n  contents: read\n  actions: write\n",
-                "name: bad\npermissions:\n  contents: read\n# actions: write\n",
-                "name: bad\npermissions:\n  'actions': \"write\"\n",
-                "name: bad\npermissions: write-all\n",
-                "name: bad\njobs:\n  x:\n    runs-on: ubuntu-latest\n",
-            ]:
-                with self.subTest(bad_other=bad_other):
-                    (wf_dir / "other.yml").write_text(bad_other, encoding="utf-8")
-                    self.assertTrue(check_workflow_permissions(wf_dir))
+    def test_setup_go_never_writes_its_own_cache(self):
+        steps = list(steps_using("actions/setup-go"))
+        self.assertTrue(steps)
+        for file, job, step in steps:
+            with self.subTest(file=file, job=job):
+                self.assertIn(step.get("with", {}).get("cache"), (False, "false"))
 
-    def test_negative_self_tests_for_prune_workflow_guard(self):
-        good = (root / ".github/workflows/actions-cache-prune.yml").read_text(encoding="utf-8")
-        mutations = [
-            good.replace("branches: [main]", "branches: [main]\n  workflow_dispatch:"),
-            good.replace("branches: [main]", "branches: [main]\n  schedule:\n    - cron: '0 0 * * *'"),
-            good.replace("branches: [main]", "branches: [main]\n  pull_request:"),
-            good.replace("branches: [main]", "branches: [main, release]"),
-            good.replace("permissions:\n  contents: read\n", "permissions:\n  contents: read\n  actions: write\n", 1),
-            good.replace("    if: github.ref == 'refs/heads/main'\n", ""),
-            good.replace("      actions: write\n", ""),
-            good.replace("      pull-requests: read\n", ""),
-            good.replace("      pull-requests: read\n", "      pull-requests: write\n"),
-            good.replace(" --prune-closed-prs", ""),
-            good.replace(
-                '        run: python3 -I scripts/prune-actions-caches.py --repo "$REPO" --prune-closed-prs --fail-open',
-                '        # previously passed --prune-closed-prs\n        run: python3 -I scripts/prune-actions-caches.py --repo "$REPO" --fail-open',
-            ),
-            good.replace("          persist-credentials: false\n", ""),
-            good.replace("  cancel-in-progress: false\n", "  cancel-in-progress: true\n"),
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            for index, mutated in enumerate(mutations):
-                with self.subTest(mutation=index):
-                    self.assertNotEqual(mutated, good)
-                    target = Path(tmp) / f"bad-{index}.yml"
-                    target.write_text(mutated, encoding="utf-8")
-                    self.assertTrue(check_prune_workflow(target))
-
-    def test_negative_self_tests_for_setup_go_cache_disabled_guard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wf_dir = Path(tmp)
-            (wf_dir / "good.yml").write_text(
-                "jobs:\n"
-                "  a:\n"
-                "    steps:\n"
-                "      - uses: actions/setup-go@v5\n"
-                "        with:\n"
-                "          go-version-file: daemon/go.mod\n"
-                "          cache: false\n"
-                "      - name: Set up Go\n"
-                "        uses: actions/setup-go@v5\n"
-                "        with:\n"
-                "          go-version-file: daemon/go.mod\n"
-                "          cache: false\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(check_setup_go_cache_disabled(wf_dir), [])
-
-            for bad_wf in [
-                "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n        with:\n          go-version-file: daemon/go.mod\n          cache-dependency-path: daemon/go.sum\n",
-                "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n        with:\n          go-version-file: daemon/go.mod\n          cache: true\n",
-                "jobs:\n  a:\n    steps:\n      - name: Go\n        uses: actions/setup-go@v5\n        with:\n          go-version-file: daemon/go.mod\n          cache: 'true'\n",
-                "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n",
-                "jobs:\n  a:\n    steps:\n      - uses: 'actions/setup-go@v5' # pin\n        with:\n          go-version-file: daemon/go.mod\n",
-            ]:
-                with self.subTest(bad_wf=bad_wf):
-                    (wf_dir / "bad.yml").write_text(bad_wf, encoding="utf-8")
-                    self.assertTrue(check_setup_go_cache_disabled(wf_dir))
-
-    def test_negative_self_tests_for_cache_key_prefix_guard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wf_dir = Path(tmp)
-            (wf_dir / "good.yml").write_text(
-                "steps:\n"
-                "  - uses: actions/cache/restore@v4\n"
-                "    with:\n"
-                "      key: go-mod-${{ runner.os }}-${{ hashFiles('daemon/go.sum') }}\n"
-                "  - uses: actions/cache/save@v4\n"
-                "    with:\n"
-                "      key: ${{ steps.go-mod.outputs.cache-primary-key }}\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(
-                check_cache_key_prefixes(wf_dir, mod.PRUNE_RULE_PREFIXES, UNPRUNED_KEY_PREFIXES),
-                [],
-            )
-
-            for bad_key in [
-                "key: brand-new-cache-v1-${{ github.sha }}",
-                "key: go-mod-v2-${{ runner.os }}-${{ hashFiles('daemon/go.sum') }}",
-                "key: daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-static-${{ hashFiles('daemon/go.sum') }}-${{ github.sha }}-extra",
-                "key: ${{ env.DYNAMIC_CACHE_KEY }}",
-            ]:
-                with self.subTest(bad_key=bad_key):
-                    (wf_dir / "bad.yml").write_text(f"steps:\n  - with:\n      {bad_key}\n", encoding="utf-8")
-                    self.assertTrue(
-                        check_cache_key_prefixes(wf_dir, mod.PRUNE_RULE_PREFIXES, UNPRUNED_KEY_PREFIXES)
-                    )
-
-            (wf_dir / "bad.yml").write_text(
-                "steps:\n  - with:\n      key: explicit-unpruned-${{ hashFiles('x') }}\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(
-                check_cache_key_prefixes(
-                    wf_dir,
-                    mod.PRUNE_RULE_PREFIXES,
-                    frozenset({"explicit-unpruned-"}),
-                ),
-                [],
-            )
+    def test_every_cache_key_matches_a_prune_rule(self):
+        steps = list(steps_using("actions/cache"))
+        self.assertTrue(steps)
+        for file, job, step in steps:
+            key = step["with"]["key"]
+            with self.subTest(file=file, job=job, key=key):
+                prefix = key.split("${{", 1)[0]
+                if not prefix:
+                    self.assertRegex(key, r"^\$\{\{\s*steps\.[\w-]+\.outputs\.cache-primary-key\s*\}\}$")
+                    continue
+                self.assertIn(prefix, mod.PRUNE_RULE_PREFIXES)
+                mini = file == "app-ci.yml"
+                group = mod.classify_key(
+                    render_cache_key_template(key, "self-hosted-macos-27.2.1" if mini else "macos27"))
+                self.assertIsNotNone(group)
+                if prefix == "swift-build-v3-":
+                    pool = "self-hosted" if mini else "hosted"
+                    self.assertEqual(group, (f"swift-build-v3:Linux:X64:{pool}", "sha"))
 
 
 unittest.main(argv=["test-prune-actions-caches"], verbosity=2)

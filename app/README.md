@@ -943,9 +943,7 @@ to that PR alone. Each job caches the workspace-relative `.swiftpm-mirror`
 and links it into the platform's SwiftPM cache directory, because
 `actions/cache` shares an entry only between jobs that pass the same
 `path` and compression (#2273). To retire it, remove the restore, link,
-and save steps from these five jobs and
-the matching assertions from `scripts/test-daemon-test-shards.sh`, then
-delete each `swiftpm-mirror-` key that
+and save steps from these five jobs, then delete each `swiftpm-mirror-` key that
 `gh cache list --repo freeside-ai/freeside` lists with
 `gh cache delete --repo freeside-ai/freeside <key>`.
 
@@ -1010,8 +1008,8 @@ crash backtrace in CI loses its line numbers. Local runs keep debug info.
 Change build flags in both writers and the reader together and bump
 `swift-build-v3` so an old bundle cannot run with different flags. Update
 `app-ci.yml`, `swift-build-cache.yml`, and `convergence-ci.yml` under
-`.github/workflows/`, plus `scripts/prune-actions-caches.py`,
-`scripts/test-prune-actions-caches.sh`, and `scripts/test-daemon-test-shards.sh`.
+`.github/workflows/`, plus `scripts/prune-actions-caches.py` and
+`scripts/test-prune-actions-caches.sh`.
 
 CI's Linux Swift build caches hold `app/.build` for app CI's `linux` job
 (`FreesideModel`) and `app/CommentTools/.build` for its parallel
@@ -1034,8 +1032,7 @@ wiping `.build` and falling back to a clean build if the hook exits `3`
 steps install `python3-minimal` when `python3` is absent
 (`devlog/2026-12-10-0001-linux-swift-warm-python-minimal.md`). To retire
 either cache prefix, bump `swift-linux-build-v1` or
-`swift-comment-tools-build-v1` in `.github/workflows/app-ci.yml`,
-`scripts/test-daemon-test-shards.sh`, its rule in
+`swift-comment-tools-build-v1` in `.github/workflows/app-ci.yml`, its rule in
 `scripts/prune-actions-caches.py`, and its cases in
 `scripts/test-prune-actions-caches.sh`, then delete old entries with
 `gh cache list --repo freeside-ai/freeside` and
@@ -1064,8 +1061,7 @@ instead of recompiling; the workflow guard pins each writer and script build's
 flags equal, and a changed flag needs a prefix bump. If `macos-main` and
 `convergence` ever run on different architectures, every run misses quietly,
 since the key names the architecture. To retire every entry, bump the
-`convergence-harness-v2` prefix in both workflows, in
-`scripts/test-daemon-test-shards.sh`, its rule in
+`convergence-harness-v2` prefix in both workflows, its rule in
 `scripts/prune-actions-caches.py`, and its cases in
 `scripts/test-prune-actions-caches.sh`, or delete each `convergence-harness-`
 key that `gh cache list --repo freeside-ai/freeside` lists with
