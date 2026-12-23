@@ -143,41 +143,6 @@ func assertContinuationRefused(t *testing.T, p *productionPublicationHarness, co
 	}
 }
 
-func assertUnfinishedPredecessorRefusesContinuation(
-	t *testing.T, p *productionPublicationHarness, rerunID, approveID string,
-) {
-	t.Helper()
-	reevaluation := signet.PublicationReevaluationKey(p.runID, rerunID)
-	request, err := signet.DecodePublicationReevaluationRequest(readOutboxPayload(t, p, reevaluation))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(string(request.ItemID), "production-blocked-feedback-") {
-		t.Fatalf("reevaluation answered %s, want the successor's card", request.ItemID)
-	}
-	successorRow := "production-publication-successor/" + string(p.runID) + "/returned-feedback"
-	setOutboxStatus(t, p, successorRow, "pending")
-	if _, err := p.workflow.Reconcile(p.ctx); !errors.Is(err, domain.ErrParentKeyMismatch) {
-		t.Fatalf("continuation over an unfinished predecessor: %v, want a parent-key mismatch", err)
-	}
-	key := domain.PublicationContinuationIntent{
-		Successor: domain.PublicationSuccessor{RunID: p.runID, CommandID: approveID},
-	}.Key()
-	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
-		_, err := tx.GetOutbox(p.ctx, key)
-		return err
-	}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("continuation intent over an unfinished predecessor: %v, want none", err)
-	}
-	setOutboxStatus(t, p, successorRow, "dispatched")
-	if _, err := p.workflow.Reconcile(p.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if body := readOutboxPayload(t, p, key); len(body) == 0 {
-		t.Fatal("continuation over a finished predecessor was not queued")
-	}
-}
-
 func completePublicationContinuation(t *testing.T, p *productionPublicationHarness, run domain.Run, scenario string) {
 	completePublicationContinuationCycle(t, p, run, scenario, "rerun-feedback-trust", "approve-continuation", 2)
 }
@@ -189,89 +154,12 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 		t.Fatal(err)
 	}
 	round := item.Item.ReviewDispute.Round
-	if strings.HasSuffix(scenario, "-upgrade") || strings.HasSuffix(scenario, "-stop") {
-		restoreLegacyContinuationDispute(t, p, item.Item)
-		item, err = p.attention.GetAttentionItem(p.ctx, item.Item.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if strings.HasSuffix(scenario, "-upgrade") {
-		old := item
-		keys := []string{"production-publication/" + string(p.runID), "production-publication-successor/" + string(p.runID) + "/returned-feedback", signet.PublicationReevaluationKey(p.runID, rerunID), signet.PublicationReevaluationCompletionKey(rerunID)}
-		retained := make(map[string][]byte)
-		for _, key := range keys {
-			retained[key] = readOutboxPayload(t, p, key)
-		}
-		p.restartDurableState(t)
-		p.workflow = p.newEngine(t, productionCrashSeams{}, true)
-		for range 2 {
-			if _, err := p.workflow.Reconcile(p.ctx); err != nil {
-				t.Fatal(err)
-			}
-		}
-		item, err = p.attention.GetAttentionItem(p.ctx, item.Item.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if item.Item.ItemVersion != old.Item.ItemVersion+1 || item.Item.ReviewDispute == nil || item.Item.ReviewDispute.Round != round || !item.Item.Offers(domain.ActionApprove) {
-			t.Fatalf("legacy dispute did not converge to one bound approval surface: %#v", item)
-		}
-		_, err = p.attention.Submit(p.ctx, signet.ClientCommand{
-			CommandID: "stale-legacy-approve", DeviceID: "retry-device", ExpectedEntityVersion: old.EntityVersion,
-			Payload: signet.DecisionPayload{ItemID: old.Item.ID, ItemVersion: old.Item.ItemVersion, PRHeadSHA: old.Item.PRHeadSHA, ArtifactDigests: old.Item.ArtifactDigests, Action: domain.ActionApprove},
-		})
-		var stale *signet.StaleVersionError
-		if !errors.As(err, &stale) {
-			t.Fatalf("old card approved changed decision surface: %v", err)
-		}
-		for key, body := range retained {
-			if !bytes.Equal(readOutboxPayload(t, p, key), body) {
-				t.Fatalf("upgrade changed retained task or completion %s", key)
-			}
-		}
-	}
 	input := signet.ClientCommand{
 		CommandID: approveID, DeviceID: "retry-device", ExpectedEntityVersion: item.EntityVersion,
 		Payload: signet.DecisionPayload{
 			ItemID: item.Item.ID, ItemVersion: item.Item.ItemVersion,
 			PRHeadSHA: item.Item.PRHeadSHA, ArtifactDigests: item.Item.ArtifactDigests, Action: domain.ActionApprove,
 		},
-	}
-	if strings.HasSuffix(scenario, "-completed-before-approve") {
-		recordOriginalCompletion(t, p)
-		if _, err := p.attention.Submit(p.ctx, input); !errors.Is(err, store.ErrPublicationCompleted) {
-			t.Fatalf("completed unit accepted approval: %v", err)
-		}
-		return
-	}
-	if strings.HasSuffix(scenario, "-stop") || strings.HasSuffix(scenario, "-discuss") {
-		input.Payload.Action = domain.ActionStop
-		if strings.HasSuffix(scenario, "-discuss") {
-			input.Payload.Action, input.Payload.Message = domain.ActionDiscuss, "Explain the proposed correction."
-		}
-		if _, err := p.attention.Submit(p.ctx, input); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := p.workflow.Reconcile(p.ctx); err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasSuffix(scenario, "-stop") {
-			stopped := productionItemRecord(t, p, string(item.Item.ID))
-			if stopped.Status == domain.StatusOpen || stopped.ReviewDispute != nil || stopped.Offers(domain.ActionApprove) {
-				t.Fatalf("upgrade changed a stopped legacy dispute: %#v", stopped)
-			}
-		}
-		if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
-			_, err := tx.GetOutbox(p.ctx, "inv-remediate-2-"+string(p.runID))
-			if !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("non-approve created remediation: %v", err)
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return
 	}
 	first, err := p.attention.Submit(p.ctx, input)
 	if err != nil {
@@ -285,18 +173,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 	second.CommandID = approveID + "-again"
 	if _, err := p.attention.Submit(p.ctx, second); err == nil {
 		t.Fatal("second approve accepted on closed dispute")
-	}
-	if strings.HasSuffix(scenario, "-completed-after-approve") {
-		recordOriginalCompletion(t, p)
-		if _, err := p.reconcileLanes(); err != nil {
-			t.Fatal(err)
-		}
-		assertContinuationRefused(t, p, input.CommandID)
-		return
-	}
-	if strings.HasSuffix(scenario, "-unfinished") {
-		assertUnfinishedPredecessorRefusesContinuation(t, p, rerunID, input.CommandID)
-		return
 	}
 	if _, err := p.workflow.Reconcile(p.ctx); err != nil {
 		t.Fatal(err)
@@ -320,32 +196,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 		return err
 	}); err != nil {
 		t.Fatal(err)
-	}
-	if strings.HasSuffix(scenario, "-completed-after-queue") {
-		recordOriginalCompletion(t, p)
-		if _, err := p.reconcileLanes(); err != nil {
-			t.Fatal(err)
-		}
-		assertContinuationRefused(t, p, input.CommandID)
-		return
-	}
-	if strings.HasSuffix(scenario, "-corrupt") {
-		payload := readOutboxPayload(t, p, intent.Key())
-		writeOutboxPayload(t, p, intent.Key(), []byte(`{"version":"invalid"}`))
-		p.restartDurableState(t)
-		p.workflow = p.newEngine(t, productionCrashSeams{}, true)
-		unrelated := p.submitUnrelatedRun(t, "unrelated-to-continuation")
-		if _, err := p.reconcileLanes(); err != nil {
-			t.Fatalf("damaged intent stopped unrelated work: %v", err)
-		}
-		if held := productionItemRecord(t, p, "production-task-quarantined-1-"+string(p.runID)); held.Status != domain.StatusOpen {
-			t.Fatal("malformed continuation was not quarantined")
-		}
-		if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error { _, err := tx.GetExecutionAdmissionRecord(p.ctx, unrelated); return err }); err != nil {
-			t.Fatalf("unrelated run did not dispatch: %v", err)
-		}
-		writeOutboxPayload(t, p, intent.Key(), payload)
-		return
 	}
 	p.restartDurableState(t)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
@@ -578,45 +428,6 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 		t.Fatal(err)
 	}
 	assertFeedbackRunProjection(t, p, domain.RunOutcomePublished)
-}
-
-func restoreLegacyContinuationDispute(t *testing.T, p *productionPublicationHarness, item domain.AttentionItem) {
-	t.Helper()
-	item.RequestedDecision = []domain.Action{domain.ActionDiscuss, domain.ActionStop}
-	item.ReviewDispute, item.Recommendation = nil, nil
-	item.Reason = "The rechecked successor needs code changes. This completed publication cycle cannot launch another remediation; discuss a new authorized continuation."
-	surface, err := domain.NewDecisionSurface(item)
-	if err != nil {
-		t.Fatal(err)
-	}
-	item.DecisionSurface = domain.DecisionSurfaceRef{Epoch: surface.Epoch, Digest: surface.Digest}
-	body, err := json.Marshal(item)
-	if err != nil {
-		t.Fatal(err)
-	}
-	surfaceBody, err := json.Marshal(surface)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := sql.Open("sqlite", p.dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = raw.Close() }()
-	tx, err := raw.BeginTx(p.ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(p.ctx, `UPDATE attention_items SET body = ? WHERE id = ?`, string(body), item.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(p.ctx, `UPDATE attention_decision_surfaces SET epoch = ?, digest = ?, body = ? WHERE item_id = ?`, surface.Epoch, surface.Digest, string(surfaceBody), item.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func assertContinuationRequiresTerminal(t *testing.T, p *productionPublicationHarness, successor domain.PublicationSuccessor) {

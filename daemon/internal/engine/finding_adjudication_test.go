@@ -121,6 +121,7 @@ type findingAdjudicationFixtureOptions struct {
 	extraFindingIDs      []domain.FindingID
 	extraFindingSeverity domain.FindingSeverity
 	reviewInvocationID   domain.InvocationID
+	admissionFloors      map[domain.OperatingMode]domain.CapabilitySnapshot
 }
 
 func newFindingAdjudicationFixtureWithOptions(
@@ -148,7 +149,7 @@ func newFindingAdjudicationFixtureWithOptions(
 	ctx := t.Context()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "freeside.db")
-	st := storetest.Open(t, dbPath, store.Options{})
+	st := storetest.Open(t, dbPath, store.Options{AdmissionFloors: options.admissionFloors})
 	runID := domain.RunID("run-adjudication")
 	specification := []byte("approved work-unit specification")
 	instructions := []byte("trusted repository instructions")

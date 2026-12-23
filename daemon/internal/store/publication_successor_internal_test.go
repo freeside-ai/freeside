@@ -2,14 +2,18 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
 func TestLinkPublicationSuccessors(t *testing.T) {
@@ -514,5 +518,200 @@ func TestPublicationReadPathKeepsChainsWhoseKeysConcatenateAlikeApart(t *testing
 	}
 	if a, b := chain("y", "x:"), chain(":y", "x"); a == b {
 		t.Fatalf("two ancestries share the read path %q", a)
+	}
+}
+
+type continuationFixture struct {
+	readyBindingFixture
+	intent domain.PublicationContinuationIntent
+}
+
+func (f continuationFixture) authenticate() error {
+	ctx := context.Background()
+	return f.st.Read(ctx, func(tx *ReadTx) error {
+		return tx.AuthenticatePublicationContinuation(ctx, f.intent)
+	})
+}
+
+func (f continuationFixture) decide(t *testing.T, commandID string, action domain.Action, input domain.AttentionItemInput) domain.AttentionItem {
+	t.Helper()
+	ctx := context.Background()
+	runID := f.run.ID
+	input.ProjectID, input.PRHeadSHA = f.run.ProjectID, reentryHead1
+	input.Subject = domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID}
+	input.Priority, input.InterruptionClass = domain.PriorityHigh, domain.InterruptionExceptional
+	input.ItemVersion, input.Status = 1, domain.StatusOpen
+	item, err := domain.NewAttentionItem(input, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := domain.NewCommand(domain.CommandInput{
+		CommandID: commandID, DeviceID: "device-continuation", ItemID: item.ID,
+		ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA,
+		ArtifactDigests: item.ArtifactDigests, Action: action,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		if err := putTestAttentionItem(ctx, tx, &item); err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		item, err = item.WithDecidedAt(reentryAt.Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		item.Status = domain.StatusResolved
+		item.ItemVersion++
+		item = domaintest.MustConclude(item)
+		return tx.PutAttentionItem(ctx, item)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return item
+}
+
+func seedApprovedContinuation(t *testing.T) continuationFixture {
+	t.Helper()
+	ctx := context.Background()
+	f := continuationFixture{readyBindingFixture: seedReadyItemBinding(t, "feat/meaningful-task", reentryBase1, reentryHead1)}
+	runID := f.run.ID
+	const rerunID, approveID = "rerun-trust", "approve-continuation"
+	finding := domain.Finding{
+		ID: "finding-continuation", RunID: runID, Source: "codex_local", Severity: domain.FindingSeverityP1,
+		Message: "Fix the candidate.", RawText: "Fix the candidate.", CreatedAt: reentryAt,
+	}
+	reviewID := domain.InvocationID("review-continuation")
+	review, err := domain.NewReviewRecord(domain.ReviewRecord{
+		InvocationID: reviewID, RunID: runID, Round: 1,
+		Admission:           fake.RecordAdmission(domain.RoleReviewer, runID, reviewID),
+		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
+		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		BaseSHA:             reentryBase1, HeadSHA: reentryHead1, CompletedAt: reentryAt,
+		CompletionEvidence: domain.Digest("sha256:" + strings.Repeat("e", 64)),
+		Outcome:            domain.ReviewFindings, FindingIDs: []domain.FindingID{finding.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := domain.NewEngineAdjudicationEntry(finding.ID, domain.GoalRequired, new(domain.CompatibilityAllowed),
+		domain.RouteRemediate, "inside the declared paths", nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adjudication, err := domain.NewFindingAdjudication(runID, review.Round, f.run.SpecDigest, review.InstructionDigest,
+		f.run.PolicyDigest, []domain.FindingAdjudicationEntry{entry}, "", reentryAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.PutReviewRecord(ctx, review, []domain.Finding{finding}); err != nil {
+			return err
+		}
+		return tx.PutFindingAdjudication(ctx, adjudication)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.decide(t, rerunID, domain.ActionRerunTrustEvaluation, domain.AttentionItemInput{
+		ID: domain.ProductionBlockedItemID(runID), Type: domain.AttentionPublishBlocked,
+		Reason: domain.PublicationBlockVerification,
+		RequestedDecision: []domain.Action{
+			domain.ActionRerunTrustEvaluation, domain.ActionInspectTrustFailure, domain.ActionStop,
+		},
+	})
+	f.decide(t, approveID, domain.ActionApprove, domain.AttentionItemInput{
+		ID: domain.PublicationContinuationItemPrefix + rerunID, Type: domain.AttentionReviewDispute,
+		Reason: "The rechecked publication needs code changes.",
+		RequestedDecision: []domain.Action{
+			domain.ActionApprove, domain.ActionDiscuss, domain.ActionStop,
+		},
+		ReviewDispute: &domain.ReviewDisputeBinding{
+			RunID: runID, Round: review.Round, FindingIDs: review.FindingIDs,
+			CompletionEvidence: review.CompletionEvidence,
+		},
+	})
+
+	requestKey := "production-reevaluation/" + base64.RawURLEncoding.EncodeToString([]byte(runID)) + "/" + rerunID
+	terminalID := domain.InvocationID("production-reevaluation-terminal/" + rerunID)
+	encode := func(value any) []byte {
+		t.Helper()
+		body, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	request := encode(domain.PublicationReevaluationRequest{
+		RunID: runID, ItemID: blocked.ID, ItemVersion: blocked.ItemVersion - 1, CommandID: rerunID,
+		PRHeadSHA: reentryHead1, TrustProfileDigest: domain.Digest("sha256:" + strings.Repeat("b", 64)), ReviewRound: review.Round,
+	})
+	completion := encode(domain.PublicationReevaluationCompletion{
+		RunID: runID, CommandID: rerunID, IntentKey: requestKey,
+		Outcome: domain.PublicationReevaluationReviewEscalated, PRHeadSHA: reentryHead1,
+		EvidenceItemID: blocked.ID, EvidenceItemVersion: blocked.ItemVersion, TerminalInvocationID: terminalID,
+	})
+	terminal := encode(map[string]string{
+		"invocation_id": string(terminalID), "run_id": string(runID), "stage_id": "stage-ready-anchor",
+		"status": "completed", "head_sha": reentryHead1,
+	})
+	source := []byte(`{"version":"source-task"}`)
+	sourceKey := "production-publication/" + string(runID)
+	if err := f.st.WriteInternal(ctx, func(tx *InternalTx) error {
+		if _, _, err := tx.EnqueueOutbox(ctx, sourceKey, "production_publication_requested", source); err != nil {
+			return err
+		}
+		if _, _, err := tx.EnqueueOutbox(ctx, requestKey, "production_publication_reevaluation_requested", request); err != nil {
+			return err
+		}
+		if err := tx.MarkOutboxDispatched(ctx, requestKey); err != nil {
+			return err
+		}
+		completionKey := "production-reevaluation-completed/" + rerunID
+		if _, _, err := tx.EnqueueOutbox(ctx, completionKey, "production_publication_reevaluation_completed", completion); err != nil {
+			return err
+		}
+		if err := tx.MarkOutboxDispatched(ctx, completionKey); err != nil {
+			return err
+		}
+		_, _, err := tx.RecordInbox(ctx, string(terminalID), "production_stage_terminal", terminal)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.intent = domain.PublicationContinuationIntent{
+		Version: domain.PublicationContinuationIntentVersion,
+		Successor: domain.PublicationSuccessor{
+			Version: domain.PublicationContinuationVersion, Origin: domain.PublicationSuccessorRemediation,
+			RunID: runID, CommandID: approveID, ReevaluationCommandID: rerunID,
+			PredecessorItemID: f.item.ID, PriorReviewInvocationID: review.InvocationID, ReviewRound: review.Round + 1,
+		},
+		SourceTaskKey: sourceKey, SourceTaskDigest: domain.Digest(contentaddr.Sum(source)),
+		AdjudicationDigest: adjudication.Digest,
+	}
+	return f
+}
+
+func (f continuationFixture) finishSourceTask(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if err := f.st.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.MarkOutboxDispatched(ctx, f.intent.SourceTaskKey)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublicationContinuationRequiresAFinishedSourceTask(t *testing.T) {
+	t.Parallel()
+	f := seedApprovedContinuation(t)
+	if err := f.authenticate(); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("continuation over an unfinished source task = %v, want ErrParentKeyMismatch", err)
+	}
+	f.finishSourceTask(t)
+	if err := f.authenticate(); err != nil {
+		t.Fatalf("continuation over a finished source task refused: %v", err)
 	}
 }

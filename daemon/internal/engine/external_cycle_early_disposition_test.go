@@ -117,7 +117,7 @@ func seedPublishedReadyItem(t *testing.T, st *store.Store) (domain.Run, domain.A
 		t.Fatal(err)
 	}
 	admittedAt := earlyDispositionAt.Add(-time.Hour)
-	admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+	recordPublishedReadyItem(t, st, item, domain.ExecutionAdmissionInput{
 		InvocationID: invocationID, RunID: runID, StageID: stageID, AttemptID: attemptID,
 		Backend: "early-external-test", Capabilities: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
@@ -126,34 +126,44 @@ func seedPublishedReadyItem(t *testing.T, st *store.Store) (domain.Run, domain.A
 		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
 		Base:      domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "main", BaseSHA: earlyDispositionBase},
 		Workspace: "workspace", AdmittedAt: admittedAt,
-	})
+	}, "sha256:manifest")
+	return run, item
+}
+
+func recordPublishedReadyItem(
+	t *testing.T, st *store.Store, item domain.AttentionItem,
+	input domain.ExecutionAdmissionInput, manifestDigest domain.Digest,
+) {
+	t.Helper()
+	ctx := t.Context()
+	admission, err := domain.NewExecutionAdmission(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	export, err := domain.NewExecutionExport(domain.ExecutionExportInput{
-		InvocationID: invocationID, AdmissionID: admission.ID,
-		ObservedBaseSHA: earlyDispositionBase, HeadSHA: earlyDispositionHead,
-		ManifestDigest: "sha256:manifest", RecordedAt: admittedAt.Add(time.Minute),
+		InvocationID: input.InvocationID, AdmissionID: admission.ID,
+		ObservedBaseSHA: input.Base.BaseSHA, HeadSHA: item.PRHeadSHA,
+		ManifestDigest: manifestDigest, RecordedAt: input.AdmittedAt.Add(time.Minute),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	identity := domain.Digest("sha256:" + strings.Repeat("a", 64))
-	publicationInvocationID := domain.InvocationID("publish-production-" + string(runID))
+	publicationInvocationID := domain.InvocationID("publish-production-" + string(input.RunID))
 	intent, err := json.Marshal(publicationrecord.Intent{
 		FormatVersion: publicationrecord.IntentFormatCurrent,
 		Identity:      identity, InvocationID: publicationInvocationID,
 		Branch: "feat/meaningful-task", Repo: "owner/repo", BaseRef: "main",
-		SourceHeadSHA:         earlyDispositionHead,
+		SourceHeadSHA:         item.PRHeadSHA,
 		AuthorizationID:       domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		ProducingInvocationID: invocationID, ReservationRunID: runID,
+		ProducingInvocationID: input.InvocationID, ReservationRunID: input.RunID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	outcome, err := json.Marshal(publicationrecord.Outcome{
 		Identity: identity, Repo: "owner/repo", BaseRef: "main",
-		HeadSHA: earlyDispositionHead, Branch: "feat/meaningful-task",
+		HeadSHA: item.PRHeadSHA, Branch: "feat/meaningful-task",
 		PRNumber: 450, EvidenceEligible: true,
 	})
 	if err != nil {
@@ -177,17 +187,16 @@ func seedPublishedReadyItem(t *testing.T, st *store.Store) (domain.Run, domain.A
 			return err
 		}
 		return tx.RecordReadyItemPRBinding(ctx, domain.ReadyItemPRBinding{
-			ItemID: item.ID, RunID: runID, ProducingInvocationID: invocationID,
+			ItemID: item.ID, RunID: input.RunID, ProducingInvocationID: input.InvocationID,
 			PublicationInvocationID: publicationInvocationID,
 			PublicationIdentity:     identity, Repo: "owner/repo",
 			RepositoryID: 424242, PRNumber: 450,
-			BaseRef: "main", HeadSHA: earlyDispositionHead,
-			RecordedAt: admittedAt.Add(2 * time.Minute),
+			BaseRef: "main", HeadSHA: item.PRHeadSHA,
+			RecordedAt: input.AdmittedAt.Add(2 * time.Minute),
 		})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return run, item
 }
 
 func admitEarlyDispositionReviewer(t *testing.T, st *store.Store) domain.AutomationTrustProfile {
