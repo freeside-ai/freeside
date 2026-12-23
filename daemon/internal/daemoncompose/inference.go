@@ -9,7 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
 const maxJudgmentPromptBytes = 32 << 10
@@ -50,12 +50,12 @@ func composeRuntimeJudgments(cfg JudgmentConfig) (JudgmentRuntime, error) {
 	return runtime, nil
 }
 
-func composeProductionJudgments(stateDir string, cfg JudgmentConfig) (JudgmentRuntime, *ward.TaskJudgments, error) {
+func composeProductionJudgments(stateDir string, cfg JudgmentConfig) (JudgmentRuntime, *inference.TaskJudgments, error) {
 	runtime, err := composeRuntimeJudgments(cfg)
 	if err != nil {
 		return JudgmentRuntime{}, nil, fmt.Errorf("compose subscription judgments: %w", err)
 	}
-	owned, err := ward.NewTaskJudgments(filepath.Join(stateDir, "task-judgments"), runtime.Driver)
+	owned, err := inference.NewTaskJudgments(filepath.Join(stateDir, "task-judgments"), runtime.Driver)
 	if err != nil {
 		return JudgmentRuntime{}, nil, err
 	}

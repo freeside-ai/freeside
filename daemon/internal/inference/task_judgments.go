@@ -1,9 +1,13 @@
-package ward
+package inference
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +15,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
 type (
@@ -35,11 +38,11 @@ type taskJudgmentRecord struct {
 
 type TaskJudgments struct {
 	root   string
-	driver inference.Driver
+	driver Driver
 	mu     sync.Mutex
 }
 
-func NewTaskJudgments(root string, driver inference.Driver) (*TaskJudgments, error) {
+func NewTaskJudgments(root string, driver Driver) (*TaskJudgments, error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("task judgments need an absolute ownership directory")
 	}
@@ -53,9 +56,9 @@ func NewTaskJudgments(root string, driver inference.Driver) (*TaskJudgments, err
 	return &TaskJudgments{root: root, driver: driver}, nil
 }
 
-func (j *TaskJudgments) Complete(ctx context.Context, req inference.Request, secret inference.Secret) (inference.Response, error) {
+func (j *TaskJudgments) Complete(ctx context.Context, req Request, secret Secret) (Response, error) {
 	if j.driver == nil {
-		return inference.Response{}, errors.New("task judgments have no driver: judgments are off")
+		return Response{}, errors.New("task judgments have no driver: judgments are off")
 	}
 	owner, bound := ctx.Value(taskOwnerKey{}).(taskOwner)
 	if !bound {
@@ -69,46 +72,46 @@ func (j *TaskJudgments) Complete(ctx context.Context, req inference.Request, sec
 		}
 	}()
 	if err := ctx.Err(); err != nil {
-		return inference.Response{}, err
+		return Response{}, err
 	}
-	label, err := newOwnershipLabel()
+	recordID, err := newTaskJudgmentRecordID()
 	if err != nil {
-		return inference.Response{}, err
+		return Response{}, err
 	}
-	dir := filepath.Join(j.root, verificationRunKey(owner.Run))
+	dir := filepath.Join(j.root, judgmentKey(string(owner.Run)))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return inference.Response{}, err
+		return Response{}, err
 	}
-	path := filepath.Join(dir, verificationRunKey(domain.RunID(label.Value))+".json")
-	record := taskJudgmentRecord{Owner: owner, Site: req.SiteID}
+	path := filepath.Join(dir, judgmentKey(recordID)+".json")
+	entry := taskJudgmentRecord{Owner: owner, Site: req.SiteID}
 	write := func() error {
-		body, err := json.Marshal(record)
+		body, err := json.Marshal(entry)
 		if err != nil {
 			return err
 		}
 		return atomicfile.WriteFile(path, body, 0o600)
 	}
 	if err := write(); err != nil {
-		return inference.Response{}, err
+		return Response{}, err
 	}
 	registered = true
 	j.mu.Unlock()
-	var response inference.Response
+	var response Response
 	if proven, ok := j.driver.(interface {
-		CompleteAndConfirm(context.Context, inference.Request, inference.Secret) (inference.Response, bool, error)
+		CompleteAndConfirm(context.Context, Request, Secret) (Response, bool, error)
 	}); ok {
-		response, record.Quiescent, err = proven.CompleteAndConfirm(ctx, req, secret)
+		response, entry.Quiescent, err = proven.CompleteAndConfirm(ctx, req, secret)
 	} else {
 		response, err = j.driver.Complete(ctx, req, secret)
 	}
-	record.Joined = true
+	entry.Joined = true
 	return response, errors.Join(err, write())
 }
 
 func (j *TaskJudgments) ConfirmRun(ctx context.Context, task domain.TaskID, run domain.RunID) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	entries, err := os.ReadDir(filepath.Join(j.root, verificationRunKey(run)))
+	entries, err := os.ReadDir(filepath.Join(j.root, judgmentKey(string(run))))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -122,7 +125,7 @@ func (j *TaskJudgments) ConfirmRun(ctx context.Context, task domain.TaskID, run 
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(j.root, verificationRunKey(run), entry.Name()))
+		body, err := os.ReadFile(filepath.Join(j.root, judgmentKey(string(run)), entry.Name()))
 		var record taskJudgmentRecord
 		if err != nil {
 			return err
@@ -135,4 +138,17 @@ func (j *TaskJudgments) ConfirmRun(ctx context.Context, task domain.TaskID, run 
 		}
 	}
 	return nil
+}
+
+func newTaskJudgmentRecordID() (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", fmt.Errorf("generate task judgment record id: %w", err)
+	}
+	return hex.EncodeToString(id[:]), nil
+}
+
+func judgmentKey(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }

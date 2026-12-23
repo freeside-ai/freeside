@@ -396,8 +396,6 @@
 //   - journal.go the durable handoff record and HandoffJournal seam
 //   - cancellation_coverage.go CancellationCoverage, the tasks that predate
 //     runtime ownership journaling
-//   - task_judgments.go TaskJudgments, the task-owned journal under advisory
-//     inference calls
 //   - never_launched.go NeverLaunched, the proof that a warded invocation a
 //     task Stop covers never reached the runtime
 //   - recover.go restart-safe recovery: adopt-or-loss, the orphan audit, and

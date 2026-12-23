@@ -1,4 +1,4 @@
-package ward
+package inference
 
 import (
 	"context"
@@ -6,14 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/synctest"
-
-	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
 type stoppedJudgmentDriver struct{ complete func(context.Context) error }
 
-func (d stoppedJudgmentDriver) Complete(ctx context.Context, _ inference.Request, _ inference.Secret) (inference.Response, error) {
-	return inference.Response{}, d.complete(ctx)
+func (d stoppedJudgmentDriver) Complete(ctx context.Context, _ Request, _ Secret) (Response, error) {
+	return Response{}, d.complete(ctx)
 }
 
 func TestTaskCancellationJudgmentReturnIsNotNativeProof(t *testing.T) {
@@ -27,7 +25,7 @@ func TestTaskCancellationJudgmentReturnIsNotNativeProof(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(WithTaskOwner(t.Context(), "task", "run"))
-		go func() { defer close(done); _, _ = owned.Complete(ctx, inference.Request{SiteID: "task-name"}, "") }()
+		go func() { defer close(done); _, _ = owned.Complete(ctx, Request{SiteID: "task-name"}, "") }()
 		<-entered
 		cancel()
 		if err := owned.ConfirmRun(t.Context(), "task", "run"); err == nil {
@@ -52,7 +50,7 @@ func TestTaskCancellationJudgmentQueuedBeforeProviderEntry(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(WithTaskOwner(t.Context(), "task", "run"))
 	cancel()
-	if _, err := owned.Complete(ctx, inference.Request{SiteID: "task-name"}, ""); !errors.Is(err, context.Canceled) {
+	if _, err := owned.Complete(ctx, Request{SiteID: "task-name"}, ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if err := owned.ConfirmRun(t.Context(), "task", "run"); err != nil {
@@ -68,7 +66,7 @@ func TestTaskJudgmentsWithoutADriverRefuseCallsAndStillConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ctx := range []context.Context{t.Context(), WithTaskOwner(t.Context(), "task", "run")} {
-		if _, err := off.Complete(ctx, inference.Request{SiteID: "task-name"}, ""); err == nil {
+		if _, err := off.Complete(ctx, Request{SiteID: "task-name"}, ""); err == nil {
 			t.Fatal("a journal with no driver made a call")
 		}
 	}
@@ -79,7 +77,7 @@ func TestTaskJudgmentsWithoutADriverRefuseCallsAndStillConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := on.Complete(WithTaskOwner(t.Context(), "task", "run"), inference.Request{SiteID: "task-name"}, ""); !errors.Is(err, context.Canceled) {
+	if _, err := on.Complete(WithTaskOwner(t.Context(), "task", "run"), Request{SiteID: "task-name"}, ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	restarted, err := NewTaskJudgments(root, nil)
@@ -93,12 +91,12 @@ func TestTaskJudgmentsWithoutADriverRefuseCallsAndStillConfirm(t *testing.T) {
 
 type provenJudgmentDriver struct{ quiescent bool }
 
-func (d provenJudgmentDriver) Complete(context.Context, inference.Request, inference.Secret) (inference.Response, error) {
-	return inference.Response{}, context.Canceled
+func (d provenJudgmentDriver) Complete(context.Context, Request, Secret) (Response, error) {
+	return Response{}, context.Canceled
 }
 
-func (d provenJudgmentDriver) CompleteAndConfirm(context.Context, inference.Request, inference.Secret) (inference.Response, bool, error) {
-	return inference.Response{}, d.quiescent, context.Canceled
+func (d provenJudgmentDriver) CompleteAndConfirm(context.Context, Request, Secret) (Response, bool, error) {
+	return Response{}, d.quiescent, context.Canceled
 }
 
 func TestTaskCancellationJudgmentPersistsConcreteProofAcrossRestart(t *testing.T) {
@@ -110,7 +108,7 @@ func TestTaskCancellationJudgmentPersistsConcreteProofAcrossRestart(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := owned.Complete(WithTaskOwner(t.Context(), "task", "run"), inference.Request{SiteID: "task-name"}, ""); err == nil {
+		if _, err := owned.Complete(WithTaskOwner(t.Context(), "task", "run"), Request{SiteID: "task-name"}, ""); err == nil {
 			t.Fatal("provider failure was lost")
 		}
 		restarted, err := NewTaskJudgments(root, driver)

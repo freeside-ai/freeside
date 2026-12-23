@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func judgmentFixture(t *testing.T) (JudgmentConfig, string) {
@@ -198,7 +197,7 @@ func TestProductionJudgmentsComposeWithTheFlagsAbsent(t *testing.T) {
 	if err != nil || owned == nil {
 		t.Fatalf("composition with the flags set = %+v, %v, %v", on, owned, err)
 	}
-	if journal, ok := on.Driver.(*ward.TaskJudgments); !ok || journal != owned {
+	if journal, ok := on.Driver.(*inference.TaskJudgments); !ok || journal != owned {
 		t.Fatalf("configured driver is %T, want the returned ownership journal", on.Driver)
 	}
 	cfg.ExpectedDigest = ""

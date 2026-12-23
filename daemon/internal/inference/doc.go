@@ -49,4 +49,8 @@
 //     before the author existed. FollowUpFilingDraft text is untrusted: the
 //     caller screens every field, and only the label of the draft's kind
 //     reaches the target repository.
+//
+// TaskJudgments keeps a private record per call a task's run made, so a task
+// Stop confirms only after every one of them joined and its process is proved
+// gone.
 package inference

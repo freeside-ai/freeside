@@ -19,7 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestTaskCancellationPinnedNativeCLI(t *testing.T) {
@@ -86,7 +85,7 @@ func TestTaskCancellationPinnedNativeCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal := filepath.Join(root, "judgments")
-	owned, err := ward.NewTaskJudgments(journal, driver)
+	owned, err := inference.NewTaskJudgments(journal, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +97,7 @@ func TestTaskCancellationPinnedNativeCLI(t *testing.T) {
 	request := inference.Request{
 		SiteID: site.ID, Fields: fields, MaxOutput: site.MaxOutputBytes, MaxComputeUnits: 1024, Model: "claude-sonnet-4-6",
 	}
-	ctx, cancel := context.WithCancel(ward.WithTaskOwner(t.Context(), "live-task", "live-run"))
+	ctx, cancel := context.WithCancel(inference.WithTaskOwner(t.Context(), "live-task", "live-run"))
 	defer cancel()
 	finished := make(chan error, 1)
 	go func() { _, err := owned.Complete(ctx, request, "synthetic-test-only"); finished <- err }()
@@ -114,7 +113,7 @@ func TestTaskCancellationPinnedNativeCLI(t *testing.T) {
 	if err := <-finished; err == nil {
 		t.Fatal("cancelled provider call reported success")
 	}
-	reopened, err := ward.NewTaskJudgments(journal, driver)
+	reopened, err := inference.NewTaskJudgments(journal, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
