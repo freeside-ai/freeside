@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -11,38 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
-
-func rewindRunMilestoneKinds(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindCordonedRunSettings(t, ctx, db)
-	for _, statement := range []string{
-		`CREATE TABLE run_milestones_0147 (
-		    id            INTEGER PRIMARY KEY,
-		    run_id        TEXT NOT NULL CHECK (run_id <> ''),
-		    kind          TEXT NOT NULL CHECK (kind IN (
-		                      'run_submitted', 'invocation_admitted',
-		                      'invocation_started', 'execution_export_recorded',
-		                      'execution_outcome_recorded', 'terminal_recorded',
-		                      'publication_ready', 'publication_blocked',
-		                      'work_unit_completed')),
-		    invocation_id TEXT CHECK (invocation_id IS NULL OR invocation_id <> ''),
-		    terminal      TEXT CHECK (terminal IS NULL OR terminal <> ''),
-		    outcome       TEXT CHECK (outcome IS NULL OR outcome <> ''),
-		    reason        TEXT CHECK (reason IS NULL OR reason <> ''),
-		    recorded_at   TEXT NOT NULL CHECK (recorded_at <> '')
-		) STRICT`,
-		`INSERT INTO run_milestones_0147 SELECT * FROM run_milestones`,
-		`DROP TABLE run_milestones`,
-		`ALTER TABLE run_milestones_0147 RENAME TO run_milestones`,
-		`CREATE UNIQUE INDEX run_milestones_identity
-		    ON run_milestones (run_id, kind, COALESCE(invocation_id, ''))`,
-		`DELETE FROM schema_migrations WHERE name = '0148_run_milestone_kinds.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
 
 func TestRunMilestoneKindsMigrationKeepsRows(t *testing.T) {
 	t.Parallel()

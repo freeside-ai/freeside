@@ -149,6 +149,88 @@ func openRawThrough(t *testing.T, before string) *sql.DB {
 	return db
 }
 
+type copiedColumn struct{ table, column, value string }
+
+func copyRowsThrough(t *testing.T, st *Store, before string, extra ...copiedColumn) {
+	t.Helper()
+	ctx := t.Context()
+	seeded := st.db
+	var seededPath string
+	if err := seeded.QueryRowContext(ctx,
+		`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&seededPath); err != nil {
+		t.Fatalf("find the seeded store's file: %v", err)
+	}
+	older := openRawThrough(t, before)
+	conn, err := older.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	exec := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := conn.ExecContext(ctx, statement, args...); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	exec(`ATTACH DATABASE ? AS head`, seededPath)
+	exec(`PRAGMA foreign_keys = OFF`)
+	for _, table := range sharedTables(t, conn) {
+		columns, values := table.columns, table.columns
+		for _, add := range extra {
+			if add.table == table.name {
+				columns += ", " + add.column
+				values += ", " + add.value
+			}
+		}
+		exec(`INSERT OR REPLACE INTO main."` + table.name + `" (` + columns + `) SELECT ` + values +
+			` FROM head."` + table.name + `"`)
+	}
+	exec(`PRAGMA foreign_keys = ON`)
+	exec(`DETACH DATABASE head`)
+	var violations int
+	if err := conn.QueryRowContext(ctx,
+		`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&violations); err != nil {
+		t.Fatal(err)
+	}
+	if violations != 0 {
+		t.Fatalf("rows copied to the schema before %s break %d foreign keys", before, violations)
+	}
+	st.db = older
+	t.Cleanup(func() { st.db = seeded })
+}
+
+type sharedTable struct{ name, columns string }
+
+func sharedTables(t *testing.T, conn *sql.Conn) []sharedTable {
+	t.Helper()
+	const runsTriggerNeedsTasksFirst = `older.name <> 'tasks'`
+	rows, err := conn.QueryContext(t.Context(), `
+		SELECT older.name, group_concat('"' || col.name || '"', ', ')
+		FROM main.sqlite_schema AS older
+		JOIN head.sqlite_schema AS newer ON newer.type = 'table' AND newer.name = older.name
+		JOIN pragma_table_info(older.name, 'main') AS col
+		JOIN pragma_table_info(older.name, 'head') AS kept ON kept.name = col.name
+		WHERE older.type = 'table' AND older.name <> 'schema_migrations' AND older.name NOT LIKE 'sqlite_%'
+		GROUP BY older.name
+		ORDER BY `+runsTriggerNeedsTasksFirst+`, older.name`)
+	if err != nil {
+		t.Fatalf("list shared tables: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var tables []sharedTable
+	for rows.Next() {
+		var table sharedTable
+		if err := rows.Scan(&table.name, &table.columns); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, table)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return tables
+}
+
 func TestMigrationSnapshotsMatchInProcessMigration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

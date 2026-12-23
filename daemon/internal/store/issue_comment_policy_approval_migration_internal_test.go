@@ -2,24 +2,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
-
-func rewindIssueCommentPolicyApprovals(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindSettingsRevisions(t, ctx, db)
-	for _, statement := range []string{
-		`DROP TABLE issue_comment_policy_approvals`,
-		`DELETE FROM schema_migrations WHERE name = '0141_issue_comment_policy_approvals.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
 
 func TestIssueCommentPolicyApprovalsMigrationCreatesTable(t *testing.T) {
 	t.Parallel()

@@ -10,18 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-func rewindRunHoldSpans(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	for _, statement := range []string{
-		`DROP TABLE run_hold_spans`,
-		`DELETE FROM schema_migrations WHERE name = '0145_run_hold_spans.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
-
 func countRunHoldSpans(t *testing.T, s *Store) int {
 	t.Helper()
 	var n int

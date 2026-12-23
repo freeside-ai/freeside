@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -10,43 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
-
-func rewindDaemonReservations(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindProjectReadiness(t, ctx, db)
-	rewindRunHoldSpans(t, ctx, db)
-	for _, statement := range []string{
-		`CREATE TABLE launch_reservations_0143 (
-		    invocation_id TEXT    NOT NULL PRIMARY KEY CHECK (invocation_id <> ''),
-		    run_id        TEXT    NOT NULL CHECK (run_id <> ''),
-		    kind          TEXT    NOT NULL CHECK (kind IN ('execution', 'review', 'verification')),
-		    memory_mib    INTEGER NOT NULL CHECK (memory_mib > 0),
-		    overhead_mib  INTEGER NOT NULL CHECK (overhead_mib >= 0),
-		    reserved_at   TEXT    NOT NULL CHECK (reserved_at <> ''),
-		    released_at   TEXT    CHECK (released_at IS NULL OR released_at <> '')
-		) STRICT`,
-		`INSERT INTO launch_reservations_0143 SELECT * FROM launch_reservations`,
-		`DROP TABLE launch_reservations`,
-		`ALTER TABLE launch_reservations_0143 RENAME TO launch_reservations`,
-		`CREATE INDEX launch_reservations_open ON launch_reservations (released_at)`,
-		`CREATE TABLE launch_waits_0143 (
-		    invocation_id   TEXT NOT NULL PRIMARY KEY CHECK (invocation_id <> ''),
-		    run_id          TEXT NOT NULL CHECK (run_id <> ''),
-		    task_created_at TEXT NOT NULL CHECK (task_created_at <> ''),
-		    waiting_since   TEXT NOT NULL CHECK (waiting_since <> ''),
-		    refused_at      TEXT NOT NULL CHECK (refused_at <> ''),
-		    kept_at         TEXT CHECK (kept_at IS NULL OR kept_at <> '')
-		) STRICT`,
-		`INSERT INTO launch_waits_0143 SELECT * FROM launch_waits`,
-		`DROP TABLE launch_waits`,
-		`ALTER TABLE launch_waits_0143 RENAME TO launch_waits`,
-		`DELETE FROM schema_migrations WHERE name = '0144_daemon_reservations.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
 
 func TestDaemonReservationsMigrationKeepsRows(t *testing.T) {
 	t.Parallel()

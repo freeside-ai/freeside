@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -10,19 +9,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
-
-func rewindHandoffChecks(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindDiscoveredModelCatalogs(t, ctx, db)
-	for _, statement := range []string{
-		`DROP TABLE publication_handoff_checks`,
-		`DELETE FROM schema_migrations WHERE name = '0126_publication_handoff_checks.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 func handoffCheckFixture(t *testing.T) (*Store, domain.HandoffCheck, domain.CheckProof) {
 	t.Helper()

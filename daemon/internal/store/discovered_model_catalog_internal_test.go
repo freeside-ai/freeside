@@ -1,8 +1,6 @@
 package store
 
 import (
-	"context"
-	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -10,19 +8,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
-
-func rewindDiscoveredModelCatalogs(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindRetireBaseAdvanceWatch(t, ctx, db)
-	for _, statement := range []string{
-		`DROP TABLE discovered_model_catalogs`,
-		`DELETE FROM schema_migrations WHERE name = '0127_discovered_model_catalogs.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 func discoveredCatalog(enrollment domain.ClientEnrollmentID, at time.Time, ids ...string) domain.DiscoveredModelCatalog {
 	catalog := domain.DiscoveredModelCatalog{

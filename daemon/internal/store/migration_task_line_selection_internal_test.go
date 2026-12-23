@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -241,39 +240,5 @@ func TestTaskLineSelectionMigrationKeepsV1Rows(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func rewindTaskLineSelection(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	rewindDeviceNotificationPreferences(t, ctx, db)
-	for _, statement := range []string{
-		`ALTER TABLE task_lines RENAME TO task_lines_v2`,
-		`CREATE TABLE task_lines (
-			task_id        TEXT    NOT NULL REFERENCES tasks (id),
-			role           TEXT    NOT NULL CHECK (role IN ('specifier', 'implementer', 'remediator', 'reviewer')),
-			version        INTEGER NOT NULL CHECK (version > 0),
-			id             TEXT    NOT NULL UNIQUE CHECK (id <> ''),
-			agent          TEXT    CHECK (agent <> ''),
-			predecessor_id TEXT,
-			source         TEXT    NOT NULL CHECK (source <> ''),
-			set_by         TEXT    NOT NULL CHECK (set_by <> ''),
-			set_at         TEXT    NOT NULL,
-			provenance     TEXT    CHECK ((source IN ('router', 'alternate_agent_move')) = (provenance IS NOT NULL)),
-			cleared        INTEGER NOT NULL DEFAULT 0 CHECK (cleared IN (0, 1)),
-			CHECK ((version = 1) = (predecessor_id IS NULL)),
-			CHECK ((cleared = 1) = (agent IS NULL)),
-			PRIMARY KEY (task_id, role, version)
-		) STRICT`,
-		`INSERT INTO task_lines
-			(task_id, role, version, id, agent, predecessor_id, source, set_by, set_at, provenance, cleared)
-		SELECT task_id, role, version, id, agent, predecessor_id, source, set_by, set_at, provenance, cleared
-		FROM task_lines_v2`,
-		`DROP TABLE task_lines_v2`,
-		`DELETE FROM schema_migrations WHERE name = '0130_task_line_selection.sql'`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
 	}
 }

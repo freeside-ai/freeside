@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"reflect"
 	"strings"
@@ -11,15 +10,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
-
-func rewindCordonedChecks(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	execAll(t, ctx, db,
-		`DROP TABLE verification_commands`,
-		`DROP TABLE cordoned_check_admissions`,
-		`DELETE FROM schema_migrations WHERE name = '0156_cordoned_checks.sql'`,
-	)
-}
 
 func checkAdmission(name string, host domain.ExecutionHostID) domain.CordonedCheckAdmission {
 	return domain.CordonedCheckAdmission{
