@@ -6,7 +6,8 @@
 // TokenSource and send them only to GitHub: project-image clone and identity
 // requests (WorkflowAuditPermissions), research issue reads in specify and
 // open-issue listing for duplicate search (IssueReadPermissions,
-// OpenIssueLister), and prelaunch issue reads (IssueInspectionPermissions).
+// OpenIssueLister), issue claim reads (IssueReadPermissions,
+// IssueClaimReader), and prelaunch issue reads (IssueInspectionPermissions).
 // cmd/freesided and daemoncompose compose Minter and choose each consumer's
 // source. No GitHub write credential ever enters any workspace (§5.4).
 //
