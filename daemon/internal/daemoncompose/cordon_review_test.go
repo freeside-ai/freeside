@@ -25,10 +25,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 var errDaemonGone = errors.New("the daemon process that made this call is gone")
@@ -307,15 +307,11 @@ func (a *admittedReviews) get(_ context.Context, id domain.InvocationID) (domain
 
 func newVendorCordonedReviewHarness(t *testing.T, vendor domain.AgentVendor) *cordonedReviewHarness {
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
 	h := &cordonedReviewHarness{
 		vendor: vendor, st: st,
 		admissions: &admittedReviews{byID: map[domain.InvocationID]domain.ReviewAdmission{}},
 		cordon:     &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}, configurations: map[string]domain.Digest{}},
-		journal:    adapters.Journal,
+		journal:    reviewstore.New(st),
 		blobs:      reviewInstructionBlobs{},
 		scenarios:  map[domain.InvocationID]contract.Scenario{},
 	}

@@ -10819,9 +10819,10 @@ cd daemon && FREESIDE_CORDON_SEVERANCE_LIVE_TEST=1 \
 
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
-identity's quota. It reads the token from an enrolled identity's credential
-volume with `ward.ReadSetupToken`, runs the given CLI in a real launch, and
-passes when the CLI authenticates and a tool it runs finds the token in no
+identity's quota. It reads the token from the daemon's host token store,
+`<state dir>/claude-tokens`, where an entry is named for its enrollment's
+credential volume. It runs the given CLI in a real launch, and passes when
+the CLI authenticates and a tool it runs finds the token in no
 environment of its own process chain or of any same-user process, on none of
 fds 3 to 9, and in nothing under the launch's directory, with the owner's
 Claude config denied. Once opted in, a missing input fails. Run it with the
@@ -10835,8 +10836,8 @@ it with a bare `go test`:
 ```sh
 cd daemon && FREESIDE_CORDON_CREDENTIAL_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_TOKEN_STORE=<state dir>/claude-tokens \
   FREESIDE_CORDON_LIVE_TOKEN_VOLUME=<credential volume> \
-  FREESIDE_WARD_EXPORTER_IMAGE=<digest-pinned exporter image> \
   go test ./internal/cordon -run LiveCredential -v
 ```
 
