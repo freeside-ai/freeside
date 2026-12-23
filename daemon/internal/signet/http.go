@@ -1172,6 +1172,8 @@ func isCommandAuthorityRejection(err error) bool {
 		domain.ErrTransitionCommandMismatch,
 		domain.ErrTransitionUnbacked,
 		domain.ErrProjectNotReady,
+		ErrIssueClaimed,
+		ErrIssueClaimUnchecked,
 	} {
 		if errors.Is(err, target) {
 			return true

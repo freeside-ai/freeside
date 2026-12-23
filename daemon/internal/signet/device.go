@@ -17,7 +17,7 @@ var ErrDeviceNotActive = errors.New("device is not active")
 
 var ErrDeviceScopeRefused = errors.New("device scope does not allow this request")
 
-func readCallingDevice(ctx context.Context, tx *store.WriteTx, id domain.DeviceID) (domain.Device, error) {
+func readCallingDevice(ctx context.Context, tx *store.ReadTx, id domain.DeviceID) (domain.Device, error) {
 	device, err := tx.GetDevice(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -43,7 +43,7 @@ func refuseUnlessMaySend(device domain.Device, kind domain.CommandKind) error {
 }
 
 func gateActiveOperator(ctx context.Context, tx *store.WriteTx, id domain.DeviceID) error {
-	device, err := readCallingDevice(ctx, tx, id)
+	device, err := readCallingDevice(ctx, &tx.ReadTx, id)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func gateActiveOperator(ctx context.Context, tx *store.WriteTx, id domain.Device
 	return nil
 }
 
-func gateActiveCommandSender(ctx context.Context, tx *store.WriteTx, id domain.DeviceID, kind domain.CommandKind) error {
+func gateActiveCommandSender(ctx context.Context, tx *store.ReadTx, id domain.DeviceID, kind domain.CommandKind) error {
 	device, err := readCallingDevice(ctx, tx, id)
 	if err != nil {
 		return err
@@ -68,14 +68,14 @@ func gateActiveCommandSender(ctx context.Context, tx *store.WriteTx, id domain.D
 }
 
 func gateCommandSenderScope(ctx context.Context, tx *store.WriteTx, id domain.DeviceID, kind domain.CommandKind) error {
-	device, err := readCallingDevice(ctx, tx, id)
+	device, err := readCallingDevice(ctx, &tx.ReadTx, id)
 	if err != nil {
 		return err
 	}
 	return refuseUnlessMaySend(device, kind)
 }
 
-func gateSubmitTaskScope(ctx context.Context, tx *store.WriteTx, id domain.DeviceID, payload SubmitTaskPayload) error {
+func gateSubmitTaskScope(ctx context.Context, tx *store.ReadTx, id domain.DeviceID, payload SubmitTaskPayload) error {
 	device, err := readCallingDevice(ctx, tx, id)
 	if err != nil {
 		return err

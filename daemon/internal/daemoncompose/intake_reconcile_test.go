@@ -1,9 +1,11 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -1226,5 +1228,50 @@ func TestIntakeDefersOccurrenceWhileProjectNotReady(t *testing.T) {
 	o := f.latestOccurrence(t, 7)
 	if o.Ordinal != 1 || o.Admission == nil {
 		t.Fatalf("occurrence = ordinal %d admission %+v, want the first occurrence admitted", o.Ordinal, o.Admission)
+	}
+}
+
+func TestIntakeDefersOccurrenceWhileIssueClaimed(t *testing.T) {
+	t.Parallel()
+	expires := time.Date(2026, 12, 6, 18, 30, 0, 0, time.UTC)
+	for name, refusal := range map[string]error{
+		"claimed":   &signet.IssueClaimedError{Issue: "issue 7", Holder: "hand-run session", ExpiresAt: &expires},
+		"unchecked": &signet.IssueClaimUncheckedError{Issue: "issue 7", Cause: errors.New("GitHub is down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIntakeFixture(t)
+			init := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
+			r := f.reconciler([]IntakeInitiator{init}, labeledOpen(7), nil)
+			r.checkClaim = func(_ context.Context, issue domain.IssueSubjectRef) error {
+				if issue != (domain.IssueSubjectRef{Repo: init.Repo, RepositoryID: init.RepositoryID, IssueNumber: 7}) {
+					t.Errorf("checked issue = %+v", issue)
+				}
+				return refusal
+			}
+
+			if err := r.reconcilePresent(t.Context(), init, 7); !errors.Is(err, refusal) {
+				t.Fatalf("reconcile = %v, want %v", err, refusal)
+			}
+			if o := f.latestOccurrence(t, 7); o.Admission != nil {
+				t.Fatalf("occurrence admitted while the issue's claim held it: %+v", o.Admission)
+			}
+			var logged bytes.Buffer
+			if err := r.reconcileInitiator(t.Context(), init, slog.New(slog.NewTextHandler(&logged, nil))); err != nil {
+				t.Fatalf("reconcile initiator: %v", err)
+			}
+			if got := logged.String(); !strings.Contains(got, "level=INFO msg=\"label-intake occurrence deferred\"") ||
+				!strings.Contains(got, refusal.Error()) || strings.Contains(got, "level=ERROR") {
+				t.Fatalf("log = %s, want one deferral naming the claim", got)
+			}
+
+			r.checkClaim = func(context.Context, domain.IssueSubjectRef) error { return nil }
+			if err := r.reconcilePresent(t.Context(), init, 7); err != nil {
+				t.Fatalf("reconcile once released: %v", err)
+			}
+			if o := f.latestOccurrence(t, 7); o.Ordinal != 1 || o.Admission == nil {
+				t.Fatalf("occurrence = ordinal %d admission %+v, want the first occurrence admitted", o.Ordinal, o.Admission)
+			}
+		})
 	}
 }

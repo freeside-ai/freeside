@@ -217,6 +217,8 @@ func TestWriteCommandErrorAnswersEachDefiniteRefusalWith400(t *testing.T) {
 		ErrRerunNeedsRevisedTrustProfile,
 		ErrHostLossStale,
 		domain.ErrProjectNotReady,
+		ErrIssueClaimed,
+		ErrIssueClaimUnchecked,
 	} {
 		t.Run(sentinel.Error(), func(t *testing.T) {
 			t.Parallel()
