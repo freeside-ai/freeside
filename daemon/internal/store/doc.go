@@ -109,11 +109,13 @@
 //   - SQLite text binding: JSON bodies bind as string because Go []byte binds
 //     as BLOB, which a STRICT TEXT column refuses.
 //   - Reconstruction: a decoded type that canonicalizes legacy fields rewrites
-//     them losslessly before Validate; decoders re-validate decoded values,
-//     cross-check extracted columns, and re-run current trust gates on
-//     authority-bearing reads so corrupt rows fail loudly at the boundary. One
-//     scan function serves both Get and List so a gate added to one path can't
-//     be missed on the other.
+//     them losslessly before Validate; decoders re-validate decoded values and
+//     re-run current trust gates on authority-bearing reads so corrupt rows
+//     fail loudly at the boundary. Don't add a check that compares an extracted
+//     column with the same fact in the row's own body: AGENTS.md (Assurance
+//     Tiers) says which checks stay and when an existing one goes. One scan
+//     function serves both Get and List so a gate added to one path can't be
+//     missed on the other.
 //   - Timestamp ordering: RFC3339Nano trims trailing fractional zeros, so
 //     sub-second instants misorder as text. The adapter conformance log picks
 //     its newest row by id, never proved_at, and launch wait times compare as
