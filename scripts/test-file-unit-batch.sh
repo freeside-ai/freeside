@@ -56,8 +56,6 @@ else:
 store.write_text(json.dumps(issues))
 '''
 
-# Writes unit.json from tc.json: its exit code, and its entries with an issue
-# of "self" replaced by the queried number. "no_json" skips the file.
 FAKE_TC = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -70,8 +68,7 @@ number = int(args[args.index('--issue') + 1])
 out = Path(args[args.index('--out') + 1])
 if config['exit'] != 1 and not config.get('no_json'):
     out.mkdir(parents=True)
-    unknown = [dict(entry, issue=number if entry['issue'] == 'self' else entry['issue'])
-               for entry in config.get('unknown_relationships', [])]
+    unknown = [dict(entry, issue=number) for entry in config.get('unknown_relationships', [])]
     (out / 'unit.json').write_text(json.dumps({
         'issue': number, 'unknown_relationships': unknown, 'unknowns': config.get('unknowns', [])}))
 sys.exit(config['exit'])
@@ -260,7 +257,7 @@ class FileUnitBatch(unittest.TestCase):
 
     def test_unknown_relationship_on_a_new_issue_fails(self):
         self.collect(exit=3, unknown_relationships=[
-            {'issue': 'self', 'line': 'after #100', 'reason': 'untyped line'}])
+            {'line': 'after #100', 'reason': 'untyped line'}])
         result, _ = self.file()
         self.assertEqual(result.returncode, 1)
         self.assertIn("#101 engine: UNKNOWN relationship on #101: untyped line: 'after #100'",
@@ -268,18 +265,11 @@ class FileUnitBatch(unittest.TestCase):
         self.assertIn('engine\t#101\thttps://github.com/freeside-ai/freeside/issues/101\t'
                       'read-back: ok\ttrackercollect: failed', result.stdout)
 
-    def test_entries_on_other_issues_are_printed_and_pass(self):
-        for code in (3, 2):
-            with self.subTest(exit=code):
-                for path in (self.fixtures / 'issues.json', self.input / 'filed.json'):
-                    path.unlink(missing_ok=True)
-                self.collect(exit=code, unknown_relationships=[
-                    {'issue': 7, 'line': 'exclusive-with', 'reason': 'no target'}],
-                    unknowns=[{'code': 'page-cap', 'subject': 'open PRs', 'detail': 'cap reached'}])
-                result, _ = self.file()
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('(not failing) UNKNOWN relationship on #7: no target', result.stdout)
-                self.assertIn('(not failing) UNKNOWN page-cap open PRs: cap reached', result.stdout)
+    def test_other_unknown_entries_are_printed_and_pass(self):
+        self.collect(exit=2, unknowns=[{'code': 'page-cap', 'subject': 'open PRs', 'detail': 'cap reached'}])
+        result, _ = self.file()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('(not failing) UNKNOWN page-cap open PRs: cap reached', result.stdout)
 
     def test_trackercollect_hard_failure_fails(self):
         for case, config in {'exit 1': {'exit': 1}, 'no unit.json': {'exit': 0, 'no_json': True}}.items():

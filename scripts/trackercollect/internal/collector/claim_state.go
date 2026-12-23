@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -11,29 +10,21 @@ import (
 )
 
 const (
-	ContractsSchemaVersion = 1
-	// DefaultContractCap is the standing limit on concurrent contract
-	// implementations (AGENTS.md, Contract Changes).
-	DefaultContractCap = 2
-
-	contractLabel       = "kind:contract"
-	contractActiveLabel = "coord:contract-active"
-	deferralLabel       = "deferral"
-	trackerLabel        = "tracker"
+	deferralLabel = "deferral"
+	trackerLabel  = "tracker"
 
 	leaseDuration = 48 * time.Hour
 )
 
-// Contract unit states, in the order deriveContractState prefers them.
 const (
-	ContractActiveDaemon   = "active-daemon"
-	ContractActivePR       = "active-pr"
-	ContractActiveLease    = "active-lease"
-	ContractActivePRLegacy = "active-pr-legacy"
-	ContractReserved       = "reserved"
-	ContractDormant        = "dormant"
-	ContractExpired        = "expired"
-	ContractIdle           = "idle"
+	ClaimStateActiveDaemon   = "active-daemon"
+	ClaimStateActivePR       = "active-pr"
+	ClaimStateActiveLease    = "active-lease"
+	ClaimStateActivePRLegacy = "active-pr-legacy"
+	ClaimStateReserved       = "reserved"
+	ClaimStateDormant        = "dormant"
+	ClaimStateExpired        = "expired"
+	ClaimStateIdle           = "idle"
 )
 
 const (
@@ -43,59 +34,7 @@ const (
 	ClaimExpired  = "expired"
 )
 
-const (
-	FindingMissingLabel = "missing-label"
-	FindingStaleLabel   = "stale-label"
-)
-
-type ContractsConfig struct {
-	Repository   Repository
-	OutputDir    string
-	Cap          int
-	PageSize     int
-	PageCap      int
-	AppAccountID int64
-}
-
-type ContractsSnapshot struct {
-	SchemaVersion int       `json:"schema_version"`
-	Repository    string    `json:"repository"`
-	StartedAt     time.Time `json:"started_at"`
-	CompletedAt   time.Time `json:"completed_at"`
-	Cap           int       `json:"cap"`
-	// Complete is false when any ambiguity exists. The units and findings
-	// then cover retained evidence only and support no verdict.
-	Complete bool `json:"complete"`
-	// ActiveCount and ReservedCount are null when the evidence is incomplete.
-	ActiveCount   *int              `json:"active_count"`
-	ReservedCount *int              `json:"reserved_count"`
-	Contracts     []ContractUnit    `json:"contracts"`
-	Findings      []ContractFinding `json:"findings"`
-	Ambiguities   []Ambiguity       `json:"ambiguities"`
-}
-
-type ContractUnit struct {
-	Number    int    `json:"number"`
-	Title     string `json:"title"`
-	State     string `json:"state"`
-	Labeled   bool   `json:"contract_active_label"`
-	Deferral  bool   `json:"deferral"`
-	Milestone string `json:"milestone"`
-	// Trackers are the open trackers whose Units section lists the issue.
-	Trackers []int `json:"trackers"`
-	// OrderingClaim is the claim comment whose created_at and ID order an
-	// active-lease or active-pr unit in arbitration.
-	OrderingClaim *ContractClaim  `json:"ordering_claim"`
-	Claims        []ContractClaim `json:"claims"`
-	// LegacyPullRequests are the open PRs whose closing issues include the
-	// unit while no claim comment keeps it active.
-	LegacyPullRequests    []int                 `json:"legacy_pull_requests"`
-	Reservations          []ContractReservation `json:"reservations"`
-	Stamp                 ForgeStamp            `json:"stamp"`
-	UntrustedPullRequests []OpenPullRequest     `json:"-"`
-}
-
-type ContractClaim struct {
+type ReportedClaim struct {
 	CommentID int64  `json:"comment_id"`
 	CreatedAt string `json:"created_at"`
 	Branch    string `json:"branch"`
@@ -108,154 +47,14 @@ type ContractClaim struct {
 	OtherPullRequests []int `json:"other_pull_requests"`
 }
 
-type ContractReservation struct {
+type ReportedReservation struct {
 	CommentID int64  `json:"comment_id"`
 	CreatedAt string `json:"created_at"`
 	Active    bool   `json:"active"`
 }
 
-type ContractFinding struct {
-	Code   string `json:"code"`
-	Number int    `json:"number"`
-	State  string `json:"state"`
-	Detail string `json:"detail"`
-}
-
-func contractStateIsActive(state string) bool {
-	return state == ContractActiveDaemon || state == ContractActivePR || state == ContractActiveLease || state == ContractActivePRLegacy
-}
-
-// RunContracts collects the contract occupancy report and writes its
-// artifacts. It returns 0 for complete evidence with no findings, 3 for
-// complete evidence with findings, 2 when any ambiguity exists (artifacts are
-// still written), and 1 with an error for a hard failure.
-func RunContracts(ctx context.Context, config ContractsConfig, runner QueryRunner, clock func() time.Time) (int, error) {
-	snapshot, err := CollectContracts(ctx, config, runner, clock)
-	if err != nil {
-		return 1, err
-	}
-	if err := WriteContractsArtifacts(config.OutputDir, snapshot); err != nil {
-		return 1, err
-	}
-	if len(snapshot.Ambiguities) > 0 {
-		return 2, nil
-	}
-	if len(snapshot.Findings) > 0 {
-		return 3, nil
-	}
-	return 0, nil
-}
-
-// CollectContracts reads every open kind:contract issue and derives its claim
-// state, the open trackers listing it, and whether the occupancy label
-// matches. It never writes to the forge.
-func CollectContracts(ctx context.Context, config ContractsConfig, runner QueryRunner, clock func() time.Time) (ContractsSnapshot, error) {
-	if config.Cap <= 0 {
-		config.Cap = DefaultContractCap
-	}
-	if config.PageSize <= 0 {
-		config.PageSize = defaultPageSize
-	}
-	if config.PageCap <= 0 {
-		config.PageCap = defaultPageCap
-	}
-	c := &collector{
-		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap, AppAccountID: config.AppAccountID},
-		runner: runner,
-	}
-	// Leases are judged against the clock at collection start, so one run
-	// reads every unit at the same instant.
-	startedAt := clock().UTC()
-
-	openIssues, err := c.fetchOpenIssues(ctx)
-	if err != nil {
-		return ContractsSnapshot{}, err
-	}
-	openPullRequests, err := c.fetchOpenPullRequests(ctx)
-	if err != nil {
-		return ContractsSnapshot{}, err
-	}
-	for i := range openPullRequests {
-		linked, err := c.fetchPullRequestClosingIssues(ctx, openPullRequests[i].Number)
-		if err != nil {
-			return ContractsSnapshot{}, err
-		}
-		openPullRequests[i].LinkedIssues = linked
-	}
-	// The shared fetchers flag duplicate Scope lines and sections for the
-	// merged-PR report. This report reads no scope, so they are not its
-	// ambiguities.
-	c.dropAmbiguities("parse-collision")
-
-	var contracts []graphIssue
-	contractNumbers := make(map[int]bool)
-	for _, issue := range openIssues {
-		if *issue.Labels.PageInfo.HasNextPage {
-			c.ambiguous("label-truncation", fmt.Sprintf("issue #%d labels", issue.Number), "more labels exist than one page holds; its classification is unknown")
-		}
-		if issue.hasLabel(contractLabel) {
-			contracts = append(contracts, issue)
-			contractNumbers[issue.Number] = true
-		}
-	}
-	listedBy := c.contractTrackers(openIssues)
-
-	markers, err := c.fetchMarkerComments(ctx, contractNumbers, openPullRequests)
-	if err != nil {
-		return ContractsSnapshot{}, err
-	}
-	markersByIssue := make(map[int][]MarkerComment)
-	for _, marker := range markers {
-		if c.countsMarker(marker) {
-			markersByIssue[marker.IssueNumber] = append(markersByIssue[marker.IssueNumber], marker)
-		}
-	}
-
-	snapshot := ContractsSnapshot{
-		SchemaVersion: ContractsSchemaVersion,
-		Repository:    config.Repository.String(),
-		StartedAt:     startedAt,
-		Cap:           config.Cap,
-		Contracts:     []ContractUnit{},
-		Findings:      []ContractFinding{},
-	}
-	active, reserved := 0, 0
-	for _, issue := range contracts {
-		unit, err := deriveContractState(issue, markersByIssue[issue.Number], openPullRequests, config.AppAccountID, startedAt)
-		if err != nil {
-			return ContractsSnapshot{}, err
-		}
-		c.reportUntrustedPullRequests(unit)
-		unit.Trackers = append([]int{}, listedBy[issue.Number]...)
-		snapshot.Contracts = append(snapshot.Contracts, unit)
-		switch {
-		case contractStateIsActive(unit.State):
-			active++
-			if !unit.Labeled {
-				snapshot.Findings = append(snapshot.Findings, ContractFinding{
-					Code: FindingMissingLabel, Number: unit.Number, State: unit.State,
-					Detail: fmt.Sprintf("holds an active claim without the %s label", contractActiveLabel),
-				})
-			}
-		case unit.Labeled:
-			snapshot.Findings = append(snapshot.Findings, ContractFinding{
-				Code: FindingStaleLabel, Number: unit.Number, State: unit.State,
-				Detail: fmt.Sprintf("carries the %s label without an active claim", contractActiveLabel),
-			})
-		}
-		if unit.State == ContractReserved {
-			reserved++
-		}
-	}
-	sort.Slice(snapshot.Contracts, func(i, j int) bool { return snapshot.Contracts[i].Number < snapshot.Contracts[j].Number })
-	sort.Slice(snapshot.Findings, func(i, j int) bool { return snapshot.Findings[i].Number < snapshot.Findings[j].Number })
-	snapshot.Ambiguities = c.sortedAmbiguities()
-	snapshot.Complete = len(snapshot.Ambiguities) == 0
-	if snapshot.Complete {
-		snapshot.ActiveCount, snapshot.ReservedCount = &active, &reserved
-	}
-	snapshot.CompletedAt = clock().UTC()
-	return snapshot, nil
+func claimStateIsActive(state string) bool {
+	return state == ClaimStateActiveDaemon || state == ClaimStateActivePR || state == ClaimStateActiveLease || state == ClaimStateActivePRLegacy
 }
 
 // sortedAmbiguities returns a copy ordered by code, subject, then detail.
@@ -296,10 +95,10 @@ func (c *collector) countsMarker(marker MarkerComment) bool {
 	return false
 }
 
-func (c *collector) reportUntrustedPullRequests(unit ContractUnit) {
-	for _, pr := range unit.UntrustedPullRequests {
+func (c *collector) reportUntrustedPullRequests(closedIssue int, untrusted []OpenPullRequest) {
+	for _, pr := range untrusted {
 		c.ambiguous("untrusted-pr-author", fmt.Sprintf("pull request #%d", pr.Number),
-			fmt.Sprintf("open PR closing issue #%d has author association %s, not OWNER, MEMBER, or COLLABORATOR, and is not the Freeside App; it is not counted as a claim", unit.Number, pr.AuthorAssociation))
+			fmt.Sprintf("open PR closing issue #%d has author association %s, not OWNER, MEMBER, or COLLABORATOR, and is not the Freeside App; it is not counted as a claim", closedIssue, pr.AuthorAssociation))
 	}
 }
 
@@ -336,11 +135,7 @@ func (c *collector) dropAmbiguities(code string) {
 	c.ambiguities = kept
 }
 
-// contractTrackers maps a unit number to the open trackers whose Units section
-// lists it. Membership comes from Units alone, as in buildContainingTrackers:
-// Exit and Notes may cite a unit without listing it. A tracker whose listing
-// cannot be read is ambiguous, because any unit might be on it.
-func (c *collector) contractTrackers(openIssues []graphIssue) map[int][]int {
+func (c *collector) trackersByUnit(openIssues []graphIssue) map[int][]int {
 	listedBy := make(map[int][]int)
 	for _, issue := range openIssues {
 		if !issue.hasLabel(trackerLabel) {
@@ -371,16 +166,14 @@ func (c *collector) contractTrackers(openIssues []graphIssue) map[int][]int {
 	return listedBy
 }
 
-func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequests []OpenPullRequest, appAccountID int64, now time.Time) (ContractUnit, error) {
-	unit := ContractUnit{
+func deriveClaimState(issue graphIssue, markers []MarkerComment, openPullRequests []OpenPullRequest, appAccountID int64, now time.Time) (UnitClaimState, []OpenPullRequest, error) {
+	unit := UnitClaimState{
 		Number:             issue.Number,
 		Title:              issue.Title,
-		Labeled:            issue.hasLabel(contractActiveLabel),
 		Deferral:           issue.hasLabel(deferralLabel),
-		Trackers:           []int{},
-		Claims:             []ContractClaim{},
+		Claims:             []ReportedClaim{},
 		LegacyPullRequests: []int{},
-		Reservations:       []ContractReservation{},
+		Reservations:       []ReportedReservation{},
 		Stamp:              issueStamp(issue),
 	}
 	if issue.Milestone != nil {
@@ -388,6 +181,7 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 	}
 
 	closesUnit := make(map[int]bool)
+	var untrusted []OpenPullRequest
 	for _, pr := range openPullRequests {
 		if !pullRequestClosesIssue(pr, issue) {
 			continue
@@ -395,7 +189,7 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 		if trustedPullRequestAuthor(pr, appAccountID) {
 			closesUnit[pr.Number] = true
 		} else {
-			unit.UntrustedPullRequests = append(unit.UntrustedPullRequests, pr)
+			untrusted = append(untrusted, pr)
 		}
 	}
 
@@ -407,7 +201,7 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			if marker.Branch == "" {
 				continue
 			}
-			claim := ContractClaim{
+			claim := ReportedClaim{
 				CommentID: marker.Stamp.DatabaseID, CreatedAt: marker.CreatedAt, Branch: marker.Branch,
 				ClosingPullRequests: []int{}, OtherPullRequests: []int{},
 			}
@@ -438,9 +232,9 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			}
 			live, err := withinLease(marker, now)
 			if err != nil {
-				return ContractUnit{}, err
+				return UnitClaimState{}, nil, err
 			}
-			unit.Reservations = append(unit.Reservations, ContractReservation{
+			unit.Reservations = append(unit.Reservations, ReportedReservation{
 				CommentID: marker.Stamp.DatabaseID, CreatedAt: marker.CreatedAt, Active: live,
 			})
 			reserved = reserved || live
@@ -478,23 +272,23 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 	}
 	switch {
 	case daemon:
-		unit.State = ContractActiveDaemon
+		unit.State = ClaimStateActiveDaemon
 	case prBacked:
-		unit.State = ContractActivePR
+		unit.State = ClaimStateActivePR
 	case unit.OrderingClaim != nil:
-		unit.State = ContractActiveLease
+		unit.State = ClaimStateActiveLease
 	case len(unit.LegacyPullRequests) > 0:
-		unit.State = ContractActivePRLegacy
+		unit.State = ClaimStateActivePRLegacy
 	case reserved:
-		unit.State = ContractReserved
+		unit.State = ClaimStateReserved
 	case unit.Deferral && unit.Milestone == "":
-		unit.State = ContractDormant
+		unit.State = ClaimStateDormant
 	case expired:
-		unit.State = ContractExpired
+		unit.State = ClaimStateExpired
 	default:
-		unit.State = ContractIdle
+		unit.State = ClaimStateIdle
 	}
-	return unit, nil
+	return unit, untrusted, nil
 }
 
 // closeKeywordPattern matches GitHub's closing keywords before a same-repository

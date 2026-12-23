@@ -21,12 +21,12 @@ func scheduleConfig(output string) ScheduleConfig {
 
 // waveTracker adds a tracker carrying a milestone, the shape only the wave
 // tracker takes (docs/coordination.md, Tracking Issues).
-func waveTracker(f *contractFixture, number int, milestone, body string) {
+func waveTracker(f *forgeFixture, number int, milestone, body string) {
 	f.tracker(number, body)
 	f.issues[len(f.issues)-1]["milestone"] = map[string]any{"title": milestone}
 }
 
-func collectSchedule(t *testing.T, fixture *contractFixture) ScheduleSnapshot {
+func collectSchedule(t *testing.T, fixture *forgeFixture) ScheduleSnapshot {
 	t.Helper()
 	snapshot, err := CollectSchedule(context.Background(), scheduleConfig(""), fixture.runner(t), fixedClock)
 	if err != nil {
@@ -47,7 +47,7 @@ func scheduleEntries(snapshot ScheduleSnapshot) string {
 }
 
 func TestScheduleMilestoneWithoutAListing(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	// The wave tracker carries its milestone without listing itself, and is
 	// never an entry.
 	waveTracker(fixture, 100, "1B", "## Units\n### lane:spine\n- [ ] #10")
@@ -67,7 +67,7 @@ func TestScheduleMilestoneWithoutAListing(t *testing.T) {
 }
 
 func TestScheduleListingWithoutTheMilestone(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	waveTracker(fixture, 100, "1B", "## Units\n### lane:spine\n- [ ] #10\n- [x] #11\n- [ ] #12\n- [ ] #13")
 	fixture.issue(10, "", deferralLabel)
 	fixture.issue(11, "1B", "kind:feature")
@@ -87,7 +87,7 @@ func TestScheduleListingWithoutTheMilestone(t *testing.T) {
 }
 
 func TestScheduleOwnerRunEntriesAreNotListings(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	waveTracker(fixture, 100, "1B", strings.Join([]string{
 		"## Units",
 		"### lane:spine",
@@ -120,7 +120,7 @@ func TestScheduleOwnerRunEntriesAreNotListings(t *testing.T) {
 }
 
 func TestScheduleAdHocTrackerListsWithoutAMilestone(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	// An ad hoc tracker carries no milestone and its units start by fiat, so
 	// its listing schedules nothing and needs no milestone.
 	fixture.tracker(101, "## Units\n### lane:spine\n- [ ] #30\n- [ ] #31")
@@ -137,7 +137,7 @@ func TestScheduleAdHocTrackerListsWithoutAMilestone(t *testing.T) {
 }
 
 func TestScheduleShellTrackerListsNothing(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	// Wave planning creates the tracker with its milestone and no Units, then
 	// sweeps. Its report must stay usable: the shell lists nothing.
 	waveTracker(fixture, 100, "1B", "**Wave 9.**\n\n## Exit\n\n- [ ] #10 proves the exit")
@@ -150,7 +150,7 @@ func TestScheduleShellTrackerListsNothing(t *testing.T) {
 }
 
 func TestScheduleReadsACRLFTracker(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	// GitHub stores web-editor text with CRLF endings. The last entry of
 	// each group must still parse once the groups are split apart.
 	waveTracker(fixture, 100, "1B", strings.Join([]string{
@@ -175,7 +175,7 @@ func TestScheduleReadsACRLFTracker(t *testing.T) {
 }
 
 func TestScheduleInvisibleToEverySweep(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	waveTracker(fixture, 100, "1B", "## Units\n### lane:spine\n- [ ] #43")
 	fixture.issue(40, "")
 	fixture.issue(41, "", deferralLabel, "lane:spine")
@@ -193,8 +193,8 @@ func TestScheduleInvisibleToEverySweep(t *testing.T) {
 }
 
 func TestScheduleExitCodes(t *testing.T) {
-	base := func() *contractFixture {
-		fixture := newContractFixture()
+	base := func() *forgeFixture {
+		fixture := newForgeFixture()
 		waveTracker(fixture, 100, "1B", "## Units\n### lane:spine\n- [ ] #10")
 		fixture.issue(10, "1B", "kind:feature")
 		return fixture

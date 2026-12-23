@@ -28,11 +28,6 @@ func WriteUnitArtifacts(outputDir string, snapshot UnitSnapshot) error {
 	return writeAtomic(filepath.Join(outputDir, "unit.md"), reportBytes)
 }
 
-// RenderUnitReport prints the evidence with the UNKNOWN entries first. It
-// states what was read and never whether work may start. An empty list is
-// called empty only over complete evidence: with any UNKNOWN entry the
-// members, reverse declarations, and trackers are retained evidence, and an
-// absence among them establishes nothing.
 func RenderUnitReport(snapshot UnitSnapshot) string {
 	var report bytes.Buffer
 	stamp := "2006-01-02T15:04:05.999999999Z07:00"
@@ -84,15 +79,9 @@ func RenderUnitReport(snapshot UnitSnapshot) string {
 	}
 	fmt.Fprintln(&report)
 
-	fmt.Fprintln(&report, "## Direct Exclusivity Set")
+	fmt.Fprintln(&report, "## Claim State")
 	fmt.Fprintln(&report)
-	if !snapshot.Complete {
-		fmt.Fprintln(&report, "Members found in retained evidence; the set may be larger.")
-		fmt.Fprintln(&report)
-	}
-	for _, member := range snapshot.Members {
-		writeUnitMember(&report, snapshot.Issue, member)
-	}
+	writeClaimState(&report, snapshot.ClaimState)
 	fmt.Fprintln(&report)
 
 	fmt.Fprintf(&report, "## Open Trackers Listing #%d\n\n", snapshot.Issue)
@@ -116,39 +105,18 @@ func emptyList(complete bool) string {
 	return "None in the retained evidence."
 }
 
-func writeUnitMember(report *bytes.Buffer, assigned int, member UnitMember) {
-	var relations []string
-	for _, relation := range member.Relations {
-		switch relation {
-		case RelationAssigned:
-			relations = append(relations, "the assigned issue")
-		case RelationForward:
-			relations = append(relations, fmt.Sprintf("#%d declares `exclusive-with` it", assigned))
-		case RelationReverse:
-			relations = append(relations, fmt.Sprintf("it declares `exclusive-with` #%d", assigned))
-		}
+func writeClaimState(report *bytes.Buffer, member UnitClaimState) {
+	milestone := member.Milestone
+	if milestone == "" {
+		milestone = "none"
 	}
-	fmt.Fprintf(report, "- #%d", member.Number)
-	if member.Title != "" {
-		fmt.Fprintf(report, " %s", member.Title)
-	}
-	fmt.Fprintf(report, ": `%s` (%s)", member.State, strings.Join(relations, "; "))
-	if member.Stamp != nil {
-		milestone := member.Milestone
-		if milestone == "" {
-			milestone = "none"
-		}
-		fmt.Fprintf(report, ", milestone: %s", milestone)
-		if member.Deferral {
-			fmt.Fprint(report, ", deferral")
-		}
+	fmt.Fprintf(report, "- #%d %s: `%s`, milestone: %s", member.Number, member.Title, member.State, milestone)
+	if member.Deferral {
+		fmt.Fprint(report, ", deferral")
 	}
 	fmt.Fprintln(report)
-	switch member.State {
-	case MemberUnknown:
+	if member.State == ClaimStateUnknown {
 		fmt.Fprintln(report, "  - Claim state not established; see **UNKNOWN**. Any claim, PR, or reservation below is retained evidence only.")
-	case MemberNotOpen:
-		fmt.Fprintln(report, "  - Not in the open-issue inventory: closed, or not an issue. Its comments were not read.")
 	}
 	if member.OrderingClaim != nil {
 		fmt.Fprintf(report, "  - Ordering key: claim comment %d, created %s.\n", member.OrderingClaim.CommentID, member.OrderingClaim.CreatedAt)
@@ -173,6 +141,17 @@ func writeUnitMember(report *bytes.Buffer, assigned int, member UnitMember) {
 		}
 		fmt.Fprintf(report, "  - Planning reservation comment %d at %s: %s.\n", reservation.CommentID, reservation.CreatedAt, status)
 	}
+}
+
+func issueNumberList(numbers []int) string {
+	if len(numbers) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(numbers))
+	for _, number := range numbers {
+		parts = append(parts, fmt.Sprintf("#%d", number))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // writeRawLines prints issue text word for word, each line as a code span

@@ -34,9 +34,10 @@ One issue per issue-backed work unit, created from the work-unit template:
   Relationship Types), never untyped issue refs. Record an unknown or
   materially ambiguous relationship as `starts-after` until the planner
   resolves it. Two tools read the field mechanically: trackercollect
-  reports a line it can't type, and merge cleanup's tracker refresh holds
-  a unit off **Startable now** when it can't parse a `starts-after` line.
-  So the field takes one shape:
+  reports a line it can't type and ignores a retired one (Retired
+  relations, under [Relationship Types](#relationship-types)), and merge
+  cleanup's tracker refresh holds a unit off **Startable now** when it
+  can't parse a `starts-after` line. So the field takes one shape:
   - Each line is one relationship with its targets first, then any note
     after a colon: `starts-after #10, #11: the record both define`.
     Targets are issue numbers (`#N`) joined by `,` or `and`. A note names
@@ -223,9 +224,7 @@ reads use: the issue's typed Dependencies, its claim and reservation state
 with each claim comment's ordering key, and the open trackers listing the
 issue. It is optional and replaces none of the reads or gates here. Run it
 afresh for the read after posting a claim. An `UNKNOWN` entry in its report
-means that state is not established. Its `exclusive-with` output and its
-`contracts` subcommand's cap and label checks predate the current rules and
-gate nothing (#2357).
+means that state is not established.
 
 `needs-human` deferrals use the fiat door defined under Deferral escalation,
 never self-selection: after the maintainer acts, fiat assigns the issue to a

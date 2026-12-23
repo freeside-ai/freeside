@@ -3,12 +3,12 @@
 `trackercollect` gathers advisory, stamped GitHub evidence for Freeside's
 post-merge tracker reconciliation. It writes `snapshot.json` and `report.md`;
 it never writes to the forge and does not decide wave state, path overlap,
-startability, or mergeability. Its `contracts` subcommand reports contract
-occupancy instead, its `unit` subcommand reports one issue's relationships
-and claim state, its `schedule` subcommand reports issues that escape
-scheduling, and its `claims` subcommand reports claim states a tracker's
-text can't show; see Contract Occupancy, Unit Coordination Evidence,
-Scheduling State, and Tracker Claims below.
+startability, or mergeability. Its `unit` subcommand reports one issue's
+relationships and claim state instead, its `schedule` subcommand reports
+issues that escape scheduling, and its `claims` subcommand reports claim
+states a tracker's text can't show; see Unit Coordination Evidence,
+Scheduling State, and Tracker Claims below. Claim States holds the rules
+`unit` and `claims` share.
 
 The runtime requires Go 1.27.5 and an authenticated `gh` CLI with access to the
 target repository. Run it from this module:
@@ -44,21 +44,10 @@ partial evidence, records an `AMBIGUOUS` truncation entry, and returns exit 2.
 Before using a snapshot for a tracker edit, follow the inventory-aware
 freshness recheck in `docs/coordination.md`.
 
-## Contract Occupancy
+## Claim States
 
-`trackercollect contracts` reports which open `kind:contract` issues hold an
-active claim and whether the `coord:contract-active` label matches. It is
-read-only: it reports label drift and people repair it. The label's lifecycle
-is in `docs/coordination.md` (Contract Occupancy Label); the cap and the claim
-gate it supports are in `AGENTS.md` (Contract Changes).
-
-```sh
-/tmp/trackercollect contracts --repo github.com/freeside-ai/freeside --out /tmp/contracts
-```
-
-`--cap N` sets the cap the active count is printed against (default 2). The
-command writes `contracts.json` and `contracts.md`. Each open contract issue
-gets one state, the first that applies:
+The `unit` and `claims` subcommands derive an issue's claim state by the same
+rules. An issue gets one state, the first that applies:
 
 | State | Rule |
 | --- | --- |
@@ -80,19 +69,18 @@ daemon's form names a task instead, `**Claim:** freeside-task-<task-id>`,
 with `**Expires:** none`; `none` on a branch claim, a date on the daemon
 form, a branch starting `freeside-task-`, or the daemon form posted by a
 person is a malformed marker. So is a missing, repeated, or unparseable
-line. A claimant releases a work
-claim by deleting it, so this tool never sees a released one.
+line. A claimant releases a work claim by deleting it, so this tool never
+sees a released one.
 
-A PR closes the issue when the
-forge lists that issue, matched by node ID, among the PR's closing issues, or
-when the PR body carries a close keyword for its number. The body is read
-because the forge lists no closing issue for a PR based on a branch other
-than the default one, which is every stacked PR. A keyword quoted in a code
-block, or in a code span that opens and closes on one line, closes nothing;
-a span that crosses a line break is read as plain text. An open PR from a
-claimed branch that does neither is named and keeps no claim alive. For an
-`active-pr` or `active-lease` unit the report prints the ordering claim: the
-earliest unexpired claim comment by `created_at`, then ID.
+A PR closes the issue when the forge lists that issue, matched by node ID,
+among the PR's closing issues, or when the PR body carries a close keyword for
+its number. The body is read because the forge lists no closing issue for a PR
+based on a branch other than the default one, which is every stacked PR. A
+keyword quoted in a code block, or in a code span that opens and closes on one
+line, closes nothing; a span that crosses a line break is read as plain text.
+An open PR from a claimed branch that does neither is named and keeps no claim
+alive. The ordering claim of an `active-pr` or `active-lease` unit is its
+earliest unexpired or PR-backed claim comment by `created_at`, then ID.
 
 A daemon claim has no expiry and no PR handoff: it stands until an edit
 removes its marker or the comment is deleted. It wins arbitration over any
@@ -103,48 +91,28 @@ the claim list is `daemon`.
 The claimant rule (`docs/coordination.md`, Claiming) decides which markers
 count. A marker counts when the forge gives its comment's author association
 as `OWNER`, `MEMBER`, or `COLLABORATOR`, or when its author is the Freeside
-App's bot account and the marker is a daemon claim. Any other marker, and
-any other marker the App posts, is not counted and adds an
-`AMBIGUOUS untrusted-marker-author` entry naming the comment. An open PR that
-closes the issue follows the same author rule: it counts only when its
-author association is one of the three or its author is the App. Any other
-such PR is not counted and adds an `AMBIGUOUS untrusted-pr-author` entry
-naming the PR, the unit it closes, and its association. Only a PR closing a
-unit the report derives is judged, so an outsider's PR against an unrelated
-issue adds nothing. The merged-PR collection above applies the marker rule
-too: an uncounted marker is left out of `marker_comments` and its entry makes
-the run exit 2.
+App's bot account and the marker is a daemon claim. Any other marker, and any
+other marker the App posts, is not counted and adds an
+`untrusted-marker-author` entry naming the comment. An open PR that closes the
+issue follows the same author rule: it counts only when its author association
+is one of the three or its author is the App. Any other such PR is not counted
+and adds an `untrusted-pr-author` entry naming the PR, the unit it closes, and
+its association. Only a PR closing a unit the report derives is judged, so an
+outsider's PR against an unrelated issue adds nothing. The merged-PR
+collection above applies the marker rule too: an uncounted marker is left out
+of `marker_comments` and its entry makes the run exit 2.
 
-`--app-account-id N` names the App's bot account by its numeric account ID
-on the merged-PR collection and the `contracts`, `unit`, and `claims`
-subcommands. The default is this repository's App,
-`freeside-bennelsonweiss[bot]`, account 308829240. `0` trusts no App, so
-every App marker and App PR is reported. A stale default fails safe the same
-way: if the App is registered again under a new account, its markers and PRs
-read as untrusted until the flag or the default names the new account. Look
-the ID up from the `app/<slug>` author of the daemon's PRs:
+`--app-account-id N` names the App's bot account by its numeric account ID on
+the merged-PR collection and the `unit` and `claims` subcommands. The default
+is this repository's App, `freeside-bennelsonweiss[bot]`, account 308829240.
+`0` trusts no App, so every App marker and App PR is reported. A stale default
+fails safe the same way: if the App is registered again under a new account,
+its markers and PRs read as untrusted until the flag or the default names the
+new account. Look the ID up from the `app/<slug>` author of the daemon's PRs:
 
 ```sh
 gh api 'users/<slug>%5Bbot%5D' --jq .id
 ```
-
-The four `active-*` states count toward the cap and expect the label.
-`reserved` is counted separately and expects none. The findings are
-`missing-label` (an `active-*` unit without the label) and `stale-label` (the
-label on any other unit). An active count over the cap is stated and is not a
-finding. For each unit the report names the open trackers whose Units section
-lists it.
-
-Exit codes: 0 for complete evidence with no findings, 3 for complete evidence
-with findings, 2 when any `AMBIGUOUS` entry exists (artifacts are still
-written), and 1 for a hard failure, including a usage error. With any
-`AMBIGUOUS` entry the report states no active count, finding count, or clean
-verdict, and `contracts.json` carries `complete: false` with null counts. The
-entries are a truncated inventory, PR list, closing-issue list, or comment
-page, a malformed marker comment, a marker comment or closing PR the
-claimant rule doesn't count, an issue with more labels than one
-page holds, and a tracker whose Units section is missing, repeated, or holds
-an invalid issue number.
 
 Known limits:
 
@@ -152,8 +120,7 @@ Known limits:
   reservation marker. A reservation comment that keeps the marker reads as
   `reserved` until it is 48 hours old.
 - Only open PRs are read. A claim whose PR closed unmerged before the
-  claim's expiry still reads `active-lease`, so it can show a false
-  `missing-label`.
+  claim's expiry still reads `active-lease`.
 - A released claim whose PR stays open with the close keyword reads
   `active-pr-legacy`: the PR would still close the issue on merge.
 - Only the forge's current state is read. A claim comment left behind after
@@ -162,11 +129,10 @@ Known limits:
   either way; only the ordering key differs.
 - A legacy `Claim #N` commit is not read: commit messages are never
   fetched. An open PR that claimed its unit only that way would read
-  `idle`. None was open when this mode was added, and the protocol allows
-  no new claim commit.
+  `idle`. The protocol allows no new claim commit.
 - A marker is read only in its canonical form: the marker alone on a line,
   outside a code block or list item. Any other form is not a marker and adds
-  no `AMBIGUOUS` entry.
+  no entry.
 
 ## Unit Coordination Evidence
 
@@ -184,29 +150,19 @@ The command writes `unit.json` and `unit.md`. Nothing is cached, so the
 second Claiming read after posting a claim is a second run. The report holds:
 
 - **Dependencies.** Each line of the issue's Dependencies section that leads
-  with `starts-after`, `merges-after`, `stacked-on`, or `exclusive-with` and
-  names at least one `#N` or `PR #N`, or that leads with `none`. An indented
-  line that leads with no relationship belongs to the line above it.
+  with `starts-after`, `merges-after`, or `stacked-on` and names at least one
+  `#N` or `PR #N`, or that leads with `none`. An indented line that leads
+  with none of these relationships belongs to the line above it.
 - **`UNKNOWN relationship` entries.** Every other line of that section, word
-  for word, and a Dependencies section that is missing or repeated. From
-  every other open issue: an `exclusive-with` line with no target, and a
-  line that carries both `exclusive-with` and the issue's number without
-  declaring the pair. Either may declare a relationship the report cannot
-  type. An open issue with no Dependencies section is searched whole for a
-  line carrying both. On the issue itself, a typed line that carries
-  `exclusive-with` and a `#N` outside its declared `exclusive-with` targets,
-  and an `exclusive-with PR #N`, are entries too.
-- **The direct exclusivity set.** The issue, the issues it declares
-  `exclusive-with`, and the open issues that declare `exclusive-with` it.
-  The set is not transitive.
-- **Each member's claim state.** One state from the Contract Occupancy
-  table, by the same rules and the same marker-author rule, with every claim
-  and reservation comment's ID and `created_at` and every PR's number. Two
-  more states exist here. `not-open` is a declared partner absent from a
-  complete open-issue inventory: closed, or not an issue; its comments are
-  not read. `UNKNOWN` is a member whose state the evidence does not
-  establish; claims and reservations found for it are still listed, as
-  retained evidence, with no ordering claim.
+  for word, and a Dependencies section that is missing or repeated. A line
+  that leads with a retired relation, `exclusive-with` or
+  `Contract assessment`, is ignored along with the indented lines that
+  belong to it (`docs/coordination.md`, Relationship Types).
+- **Claim state.** One state from the Claim States table, with every claim and
+  reservation comment's ID and `created_at` and every PR's number. One more
+  state exists here: `UNKNOWN` means the evidence does not establish the
+  state. Claims and reservations found are still listed, as retained evidence,
+  with no ordering claim.
 - **Open trackers.** Every open `tracker` issue whose Units section lists the
   issue, with its milestone.
 
@@ -214,49 +170,39 @@ second Claiming read after posting a claim is a second run. The report holds:
 read or not understood:
 
 - A page cap reached on the open-issue inventory, the open-PR list, a PR's
-  closing issues, or a member's comments. Partial evidence is kept.
-- A failed read of the open-PR list, a PR's closing issues, or a member's
-  comments. The `contracts` command stops on these; this one keeps going.
+  closing issues, or the issue's comments. Partial evidence is kept.
+- A failed read of the open-PR list, a PR's closing issues, or the issue's
+  comments.
 - A malformed marker comment, or a marker the claimant rule doesn't count,
-  among a member's comments, or an open PR closing a member whose author
+  among the issue's comments, or an open PR closing the issue whose author
   that rule doesn't count.
 - An issue with more labels than one page holds, and a tracker whose Units
   section is missing, repeated, or holds an invalid issue number.
-- A `kind:contract` issue. Its contract conflict set and the cap are not
-  computed (AGENTS.md, Contract Changes); `trackercollect contracts` reports
-  contract occupancy.
 
-An unread comment page leaves that member `UNKNOWN`. An unread open-PR list
-or closing-issue list leaves every open member `UNKNOWN`, because any of
-them may hold a PR-backed claim. A truncated open-issue inventory leaves an
-absent partner `UNKNOWN` and may hide reverse declarations and trackers.
-With any `UNKNOWN` entry the report calls no list empty.
+An unread comment page, open-PR list, or closing-issue list leaves the claim
+state `UNKNOWN`, because any of them may hold a claim. A truncated
+open-issue inventory may hide trackers. With any `UNKNOWN` entry the report
+calls no list empty.
 
-Exit codes: 0 when every read finished and every Dependencies line was
-typed, 3 when every read finished and at least one `UNKNOWN relationship`
-exists, 2 for any other `UNKNOWN` entry (artifacts are still written), and 1
+Exit codes: 0 when every read finished and the Dependencies field holds no
+`UNKNOWN relationship`, 3 when every read finished and the issue's own field
+holds at least one, 2 for any other `UNKNOWN` entry (artifacts are still written), and 1
 for a hard failure with no artifacts: a usage error, a failed open-issue
 inventory read, or an issue that is closed, missing, or absent from a
 truncated inventory. Exit 2 wins over exit 3.
 
-Limits, beyond those of the claim states above:
+Limits, beyond those under Claim States:
 
 - Only the Dependencies section is read. On an issue that has one, a
   relationship stated elsewhere in the body is not seen. A comment is never
   read for relationships.
 - A line inside a fenced code block or an HTML comment is not read.
-- The keyword is read only as `exclusive-with`. "Exclusive with #N" on
-  another issue is not reported.
-- A relationship counts only when it leads its line. On another open issue,
-  a mid-line `exclusive-with` that names no target and does not mention this
-  issue's number is not reported.
+- A relationship counts only when it leads its line, so one written later on
+  a retired line is ignored with it.
 - Prose wrapped onto an unindented line becomes its own `UNKNOWN
   relationship` entry.
-- A pull request is never a set member. `exclusive-with PR #N` on another
-  issue is an entry only when `N` is this issue's number.
-- Other open issues are scanned for `exclusive-with` only. The targets of
+- No other issue's Dependencies section or comments are read. The targets of
   `starts-after`, `merges-after`, and `stacked-on` are listed, not read.
-- The contract conflict set and the cap are not computed.
 
 ## Scheduling State
 
@@ -329,8 +275,7 @@ section's one Mermaid block, the way `tracker-refresh.sh` reads them: a
 node on its own line, `id["label"]` or `id[["label"]]`, maps to the first
 `#N` in its label, and a `class <ids> fenced` line marks it. The
 **Fenced:** bullet is prose and is not read. Claim state comes from the
-same code as the `unit` and `contracts` subcommands, so the claim,
-expiry, and marker-author rules match theirs.
+same code as the `unit` subcommand (Claim States).
 
 | Finding | Rule |
 | --- | --- |
