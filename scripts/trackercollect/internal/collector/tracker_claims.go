@@ -83,7 +83,7 @@ type ClaimsFinding struct {
 	State string `json:"state"`
 	// Claims are the claim comments the finding rests on: the active ones
 	// for fenced-but-claimed, the expired ones for stale-claim.
-	Claims             []ContractClaim `json:"claims"`
+	Claims             []ReportedClaim `json:"claims"`
 	LegacyPullRequests []int           `json:"legacy_pull_requests"`
 	Detail             string          `json:"detail"`
 }
@@ -114,7 +114,7 @@ func RunClaims(ctx context.Context, config ClaimsConfig, runner QueryRunner, clo
 // claimsUnit is one listed unit's claim state, read once per run however
 // many trackers list it.
 type claimsUnit struct {
-	member  UnitMember
+	member  UnitClaimState
 	open    bool
 	unknown bool
 }
@@ -195,12 +195,12 @@ func CollectClaims(ctx context.Context, config ClaimsConfig, runner QueryRunner,
 				openPullRequests, pullRequestsComplete = c.fetchClaimingPullRequests(ctx)
 				pullRequestsRead = true
 			}
-			member, err := c.collectMember(ctx, issue, openPullRequests, pullRequestsComplete, startedAt)
+			member, err := c.collectClaimState(ctx, issue, openPullRequests, pullRequestsComplete, startedAt)
 			if err != nil {
 				c.ambiguous(readFailureCode, subject+" claims", err.Error())
-				member.State = MemberUnknown
+				member.State = ClaimStateUnknown
 			}
-			unit = claimsUnit{member: member, open: true, unknown: member.State == MemberUnknown}
+			unit = claimsUnit{member: member, open: true, unknown: member.State == ClaimStateUnknown}
 		}
 		units[number] = unit
 		return unit
@@ -242,16 +242,16 @@ func CollectClaims(ctx context.Context, config ClaimsConfig, runner QueryRunner,
 	return snapshot, nil
 }
 
-func claimsFindings(member UnitMember, fenced bool) []ClaimsFinding {
+func claimsFindings(member UnitClaimState, fenced bool) []ClaimsFinding {
 	var findings []ClaimsFinding
-	finding := func(code, detail string, claims []ContractClaim) {
+	finding := func(code, detail string, claims []ReportedClaim) {
 		findings = append(findings, ClaimsFinding{
 			Code: code, Unit: member.Number, Title: member.Title, State: member.State,
 			Claims: claims, LegacyPullRequests: append([]int{}, member.LegacyPullRequests...), Detail: detail,
 		})
 	}
-	if fenced && contractStateIsActive(member.State) {
-		active := []ContractClaim{}
+	if fenced && claimStateIsActive(member.State) {
+		active := []ReportedClaim{}
 		for _, claim := range member.Claims {
 			if claim.Status == ClaimDaemon || claim.Status == ClaimLive || claim.Status == ClaimPRBacked {
 				active = append(active, claim)
@@ -263,7 +263,7 @@ func claimsFindings(member UnitMember, fenced bool) []ClaimsFinding {
 		}
 		finding(FindingFencedButClaimed, detail, active)
 	}
-	expired := []ContractClaim{}
+	expired := []ReportedClaim{}
 	occupied := len(member.LegacyPullRequests) > 0
 	for _, claim := range member.Claims {
 		switch claim.Status {

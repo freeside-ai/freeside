@@ -10,7 +10,7 @@ import (
 const (
 	UnitSchemaVersion = 2
 
-	MemberUnknown = "UNKNOWN"
+	ClaimStateUnknown = "UNKNOWN"
 )
 
 const readFailureCode = "read-failure"
@@ -34,7 +34,7 @@ type UnitSnapshot struct {
 	Complete             bool                  `json:"complete"`
 	Dependencies         []UnitDependency      `json:"dependencies"`
 	UnknownRelationships []UnknownRelationship `json:"unknown_relationships"`
-	ClaimState           UnitMember            `json:"claim_state"`
+	ClaimState           UnitClaimState        `json:"claim_state"`
 	Trackers             []UnitTracker         `json:"trackers"`
 	Unknowns             []Ambiguity           `json:"unknowns"`
 }
@@ -52,16 +52,16 @@ type UnknownRelationship struct {
 	Reason string `json:"reason"`
 }
 
-type UnitMember struct {
+type UnitClaimState struct {
 	Number             int                   `json:"number"`
 	Title              string                `json:"title"`
 	State              string                `json:"state"`
 	Milestone          string                `json:"milestone"`
 	Deferral           bool                  `json:"deferral"`
-	OrderingClaim      *ContractClaim        `json:"ordering_claim"`
-	Claims             []ContractClaim       `json:"claims"`
+	OrderingClaim      *ReportedClaim        `json:"ordering_claim"`
+	Claims             []ReportedClaim       `json:"claims"`
 	LegacyPullRequests []int                 `json:"legacy_pull_requests"`
-	Reservations       []ContractReservation `json:"reservations"`
+	Reservations       []ReportedReservation `json:"reservations"`
 	Stamp              ForgeStamp            `json:"stamp"`
 }
 
@@ -139,12 +139,12 @@ func CollectUnit(ctx context.Context, config UnitConfig, runner QueryRunner, clo
 		Trackers:      []UnitTracker{},
 	}
 	snapshot.Dependencies, snapshot.UnknownRelationships = assignedDependencies(assigned)
-	snapshot.ClaimState, err = c.collectMember(ctx, assigned, openPullRequests, pullRequestsComplete, startedAt)
+	snapshot.ClaimState, err = c.collectClaimState(ctx, assigned, openPullRequests, pullRequestsComplete, startedAt)
 	if err != nil {
 		return UnitSnapshot{}, err
 	}
 
-	for _, number := range c.contractTrackers(openIssues)[config.Issue] {
+	for _, number := range c.trackersByUnit(openIssues)[config.Issue] {
 		tracker := UnitTracker{Number: number, Title: open[number].Title}
 		if open[number].Milestone != nil {
 			tracker.Milestone = open[number].Milestone.Title
@@ -205,7 +205,7 @@ func assignedDependencies(assigned graphIssue) ([]UnitDependency, []UnknownRelat
 	return dependencies, unknown
 }
 
-func (c *collector) collectMember(ctx context.Context, issue graphIssue, openPullRequests []OpenPullRequest, pullRequestsComplete bool, now time.Time) (UnitMember, error) {
+func (c *collector) collectClaimState(ctx context.Context, issue graphIssue, openPullRequests []OpenPullRequest, pullRequestsComplete bool, now time.Time) (UnitClaimState, error) {
 	before := len(c.ambiguities)
 	comments, err := c.fetchIssueComments(ctx, issue.Number)
 	if err != nil {
@@ -223,13 +223,13 @@ func (c *collector) collectMember(ctx context.Context, issue graphIssue, openPul
 		}
 		return markers[i].Stamp.DatabaseID < markers[j].Stamp.DatabaseID
 	})
-	member, untrusted, err := deriveContractState(issue, markers, openPullRequests, c.config.AppAccountID, now)
+	member, untrusted, err := deriveClaimState(issue, markers, openPullRequests, c.config.AppAccountID, now)
 	if err != nil {
-		return UnitMember{}, err
+		return UnitClaimState{}, err
 	}
 	c.reportUntrustedPullRequests(issue.Number, untrusted)
 	if !pullRequestsComplete || len(c.ambiguities) > before {
-		member.State = MemberUnknown
+		member.State = ClaimStateUnknown
 		member.OrderingClaim = nil
 	}
 	return member, nil

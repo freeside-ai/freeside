@@ -26,7 +26,7 @@ func claimsTracker(classLines string, units ...int) string {
 	return body.String()
 }
 
-func runClaims(t *testing.T, fixture *contractFixture, wantExit int) ClaimsSnapshot {
+func runClaims(t *testing.T, fixture *forgeFixture, wantExit int) ClaimsSnapshot {
 	t.Helper()
 	return runClaimsWith(t, fixture.runner(t), wantExit)
 }
@@ -82,7 +82,7 @@ func TestClaimsFencedButClaimed(t *testing.T) {
 	// #10 is fenced and claimed, #12 is fenced with no claim, and #11 is
 	// claimed with no fence. The merged-node form and an Owner-run entry
 	// are read like any other.
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	body := strings.Replace(claimsTracker("    class i10,i12 fenced\n", 10, 11, 12), `i10["#10 Unit 10"]`, `i10[["#10 Unit 10"]]`, 1)
 	body = strings.Replace(body, "- [ ] #11\n", "### Owner-run\n\n- [ ] #11\n", 1)
 	fixture.tracker(100, body)
@@ -107,7 +107,7 @@ func TestClaimsFencedButClaimed(t *testing.T) {
 func TestClaimsStaleClaim(t *testing.T) {
 	// #10's only claim expired with no PR. #11's expired claim is behind a
 	// live one, so the unit is occupied and the old claim is noise.
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.tracker(100, claimsTracker("", 10, 11))
 	fixture.issue(10, "Wave 8")
 	fixture.claim(10, 1000, leaseDuration+time.Hour, "feat/ten")
@@ -128,7 +128,7 @@ func TestClaimsStaleClaim(t *testing.T) {
 func TestClaimsUnreadableCommentsAreUnknown(t *testing.T) {
 	// With its comments read, #10 is fenced-but-claimed. Unread, it is
 	// UNKNOWN and no finding, while #11 on the same tracker still reports.
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.tracker(100, claimsTracker("    class i10 fenced\n", 10, 11))
 	fixture.issue(10, "Wave 8")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
@@ -153,7 +153,7 @@ func TestClaimsUnreadableTrackerIsUnknown(t *testing.T) {
 	}
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
-			fixture := newContractFixture()
+			fixture := newForgeFixture()
 			fixture.tracker(100, body)
 			fixture.tracker(101, claimsTracker("", 11))
 			fixture.issue(10, "Wave 8")
@@ -173,7 +173,7 @@ func TestClaimsUnreadableTrackerIsUnknown(t *testing.T) {
 
 func TestClaimsExitCodes(t *testing.T) {
 	t.Run("0 with no findings and no unknowns", func(t *testing.T) {
-		fixture := newContractFixture()
+		fixture := newForgeFixture()
 		fixture.tracker(100, claimsTracker("    class i11 fenced\n", 10, 11))
 		fixture.issue(10, "Wave 8")
 		fixture.claim(10, 1000, time.Hour, "feat/ten")
@@ -183,7 +183,7 @@ func TestClaimsExitCodes(t *testing.T) {
 		}
 	})
 	t.Run("2 for a listed unit missing from a truncated inventory", func(t *testing.T) {
-		fixture := newContractFixture()
+		fixture := newForgeFixture()
 		fixture.tracker(100, claimsTracker("", 10))
 		runner := fixture.runner(t)
 		setFixturePageInfo(t, runner, "OpenIssues::", []string{"data", "repository", "issues"}, morePages())
@@ -198,7 +198,7 @@ func TestClaimsExitCodes(t *testing.T) {
 		}
 	})
 	t.Run("1 when the open-issue inventory can't be read", func(t *testing.T) {
-		runner := newContractFixture().runner(t)
+		runner := newForgeFixture().runner(t)
 		delete(runner.responses, "OpenIssues::")
 		runClaimsWith(t, runner, 1)
 	})
@@ -208,7 +208,7 @@ func TestClaimsDaemonClaimIsAnActiveClaim(t *testing.T) {
 	// #10 is fenced and holds only a daemon claim. #11's expired claim sits
 	// beside a daemon claim, so the unit is occupied and the old claim is
 	// noise.
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.tracker(100, claimsTracker("    class i10 fenced\n", 10, 11))
 	fixture.issue(10, "Wave 8")
 	fixture.daemonClaim(10, 1000, 3*leaseDuration, "ten")

@@ -14,7 +14,7 @@ import (
 
 // dependencies replaces a fixture issue's body with a Dependencies section
 // holding the lines.
-func (f *contractFixture) dependencies(number int, lines ...string) {
+func (f *forgeFixture) dependencies(number int, lines ...string) {
 	for _, issue := range f.issues {
 		if issue["number"] == number {
 			issue["body"] = "### Dependencies\n\n" + strings.Join(lines, "\n")
@@ -33,7 +33,7 @@ func unitConfig(output string, issue int) UnitConfig {
 	}
 }
 
-func collectUnit(t *testing.T, fixture *contractFixture, issue int) UnitSnapshot {
+func collectUnit(t *testing.T, fixture *forgeFixture, issue int) UnitSnapshot {
 	t.Helper()
 	snapshot, err := CollectUnit(context.Background(), unitConfig("", issue), fixture.runner(t), fixedClock)
 	if err != nil {
@@ -59,7 +59,7 @@ func unknownCodes(snapshot UnitSnapshot) string {
 }
 
 func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.issue(10, "", "kind:feature")
 	fixture.dependencies(10,
 		"- `starts-after` #5: the resolver lands there",
@@ -87,12 +87,12 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 	if got := unknownRelationshipLines(snapshot); !reflect.DeepEqual(got, wantUnknown) {
 		t.Errorf("unknown relationships = %q", got)
 	}
-	if !snapshot.Complete || snapshot.ClaimState.State != ContractIdle {
+	if !snapshot.Complete || snapshot.ClaimState.State != ClaimStateIdle {
 		t.Errorf("complete=%v state=%s unknowns=%s", snapshot.Complete, snapshot.ClaimState.State, unknownCodes(snapshot))
 	}
 
 	t.Run("retired lines are ignored", func(t *testing.T) {
-		fixture := newContractFixture()
+		fixture := newForgeFixture()
 		fixture.issue(10, "", "kind:feature")
 		fixture.dependencies(10,
 			"- `exclusive-with: #20` while both stay open",
@@ -117,7 +117,7 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 	})
 
 	t.Run("a none line", func(t *testing.T) {
-		fixture := newContractFixture()
+		fixture := newForgeFixture()
 		fixture.issue(10, "", "kind:feature")
 		snapshot := collectUnit(t, fixture, 10)
 		want := []UnitDependency{{Kind: DependencyNone, Targets: []DependencyTarget{}, Line: "none"}}
@@ -130,7 +130,7 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 		"a repeated section": "### Dependencies\n\nnone\n\n### Dependencies\n\n- `starts-after` #20",
 	} {
 		t.Run(name, func(t *testing.T) {
-			fixture := newContractFixture()
+			fixture := newForgeFixture()
 			fixture.issue(10, "", "kind:feature")
 			fixture.issues[0]["body"] = body
 			snapshot := collectUnit(t, fixture, 10)
@@ -146,7 +146,7 @@ func TestUnitDependenciesAreTypedOrUnknown(t *testing.T) {
 }
 
 func TestUnitClaimStates(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.issue(10, "", "kind:feature")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
 	fixture.issue(11, "1B")
@@ -163,11 +163,11 @@ func TestUnitClaimStates(t *testing.T) {
 	fixture.issue(18, "", deferralLabel)
 	fixture.issue(19, "1B")
 
-	members := map[int]UnitMember{}
+	states := map[int]UnitClaimState{}
 	var reports strings.Builder
 	for number, state := range map[int]string{
-		10: ContractActiveLease, 11: ContractExpired, 12: ContractActivePR, 13: ContractActivePRLegacy,
-		16: ContractReserved, 17: ContractIdle, 18: ContractDormant, 19: ContractIdle,
+		10: ClaimStateActiveLease, 11: ClaimStateExpired, 12: ClaimStateActivePR, 13: ClaimStateActivePRLegacy,
+		16: ClaimStateReserved, 17: ClaimStateIdle, 18: ClaimStateDormant, 19: ClaimStateIdle,
 	} {
 		snapshot := collectUnit(t, fixture, number)
 		if !snapshot.Complete {
@@ -177,28 +177,28 @@ func TestUnitClaimStates(t *testing.T) {
 		if member.Number != number || member.State != state {
 			t.Errorf("#%d state = %s on #%d, want %s", number, member.State, member.Number, state)
 		}
-		members[number] = member
+		states[number] = member
 		reports.WriteString(RenderUnitReport(snapshot))
 	}
 
 	created := func(age time.Duration) string { return fixedClock().Add(-age).Format(time.RFC3339) }
-	leased := members[10]
+	leased := states[10]
 	if leased.OrderingClaim == nil || leased.OrderingClaim.CommentID != 1000 || leased.OrderingClaim.CreatedAt != created(time.Hour) {
 		t.Errorf("ordering claim = %#v", leased.OrderingClaim)
 	}
-	backed := members[12]
+	backed := states[12]
 	if len(backed.Claims) != 1 || backed.Claims[0].CommentID != 1200 || backed.Claims[0].CreatedAt != created(72*time.Hour) ||
 		backed.Claims[0].Status != ClaimPRBacked || !reflect.DeepEqual(backed.Claims[0].ClosingPullRequests, []int{412}) {
 		t.Errorf("PR-backed claims = %#v", backed.Claims)
 	}
-	if legacy := members[13]; !reflect.DeepEqual(legacy.LegacyPullRequests, []int{413}) {
+	if legacy := states[13]; !reflect.DeepEqual(legacy.LegacyPullRequests, []int{413}) {
 		t.Errorf("legacy PRs = %#v", legacy.LegacyPullRequests)
 	}
-	wantReservation := []ContractReservation{{CommentID: 1600, CreatedAt: created(time.Hour), Active: true}}
-	if reserved := members[16]; !reflect.DeepEqual(reserved.Reservations, wantReservation) {
+	wantReservation := []ReportedReservation{{CommentID: 1600, CreatedAt: created(time.Hour), Active: true}}
+	if reserved := states[16]; !reflect.DeepEqual(reserved.Reservations, wantReservation) {
 		t.Errorf("reservation = %#v", reserved.Reservations)
 	}
-	if lapsed := members[17]; len(lapsed.Reservations) != 1 || lapsed.Reservations[0].Active || lapsed.Reservations[0].CommentID != 1700 {
+	if lapsed := states[17]; len(lapsed.Reservations) != 1 || lapsed.Reservations[0].Active || lapsed.Reservations[0].CommentID != 1700 {
 		t.Errorf("expired reservation = %#v", lapsed.Reservations)
 	}
 
@@ -246,14 +246,14 @@ func assertIncompleteUnitReport(t *testing.T, directory string) UnitSnapshot {
 	}
 	member := snapshot.ClaimState
 	heading := fmt.Sprintf("- #%d %s: `UNKNOWN`", member.Number, member.Title)
-	if member.State == MemberUnknown && (member.OrderingClaim != nil || !strings.Contains(report, heading)) {
+	if member.State == ClaimStateUnknown && (member.OrderingClaim != nil || !strings.Contains(report, heading)) {
 		t.Errorf("UNKNOWN claim state carries an ordering claim or is not marked in the report:\n%s", report)
 	}
 	return snapshot
 }
 
-func incompleteUnitFixture() *contractFixture {
-	fixture := newContractFixture()
+func incompleteUnitFixture() *forgeFixture {
+	fixture := newForgeFixture()
 	fixture.issue(10, "", "kind:feature")
 	fixture.claim(10, 1000, time.Hour, "feat/ten")
 	fixture.pullRequest(400, "feat/unrelated", canonicalRepository)
@@ -284,7 +284,7 @@ func TestUnitCompleteEvidenceOverTheIncompleteFixtureExitsZero(t *testing.T) {
 	if err != nil || exit != 0 {
 		t.Fatalf("exit=%d error=%v", exit, err)
 	}
-	if got := collectUnit(t, incompleteUnitFixture(), 10).ClaimState.State; got != ContractActiveLease {
+	if got := collectUnit(t, incompleteUnitFixture(), 10).ClaimState.State; got != ClaimStateActiveLease {
 		t.Errorf("state = %s", got)
 	}
 }
@@ -293,22 +293,22 @@ func TestUnitPageCapsKeepPartialEvidenceAndExitTwo(t *testing.T) {
 	t.Run("open-issue inventory", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "OpenIssues::", []string{"data", "repository", "issues"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(open issues)", ContractActiveLease)
+		runIncompleteUnit(t, runner, "page-cap-truncation(open issues)", ClaimStateActiveLease)
 	})
 	t.Run("open-PR list", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "OpenPullRequests::", []string{"data", "repository", "pullRequests"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(open pull requests)", MemberUnknown)
+		runIncompleteUnit(t, runner, "page-cap-truncation(open pull requests)", ClaimStateUnknown)
 	})
 	t.Run("a PR's closing issues", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "PullRequestClosingIssues:400:", []string{"data", "repository", "pullRequest", "closingIssuesReferences"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(pull request #400 linked issues)", MemberUnknown)
+		runIncompleteUnit(t, runner, "page-cap-truncation(pull request #400 linked issues)", ClaimStateUnknown)
 	})
 	t.Run("the issue's comments", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		setFixturePageInfo(t, runner, "IssueComments:10:", []string{"data", "repository", "issue", "comments"}, morePages())
-		runIncompleteUnit(t, runner, "page-cap-truncation(issue #10 comments)", MemberUnknown)
+		runIncompleteUnit(t, runner, "page-cap-truncation(issue #10 comments)", ClaimStateUnknown)
 	})
 }
 
@@ -316,28 +316,28 @@ func TestUnitNeverShowsAnUnreadIssueAsUnclaimed(t *testing.T) {
 	t.Run("the comment read fails", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		delete(runner.responses, "IssueComments:10:")
-		runIncompleteUnit(t, runner, "read-failure(issue #10 comments)", MemberUnknown)
+		runIncompleteUnit(t, runner, "read-failure(issue #10 comments)", ClaimStateUnknown)
 	})
 	t.Run("a malformed marker among the comments", func(t *testing.T) {
 		fixture := incompleteUnitFixture()
 		fixture.comment(10, 1001, time.Hour, workClaimMarker+"\n\n**Claim:** s, branch `feat/ten`")
-		runIncompleteUnit(t, fixture.runner(t), "malformed-marker-comment(comment 1001)", MemberUnknown)
+		runIncompleteUnit(t, fixture.runner(t), "malformed-marker-comment(comment 1001)", ClaimStateUnknown)
 	})
 	t.Run("a marker from an untrusted author", func(t *testing.T) {
 		fixture := incompleteUnitFixture()
 		fixture.claim(10, 1001, time.Hour, "feat/ten")
 		fixture.postedBy(10, "NONE")
-		runIncompleteUnit(t, fixture.runner(t), "untrusted-marker-author(comment 1001)", MemberUnknown)
+		runIncompleteUnit(t, fixture.runner(t), "untrusted-marker-author(comment 1001)", ClaimStateUnknown)
 	})
 	t.Run("the open-PR read fails", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		delete(runner.responses, "OpenPullRequests::")
-		runIncompleteUnit(t, runner, "read-failure(open pull requests)", MemberUnknown)
+		runIncompleteUnit(t, runner, "read-failure(open pull requests)", ClaimStateUnknown)
 	})
 	t.Run("a closing-issue read fails", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
 		delete(runner.responses, "PullRequestClosingIssues:400:")
-		runIncompleteUnit(t, runner, "read-failure(pull request #400 linked issues)", MemberUnknown)
+		runIncompleteUnit(t, runner, "read-failure(pull request #400 linked issues)", ClaimStateUnknown)
 	})
 	t.Run("retained claims stay beside an UNKNOWN state", func(t *testing.T) {
 		runner := incompleteUnitFixture().runner(t)
@@ -347,7 +347,7 @@ func TestUnitNeverShowsAnUnreadIssueAsUnclaimed(t *testing.T) {
 			t.Fatal(err)
 		}
 		member := snapshot.ClaimState
-		if member.State != MemberUnknown || member.OrderingClaim != nil || len(member.Claims) != 1 || member.Claims[0].CommentID != 1000 {
+		if member.State != ClaimStateUnknown || member.OrderingClaim != nil || len(member.Claims) != 1 || member.Claims[0].CommentID != 1000 {
 			t.Errorf("member = %#v", member)
 		}
 		if report := RenderUnitReport(snapshot); !strings.Contains(report, "  - Claim state not established; see **UNKNOWN**. Any claim, PR, or reservation below is retained evidence only.\n  - Claim comment 1000") {
@@ -357,8 +357,8 @@ func TestUnitNeverShowsAnUnreadIssueAsUnclaimed(t *testing.T) {
 }
 
 func TestUnitTrackersListingTheIssue(t *testing.T) {
-	base := func() *contractFixture {
-		fixture := newContractFixture()
+	base := func() *forgeFixture {
+		fixture := newForgeFixture()
 		fixture.issue(10, "1B", "kind:feature")
 		fixture.tracker(100, "## Units\n- [ ] #10\n- [ ] #10\n- [x] #11\n\n## Notes\n- [ ] #12")
 		fixture.issues[len(fixture.issues)-1]["milestone"] = map[string]any{"title": "1B"}
@@ -394,7 +394,7 @@ func TestUnitTrackersListingTheIssue(t *testing.T) {
 		})
 	}
 	t.Run("no tracker over an unreadable one is not called none", func(t *testing.T) {
-		fixture := newContractFixture()
+		fixture := newForgeFixture()
 		fixture.issue(10, "", "kind:feature")
 		fixture.tracker(104, "## Status\nActive")
 		snapshot := collectUnit(t, fixture, 10)
@@ -405,7 +405,7 @@ func TestUnitTrackersListingTheIssue(t *testing.T) {
 }
 
 func TestUnitContractIssueWithTypedDependenciesExitsZero(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.issue(10, "1B", "kind:contract")
 	fixture.dependencies(10, "- `starts-after` #5", "- Contract assessment, #11 (spine): independent.")
 	fixture.issue(11, "1B")
@@ -417,7 +417,7 @@ func TestUnitContractIssueWithTypedDependenciesExitsZero(t *testing.T) {
 
 	t.Run("truncated labels leave the classification unknown", func(t *testing.T) {
 		for index, want := range []string{"label-truncation(issue #10 labels)", "label-truncation(issue #11 labels)"} {
-			fixture := newContractFixture()
+			fixture := newForgeFixture()
 			fixture.issue(10, "", "kind:feature")
 			fixture.issue(11, "", "kind:feature")
 			fixture.issues[index]["labels"].(map[string]any)["pageInfo"] = morePages()
@@ -446,8 +446,8 @@ func TestUnitExitCodes(t *testing.T) {
 		}
 		artifacts(t, config.OutputDir, wantExit != 1)
 	}
-	typed := func() *contractFixture {
-		fixture := newContractFixture()
+	typed := func() *forgeFixture {
+		fixture := newForgeFixture()
 		fixture.issue(10, "", "kind:feature")
 		fixture.dependencies(10, "- `starts-after` #5")
 		return fixture
@@ -547,7 +547,7 @@ func TestUnitModeReadsOnlyQueriesAndOnlyItsIssue(t *testing.T) {
 }
 
 func TestUnitReportQuotesIssueTextAndStatesNoVerdict(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.issue(10, "", "kind:feature")
 	fixture.dependencies(10,
 		"- `starts-after` #5",
@@ -579,7 +579,7 @@ func TestUnitReportQuotesIssueTextAndStatesNoVerdict(t *testing.T) {
 }
 
 func TestUnitReportsADaemonClaim(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.issue(10, "Wave 8")
 	fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
 	fixture.daemonClaim(10, 1001, 3*leaseDuration, "abc")
@@ -588,13 +588,13 @@ func TestUnitReportsADaemonClaim(t *testing.T) {
 		t.Fatalf("unknowns = %s", unknownCodes(snapshot))
 	}
 	member := snapshot.ClaimState
-	if member.State != ContractActiveDaemon || member.OrderingClaim == nil || member.OrderingClaim.CommentID != 1001 {
+	if member.State != ClaimStateActiveDaemon || member.OrderingClaim == nil || member.OrderingClaim.CommentID != 1001 {
 		t.Fatalf("member = %#v", member)
 	}
 }
 
 func TestUnitClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
-	fixture := newContractFixture()
+	fixture := newForgeFixture()
 	fixture.issue(10, "Wave 8")
 	fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
 	fixture.openedBy("NONE", map[string]any{"__typename": "User", "login": "someone"})
@@ -602,7 +602,7 @@ func TestUnitClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
 	if got := unknownCodes(snapshot); got != "untrusted-pr-author(pull request #400)" {
 		t.Fatalf("unknowns = %s", got)
 	}
-	if member := snapshot.ClaimState; member.State != MemberUnknown || len(member.LegacyPullRequests) != 0 {
+	if member := snapshot.ClaimState; member.State != ClaimStateUnknown || len(member.LegacyPullRequests) != 0 {
 		t.Fatalf("member = %#v", member)
 	}
 }

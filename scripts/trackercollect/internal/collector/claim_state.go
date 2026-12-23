@@ -16,16 +16,15 @@ const (
 	leaseDuration = 48 * time.Hour
 )
 
-// Contract unit states, in the order deriveContractState prefers them.
 const (
-	ContractActiveDaemon   = "active-daemon"
-	ContractActivePR       = "active-pr"
-	ContractActiveLease    = "active-lease"
-	ContractActivePRLegacy = "active-pr-legacy"
-	ContractReserved       = "reserved"
-	ContractDormant        = "dormant"
-	ContractExpired        = "expired"
-	ContractIdle           = "idle"
+	ClaimStateActiveDaemon   = "active-daemon"
+	ClaimStateActivePR       = "active-pr"
+	ClaimStateActiveLease    = "active-lease"
+	ClaimStateActivePRLegacy = "active-pr-legacy"
+	ClaimStateReserved       = "reserved"
+	ClaimStateDormant        = "dormant"
+	ClaimStateExpired        = "expired"
+	ClaimStateIdle           = "idle"
 )
 
 const (
@@ -35,7 +34,7 @@ const (
 	ClaimExpired  = "expired"
 )
 
-type ContractClaim struct {
+type ReportedClaim struct {
 	CommentID int64  `json:"comment_id"`
 	CreatedAt string `json:"created_at"`
 	Branch    string `json:"branch"`
@@ -48,14 +47,14 @@ type ContractClaim struct {
 	OtherPullRequests []int `json:"other_pull_requests"`
 }
 
-type ContractReservation struct {
+type ReportedReservation struct {
 	CommentID int64  `json:"comment_id"`
 	CreatedAt string `json:"created_at"`
 	Active    bool   `json:"active"`
 }
 
-func contractStateIsActive(state string) bool {
-	return state == ContractActiveDaemon || state == ContractActivePR || state == ContractActiveLease || state == ContractActivePRLegacy
+func claimStateIsActive(state string) bool {
+	return state == ClaimStateActiveDaemon || state == ClaimStateActivePR || state == ClaimStateActiveLease || state == ClaimStateActivePRLegacy
 }
 
 // sortedAmbiguities returns a copy ordered by code, subject, then detail.
@@ -136,11 +135,7 @@ func (c *collector) dropAmbiguities(code string) {
 	c.ambiguities = kept
 }
 
-// contractTrackers maps a unit number to the open trackers whose Units section
-// lists it. Membership comes from Units alone, as in buildContainingTrackers:
-// Exit and Notes may cite a unit without listing it. A tracker whose listing
-// cannot be read is ambiguous, because any unit might be on it.
-func (c *collector) contractTrackers(openIssues []graphIssue) map[int][]int {
+func (c *collector) trackersByUnit(openIssues []graphIssue) map[int][]int {
 	listedBy := make(map[int][]int)
 	for _, issue := range openIssues {
 		if !issue.hasLabel(trackerLabel) {
@@ -171,14 +166,14 @@ func (c *collector) contractTrackers(openIssues []graphIssue) map[int][]int {
 	return listedBy
 }
 
-func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequests []OpenPullRequest, appAccountID int64, now time.Time) (UnitMember, []OpenPullRequest, error) {
-	unit := UnitMember{
+func deriveClaimState(issue graphIssue, markers []MarkerComment, openPullRequests []OpenPullRequest, appAccountID int64, now time.Time) (UnitClaimState, []OpenPullRequest, error) {
+	unit := UnitClaimState{
 		Number:             issue.Number,
 		Title:              issue.Title,
 		Deferral:           issue.hasLabel(deferralLabel),
-		Claims:             []ContractClaim{},
+		Claims:             []ReportedClaim{},
 		LegacyPullRequests: []int{},
-		Reservations:       []ContractReservation{},
+		Reservations:       []ReportedReservation{},
 		Stamp:              issueStamp(issue),
 	}
 	if issue.Milestone != nil {
@@ -206,7 +201,7 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			if marker.Branch == "" {
 				continue
 			}
-			claim := ContractClaim{
+			claim := ReportedClaim{
 				CommentID: marker.Stamp.DatabaseID, CreatedAt: marker.CreatedAt, Branch: marker.Branch,
 				ClosingPullRequests: []int{}, OtherPullRequests: []int{},
 			}
@@ -237,9 +232,9 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			}
 			live, err := withinLease(marker, now)
 			if err != nil {
-				return UnitMember{}, nil, err
+				return UnitClaimState{}, nil, err
 			}
-			unit.Reservations = append(unit.Reservations, ContractReservation{
+			unit.Reservations = append(unit.Reservations, ReportedReservation{
 				CommentID: marker.Stamp.DatabaseID, CreatedAt: marker.CreatedAt, Active: live,
 			})
 			reserved = reserved || live
@@ -277,21 +272,21 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 	}
 	switch {
 	case daemon:
-		unit.State = ContractActiveDaemon
+		unit.State = ClaimStateActiveDaemon
 	case prBacked:
-		unit.State = ContractActivePR
+		unit.State = ClaimStateActivePR
 	case unit.OrderingClaim != nil:
-		unit.State = ContractActiveLease
+		unit.State = ClaimStateActiveLease
 	case len(unit.LegacyPullRequests) > 0:
-		unit.State = ContractActivePRLegacy
+		unit.State = ClaimStateActivePRLegacy
 	case reserved:
-		unit.State = ContractReserved
+		unit.State = ClaimStateReserved
 	case unit.Deferral && unit.Milestone == "":
-		unit.State = ContractDormant
+		unit.State = ClaimStateDormant
 	case expired:
-		unit.State = ContractExpired
+		unit.State = ClaimStateExpired
 	default:
-		unit.State = ContractIdle
+		unit.State = ClaimStateIdle
 	}
 	return unit, untrusted, nil
 }

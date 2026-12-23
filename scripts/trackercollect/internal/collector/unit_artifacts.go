@@ -81,7 +81,7 @@ func RenderUnitReport(snapshot UnitSnapshot) string {
 
 	fmt.Fprintln(&report, "## Claim State")
 	fmt.Fprintln(&report)
-	writeUnitMember(&report, snapshot.ClaimState)
+	writeClaimState(&report, snapshot.ClaimState)
 	fmt.Fprintln(&report)
 
 	fmt.Fprintf(&report, "## Open Trackers Listing #%d\n\n", snapshot.Issue)
@@ -105,7 +105,7 @@ func emptyList(complete bool) string {
 	return "None in the retained evidence."
 }
 
-func writeUnitMember(report *bytes.Buffer, member UnitMember) {
+func writeClaimState(report *bytes.Buffer, member UnitClaimState) {
 	milestone := member.Milestone
 	if milestone == "" {
 		milestone = "none"
@@ -115,7 +115,7 @@ func writeUnitMember(report *bytes.Buffer, member UnitMember) {
 		fmt.Fprint(report, ", deferral")
 	}
 	fmt.Fprintln(report)
-	if member.State == MemberUnknown {
+	if member.State == ClaimStateUnknown {
 		fmt.Fprintln(report, "  - Claim state not established; see **UNKNOWN**. Any claim, PR, or reservation below is retained evidence only.")
 	}
 	if member.OrderingClaim != nil {
