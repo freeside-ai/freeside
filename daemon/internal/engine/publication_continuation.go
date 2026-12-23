@@ -147,6 +147,9 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
+		if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
+			return err
+		}
 		if err := tx.RequireIncompletePublication(ctx, runID); err != nil {
 			return err
 		}
@@ -182,6 +185,9 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 		}
 		return tx.AuthenticatePublicationContinuation(ctx, r)
 	})
+	if errors.Is(err, store.ErrTaskWorkflowClosed) {
+		return false, nil
+	}
 	if errors.Is(err, store.ErrPublicationCompleted) {
 		return e.recordOperatorFeedbackFailure(ctx, item, command,
 			"The accepted remediation continuation cannot start because the published work unit completed before remediation was queued.")

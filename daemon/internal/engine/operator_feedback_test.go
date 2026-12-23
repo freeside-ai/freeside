@@ -1186,6 +1186,11 @@ func TestOversizedFeedbackOnAClosedTaskWritesNoCard(t *testing.T) {
 	}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("closed task feedback card = %v, want ErrNotFound", err)
 	}
+	if transitions, err := s.engine.productionPublication.reconcileOperatorFeedback(
+		t.Context(),
+	); err != nil || transitions != 0 {
+		t.Fatalf("closed task feedback reconciliation = %d, %v", transitions, err)
+	}
 }
 
 func TestFeedbackFailureCardOfAnotherRunStillFails(t *testing.T) {

@@ -273,8 +273,17 @@ func (e *Engine) reconcileOperatorFeedbackActions(
 	ctx context.Context, actions ...domain.Action,
 ) (int, error) {
 	var selected []domain.Command
+	closedRuns := make(map[domain.RunID]struct{})
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
+		closures, err := tx.ListTaskWorkflowClosures(ctx)
+		if err != nil {
+			return err
+		}
+		for _, closure := range closures {
+			for _, runID := range closure.RunIDs {
+				closedRuns[runID] = struct{}{}
+			}
+		}
 		selected, err = tx.ListCommandsForActions(ctx, actions...)
 		return err
 	}); err != nil {
@@ -302,6 +311,9 @@ func (e *Engine) reconcileOperatorFeedbackActions(
 			continue
 		}
 		if item.Status != domain.StatusSuperseded || item.Subject.RunID == nil {
+			continue
+		}
+		if _, closed := closedRuns[*item.Subject.RunID]; closed {
 			continue
 		}
 		commands, err := e.commandsForOperatorFeedback(ctx, item)
