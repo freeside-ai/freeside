@@ -383,11 +383,16 @@ func hangingGit(t *testing.T, prefix string) (*Runner, <-chan struct{}) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	requestRead, err := os.OpenFile(fifo, os.O_RDWR, 0o600) //nolint:gosec // G304: test-owned FIFO in t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = requestRead.Close() })
 	runner := fakeRunner(t, fmt.Sprintf("read id; printf '%s' \"$id\"; echo > '%s'; exec sleep 600\n", prefix, fifo))
 	arrived := make(chan struct{})
 	go func() {
 		defer close(arrived)
-		_, _ = os.ReadFile(fifo) //nolint:gosec // G304: test-owned FIFO in t.TempDir
+		_, _ = requestRead.Read(make([]byte, 1))
 	}()
 	return runner, arrived
 }
