@@ -472,10 +472,7 @@ func (e *selfCheckHistoryRefused) Error() string {
 }
 
 func (e *selfCheckHistoryRefused) remedy() string {
-	if e.projectImage {
-		return "Remove \"history\" from the command in .freeside/verify.json"
-	}
-	return "Remove \"history\" from the command in .freeside/verify.json, or give the project a project image"
+	return "Remove \"history\" from the command in .freeside/verify.json"
 }
 
 func selfCheckHistoryRefusedLine(refused *selfCheckHistoryRefused) string {
@@ -769,43 +766,6 @@ func (w *productionPublicationWorkflow) storeVerificationEvidence(
 	return artifacts, nil
 }
 
-func (w *productionPublicationWorkflow) bindFirstCycleImage(
-	ctx context.Context, task productionPublicationTask, binding productionBinding,
-	imported importer.Result, checkoutDir string,
-) (productionBinding, *rebuildRefusal, error) {
-	if binding.checksOnly() {
-		return binding, nil, nil
-	}
-	repair, err := w.repairVerification(ctx, binding, binding.admission.Base.BaseSHA)
-	if err != nil {
-		return productionBinding{}, nil, err
-	}
-	var refusal *rebuildRefusal
-	if repair {
-		binding, refusal, err = w.bindRepairVerificationImage(ctx, task, binding, checkoutDir, imported.CommitSHA)
-	} else {
-		if err := requireProjectImageServesBase(
-			ctx, binding.image, checkoutDir, binding.admission.Base.BaseSHA, w.preparationDigest,
-		); err != nil {
-			if errors.Is(err, domain.ErrProjectImageIncompatible) {
-				err = fmt.Errorf("production publication binding disagrees with durable authority: %w",
-					errors.Join(domain.ErrParentKeyMismatch, err))
-			}
-			return productionBinding{}, nil, err
-		}
-		binding, refusal, err = w.bindVerificationImage(
-			ctx, task, binding, checkoutDir, binding.admission.Base.BaseSHA, imported.CommitSHA)
-	}
-	if err != nil {
-		if errors.Is(err, domain.ErrProjectImageIncompatible) {
-			err = fmt.Errorf("production publication binding disagrees with durable authority: %w",
-				errors.Join(domain.ErrParentKeyMismatch, err))
-		}
-		return productionBinding{}, nil, err
-	}
-	return binding, refusal, nil
-}
-
 func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -820,17 +780,13 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 			return productionVerificationCheckpoint{}, err
 		}
 	}
-	binding, refusal, err := w.bindFirstCycleImage(ctx, task, binding, imported, checkoutDir)
-	if err != nil {
-		return productionVerificationCheckpoint{}, err
-	}
 	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
 	var verified verify.Result
-	if refusal != nil {
-		verified, err = refusedRebuildVerification(task, binding, imported.CommitSHA, *refusal, recipes)
+	if w.refuseImageVerification(binding) != nil {
+		verified, err = refusedImageVerification(task, binding, imported.CommitSHA, recipes)
 		if err != nil {
 			return productionVerificationCheckpoint{}, err
 		}
@@ -1192,4 +1148,35 @@ func (w *productionPublicationWorkflow) loadCheckpoint(
 			domain.ErrParentKeyMismatch)
 	}
 	return checkpoint, true, nil
+}
+
+func daemonVerificationEvidence(
+	invocation domain.InvocationID,
+	headSHA string,
+	recipe domain.Digest,
+	content string,
+	createdAt time.Time,
+	approvedRecipes map[domain.Digest]bool,
+) (verify.Evidence, error) {
+	body := []byte(content)
+	digest := domain.Digest(contentaddr.Sum(body))
+	artifact, err := domain.NewArtifact(domain.ArtifactInput{
+		ID:     domain.ArtifactID(string(domain.ArtifactKindEvidence) + ":" + string(invocation) + ":" + string(digest)),
+		Type:   domain.ArtifactKindEvidence,
+		Digest: digest,
+		Provenance: domain.Provenance{
+			ProducerClass: domain.ProducerDaemon, ProducerInvocationID: invocation,
+			HeadBinding: domain.HeadBound, SourceHeadSHA: headSHA,
+			VerificationRecipeDigest: &recipe, SensitivityClass: domain.SensitivityNormal,
+		},
+		Metadata: domain.EvidenceMetadata{
+			MediaType: domain.EvidenceMediaTextPlain, SizeBytes: int64(len(body)),
+			CreatedAt: createdAt,
+			Source:    domain.EvidenceSourceRun, Availability: domain.EvidenceAvailable,
+		},
+	}, approvedRecipes)
+	if err != nil {
+		return verify.Evidence{}, err
+	}
+	return verify.Evidence{Artifact: artifact, Content: body}, nil
 }

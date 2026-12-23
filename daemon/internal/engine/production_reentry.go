@@ -20,7 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -472,9 +471,9 @@ func quotedWithin(text string, limit int) string {
 
 func reentryVerificationStopReason(task productionPublicationTask, baseSHA string, err error) (string, bool) {
 	for _, classify := range []func(productionPublicationTask, string, error) (string, bool){
-		reentryUnverifiableTreeReason, reentryRebuildRefusedReason,
+		reentryUnverifiableTreeReason, reentryImageRefusedReason,
 		reentryHostVerificationRefusedReason, reentryHistoryRefusedReason,
-		reentryUnservedBaseReason, reentryMemoryLimitReason,
+		reentryMemoryLimitReason,
 	} {
 		if reason, stop := classify(task, baseSHA, err); stop {
 			return reason, true
@@ -508,17 +507,6 @@ func unverifiableTreeCause(err error) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func reentryUnservedBaseReason(
-	task productionPublicationTask, baseSHA string, err error,
-) (string, bool) {
-	if !errors.Is(err, domain.ErrProjectImageIncompatible) {
-		return "", false
-	}
-	return fmt.Sprintf(
-		"Readiness re-entry stopped because the project image this run was admitted with cannot serve base %s, so pull request head %s was not verified against it (%s). Rerun the work with a project image that serves that base.",
-		baseSHA, task.HeadSHA, reentryQuoted(err.Error())), true
 }
 
 func reentryMemoryLimitReason(
@@ -657,55 +645,6 @@ func reentryWorkspaceSHA(task productionPublicationTask, binding productionBindi
 	return task.HeadSHA
 }
 
-func (w *productionPublicationWorkflow) bindReentryImage(
-	ctx context.Context, task productionPublicationTask, binding productionBinding,
-	checkoutDir, workspaceSHA string,
-) (productionBinding, error) {
-	if binding.checksOnly() {
-		return binding, nil
-	}
-	baseSHA := binding.admission.Base.BaseSHA
-	repair, err := w.repairVerification(ctx, binding, baseSHA)
-	if err != nil {
-		return productionBinding{}, err
-	}
-	if repair {
-		bound, refusal, err := w.bindRepairVerificationImage(ctx, task, binding, checkoutDir, workspaceSHA)
-		if err != nil {
-			return productionBinding{}, err
-		}
-		if refusal != nil {
-			return productionBinding{}, &reentryRebuildRefusal{refusal: *refusal}
-		}
-		binding = bound
-	} else if refused := requireProjectImageServesBase(
-		ctx, binding.image, checkoutDir, baseSHA, w.preparationDigest,
-	); refused != nil {
-		if !errors.Is(refused, domain.ErrProjectImageIncompatible) || workspaceSHA == task.HeadSHA {
-			return productionBinding{}, refused
-		}
-		served, found, err := w.bindBaseServingImage(ctx, binding, checkoutDir, baseSHA, workspaceSHA)
-		if err != nil {
-			return productionBinding{}, err
-		}
-		if !found {
-			return productionBinding{}, w.unservedReentryBase(
-				ctx, binding.admission.Base.RepositoryID, baseSHA, refused)
-		}
-		binding = served
-	} else {
-		bound, refusal, err := w.bindVerificationImage(ctx, task, binding, checkoutDir, baseSHA, workspaceSHA)
-		if err != nil {
-			return productionBinding{}, err
-		}
-		if refusal != nil {
-			return productionBinding{}, &reentryRebuildRefusal{refusal: *refusal}
-		}
-		binding = bound
-	}
-	return binding, nil
-}
-
 func (w *productionPublicationWorkflow) verifyReentry(
 	ctx context.Context,
 	checkpointKey string,
@@ -728,8 +667,7 @@ func (w *productionPublicationWorkflow) verifyReentry(
 			return productionReentryCheckpoint{}, err
 		}
 	}
-	binding, err = w.bindReentryImage(ctx, task, binding, checkoutDir, workspaceSHA)
-	if err != nil {
+	if err := w.refuseImageVerification(binding); err != nil {
 		return productionReentryCheckpoint{}, err
 	}
 	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
@@ -843,10 +781,6 @@ func (w *productionPublicationWorkflow) reuseReentryVerification(
 		binding.admission.TrustProfileDigest == nil || predecessor.HeadSHA != task.HeadSHA {
 		return productionReentryCheckpoint{}, false, nil
 	}
-	repair, err := w.repairVerification(ctx, binding, baseSHA)
-	if err != nil || repair {
-		return productionReentryCheckpoint{}, false, err
-	}
 	var item domain.AttentionItem
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -938,79 +872,6 @@ func (w *productionPublicationWorkflow) reuseReentryVerification(
 			"head_sha", task.HeadSHA, "base_sha", baseSHA, "reused_invocation_id", reused)
 	}
 	return checkpoint, true, nil
-}
-
-func (w *productionPublicationWorkflow) bindBaseServingImage(
-	ctx context.Context, binding productionBinding, checkoutDir, baseSHA, verifiedSHA string,
-) (productionBinding, bool, error) {
-	layout := binding.image.InputLayout()
-	observe := func(commit string) (domain.ProjectImageBaseInputs, bool, error) {
-		inputs, err := projectimage.ObserveBaseInputs(ctx, "git", checkoutDir, commit, layout)
-		if errors.Is(err, verify.ErrCommitFileUnreadable) {
-			return domain.ProjectImageBaseInputs{}, false, nil
-		}
-		if err != nil {
-			return domain.ProjectImageBaseInputs{}, false, fmt.Errorf("observe project-image inputs at %s: %w", commit, err)
-		}
-		return inputs, true, nil
-	}
-	base, ok, err := observe(baseSHA)
-	if err != nil || !ok {
-		return binding, false, err
-	}
-	head, ok, err := observe(verifiedSHA)
-	if err != nil || !ok {
-		return binding, false, err
-	}
-	serves := func(image domain.ProjectImage) bool {
-		return rebuiltImageServes(image, binding.image, base, w.preparationDigest) == nil &&
-			rebuiltImageServes(image, binding.image, head, w.preparationDigest) == nil
-	}
-	if binding.rebuilt != nil {
-		return binding, serves(*binding.rebuilt), nil
-	}
-	var images []domain.ProjectImage
-	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		images, err = tx.ListProjectImages(ctx, binding.image.RepositoryID)
-		return err
-	}); err != nil {
-		return binding, false, err
-	}
-	for _, image := range images {
-		if !serves(image) {
-			continue
-		}
-		if err := w.recordRebuildRow(ctx, productionRebuildImageKind, binding.run.ID, verifiedSHA,
-			productionRebuildRecord{
-				Version: productionRebuildVersion, RunID: binding.run.ID, VerifiedSHA: verifiedSHA,
-				AdmittedImage: binding.image.ID, ProjectImage: image.ID,
-			}); err != nil {
-			return binding, false, err
-		}
-		binding.rebuilt = &image
-		return binding, true, nil
-	}
-	return binding, false, nil
-}
-
-func (w *productionPublicationWorkflow) unservedReentryBase(
-	ctx context.Context, repositoryID int64, baseSHA string, refusal error,
-) error {
-	if w.imageUpkeepPending == nil {
-		return refusal
-	}
-	hold, err := w.imageUpkeepPending(ctx, repositoryID)
-	if err != nil {
-		return productionPublicationRetryableError(
-			fmt.Errorf("read image upkeep's pending resolution for base %s: %w", baseSHA, err))
-	}
-	if hold == nil {
-		return refusal
-	}
-	return productionPublicationRetryableError(fmt.Errorf(
-		"no recorded project image serves re-entry base %s (%s): %w",
-		baseSHA, refusal.Error(), &ImageUpkeepPendingError{Hold: *hold}))
 }
 
 func reentryOutcome(outcome verify.Outcome) domain.VerificationOutcome {

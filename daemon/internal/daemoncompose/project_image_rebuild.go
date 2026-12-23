@@ -74,7 +74,6 @@ func newProjectImageRebuild(
 		RecoverBuild: func(ctx context.Context, id domain.InvocationID) error {
 			return projectimage.RecoverBuild(ctx, cfg.ContainerBin, id)
 		},
-		TurnHeld: projectimage.BuilderTurnHeld,
 	}, nil
 }
 

@@ -35,7 +35,6 @@ import (
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/observe"
 	"github.com/freeside-ai/freeside/daemon/internal/observe/observedb"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -227,7 +226,6 @@ func (s *faultReviewSource) VerifyReviewRequestSupersession(
 type productionPublicationHarness struct {
 	logger *slog.Logger
 	*publicationHarness
-	preparationDigest         domain.Digest
 	liveAudit                 bool
 	runID                     domain.RunID
 	projectID                 domain.ProjectID
@@ -247,11 +245,11 @@ type productionPublicationHarness struct {
 	recipeReadTimeout         time.Duration
 	declaration               *domain.WorkUnitDeclaration
 	judgments                 *inference.Client
-	rebuild                   *engine.ProjectImageRebuild
 	rebuiltImages             map[domain.Digest]bool
 	agents                    *engine.AgentSelection
 	machineCapacity           *runnerio.LaunchBound
 	engineOptions             []engine.Option
+	wardRetired               bool
 	withoutProjectAuthority   bool
 	checks                    *checkPort
 	reentryGate               engine.ProjectReadinessGate
@@ -277,7 +275,7 @@ func (h *publicationHarness) bakedEnvironment() *domain.ProjectImageEnvironment 
 	}
 	return &domain.ProjectImageEnvironment{
 		PackageJSONSHA256: hashes["package.json"], PackageLockSHA256: hashes["package-lock.json"],
-		PreparationDigest: projectimage.PreparationDigest(),
+		PreparationDigest: domain.Digest("sha256:" + strings.Repeat("7", 64)),
 	}
 }
 
@@ -363,9 +361,6 @@ func newProductionPublicationHarnessCore(
 		BaseImageRef:       domain.ImageRef("ghcr.io/freeside-ai/base@sha256:" + strings.Repeat("1", 64)),
 		ImageRef:           domain.ImageRef("ghcr.io/freeside-ai/project@sha256:" + strings.Repeat("2", 64)),
 		Environment:        h.bakedEnvironment(),
-	}
-	if h.projectImageInput != nil {
-		h.projectImageInput(&imageInput)
 	}
 	image, err := domain.NewProjectImage(imageInput)
 	if err != nil {
@@ -881,11 +876,13 @@ func (p *productionPublicationHarness) tryNewEngineForMode(
 		environment.AuthIdentityID, environment.Agents = nil, p.agents
 	}
 	options := []engine.Option{
-		engine.WithSimulatedWard(),
 		engine.WithAdmission(
 			productionPublicationBackend(t), nil,
 			environment, func() time.Time { return fakePublicationTime },
 		),
+	}
+	if !p.wardRetired {
+		options = append(options, engine.WithSimulatedWard())
 	}
 	if !p.withoutProjectAuthority {
 		options = append(options, wardedProject(domain.BaseRevision{
@@ -932,7 +929,6 @@ func (p *productionPublicationHarness) tryNewEngineForMode(
 			VerifyScratchDir: filepath.Join(p.workDir, "verify-scratch"),
 			Transport:        p.transport, Publisher: p.newPublisher(t), Artifacts: p.blobs,
 			ApprovedRecipes:                approvedRecipes,
-			PreparationDigest:              p.preparationDigest,
 			RemediationPromptPackageDigest: p.remediationPromptPackage,
 			HoldOnly:                       holdOnly,
 			RecipeReadTimeout:              p.recipeReadTimeout,
@@ -952,10 +948,9 @@ func (p *productionPublicationHarness) tryNewEngineForMode(
 				p.room.images = append(p.room.images, image.ID)
 				return p.room, nil
 			},
-			RebuildProjectImage: p.rebuild,
-			AfterVerification:   seams.afterVerification,
-			AfterPublication:    seams.afterPublication,
-			AfterReady:          seams.afterReady, AfterBlocked: seams.afterBlocked,
+			AfterVerification: seams.afterVerification,
+			AfterPublication:  seams.afterPublication,
+			AfterReady:        seams.afterReady, AfterBlocked: seams.afterBlocked,
 			AfterTerminal:        seams.afterTerminal,
 			AfterTaskLockRelease: seams.afterLockRelease,
 			TransitionHook:       seams.transitionHook,

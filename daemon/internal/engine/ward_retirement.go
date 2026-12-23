@@ -8,6 +8,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 type WardSimulator interface{ SimulatesWard() }
@@ -30,6 +31,55 @@ func refuseRetiredClass(class domain.RunnerBackendClass, simulatesWard bool) err
 		class = domain.BackendFreshVMReadOnlyVolumeHandoff
 	}
 	return fmt.Errorf("a new launch resolves to runner class %s: %w", class, domain.ErrWardRetired)
+}
+
+const imageProjectRemedy = "Clear the project's agent_image setting, then onboard it with `freesided onboard <owner/name> -no-image`"
+
+func (w *productionPublicationWorkflow) refuseImageVerification(binding productionBinding) error {
+	if binding.checksOnly() || w.simulatesWard {
+		return nil
+	}
+	return fmt.Errorf("verification needs project image %s: %w", binding.verificationImage().ImageRef, domain.ErrWardRetired)
+}
+
+func imageVerificationRefusedLine(image domain.ImageRef) string {
+	return fmt.Sprintf(
+		"Verification refused: this work is bound to project image %s, and Freeside retired project images and the ward that ran them.",
+		image)
+}
+
+func refusedImageVerification(
+	task productionPublicationTask, binding productionBinding, headSHA string, approvedRecipes map[domain.Digest]bool,
+) (verify.Result, error) {
+	content := fmt.Sprintf(
+		"%s\n\n"+
+			"Freeside did not verify candidate %s. No verification command ran.\n\n"+
+			"%s, then rerun the work.\n",
+		imageVerificationRefusedLine(binding.verificationImage().ImageRef), headSHA, imageProjectRemedy)
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return verify.Result{}, err
+	}
+	evidence, err := daemonVerificationEvidence(task.verificationInvocationID(), headSHA, recipe,
+		content, binding.export.RecordedAt, approvedRecipes)
+	if err != nil {
+		return verify.Result{}, err
+	}
+	return verify.Result{
+		HeadSHA: headSHA, RecipeDigest: recipe, Outcome: verify.OutcomeFailed,
+		Evidence: []verify.Evidence{evidence},
+	}, nil
+}
+
+func reentryImageRefusedReason(
+	task productionPublicationTask, baseSHA string, err error,
+) (string, bool) {
+	if !errors.Is(err, domain.ErrWardRetired) {
+		return "", false
+	}
+	return fmt.Sprintf(
+		"Readiness re-entry stopped because pull request head %s could not be verified against base %s (%s). Freeside retired project images and the ward that ran them, so no verification command ran. %s, then rerun the work.",
+		task.HeadSHA, baseSHA, reentryQuoted(err.Error()), imageProjectRemedy), true
 }
 
 func nameWardRetirement(err error, simulatesWard bool) error {

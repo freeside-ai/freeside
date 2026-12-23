@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -348,26 +347,17 @@ func failedMergeBaseForTest() error {
 		strings.Repeat("a", 40), strings.Repeat("b", 40), verify.ErrHistoryUnavailable, verify.ErrGitPlumbing)
 }
 
-func TestReentryStopsOnBaseTheImageCannotServe(t *testing.T) {
+func TestReentryStopsWhenItsWorkNeedsAProjectImage(t *testing.T) {
 	t.Parallel()
 	task := newReentryTask("project-reentry", reentrySuccessorForTest(
 		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced))
 	base := task.Successor.Reentry.BaseSHA
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "freeside-ai/fixture", RepositoryID: 1,
-		CommitSHA:          strings.Repeat("a", 40),
-		RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("b", 64)),
-		PreparationCommand: []string{"/usr/local/bin/freeside-project-prepare"},
-		BaseImageRef:       domain.ImageRef("127.0.0.1:5100/agent@sha256:" + strings.Repeat("c", 64)),
-		ImageRef:           domain.ImageRef("127.0.0.1:5100/project@sha256:" + strings.Repeat("d", 64)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	refusal := image.AdmissibleAt(domain.ProjectImageBaseInputs{CommitSHA: base}, "")
-	reason, stop := reentryUnservedBaseReason(task, base, fmt.Errorf("verify: %w", refusal))
+	image := recordedTestImage(t, nil)
+	refused := (&productionPublicationWorkflow{}).refuseImageVerification(productionBinding{image: image})
+	reason, stop := reentryImageRefusedReason(task, base, fmt.Errorf("verify: %w", refused))
 	if !stop || !strings.Contains(reason, task.HeadSHA) || !strings.Contains(reason, base) ||
-		!strings.Contains(reason, "rebuild the image") || strings.Contains(reason, "\n") ||
+		!strings.Contains(reason, string(image.ImageRef)) || !strings.Contains(reason, "retired") ||
+		!strings.Contains(reason, "freesided onboard <owner/name> -no-image") || strings.Contains(reason, "\n") ||
 		len(reason) > 4*reentryQuotedTextLimit {
 		t.Errorf("stop = %t, reason (%d bytes) = %q", stop, len(reason), reason)
 	}
@@ -375,8 +365,28 @@ func TestReentryStopsOnBaseTheImageCannotServe(t *testing.T) {
 		nil, domain.ErrParentKeyMismatch, verify.ErrGitPlumbing, verify.ErrCommitFileUnreadable,
 		context.Canceled,
 	} {
-		if reason, stop := reentryUnservedBaseReason(task, base, cause); stop || reason != "" {
+		if reason, stop := reentryImageRefusedReason(task, base, cause); stop || reason != "" {
 			t.Errorf("%v: stop = %t, reason = %q; want an error the lane sees", cause, stop, reason)
+		}
+	}
+}
+
+func TestOnlyImageVerificationIsRefusedOutsideTheSimulatedWard(t *testing.T) {
+	t.Parallel()
+	image := productionBinding{image: recordedTestImage(t, nil)}
+	for name, tc := range map[string]struct {
+		binding   productionBinding
+		simulated bool
+		refused   bool
+	}{
+		"an image project":                     {image, false, true},
+		"an image project's simulated ward":    {image, true, false},
+		"a no-image project":                   {productionBinding{recipeBinding: &domain.RecipeBinding{}}, false, false},
+		"an image project moved to the cordon": {productionBinding{image: image.image, movedMode: domain.ExecutionModeCordoned}, false, false},
+	} {
+		err := (&productionPublicationWorkflow{simulatesWard: tc.simulated}).refuseImageVerification(tc.binding)
+		if errors.Is(err, domain.ErrWardRetired) != tc.refused || (err != nil) != tc.refused {
+			t.Errorf("%s: refusal = %v, want refused %t", name, err, tc.refused)
 		}
 	}
 }
@@ -461,18 +471,7 @@ func TestHandoffStopsOnCausesTheTipDecides(t *testing.T) {
 	task := newReentryTask("project-handoff", reentrySuccessorForTest(
 		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced))
 	tip, merge := strings.Repeat("e", 40), strings.Repeat("f", 40)
-	image, err := domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: "freeside-ai/fixture", RepositoryID: 1,
-		CommitSHA:          strings.Repeat("a", 40),
-		RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("b", 64)),
-		PreparationCommand: []string{"/usr/local/bin/freeside-project-prepare"},
-		BaseImageRef:       domain.ImageRef("127.0.0.1:5100/agent@sha256:" + strings.Repeat("c", 64)),
-		ImageRef:           domain.ImageRef("127.0.0.1:5100/project@sha256:" + strings.Repeat("d", 64)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	refusal := rebuildRefusal{clause: projectimage.RebuildRefusalUnpinnedSource, detail: `"left-pad"`}
+	image := recordedTestImage(t, nil)
 	longPath := fmt.Sprintf("path %q\n%s", "scripts/verify.sh", strings.Repeat("p", 4096))
 	for _, stop := range []struct {
 		name      string
@@ -480,8 +479,9 @@ func TestHandoffStopsOnCausesTheTipDecides(t *testing.T) {
 		firstLine string
 	}{
 		{
-			"rebuild refused", fmt.Errorf("verify: %w", &reentryRebuildRefusal{refusal: refusal}),
-			"Project image rebuild refused: " + refusal.account(),
+			"project image retired",
+			fmt.Errorf("verify: %w", (&productionPublicationWorkflow{}).refuseImageVerification(productionBinding{image: image})),
+			"Verification refused: this work is bound to project image " + string(image.ImageRef) + ", and Freeside retired project images",
 		},
 		{
 			"symlinked entrypoint", fmt.Errorf("clean re-entry verification: %s: %w", longPath, verify.ErrSymlinkEntrypoint),
@@ -499,10 +499,6 @@ func TestHandoffStopsOnCausesTheTipDecides(t *testing.T) {
 			"history unavailable", fmt.Errorf("clean re-entry verification: %w", verify.ErrHistoryUnavailable),
 			"Handoff merge cannot be verified: the head shares more than one merge base with the commit it is verified against, so a verification command cannot be given exactly the head's commits (",
 		},
-		{
-			"unservable tip", fmt.Errorf("verify: %w", image.AdmissibleAt(domain.ProjectImageBaseInputs{CommitSHA: tip}, "")),
-			"Project image cannot serve target tip " + tip + " (",
-		},
 	} {
 		account, stopped := handoffStopAccount(task, tip, merge, image.ImageRef, stop.err)
 		first, _, _ := strings.Cut(account, "\n")
@@ -512,12 +508,7 @@ func TestHandoffStopsOnCausesTheTipDecides(t *testing.T) {
 			t.Errorf("%s: stop = %t, account (%d bytes) = %q", stop.name, stopped, len(account), account)
 		}
 	}
-	if account, _ := handoffStopAccount(task, tip, merge, image.ImageRef,
-		fmt.Errorf("verify: %w", &reentryRebuildRefusal{refusal: refusal})); !strings.Contains(account, string(image.ImageRef)) {
-		t.Errorf("rebuild refusal account does not name the admitted image: %q", account)
-	}
-	pending := productionPublicationRetryableError(fmt.Errorf("no recorded project image serves %s: %w",
-		tip, &ImageUpkeepPendingError{}))
+	pending := productionPublicationRetryableError(errors.New("network down"))
 	for _, cause := range []error{nil, pending, verify.ErrGitPlumbing, failedMergeBaseForTest(), context.Canceled} {
 		if account, stopped := handoffStopAccount(task, tip, merge, image.ImageRef, cause); stopped || account != "" {
 			t.Errorf("%v stopped the handoff with %q; want a hold or a lane error", cause, account)

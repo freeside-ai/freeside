@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -28,7 +27,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/keyedrun"
-	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -98,7 +96,6 @@ type ProductionPublicationConfig struct {
 	ProveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
 	ProveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
 	RebuildProjectImage               *ProjectImageRebuild
-	ImageUpkeepPending                func(ctx context.Context, repositoryID int64) (*domain.ImageUpkeepHold, error)
 	OpenIssues                        *publish.OpenIssueLister
 	ReviewSource                      exec.ReviewSource
 	ReviewLiveTranscripts             ReviewLiveTranscripts
@@ -116,7 +113,6 @@ type ProductionPublicationConfig struct {
 	RecipeReadTimeout         time.Duration
 	HoldRetryInterval         time.Duration
 	Now                       func() time.Time
-	PreparationDigest         domain.Digest
 	AfterVerification         func() error
 	AfterPublication          func() error
 	AfterReady                func() error
@@ -245,8 +241,6 @@ type productionPublicationWorkflow struct {
 	closedPublicationRetry            map[domain.RunID]closedPublicationPace
 	reconcileClosedPublication        func(context.Context, domain.RunID) error
 	holdPace                          observationPace
-	preparationDigest                 domain.Digest
-	imageUpkeepPending                func(context.Context, int64) (*domain.ImageUpkeepHold, error)
 	afterVerification                 func() error
 	afterPublication                  func() error
 	afterReady                        func() error
@@ -372,7 +366,6 @@ func newProductionPublicationWorkflow(
 		proveVerificationAbsent:           cfg.ProveVerificationAbsent,
 		proveVerificationContainersAbsent: cfg.ProveVerificationContainersAbsent,
 		rebuild:                           cfg.RebuildProjectImage,
-		imageUpkeepPending:                cfg.ImageUpkeepPending,
 		openIssues:                        cfg.OpenIssues,
 		remediationPromptPackage:          cfg.RemediationPromptPackageDigest,
 		shadowReviewSource:                cfg.ShadowReviewSource,
@@ -394,7 +387,6 @@ func newProductionPublicationWorkflow(
 		successorObservationPending: make(map[string]int),
 		reviewRetryAfter:            make(map[domain.RunID]time.Time),
 		closedPublicationRetry:      make(map[domain.RunID]closedPublicationPace),
-		preparationDigest:           cmp.Or(cfg.PreparationDigest, projectimage.PreparationDigest()),
 		afterVerification:           cfg.AfterVerification,
 		afterPublication:            cfg.AfterPublication, afterReady: cfg.AfterReady,
 		afterBlocked: cfg.AfterBlocked, afterTerminal: cfg.AfterTerminal,
@@ -695,10 +687,8 @@ func (w *productionPublicationWorkflow) advanceTask(
 	if releaseErr != nil {
 		w.deferHeldTask(task)
 	}
-	if !waitsOnImage(reconcileErr) {
-		if obsErr := w.clearImageUpkeepHold(ctx, task); obsErr != nil {
-			joined = errors.Join(joined, fmt.Errorf("task %q: %w", entry.IdempotencyKey, obsErr))
-		}
+	if obsErr := w.clearImageUpkeepHold(ctx, task); obsErr != nil {
+		joined = errors.Join(joined, fmt.Errorf("task %q: %w", entry.IdempotencyKey, obsErr))
 	}
 	if reconcileErr != nil {
 		if workflowAdvancementFenced(reconcileErr) {
@@ -1103,23 +1093,6 @@ func (b productionBinding) boundRecipe() (domain.Digest, error) {
 		return b.cordonedRecipe, nil
 	}
 	return b.image.RecipeDigest, nil
-}
-
-func requireProjectImageServesBase(
-	ctx context.Context, image domain.ProjectImage, checkoutDir, baseSHA string,
-	preparation domain.Digest,
-) error {
-	if image.CommitSHA == baseSHA {
-		return nil
-	}
-	inputs, err := projectimage.ObserveBaseInputs(ctx, "git", checkoutDir, baseSHA, image.InputLayout())
-	if errors.Is(err, verify.ErrCommitFileUnreadable) {
-		return fmt.Errorf("%w: %w (image %s)", domain.ErrProjectImageIncompatible, err, image.ImageRef)
-	}
-	if err != nil {
-		return fmt.Errorf("observe project-image inputs at base %s: %w", baseSHA, err)
-	}
-	return image.AdmissibleAt(inputs, preparation)
 }
 
 func productionReplayPrecedesCompletion(commitDate, recordedAt time.Time) bool {

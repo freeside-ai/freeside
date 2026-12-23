@@ -216,7 +216,9 @@
 //   - agent_base_upkeep.go keeping the Claude agent base current at the tip
 //     inside image upkeep (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go
-//     candidate image rebuilds and the project-image build gate
+//     image build reservations and the project-image build gate
+//   - production_rebuild_record.go the stored record that names a checkpoint's
+//     rebuilt image
 //   - backup_payloads.go outbox blob extractors read by the backup checkpoint
 //
 // See docs/plan.md §3.2 (interruption budget), §5.3 (execution), §5.4

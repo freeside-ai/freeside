@@ -377,22 +377,6 @@ func (p *productionPublicationHarness) assertHandoffStopEvidence(t *testing.T, t
 	return text
 }
 
-func TestHandoffStopsOnATipTheImageCannotServe(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	p.startAndRecordExport(t)
-	tip, _ := p.advanceBaseBeforePublication(t, "package.json", `{"name":"fixture","private":true,"dependencies":{"upstream":"^1.0.0"}}`+"\n")
-	for range 3 {
-		if _, err := p.reconcileLanes(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p.assertHandoffStopEvidence(t, tip, "Project image cannot serve target tip "+tip+" (")
-	if p.room.runs != 1 {
-		t.Fatalf("unservable handoff verified %d times, want only the run's own", p.room.runs)
-	}
-}
-
 func TestHandoffStopsOnAMergeTheRoomCannotMaterialize(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")
@@ -892,4 +876,27 @@ func TestHandoffAtATipThatAlreadyIsTheHeadBlocksWithoutAMerge(t *testing.T) {
 	if check := p.handoffCheck(t); check.TipSHA != p.replay.HeadSHA || check.Merge != nil {
 		t.Fatalf("handoff check = %#v, want the head sealed as the tip with no merge", check)
 	}
+}
+
+func (p *productionPublicationHarness) blockedEvidenceText(
+	t *testing.T, itemID domain.ItemID,
+) (domain.AttentionItem, string) {
+	t.Helper()
+	blocked, err := p.attention.GetAttentionItem(p.ctx, itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocked.Item.EvidenceSnapshot) != 1 {
+		t.Fatalf("blocked item evidence = %#v, want one artifact", blocked.Item.EvidenceSnapshot)
+	}
+	reader, err := p.blobs.Open(blocked.Item.EvidenceSnapshot[0].Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close() //nolint:errcheck // test read
+	text, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blocked.Item, string(text)
 }

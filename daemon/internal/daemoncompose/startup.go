@@ -519,7 +519,6 @@ func ComposeClaudeWorkflow(
 		ReviewHostInstructions: claudeWiring.reviewHostInstructions,
 		HoldOnly:               cfg.Claude.OperatingMode != domain.ModeUnattended,
 		RebuildProjectImage:    rebuild,
-		ImageUpkeepPending:     upkeeps.pendingResolution,
 		OpenIssues:             claudeWiring.openIssues,
 		NewRoom: func(image domain.ProjectImage, size runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 			return ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)

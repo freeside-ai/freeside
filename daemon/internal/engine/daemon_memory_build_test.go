@@ -15,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -162,55 +161,6 @@ func TestImageUpkeepSkipsARebuildMemoryRefuses(t *testing.T) {
 	if len(h.refusals()) != 0 || len(h.faults) != 0 || len(openBuilds(t, memory)) != 0 {
 		t.Fatalf("refusals = %v, health = %q, open = %+v; want no verdict and no reservation",
 			h.refusals(), h.faults, openBuilds(t, memory))
-	}
-}
-
-type funcBuilder func(context.Context, projectimage.Request) (domain.ProjectImage, error)
-
-func (f funcBuilder) Build(ctx context.Context, request projectimage.Request) (domain.ProjectImage, error) {
-	return f(ctx, request)
-}
-
-func TestPublicationRebuildHoldsTheVerificationReservationThroughTheBuild(t *testing.T) {
-	t.Parallel()
-	for name, failure := range map[string]error{
-		"unproven": fmt.Errorf("stop builder: %w", projectimage.ErrContainerAbsenceUnproven),
-		"proved":   errors.New("registry unreachable"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			rf := newReleaseFixture(t, false)
-			recipe := []byte(upkeepRecipe)
-			image := rebuildTestImage(t, func(input *domain.ProjectImageInput) {
-				input.RecipeDigest = verify.RecipeDigest(recipe)
-			})
-			rf.w.recipeReadTimeout = time.Minute
-			rf.w.newRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
-				return upkeepRoom{recipe: recipe}, nil
-			}
-			var (
-				under      domain.InvocationID
-				heldDuring bool
-			)
-			rf.w.rebuild = &ProjectImageRebuild{Inputs: projectimage.BuildInputs{BaseBuildRef: "freeside-agent-claude:local"}, Builder: funcBuilder(func(ctx context.Context, _ projectimage.Request) (domain.ProjectImage, error) {
-				under, _ = ward.LaunchReservationFrom(ctx)
-				heldDuring = rf.held(t)
-				return domain.ProjectImage{}, failure
-			})}
-			_, refusal, err := rf.w.rebuildProjectImage(t.Context(), rf.task,
-				productionBinding{run: rf.run, image: image}, t.TempDir(), strings.Repeat("b", 40),
-				domain.ProjectImageBaseInputs{})
-			if refusal != nil || !errors.Is(err, errProductionRetryable) {
-				t.Fatalf("rebuild = %+v, %v; want a retryable failure", refusal, err)
-			}
-			if under != rf.task.verificationInvocationID() || !heldDuring {
-				t.Fatalf("build ran under %q, reservation held %t; want the task's verification reservation held",
-					under, heldDuring)
-			}
-			if held := rf.held(t); held != (name == "unproven") {
-				t.Fatalf("held after the build = %t", held)
-			}
-		})
 	}
 }
 

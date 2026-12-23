@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 const failedCheckJob = "daemon / linux (test)"
@@ -271,8 +272,9 @@ func TestCheckFailureBlockedInPlaceHandoffStopsTheCycleOnItsPullRequest(t *testi
 	p := newProductionPublicationHarness(t, "")
 	first := p.publishReady(t)
 	failure := p.failRequiredCheck(t, first, domain.CheckFailureCode, "--- FAIL: TestHandle\nFAIL\n")
-	tip := p.advanceBase(t, "package.json", `{"name":"fixture","private":true,"dependencies":{"upstream":"^1.0.0"}}`+"\n")
+	tip := p.advanceBase(t, "UPSTREAM.md", "upstream change\n")
 	p.audit.AuditedCommitSHA = tip
+	p.room.runErr = fmt.Errorf("compare materialized workspace: %w", verify.ErrWorkspaceMismatch)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	if !p.startCheckFailure(t, first.ID, failure) {
 		t.Fatal("a code failure started no cycle")
@@ -644,7 +646,7 @@ func TestInPlaceHandoffThatBlocksStopsTheCycleOnItsPullRequest(t *testing.T) {
 	maintainer := externalMaintainer()
 	p.listExternalReviewers(t, maintainer)
 	head := p.pushToPullRequest(t, "REWORK.md", "the lander's rework\n")
-	tip := p.advanceBase(t, "package.json", `{"name":"fixture","private":true,"dependencies":{"upstream":"^1.0.0"}}`+"\n")
+	tip := p.advanceBase(t, "UPSTREAM.md", "upstream change\n")
 	p.audit.AuditedCommitSHA = tip
 	comment, started := p.handBack(t, first, 1, maintainer, head, p.baseSHA, "the rebase broke the build")
 	if !started {
@@ -653,6 +655,9 @@ func TestInPlaceHandoffThatBlocksStopsTheCycleOnItsPullRequest(t *testing.T) {
 	p.recordReviews(t)
 	p.scriptCleanReview(2, p.baseSHA, head)
 	scriptAdjudication(t, driver, declineVerdict(comment.ID))
+	p.failHandoffVerification(t, func(room *productionRoom) {
+		room.runErr = fmt.Errorf("compare materialized workspace: %w", verify.ErrWorkspaceMismatch)
+	})
 	result, err := p.reconcileLanes()
 	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 {
 		t.Fatalf("blocked in-place handoff = %#v, %v", result, err)

@@ -651,51 +651,6 @@ func TestImageUpkeepYieldsToAPointerAnotherPassMoved(t *testing.T) {
 	}
 }
 
-func TestImageUpkeepAndPublicationNeverBuildTogether(t *testing.T) {
-	t.Parallel()
-	repo := newUpkeepRepo(t)
-	built := repo.npmBase()
-	st := openUpkeepStore(t)
-	h := newUpkeepHarness(t, st, repo, "")
-	pointed := upkeepImage(t, built, nil)
-	h.seed(pointed)
-	tip := repo.commit(map[string]string{"src/index.js": "export const a = 1;\n"})
-	head, err := projectimage.ObserveBaseInputs(t.Context(), "git", repo.dir, tip,
-		domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lane := &productionPublicationWorkflow{
-		store: st, rebuild: h.upkeep.Rebuild, preparationDigest: projectimage.PreparationDigest(),
-	}
-	publish := func() (domain.ProjectImage, error) {
-		image, refusal, err := lane.rebuildUnderGate(t.Context(), productionPublicationTask{},
-			productionBinding{image: pointed}, repo.dir, tip, head)
-		if refusal != nil {
-			t.Fatalf("publication refused: %+v", refusal)
-		}
-		return image, err
-	}
-	var busy error
-	h.builder.during = func() { _, busy = publish() }
-
-	if err := h.upkeep.RunAll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if !errors.Is(busy, ErrProjectImageBuilderBusy) || !errors.Is(busy, errProductionRetryable) {
-		t.Fatalf("publication during an upkeep build = %v, want a retryable busy builder", busy)
-	}
-	h.builder.during = nil
-	reused, err := publish()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(h.builder.requests) != 1 || reused.ID != h.pointer().ID {
-		t.Fatalf("builds = %d, publication bound %s; want upkeep's one image reused",
-			len(h.builder.requests), reused.ImageRef)
-	}
-}
-
 func TestImageUpkeepBoundsAStuckBuildAsAHostFault(t *testing.T) {
 	t.Parallel()
 	repo := newUpkeepRepo(t)

@@ -126,7 +126,7 @@ func TestCordonedVerificationUsesDefaultBranchRecipeOverPinnedAndImageDigests(t 
 	t.Run("moved-to-cordoned project", func(t *testing.T) {
 		t.Parallel()
 		files := map[string]string{
-			"package.json": rebuildBasePackageJSON, "package-lock.json": rebuildBasePackageLock,
+			"package.json": dependencyBasePackageJSON, "package-lock.json": dependencyBasePackageLock,
 			verify.DefaultRecipePath: string(defaultRecipe),
 		}
 		p := newProductionPublicationHarnessFromBase(t, newPublicationHarnessWithBaseFiles(t, stalePinned, files), "", nil, nil, nil)
@@ -157,7 +157,7 @@ func TestCordonedVerificationUsesDefaultBranchRecipeOverPinnedAndImageDigests(t 
 		storeImageProjectAuthority(t, p, true)
 		p.workflow = p.newEngineWithApprovedRecipes(t, productionCrashSeams{}, true, map[domain.Digest]bool{staleDigest: true})
 		p.publishReady(t)
-		assertNoWardVerification(t, p, port, &recordingImageBuilder{p: p})
+		assertNoWardVerification(t, p, port)
 		cmds := port.commands()
 		if len(cmds) != 1 || !slices.Equal(cmds[0], []string{"/usr/bin/echo", "from-default-branch"}) {
 			t.Fatalf("ran commands %v, want default-branch recipe command", cmds)

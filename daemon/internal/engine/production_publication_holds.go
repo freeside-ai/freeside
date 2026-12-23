@@ -225,31 +225,12 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 			return recordRunHold(ctx, tx, task.RunID, invocationID, reason, holdDetailFor(err), w.now().UTC())
 		}))
 	}
-	var pending *ImageUpkeepPendingError
-	upkeep := errors.As(err, &pending)
-	if !upkeep && !errors.Is(err, ErrProjectImageBuilderBusy) {
-		var noticeErr error
-		if refused, quarantined := hostSlotsQuarantined(err); quarantined && ctx.Err() == nil {
-			noticeErr = recordProductionQuarantine(ctx, w.store, w.attention, hostSlotsQuarantinedPrefix,
-				task.RunID, task.ProjectID, hostSlotsQuarantinedReason(refused))
-		}
-		return errors.Join(noticeErr, w.recordPublicationEnvironmentHold(ctx, task))
+	var noticeErr error
+	if refused, quarantined := hostSlotsQuarantined(err); quarantined && ctx.Err() == nil {
+		noticeErr = recordProductionQuarantine(ctx, w.store, w.attention, hostSlotsQuarantinedPrefix,
+			task.RunID, task.ProjectID, hostSlotsQuarantinedReason(refused))
 	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	hold := domain.ImageUpkeepHold{Pending: domain.ImageUpkeepPendingRebuild}
-	if upkeep {
-		hold = pending.Hold
-	}
-	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
-		return recordRunHold(ctx, tx, task.RunID, task.PublicationID,
-			domain.HoldImageUpkeepPending, holdDetail{imageUpkeep: &hold}, w.now().UTC())
-	}); err != nil {
-		return err
-	}
-	w.holdPace.forget(imageUpkeepClearKey(task))
-	return nil
+	return errors.Join(noticeErr, w.recordPublicationEnvironmentHold(ctx, task))
 }
 
 func imageUpkeepClearKey(task productionPublicationTask) string {
@@ -270,11 +251,6 @@ func (w *productionPublicationWorkflow) clearImageUpkeepHold(
 		return err
 	}
 	return nil
-}
-
-func waitsOnImage(err error) bool {
-	return productionPublicationRetryableFailure(err) &&
-		(errors.Is(err, ErrImageUpkeepPending) || errors.Is(err, ErrProjectImageBuilderBusy))
 }
 
 const publicationAttemptPaceState = "attempt-accepted"

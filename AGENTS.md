@@ -718,7 +718,8 @@ lists only the names resolved against it. Entries are relative to
   (decides which egress a recorded specification or discussion admission
   may start under, for its runner class), `internal/engine/ward_retirement.go`
   (refuses a launch that resolves to a retired class, a stored admission
-  that never started among them), `internal/domain/capability.go`,
+  that never started among them, and a verification bound to a project
+  image), `internal/domain/capability.go`,
   `internal/domain/execution.go` (`RequiredCapabilities`, the per-class
   unattended minimum), `internal/domain/conformance.go`
   (`ProvableCapabilities`, the class ceiling the store refuses over-claims
@@ -945,8 +946,8 @@ lists only the names resolved against it. Entries are relative to
   that hands the failed jobs' log excerpts to a remediator),
   `internal/engine/production_handoff.go` (verifies
   the merge into a moved tip and decides whether the handoff may publish),
-  `internal/engine/production_rebuild.go` (binds the image that verifies a
-  candidate and writes a refused rebuild's failed verification),
+  `internal/engine/production_rebuild_record.go` (resolves the rebuilt image
+  a stored record binds a candidate to),
   `internal/engine/publication_closure*.go` (the
   source-issue closure gate), `internal/engine/publication_render_v2.go`
   (screens agent prose before it reaches GitHub),

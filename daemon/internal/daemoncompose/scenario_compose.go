@@ -296,7 +296,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			ReviewHostInstructions:          engine.ReviewHostInstructions{},
 			HoldOnly:                        false,
 			RebuildProjectImage:             nil,
-			ImageUpkeepPending:              nil,
 			Now:                             now,
 			TransitionHook:                  sc.PublicationTransitionHook,
 			NewRoom: func(image domain.ProjectImage, _ runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
