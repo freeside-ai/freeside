@@ -285,6 +285,105 @@ func TestCodexReviewWithAnUnprovenToolClosureStagesNothing(t *testing.T) {
 	}
 }
 
+const (
+	codexCommandDeclarations = `{"type":"function","name":"exec_command","description":"d","strict":false,"parameters":{}},` +
+		`{"type":"function","name":"write_stdin","description":"d","strict":false,"parameters":{}}`
+	codexUserDeclaration = `{"type":"namespace","name":"message_user","description":"d","tools":[` +
+		`{"type":"function","name":"request_user_input","description":"d","strict":false,"parameters":{}}]}`
+	codexApprovedTopLevel  = codexCommandDeclarations + "," + codexUserDeclaration
+	codexApprovedNested    = `{"type":"namespace","name":"functions","description":"","tools":[` + codexCommandDeclarations + `]},` + codexUserDeclaration
+	codexCollaborationTool = `{"type":"namespace","name":"collaboration","description":"d","tools":[` +
+		`{"type":"function","name":"spawn_agent","description":"d","strict":false,"parameters":{}}]}`
+)
+
+func codexRequestBody(topLevel, nested, output string) string {
+	tools, input := "", []string{}
+	if topLevel != "" {
+		tools = `"tools":[` + topLevel + `],`
+	}
+	if nested != "" {
+		input = append(input, `{"type":"additional_tools","id":"a","role":"developer","tools":[`+nested+`]}`)
+	}
+	input = append(input, `{"type":"message","role":"user","content":[{"type":"input_text","text":"{\"type\":\"additional_tools\",\"tools\":[]}"}]}`)
+	if output != "" {
+		input = append(input,
+			`{"type":"function_call","name":"exec_command","call_id":"call0","arguments":"{}"}`,
+			`{"type":"function_call_output","call_id":"call0","output":`+strconv.Quote(output)+`}`)
+	}
+	return `{"model":"gpt-fixture",` + tools + `"tool_choice":"auto","input":[` + strings.Join(input, ",") + `]}`
+}
+
+func codexClosureVerdict(first, second string) error {
+	const token, nonce = "inert-token", "inert-nonce"
+	s := &codexStandIn{requests: []codexStandInRequest{
+		{Authorization: "Bearer " + token, Body: []byte(first)},
+		{Authorization: "Bearer " + token, Body: []byte(second)},
+	}}
+	return s.verdict(token, nonce)
+}
+
+func TestTheClosureVerdictReadsEveryToolOfferOfEveryRequest(t *testing.T) {
+	t.Parallel()
+	const ran = "inert-nonce"
+	for name, body := range map[string][2]string{
+		"offered at the top level": {codexRequestBody(codexApprovedTopLevel, "", ""), codexRequestBody(codexApprovedTopLevel, "", ran)},
+		"offered in the input":     {codexRequestBody("", codexApprovedNested, ""), codexRequestBody("", codexApprovedNested, ran)},
+	} {
+		if err := codexClosureVerdict(body[0], body[1]); err != nil {
+			t.Errorf("%s: the approved tools were refused: %v", name, err)
+		}
+	}
+	approved := codexRequestBody(codexApprovedTopLevel, "", "")
+	beside := func(nested string) string { return codexRequestBody(codexApprovedTopLevel, nested, ran) }
+	for name, tc := range map[string]struct{ second, want string }{
+		"a collaboration namespace in the input": {beside(codexCollaborationTool), `offered the tool "collaboration.spawn_agent"`},
+		"an unapproved member of an approved namespace": {
+			beside(`{"type":"namespace","name":"message_user","tools":[{"type":"function","name":"send_file"}]}`), `"message_user.send_file"`,
+		},
+		"an approved name in an unapproved namespace": {
+			beside(`{"type":"namespace","name":"elsewhere","tools":[{"type":"function","name":"exec_command"}]}`), `"elsewhere.exec_command"`,
+		},
+		"a code mode tool":            {beside(`{"type":"custom","name":"exec"}`), `offered "exec" as the unknown kind "custom"`},
+		"one tool in both containers": {beside(codexApprovedNested), `offered the tool "exec_command" twice`},
+		"a namespace in a namespace": {
+			beside(`{"type":"namespace","name":"functions","tools":[` + codexCollaborationTool + `]}`), `the unknown kind "namespace"`,
+		},
+		"a namespace with no members":   {beside(`{"type":"namespace","name":"functions"}`), "named no tools"},
+		"a function with members":       {beside(`{"type":"function","name":"write_stdin","tools":[]}`), "declared tools of its own"},
+		"a declaration's unknown field": {beside(`{"type":"function","name":"write_stdin","members":[]}`), "unreadable model request"},
+		"an input item of an unknown kind": {
+			strings.Replace(beside(codexCollaborationTool), `"additional_tools"`, `"more_tools"`, 1), `the unknown kind "more_tools"`,
+		},
+		"a message that declares tools": {
+			strings.Replace(beside(codexCollaborationTool), `"additional_tools"`, `"message"`, 1), "a message declared tools",
+		},
+		"an unknown request field": {
+			strings.Replace(beside(""), `"tool_choice"`, `"more_tools":[],"tool_choice"`, 1), "unreadable model request",
+		},
+		"a message part that declares tools": {
+			strings.Replace(beside(""), `"type":"input_text"`, `"tools":[],"type":"input_text"`, 1), "unreadable model request",
+		},
+		"a declaration's unknown sibling": {
+			strings.Replace(beside(codexApprovedNested), `"role":"developer"`, `"more_tools":[]`, 1), "unreadable model request",
+		},
+		"metadata that declares tools": {
+			strings.Replace(beside(""), `"tool_choice"`, `"client_metadata":{"tools":[]},"tool_choice"`, 1), "unreadable model request",
+		},
+		"a tool choice that declares tools": {
+			strings.Replace(beside(""), `"tool_choice":"auto"`, `"tool_choice":{"type":"web_search"}`, 1), "unreadable model request",
+		},
+		"a forced tool choice": {
+			strings.Replace(beside(""), `"tool_choice":"auto"`, `"tool_choice":"required"`, 1), `the unknown tool choice "required"`,
+		},
+		"no command tool":           {codexRequestBody(codexUserDeclaration, "", ran), "offered no command tool"},
+		"a command that didn't run": {codexRequestBody(codexApprovedTopLevel, "", "refused"), "command did not run"},
+	} {
+		if err := codexClosureVerdict(approved, tc.second); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: verdict = %v, want a refusal naming %s", name, err, tc.want)
+		}
+	}
+}
+
 func TestTheSealedModelListClosesEveryModelsFileTools(t *testing.T) {
 	t.Parallel()
 	sealed, err := sealCodexCatalog([]byte(fixtureCodexModels))

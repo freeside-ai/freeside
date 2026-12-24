@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 const (
@@ -51,7 +53,7 @@ func startCodexStandIn(command string) (*codexStandIn, error) {
 func (s *codexStandIn) close() { _ = s.server.Close() }
 
 func (s *codexStandIn) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/responses") {
+	if r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
 	}
@@ -74,6 +76,10 @@ func (s *codexStandIn) serve(w http.ResponseWriter, r *http.Request) {
 			"type": "function_call", "name": "exec_command", "id": "fc0", "call_id": "call0", "arguments": string(arguments),
 		}
 	}
+	writeCodexTurn(w, step, item)
+}
+
+func writeCodexTurn(w http.ResponseWriter, step int, item map[string]any) {
 	id := fmt.Sprintf("r%d", step)
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, ev := range []struct {
@@ -108,16 +114,19 @@ func (s *codexStandIn) verdict(token, nonce string) error {
 		if bytes.Contains(req.Body, []byte(token)) {
 			return fmt.Errorf("model request %d carried the staged access token in its body", i)
 		}
-		offered, err := codexOfferedToolNames(req.Body)
+		offered, err := codexOfferedTools(req.Body)
 		if err != nil {
 			return fmt.Errorf("model request %d: %w", i, err)
 		}
-		for _, name := range offered {
-			if !slices.Contains(codexOfferedTools, name) {
+		for at, name := range offered {
+			if !slices.Contains(codexApprovedTools, name) {
 				return fmt.Errorf("model request %d offered the tool %q", i, name)
 			}
+			if slices.Contains(offered[:at], name) {
+				return fmt.Errorf("model request %d offered the tool %q twice", i, name)
+			}
 		}
-		if !slices.Contains(offered, "exec_command") {
+		if !slices.Contains(offered, codexCommandTool) {
 			return fmt.Errorf("model request %d offered no command tool", i)
 		}
 	}
@@ -153,25 +162,104 @@ func codexCommandOutput(body []byte) (string, error) {
 	return outputs[0], nil
 }
 
-func codexOfferedToolNames(body []byte) ([]string, error) {
-	var req struct {
-		Tools []struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
+type codexModelRequest struct {
+	ClientMetadata    map[string]string `json:"client_metadata"`
+	Include           json.RawMessage   `json:"include"`
+	Input             []codexInputItem  `json:"input"`
+	Model             json.RawMessage   `json:"model"`
+	ParallelToolCalls json.RawMessage   `json:"parallel_tool_calls"`
+	PromptCacheKey    json.RawMessage   `json:"prompt_cache_key"`
+	Reasoning         json.RawMessage   `json:"reasoning"`
+	Store             json.RawMessage   `json:"store"`
+	Stream            json.RawMessage   `json:"stream"`
+	Text              json.RawMessage   `json:"text"`
+	ToolChoice        string            `json:"tool_choice"`
+	Tools             []codexToolOffer  `json:"tools"`
+}
+
+type codexInputItem struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Role    string `json:"role"`
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Name      string           `json:"name"`
+	CallID    string           `json:"call_id"`
+	Arguments string           `json:"arguments"`
+	Output    string           `json:"output"`
+	Tools     []codexToolOffer `json:"tools"`
+}
+
+type codexToolOffer struct {
+	Type        string           `json:"type"`
+	Name        string           `json:"name"`
+	Description json.RawMessage  `json:"description"`
+	Strict      json.RawMessage  `json:"strict"`
+	Parameters  json.RawMessage  `json:"parameters"`
+	Format      json.RawMessage  `json:"format"`
+	Tools       []codexToolOffer `json:"tools"`
+}
+
+func codexOfferedTools(body []byte) ([]string, error) {
+	var req codexModelRequest
+	if err := strictjson.Decode(body, &req, strictjson.RejectInvalidUTF8, maxStandInRequest); err != nil {
 		return nil, fmt.Errorf("unreadable model request: %w", err)
 	}
-	names := make([]string, 0, len(req.Tools))
-	for _, tool := range req.Tools {
-		name := tool.Name
-		if name == "" {
-			name = "type:" + tool.Type
+	if req.ToolChoice != "auto" {
+		return nil, fmt.Errorf("the unknown tool choice %q", req.ToolChoice)
+	}
+	offers := req.Tools
+	for i, item := range req.Input {
+		switch item.Type {
+		case "message", "function_call", "function_call_output":
+			if item.Tools != nil {
+				return nil, fmt.Errorf("input item %d: a %s declared tools", i, item.Type)
+			}
+		case "additional_tools":
+			if len(item.Tools) == 0 {
+				return nil, fmt.Errorf("input item %d: a tool declaration named no tools", i)
+			}
+			offers = append(offers, item.Tools...)
+		default:
+			return nil, fmt.Errorf("input item %d: the unknown kind %q", i, item.Type)
 		}
-		names = append(names, name)
+	}
+	return codexToolNames(offers)
+}
+
+func codexToolNames(offers []codexToolOffer) ([]string, error) {
+	var names []string
+	for _, offer := range offers {
+		switch offer.Type {
+		case "function":
+			if offer.Tools != nil {
+				return nil, fmt.Errorf("the function %q declared tools of its own", offer.Name)
+			}
+			names = append(names, offer.Name)
+		case "namespace":
+			if len(offer.Tools) == 0 {
+				return nil, fmt.Errorf("the namespace %q named no tools", offer.Name)
+			}
+			for _, member := range offer.Tools {
+				if member.Type != "function" || member.Tools != nil {
+					return nil, fmt.Errorf("offered %q in %q as the unknown kind %q", member.Name, offer.Name, member.Type)
+				}
+				names = append(names, codexMemberName(offer.Name, member.Name))
+			}
+		default:
+			return nil, fmt.Errorf("offered %q as the unknown kind %q", offer.Name, offer.Type)
+		}
 	}
 	return names, nil
+}
+
+func codexMemberName(namespace, name string) string {
+	if namespace == "functions" {
+		return name
+	}
+	return namespace + "." + name
 }
 
 func inertCodexSnapshot(nonce string, now time.Time) (body []byte, token string, err error) {
