@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -185,7 +186,9 @@ func TestBlobStoreHasRemembersPresentDigestsAndRechecksAbsentOnes(t *testing.T) 
 	const workers = 8
 	sharedBlob := []byte("concurrent-shared")
 	sharedDigest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(sharedBlob)))
-	errCh := make(chan error, workers*3)
+	batchSharedBlob := []byte("concurrent-batch-shared")
+	batchSharedDigest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(batchSharedBlob)))
+	errCh := make(chan error, workers*5)
 	var wg sync.WaitGroup
 	for i := range workers {
 		wg.Add(1)
@@ -193,6 +196,8 @@ func TestBlobStoreHasRemembersPresentDigestsAndRechecksAbsentOnes(t *testing.T) 
 			defer wg.Done()
 			ownBlob := fmt.Appendf(nil, "concurrent-worker-%d", id)
 			ownDigest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(ownBlob)))
+			batchOwnBlob := fmt.Appendf(nil, "concurrent-batch-worker-%d", id)
+			batchOwnDigest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(batchOwnBlob)))
 			if _, err := store.Put(ownDigest, bytes.NewReader(ownBlob)); err != nil {
 				errCh <- fmt.Errorf("worker %d Put own: %w", id, err)
 				return
@@ -201,7 +206,19 @@ func TestBlobStoreHasRemembersPresentDigestsAndRechecksAbsentOnes(t *testing.T) 
 				errCh <- fmt.Errorf("worker %d Put shared: %w", id, err)
 				return
 			}
-			for _, d := range []domain.Digest{ownDigest, sharedDigest, digestA, digestB, digestC} {
+			if err := store.PutBatch(func(put func(domain.Digest, io.Reader) (bool, error)) error {
+				if _, err := put(batchOwnDigest, bytes.NewReader(batchOwnBlob)); err != nil {
+					return err
+				}
+				if _, err := put(batchSharedDigest, bytes.NewReader(batchSharedBlob)); err != nil {
+					return err
+				}
+				return nil
+			}); err != nil {
+				errCh <- fmt.Errorf("worker %d PutBatch: %w", id, err)
+				return
+			}
+			for _, d := range []domain.Digest{ownDigest, sharedDigest, batchOwnDigest, batchSharedDigest, digestA, digestB, digestC} {
 				if _, err := store.Has(d); err != nil {
 					errCh <- fmt.Errorf("worker %d Has %s: %w", id, d, err)
 					return

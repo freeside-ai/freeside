@@ -818,28 +818,40 @@ func (d *Driver) persistReleasedMaterial(
 }
 
 func (d *Driver) persistRepositoryBlobs(ctx context.Context, out exportOutcome) error {
-	for _, entry := range out.manifest.Entries {
-		if entry.Kind != export.EntryRegular || entry.BlobOmitted {
-			continue
-		}
-		if entry.Digest == nil {
-			return fmt.Errorf("persist repository blob for %q: manifest content is unavailable: %w",
-				entry.Path, errReleasedContentMissing)
-		}
-		digest := domain.Digest(*entry.Digest)
-		hexDigits, ok := contentaddr.Parse(string(digest))
-		if !ok {
-			return fmt.Errorf("persist repository blob for %q: digest %q is not canonical", entry.Path, digest)
-		}
-		body, err := readDigestedFile(filepath.Join(out.dir, "blobs", "sha256", hexDigits), digest)
-		if err != nil {
-			return fmt.Errorf("persist repository blob for %q: %w", entry.Path, err)
-		}
-		if err := d.artifacts.PutBlob(ctx, digest, body); err != nil {
-			return fmt.Errorf("persist repository blob for %q: %w", entry.Path, err)
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return nil
+	return d.artifacts.PutBlobBatch(ctx, func(put func(domain.Digest, io.Reader) error) error {
+		seen := make(map[domain.Digest]struct{}, len(out.manifest.Entries))
+		for _, entry := range out.manifest.Entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if entry.Kind != export.EntryRegular || entry.BlobOmitted {
+				continue
+			}
+			if entry.Digest == nil {
+				return fmt.Errorf("persist repository blob for %q: manifest content is unavailable: %w",
+					entry.Path, errReleasedContentMissing)
+			}
+			digest := domain.Digest(*entry.Digest)
+			hexDigits, ok := contentaddr.Parse(string(digest))
+			if !ok {
+				return fmt.Errorf("persist repository blob for %q: digest %q is not canonical", entry.Path, digest)
+			}
+			if _, dup := seen[digest]; dup {
+				continue
+			}
+			seen[digest] = struct{}{}
+			blobPath := filepath.Join(out.dir, "blobs", "sha256", hexDigits)
+			if err := streamDigestedFile(blobPath, digest, func(r io.Reader) error {
+				return put(digest, r)
+			}); err != nil {
+				return fmt.Errorf("persist repository blob for %q: %w", entry.Path, err)
+			}
+		}
+		return nil
+	})
 }
 
 func (d *Driver) persistCommitPlan(
@@ -1066,6 +1078,26 @@ func readDigestedFile(path string, digest domain.Digest) ([]byte, error) {
 		return nil, fmt.Errorf("%s hashes to %s, record names %s", filepath.Base(path), got, digest)
 	}
 	return body, nil
+}
+
+func streamDigestedFile(path string, digest domain.Digest, consume func(io.Reader) error) error {
+	f, err := os.Open(path) //nolint:gosec // G304: gate-released export path this driver just received
+	if err != nil {
+		return fmt.Errorf("read %s: %w", filepath.Base(path), releasedReadError(err))
+	}
+	defer func() { _ = f.Close() }()
+
+	h := sha256.New()
+	if err := consume(io.TeeReader(f, h)); err != nil {
+		return err
+	}
+	if _, err := io.Copy(h, f); err != nil {
+		return fmt.Errorf("read %s: %w", filepath.Base(path), releasedReadError(err))
+	}
+	if got := domain.Digest(contentaddr.Format(h.Sum(nil))); got != digest {
+		return fmt.Errorf("%s hashes to %s, record names %s", filepath.Base(path), got, digest)
+	}
+	return nil
 }
 
 func releasedReadError(err error) error {

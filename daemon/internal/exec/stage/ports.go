@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -300,6 +301,7 @@ type AdmissionAuthority interface {
 
 type Artifacts interface {
 	PutBlob(ctx context.Context, digest domain.Digest, body []byte) error
+	PutBlobBatch(ctx context.Context, visit func(put func(domain.Digest, io.Reader) error) error) error
 	RecordClaims(ctx context.Context, id domain.InvocationID, claims []domain.AgentClaim) error
 	LookupClaims(ctx context.Context, id domain.InvocationID) (claims []domain.AgentClaim, found bool, err error)
 }

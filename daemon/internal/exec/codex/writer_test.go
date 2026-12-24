@@ -1189,6 +1189,16 @@ type stubStageArtifacts struct {
 
 func (a *stubStageArtifacts) PutBlob(context.Context, domain.Digest, []byte) error { return nil }
 
+func (a *stubStageArtifacts) PutBlobBatch(
+	_ context.Context,
+	visit func(put func(domain.Digest, io.Reader) error) error,
+) error {
+	return visit(func(_ domain.Digest, r io.Reader) error {
+		_, err := io.Copy(io.Discard, r)
+		return err
+	})
+}
+
 func (a *stubStageArtifacts) RecordClaims(_ context.Context, id domain.InvocationID, claims []domain.AgentClaim) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

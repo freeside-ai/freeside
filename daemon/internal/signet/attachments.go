@@ -20,6 +20,7 @@ import (
 type BlobStore struct {
 	dir     string
 	present sync.Map
+	durable sync.Map
 }
 
 var ErrDigestMismatch = errors.New("attachment body does not hash to the path digest")
@@ -98,6 +99,12 @@ func (b *BlobStore) Put(digest domain.Digest, r io.Reader) (created bool, err er
 	return b.put(digest, r, nil)
 }
 
+func (b *BlobStore) PutBatch(
+	fn func(put func(domain.Digest, io.Reader) (bool, error)) error,
+) error {
+	return b.putBatch(fn, nil)
+}
+
 func (s *Service) PutStageInput(
 	ctx context.Context, digest domain.Digest, body []byte,
 ) error {
@@ -130,46 +137,110 @@ func (b *BlobStore) put(
 	r io.Reader,
 	syncDir func(string) error,
 ) (created bool, err error) {
-	path, err := b.blobPath(digest)
+	err = b.putBatch(func(put func(domain.Digest, io.Reader) (bool, error)) error {
+		var putErr error
+		created, putErr = put(digest, r)
+		return putErr
+	}, syncDir)
 	if err != nil {
 		return false, err
 	}
+	return created, nil
+}
 
-	tmp, err := atomicfile.Create(b.dir, "tmp-*")
-	if err != nil {
-		return false, fmt.Errorf("attachment %q: %w", digest, err)
-	}
-	defer func() { _ = tmp.Abort() }()
+func (b *BlobStore) putBatch(
+	fn func(put func(domain.Digest, io.Reader) (bool, error)) error,
+	syncDir func(string) error,
+) error {
+	var needsDirSync bool
+	var publishedAny bool
+	var newlyDurable []domain.Digest
 
-	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, hasher), r); err != nil {
-		return false, fmt.Errorf("attachment %q: %w", digest, err)
-	}
-	if got := contentaddr.Format(hasher.Sum(nil)); got != string(digest) {
-		return false, fmt.Errorf("attachment %q: body hashes to %q: %w", digest, got, ErrDigestMismatch)
-	}
+	put := func(digest domain.Digest, r io.Reader) (bool, error) {
+		path, err := b.blobPath(digest)
+		if err != nil {
+			return false, err
+		}
 
-	if _, err := os.Stat(path); err == nil {
-		if err := b.syncDirectory(syncDir); err != nil {
+		if _, err := os.Stat(path); err == nil {
+			if err := verifyReaderDigest(digest, r); err != nil {
+				return false, err
+			}
+			if _, ok := b.durable.Load(digest); !ok {
+				needsDirSync = true
+				newlyDurable = append(newlyDurable, digest)
+			}
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return false, fmt.Errorf("attachment %q: %w", digest, err)
 		}
-		b.present.Store(digest, struct{}{})
-		return false, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("attachment %q: %w", digest, err)
+
+		tmp, err := atomicfile.Create(b.dir, "tmp-*")
+		if err != nil {
+			return false, fmt.Errorf("attachment %q: %w", digest, err)
+		}
+		defer func() { _ = tmp.Abort() }()
+
+		hasher := sha256.New()
+		if _, err := io.Copy(io.MultiWriter(tmp, hasher), r); err != nil {
+			return false, fmt.Errorf("attachment %q: %w", digest, err)
+		}
+		if got := contentaddr.Format(hasher.Sum(nil)); got != string(digest) {
+			return false, fmt.Errorf("attachment %q: body hashes to %q: %w", digest, got, ErrDigestMismatch)
+		}
+
+		if _, err := os.Stat(path); err == nil {
+			if _, ok := b.durable.Load(digest); !ok {
+				needsDirSync = true
+				newlyDurable = append(newlyDurable, digest)
+			}
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("attachment %q: %w", digest, err)
+		}
+
+		if err := tmp.CommitWithSync(path, skipBatchDirSync); err != nil {
+			return false, fmt.Errorf("attachment %q: %w", digest, err)
+		}
+		publishedAny = true
+		needsDirSync = true
+		newlyDurable = append(newlyDurable, digest)
+		return true, nil
 	}
 
-	var commitErr error
-	if syncDir == nil {
-		commitErr = tmp.Commit(path)
-	} else {
-		commitErr = tmp.CommitWithSync(path, syncDir)
+	if err := fn(put); err != nil {
+		if publishedAny {
+			if syncErr := b.syncDirectory(syncDir); syncErr != nil {
+				return errors.Join(err, fmt.Errorf("sync attachment directory: %w", syncErr))
+			}
+		}
+		return err
 	}
-	if commitErr != nil {
-		return false, fmt.Errorf("attachment %q: %w", digest, commitErr)
+	if needsDirSync {
+		if err := b.syncDirectory(syncDir); err != nil {
+			return fmt.Errorf("sync attachment directory: %w", err)
+		}
+		for _, digest := range newlyDurable {
+			b.durable.Store(digest, struct{}{})
+			b.present.Store(digest, struct{}{})
+		}
 	}
-	b.present.Store(digest, struct{}{})
-	return true, nil
+	return nil
+}
+
+func verifyReaderDigest(digest domain.Digest, r io.Reader) error {
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, r); err != nil {
+		return fmt.Errorf("attachment %q: %w", digest, err)
+	}
+	if got := contentaddr.Format(hasher.Sum(nil)); got != string(digest) {
+		return fmt.Errorf("attachment %q: body hashes to %q: %w", digest, got, ErrDigestMismatch)
+	}
+	return nil
+}
+
+func skipBatchDirSync(string) error {
+	return nil
 }
 
 func (b *BlobStore) syncDirectory(syncDir func(string) error) error {

@@ -478,6 +478,29 @@ func (a artifactStore) PutBlob(_ context.Context, digest domain.Digest, body []b
 	return nil
 }
 
+func (a artifactStore) PutBlobBatch(
+	ctx context.Context,
+	visit func(put func(domain.Digest, io.Reader) error) error,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := a.blobs.PutBatch(func(put func(domain.Digest, io.Reader) (bool, error)) error {
+		return visit(func(digest domain.Digest, r io.Reader) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if _, err := put(digest, r); err != nil {
+				return err
+			}
+			return nil
+		})
+	}); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
 func (a artifactStore) RecordClaims(
 	ctx context.Context, id domain.InvocationID, claims []domain.AgentClaim,
 ) error {

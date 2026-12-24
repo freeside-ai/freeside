@@ -104,7 +104,12 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	}
 	opts := export.DefaultOptions()
 	opts.RefuseLinkedFiles = true
-	manifest, err := export.Export(root.FS(), l.export, opts)
+	opts.SkipBlobSync = true
+	exportWorkspace := b.exportWorkspace
+	if exportWorkspace == nil {
+		exportWorkspace = export.Export
+	}
+	manifest, err := exportWorkspace(root.FS(), l.export, opts)
 	if err != nil {
 		return ExportResult{}, fmt.Errorf("cordon: export %s: %w", req.RunID, err)
 	}
@@ -127,7 +132,11 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if err := ScanExportDir(ctx, res); err != nil {
 		return ExportResult{}, err
 	}
-	if err := SyncTree(l.export); err != nil {
+	syncExportTree := b.syncExportTree
+	if syncExportTree == nil {
+		syncExportTree = SyncTree
+	}
+	if err := syncExportTree(l.export); err != nil {
 		return ExportResult{}, fmt.Errorf("cordon: make the export durable: %w", err)
 	}
 	rec := exportRecord{
