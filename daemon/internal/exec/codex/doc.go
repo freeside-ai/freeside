@@ -31,4 +31,10 @@
 // chatgpt_base_url set it goes to chatgpt.com directly. When that request
 // fails it answers model/list from its built-in list without an error, so the
 // relay refuses the session unless the provider answered 200.
+//
+// Each usage read and model list stages its access snapshot in its own
+// directory under ScratchParent and holds an flock on that directory until the
+// directory is gone. The kernel drops the lock when the daemon dies, and the
+// CLI never inherits it, so an unlocked directory has no live read.
+// RecoverUsageSnapshots removes those directories at the daemon's start.
 package codex

@@ -24,7 +24,10 @@ func TestPinnedUsageLoopback(t *testing.T) {
 	if cli == "" {
 		t.Skip("opt in with a pinned host CLI and synthetic loopback provider")
 	}
-	reader := UsageReader{CLI: cli, SHA256: os.Getenv("FREESIDE_CODEX_USAGE_LIVE_SHA256")}
+	reader := UsageReader{
+		CLI: cli, SHA256: os.Getenv("FREESIDE_CODEX_USAGE_LIVE_SHA256"),
+		ScratchParent: filepath.Join(t.TempDir(), "state dir", "codex-usage"),
+	}
 	reset := time.Now().Add(time.Hour).Unix()
 	provider := usageTransport(func(req *http.Request) (*http.Response, error) {
 		if req.Method != "GET" || req.URL.String() != "https://chatgpt.com"+usagePath ||
@@ -89,7 +92,10 @@ func TestPinnedModelListLoopback(t *testing.T) {
 	if cli == "" {
 		t.Skip("opt in with a pinned host CLI and synthetic loopback provider")
 	}
-	lister := ModelLister{CLI: cli, SHA256: os.Getenv("FREESIDE_CODEX_USAGE_LIVE_SHA256")}
+	lister := ModelLister{
+		CLI: cli, SHA256: os.Getenv("FREESIDE_CODEX_USAGE_LIVE_SHA256"),
+		ScratchParent: filepath.Join(t.TempDir(), "state dir", "codex-usage"),
+	}
 	snapshot, _ := usageFixture(t, usageFloor+usageDeadline)
 	status := http.StatusOK
 	provider := usageTransport(func(req *http.Request) (*http.Response, error) {

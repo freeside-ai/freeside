@@ -599,6 +599,8 @@ lists only the names resolved against it. Entries are relative to
   token store under the daemon's state directory),
   `internal/daemoncompose/claude_usage_sink.go` (selects the host Codex
   usage reader and binds its CLI pin and credential root),
+  `internal/daemoncompose/codex_usage_scratch.go` (names the directory Codex
+  access snapshots are staged under and clears leftovers there at start),
   `internal/daemoncompose/start.go` (retains the configured Codex usage
   reader when execution is gated),
   `internal/daemoncompose/credential_integrity.go` (the live probe that

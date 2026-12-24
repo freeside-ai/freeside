@@ -177,6 +177,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			_ = pairing.Close()
 		}
 	}()
+	recoverCodexUsageScratch(cfg.StateDir, logger)
 	storeOptions := cfg.StoreOptions
 	listener, listenAbsent, err := listenWaiting(parent, cfg.ListenAddr, cfg.ListenWait)
 	if err != nil {
@@ -322,7 +323,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		}
 		if !gated.Runs() {
 			if cfg.Claude != nil && cfg.UsageCollectors == nil {
-				cfg.pausedCodexUsage = codexUsageCollector(st, cfg.Claude)
+				cfg.pausedCodexUsage = codexUsageCollector(st, cfg.StateDir, cfg.Claude)
 			}
 			cfg.Claude = nil
 		}

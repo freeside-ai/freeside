@@ -51,8 +51,9 @@ var (
 )
 
 type UsageReader struct {
-	CLI    string
-	SHA256 string
+	CLI           string
+	SHA256        string
+	ScratchParent string
 }
 
 func (r UsageReader) Supported() bool {
@@ -92,13 +93,26 @@ func (r UsageReader) session(
 		return errUsageExpiry
 	}
 	relay.tokens = auth.Tokens
-	dir, err := os.MkdirTemp("", "freeside-usage-")
+	if prepareUsageParent(r.ScratchParent) != nil {
+		return errUsageLaunch
+	}
+	dir, err := os.MkdirTemp(r.ScratchParent, usageDirPrefix)
 	if err != nil {
+		return errUsageLaunch
+	}
+	held, err := os.Open(dir) //nolint:gosec // G304: the directory created above
+	if err != nil {
+		_ = os.Remove(dir)
+		return errUsageLaunch
+	}
+	defer func() { _ = held.Close() }()
+	if lockUsageDir(held) != nil {
+		_ = os.Remove(dir)
 		return errUsageLaunch
 	}
 	defer func() {
 		if os.RemoveAll(dir) != nil {
-			retErr = errors.Join(errors.New("cannot remove the temporary Codex snapshot. Inspect the daemon's private temporary storage"), retErr)
+			retErr = errors.Join(errors.New("cannot remove the temporary Codex snapshot. Inspect codex-usage in the daemon's state directory"), retErr)
 		}
 	}()
 	root, err := filepath.EvalSymlinks(dir)
