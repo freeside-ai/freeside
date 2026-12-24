@@ -121,7 +121,6 @@ linters:
           |internal/specify/fake\
           |internal/strictjson\
           |internal/topicstore\
-          |internal/wardstore\
           )/[^/]+_test[.]go$"
         linters:
           - paralleltest

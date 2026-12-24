@@ -23,7 +23,6 @@ var requiredLayouts = []string{
 	"export",
 	"importer",
 	"verify",
-	"ward",
 }
 
 func TestLayoutSectionsMatchFiles(t *testing.T) {

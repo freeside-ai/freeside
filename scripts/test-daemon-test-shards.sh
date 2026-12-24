@@ -1273,10 +1273,10 @@ sys.exit(entry.get('rc', 0))
                     self.assertEqual(events, ['sleep:180', 'queued'])
 
     def test_rest_shard_passes_hinted_packages_first(self):
-        listed = ['module/a', 'module/internal/ward', 'module/b', 'module/internal/store',
+        listed = ['module/a', 'module/internal/signet', 'module/b', 'module/internal/store',
                   'module/internal/engine', 'module/internal/publish', 'module/cmd/freesided', 'module/c']
         hinted = ['module/cmd/freesided', 'module/internal/store', 'module/internal/publish',
-                  'module/internal/engine', 'module/internal/ward']
+                  'module/internal/engine', 'module/internal/signet']
         unhinted = ['module/a', 'module/b', 'module/c']
         self.assertEqual(shards.rest_order(listed), hinted + unhinted)
         with tempfile.TemporaryDirectory() as temporary:
@@ -1684,8 +1684,9 @@ sys.exit(entry.get('rc', 0))
             result = call(missing_package, 'darwin', directory / 'no-package')
             self.assertEqual(result.returncode, 1)
             self.assertIn('missing or ambiguous darwin package: internal/verify', result.stderr)
-            missing_family = dict(data, **{'module/internal/ward':
-                                           [n for n in data['module/internal/ward'] if n != 'TestPublicUnicast']})
+            missing_family = dict(data, **{'module/internal/runnerio':
+                                           [n for n in data['module/internal/runnerio']
+                                            if n != 'TestComposeClaudeInstructionsUsesRootedPaths']})
             result = call(missing_family, 'darwin', directory / 'no-family')
             self.assertEqual(result.returncode, 1)
             with patch.object(shards, 'DARWIN_SELECTION', shards.DARWIN_SELECTION + shards.DARWIN_SELECTION[:1]), \
@@ -1715,8 +1716,8 @@ sys.exit(entry.get('rc', 0))
                     shards.verify_reports(reports)
                 discovered = darwin / 'inventory.json'
                 saved = discovered.read_text()
-                discovered.write_text(json.dumps(dict(json.loads(saved), **{'module/internal/ward':
-                                      missing_family['module/internal/ward']})))
+                discovered.write_text(json.dumps(dict(json.loads(saved), **{'module/internal/runnerio':
+                                      missing_family['module/internal/runnerio']})))
                 with self.assertRaisesRegex(ValueError, 'darwin families not discovered'):
                     shards.verify_reports(reports[:1], 'darwin', directory)
                 discovered.write_text(saved)

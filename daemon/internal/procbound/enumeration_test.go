@@ -17,11 +17,6 @@ const procboundPath = "github.com/freeside-ai/freeside/daemon/internal/procbound
 var unboundSites = map[string]string{
 	"internal/verify/procroom.go:RunEnv": "hand-rolled bounds predating this package; " +
 		"converging it is a follow-up, not this unit (#544)",
-	"internal/ward/runtime_cli.go:runTo": "builds the command and hands it straight to " +
-		"runPrepared in the same file, which binds it",
-	"internal/macverify/launcher.go:command": "sudo runs slot-run as root, so the daemon can " +
-		"neither signal nor kill its process group; both callers set WaitDelay, and the " +
-		"room proves the slot's processes gone by uid instead (#2877)",
 	"internal/cordon/supervisor.go:startSupervisorExec": "a cordoned launch's supervisor must " +
 		"outlive the daemon, so nothing may end it with the daemon's group; it gets no pipe " +
 		"(stdin and stdout on /dev/null, stderr an *os.File), so Wait waits on it alone (#3468)",
