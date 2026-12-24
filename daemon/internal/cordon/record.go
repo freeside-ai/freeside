@@ -69,7 +69,7 @@ func readRecordedEnd(l layout, runID string) (endRecord, error) {
 		}
 		return endRecord{}, err
 	}
-	if rec.Version != endRecordVersion || rec.RunID != runID || !rec.EndedBy.valid() {
+	if _, ok := acceptsRecordVersion(endFormatName, rec.Version); !ok || rec.RunID != runID || !rec.EndedBy.valid() {
 		return endRecord{}, fmt.Errorf("cordon: end record for %s is not this run's", runID)
 	}
 	return rec, nil
@@ -215,7 +215,7 @@ func readClaim(l layout, runID string) (supervisorClaim, error) {
 	if err := readRecord(l.claim, &c); err != nil {
 		return supervisorClaim{}, err
 	}
-	if c.Version != claimVersion || c.RunID != runID || (c.Supervisor != nil && (c.Supervisor.PID <= 1 || c.Supervisor.Start <= 0)) {
+	if _, ok := acceptsRecordVersion(claimFormatName, c.Version); !ok || c.RunID != runID || (c.Supervisor != nil && (c.Supervisor.PID <= 1 || c.Supervisor.Start <= 0)) {
 		return supervisorClaim{}, fmt.Errorf("cordon: the claim is not %s's", runID)
 	}
 	return c, nil
@@ -237,7 +237,7 @@ func cancellationRequested(l layout, runID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if m.Version != cancelVersion || m.RunID != runID {
+	if _, ok := acceptsRecordVersion(cancelFormatName, m.Version); !ok || m.RunID != runID {
 		return false, fmt.Errorf("cordon: the cancellation marker is not %s's", runID)
 	}
 	return true, nil
@@ -279,7 +279,7 @@ func (b *Backend) authenticatedExport(
 	if err := readRecord(l.exportRecord, &rec); err != nil {
 		return exportRecord{}, fmt.Errorf("%w: %s: %w", ErrExportUnauthenticated, runID, err)
 	}
-	if rec.Version != exportRecordVersion || rec.RunID != runID {
+	if _, ok := acceptsRecordVersion(exportFormatName, rec.Version); !ok || rec.RunID != runID {
 		return exportRecord{}, fmt.Errorf("%w: the export record is not %s's", ErrExportUnauthenticated, runID)
 	}
 	if err := CheckExportedWriter(runID, writer, rec.Writer); err != nil {

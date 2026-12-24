@@ -164,7 +164,7 @@ func readACPResult(l layout, runID string) (acpResultRecord, error) {
 	if err := readRecord(l.acpResult, &rec); err != nil {
 		return acpResultRecord{}, fmt.Errorf("cordon: read the session's result: %w", err)
 	}
-	if rec.Version != acpResultVersion || rec.RunID != runID {
+	if _, ok := acceptsRecordVersion(acpResultFormatName, rec.Version); !ok || rec.RunID != runID {
 		return acpResultRecord{}, fmt.Errorf("cordon: the session result for %s is not this run's", runID)
 	}
 	for i, turn := range rec.Relay.Turns {

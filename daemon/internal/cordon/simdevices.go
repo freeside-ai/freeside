@@ -233,7 +233,7 @@ func readBaseline(path, runID string) (simBaseline, error) {
 	if err := readRecordUpTo(path, &base, maxSimulatorRecordBytes); err != nil {
 		return simBaseline{}, err
 	}
-	if base.Version != baselineVersion || base.RunID != runID {
+	if _, ok := acceptsRecordVersion(simulatorBaselineFormatName, base.Version); !ok || base.RunID != runID {
 		return simBaseline{}, fmt.Errorf("cordon: the device baseline is not %s's", runID)
 	}
 	return base, nil

@@ -67,7 +67,7 @@ func readMessage(path, runID string, ordinal int64) (inboxMessage, error) {
 	if err := readRecord(path, &m); err != nil {
 		return inboxMessage{}, err
 	}
-	if m.Version != messageVersion || m.RunID != runID || m.Ordinal != ordinal {
+	if _, ok := acceptsRecordVersion(messageFormatName, m.Version); !ok || m.RunID != runID || m.Ordinal != ordinal {
 		return inboxMessage{}, fmt.Errorf("cordon: %s is not message %d of %s", filepath.Base(path), ordinal, runID)
 	}
 	return m, nil
@@ -165,7 +165,7 @@ func closedReason(l layout, runID string) error {
 	if err != nil {
 		return err
 	}
-	if m.Version != inputClosedVersion || m.RunID != runID {
+	if _, ok := acceptsRecordVersion(inputClosedFormatName, m.Version); !ok || m.RunID != runID {
 		return fmt.Errorf("cordon: the input-closed marker is not %s's", runID)
 	}
 	return fmt.Errorf("%w: %s", ErrInputClosed, runID)
