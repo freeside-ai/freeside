@@ -662,25 +662,31 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
-	end, err := w.reserveVerification(ctx, task, binding)
+	workCtx, end, err := w.reserveVerification(ctx, task, binding)
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
 	defer end()
-	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding, checkoutDir)
-	if err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task))
+	interruptErr := func(err error) error {
+		if err != nil && errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return productionPublicationRetryableError(fmt.Errorf("clean re-entry verification: %w", ErrWorkInterrupted))
+		}
+		return err
 	}
-	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, changes, workspaceSHA)
+	room, recipe, err := w.verificationRoomAndRecipe(workCtx, task, binding, checkoutDir)
 	if err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task))
+		return productionReentryCheckpoint{}, interruptErr(errors.Join(err, w.releaseVerification(ctx, task)))
 	}
-	if err := w.recordVerificationStarted(ctx, task); err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task),
-			w.releaseRoomChecks(ctx, rooms))
+	rooms, err := w.verificationRooms(workCtx, task, binding, room, recipe, changes, workspaceSHA)
+	if err != nil {
+		return productionReentryCheckpoint{}, interruptErr(errors.Join(err, w.releaseVerification(ctx, task)))
+	}
+	if err := w.recordVerificationStarted(workCtx, task); err != nil {
+		return productionReentryCheckpoint{}, interruptErr(errors.Join(err, w.releaseVerification(ctx, task),
+			w.releaseRoomChecks(workCtx, rooms)))
 	}
 	reportStep, endStep := w.verificationProgress.begin(task.RunID, w.clock())
-	verified, err := verify.Verify(ctx, checkoutDir, verify.Options{
+	verified, err := verify.Verify(workCtx, checkoutDir, verify.Options{
 		HeadSHA: task.HeadSHA, BaseSHA: baseSHA, EvaluatedSHA: binding.evaluatedSHA,
 		InvocationID: task.verificationInvocationID(), RecipeSource: verify.ConfigRecipe(recipe),
 		RecipePath:      verify.DefaultRecipePath,
@@ -695,10 +701,13 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	})
 	endStep()
 	if releaseErr := errors.Join(w.releaseVerification(ctx, task),
-		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, releaseErr)
+		w.releaseRoomChecks(workCtx, rooms)); releaseErr != nil {
+		return productionReentryCheckpoint{}, interruptErr(errors.Join(err, releaseErr))
 	}
 	if err != nil {
+		if errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return productionReentryCheckpoint{}, interruptErr(err)
+		}
 		if !productionVerificationStateContradiction(err) {
 			err = productionPublicationRetryableError(err)
 		}

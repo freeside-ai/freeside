@@ -221,7 +221,7 @@ func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = w.reserveVerification(ctx, task, productionBinding{})
+	_, _, err = w.reserveVerification(ctx, task, productionBinding{})
 	if !errors.Is(err, store.ErrUpdateDrainInForce) || !productionPublicationRetryableFailure(err) {
 		t.Fatalf("reserve while draining = %v, want a retryable update drain refusal", err)
 	}
@@ -241,7 +241,7 @@ func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 	if hold := storedRunHold(t, f.store, runID); hold != nil {
 		t.Fatalf("hold after the lift = %+v, want none", hold)
 	}
-	end, err := w.reserveVerification(ctx, task, productionBinding{})
+	_, end, err := w.reserveVerification(ctx, task, productionBinding{})
 	if err != nil {
 		t.Fatal(err)
 	}

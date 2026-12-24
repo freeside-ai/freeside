@@ -225,7 +225,7 @@ func newKeptWaitFixture(t *testing.T) *keptWaitFixture {
 
 func (f *keptWaitFixture) reserveOlder(t *testing.T) error {
 	t.Helper()
-	_, err := f.lane.reserveVerification(t.Context(), f.older, productionBinding{})
+	_, _, err := f.lane.reserveVerification(t.Context(), f.older, productionBinding{})
 	return err
 }
 

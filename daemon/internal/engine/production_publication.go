@@ -792,6 +792,7 @@ func productionPublicationRetryableFailure(err error) bool {
 	var gitError *publish.TransportGitError
 	var sqliteError *sqlite.Error
 	return errors.Is(err, errProductionRetryable) ||
+		errors.Is(err, ErrWorkInterrupted) ||
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, sql.ErrConnDone) ||
 		errors.Is(err, sql.ErrTxDone) ||

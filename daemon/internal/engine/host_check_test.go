@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -303,4 +304,233 @@ func TestSweepReleasesAHostCheckARestartLeft(t *testing.T) {
 	if !f.ended(t) {
 		t.Fatal("the sweep kept the place of a host check a restart left")
 	}
+}
+
+func TestDrainInterruptsSlowHostCheckAndCheckCleanupWithinFiveSeconds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newHostCheckFixture(t)
+
+		checkStarted := make(chan string, 1)
+		checkCanceled := make(chan struct{})
+		releaseSlowCheck := make(chan struct{})
+		defer func() {
+			select {
+			case <-releaseSlowCheck:
+			default:
+				close(releaseSlowCheck)
+			}
+		}()
+		f.port.check = func(ctx context.Context, check CordonedCheck) (CordonedCheckEnd, error) {
+			checkStarted <- check.RunID
+			<-ctx.Done()
+			close(checkCanceled)
+			select {
+			case <-time.After(10 * time.Second):
+			case <-releaseSlowCheck:
+			}
+			f.port.mu.Lock()
+			f.port.ends[check.RunID] = CordonedCheckEnd{EndedBy: stage.CordonEndedByCanceled}
+			f.port.mu.Unlock()
+			return CordonedCheckEnd{EndedBy: stage.CordonEndedByCanceled}, nil
+		}
+		f.composePort()
+		running := f.engine.running
+
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := f.engine.RunHostCheck(t.Context(), f.hostCheck(argv("slow")))
+			errCh <- err
+		}()
+		runID := <-checkStarted
+		if got := running.Counts()[domain.RestartBlockerVerificationJob]; got != 1 {
+			t.Fatalf("verification counts while running = %d, want 1", got)
+		}
+
+		start := time.Now()
+		running.Interrupt()
+		<-checkCanceled
+		err := <-errCh
+		if elapsed := time.Since(start); elapsed >= 5*time.Second {
+			t.Fatalf("host check took %v after drain interrupt, want < 5s", elapsed)
+		}
+		if !errors.Is(err, ErrHostCheckInterrupted) || errors.Is(err, ErrHostCheckUnproven) {
+			t.Fatalf("RunHostCheck after drain interrupt = %v, want only ErrHostCheckInterrupted", err)
+		}
+		if got := running.Counts(); len(got) != 0 {
+			t.Fatalf("running counts after drain interrupt = %v, want empty", got)
+		}
+		if open := f.openChecks(t); len(open) != 1 {
+			t.Fatalf("open host checks left for recovery = %d, want 1", len(open))
+		}
+
+		if started, err := f.engine.productionPublication.releaseEndedCordonedChecks(t.Context(), nil, false); err != nil || len(started) != 0 {
+			t.Fatalf("cleanup started while interrupted = %d, %v; want none", len(started), err)
+		}
+
+		close(releaseSlowCheck)
+		synctest.Wait()
+		running.ClearInterrupt()
+
+		started, err := f.engine.productionPublication.releaseEndedCordonedChecks(t.Context(), nil, false)
+		if err != nil || len(started) != 1 {
+			t.Fatalf("cleanup after ClearInterrupt started %d, %v; want 1", len(started), err)
+		}
+		<-started[0]
+		if open := f.openChecks(t); len(open) != 0 {
+			t.Fatalf("open host checks after recovery = %+v, want none", open)
+		}
+		_, _, released := f.port.snapshot()
+		if !slices.Contains(released, runID) {
+			t.Fatalf("released check runs = %v, want %q", released, runID)
+		}
+	})
+}
+
+func TestDrainInterruptsVerificationRoomAndInFlightCheckCleanup(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newCordonedCheckRoomReleaseFixture(t)
+		running := NewRunningWork()
+		f.workflow.running = running
+
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			_, err := tx.AdmitCordonedCheck(t.Context(), f.admission, domain.CordonedCapabilities())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		checkStarted := make(chan string, 1)
+		releaseSlow := make(chan struct{})
+		scripted := &scriptedCheckPort{
+			fakeCheckPort: f.port,
+			check: func(ctx context.Context, check CordonedCheck) (CordonedCheckEnd, error) {
+				checkStarted <- check.RunID
+				<-ctx.Done()
+				select {
+				case <-time.After(10 * time.Second):
+				case <-releaseSlow:
+				}
+				f.port.mu.Lock()
+				f.port.ends[check.RunID] = CordonedCheckEnd{EndedBy: stage.CordonEndedByCanceled}
+				f.port.mu.Unlock()
+				return CordonedCheckEnd{EndedBy: stage.CordonEndedByCanceled}, nil
+			},
+		}
+
+		workCtx, endWork := running.BeginInterruptible(t.Context(), domain.RestartBlockerVerificationJob, InvocationWork(f.admission.InvocationID))
+		defer endWork()
+		room := &cordonedCheckRoom{
+			port: scripted, admission: f.admission, repository: "owner/repo", baseRef: "main",
+			workspaceSHA: strings.Repeat("a", 40), unstarted: map[int]bool{0: true}, comparable: map[int]bool{}, settled: true,
+		}
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := room.RunCommand(workCtx, 0, t.TempDir(), []string{"echo", "hi"})
+			errCh <- err
+		}()
+		runID := <-checkStarted
+		start := time.Now()
+		running.Interrupt()
+		err := <-errCh
+		if elapsed := time.Since(start); elapsed >= 5*time.Second {
+			t.Fatalf("verification check took %v after drain interrupt, want < 5s", elapsed)
+		}
+		if !errors.Is(err, ErrWorkInterrupted) {
+			t.Fatalf("RunCommand after drain interrupt = %v, want ErrWorkInterrupted", err)
+		}
+		if err := f.workflow.releaseRoomChecks(workCtx, verificationRoomSet{checks: &f.admission}); err != nil {
+			t.Fatalf("releaseRoomChecks while interrupted = %v", err)
+		}
+		if got := running.Counts(); len(got) != 0 {
+			t.Fatalf("counts after verification interrupt = %v, want empty", got)
+		}
+		if f.ended(t) {
+			t.Fatal("verification admission closed before interrupted check end was proven")
+		}
+
+		close(releaseSlow)
+		synctest.Wait()
+		running.ClearInterrupt()
+
+		recoverStarted := make(chan struct{}, 1)
+		releaseRecover := make(chan struct{})
+		slowPort := &slowRecoverCheckPort{
+			CordonedCheckPort: f.port,
+			onRecover: func(ctx context.Context) {
+				select {
+				case recoverStarted <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				select {
+				case <-time.After(10 * time.Second):
+				case <-releaseRecover:
+				}
+			},
+		}
+		f.workflow.cordonedChecks[f.admission.ExecutionHostID] = slowPort
+		started, err := f.workflow.releaseEndedCordonedChecks(t.Context(), map[domain.RunID]bool{}, true)
+		if err != nil || len(started) != 1 {
+			t.Fatalf("in-flight cleanup start = %d, %v; want 1", len(started), err)
+		}
+		<-recoverStarted
+		if got := running.Counts()[domain.RestartBlockerPublication]; got != 1 {
+			t.Fatalf("publication counts during cleanup = %d, want 1", got)
+		}
+		cleanupStart := time.Now()
+		running.Interrupt()
+		<-started[0]
+		if elapsed := time.Since(cleanupStart); elapsed >= 5*time.Second {
+			t.Fatalf("in-flight cleanup took %v after drain interrupt, want < 5s", elapsed)
+		}
+		if got := running.Counts(); len(got) != 0 {
+			t.Fatalf("counts after cleanup interrupt = %v, want empty", got)
+		}
+		close(releaseRecover)
+		synctest.Wait()
+		running.ClearInterrupt()
+
+		f.workflow.cordonedChecks[f.admission.ExecutionHostID] = f.port
+		nextRoom := &cordonedCheckRoom{
+			port: scripted, admission: f.admission, repository: "owner/repo", baseRef: "main",
+			workspaceSHA: strings.Repeat("a", 40), unstarted: map[int]bool{0: true}, comparable: map[int]bool{},
+		}
+		if err := nextRoom.Settle(t.Context()); err != nil {
+			t.Fatalf("Settle on restart: %v", err)
+		}
+		_, _, released := f.port.snapshot()
+		if !slices.Contains(released, runID) {
+			t.Fatalf("Settle did not release interrupted check %q: %v", runID, released)
+		}
+		scripted.check = func(context.Context, CordonedCheck) (CordonedCheckEnd, error) {
+			return CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}, nil
+		}
+		if _, err := nextRoom.RunCommand(t.Context(), 0, t.TempDir(), []string{"echo", "hi"}); err != nil {
+			t.Fatalf("re-run after Settle: %v", err)
+		}
+		if err := f.workflow.releaseRoomChecks(t.Context(), verificationRoomSet{checks: &f.admission}); err != nil {
+			t.Fatalf("releaseRoomChecks after clean re-run: %v", err)
+		}
+		if !f.ended(t) {
+			t.Fatal("verification admission stayed open after clean re-run")
+		}
+		if !productionPublicationRetryableFailure(ErrWorkInterrupted) {
+			t.Fatal("ErrWorkInterrupted must be classified as retryable so a drain interrupt never stops the publication loop")
+		}
+		if _, err := f.workflow.outcomes.collect(); err != nil {
+			t.Fatalf("interrupted check cleanup recorded a publication-loop error: %v", err)
+		}
+	})
+}
+
+type slowRecoverCheckPort struct {
+	CordonedCheckPort
+	onRecover func(context.Context)
+}
+
+func (p *slowRecoverCheckPort) RecoverCheck(ctx context.Context, runID string) (CordonedCheckEnd, error) {
+	p.onRecover(ctx)
+	return p.CordonedCheckPort.RecoverCheck(ctx, runID)
 }

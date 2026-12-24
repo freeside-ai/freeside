@@ -160,7 +160,7 @@ func TestExecutionPauseHoldsAVerificationJob(t *testing.T) {
 	task := productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, VerificationID: "inv-verification"}
 	setExecutionPause(t, f.store, domain.ExecutionPauseRequested)
 
-	_, err = w.reserveVerification(ctx, task, productionBinding{})
+	_, _, err = w.reserveVerification(ctx, task, productionBinding{})
 	if !errors.Is(err, store.ErrExecutionPauseInForce) || !productionPublicationRetryableFailure(err) {
 		t.Fatalf("reserve while paused = %v, want a retryable pause refusal", err)
 	}
@@ -173,7 +173,7 @@ func TestExecutionPauseHoldsAVerificationJob(t *testing.T) {
 	requirePauseHold(t, f.store, runID, "verification")
 
 	setExecutionPause(t, f.store, "")
-	end, err := w.reserveVerification(ctx, task, productionBinding{})
+	_, end, err := w.reserveVerification(ctx, task, productionBinding{})
 	if err != nil {
 		t.Fatal(err)
 	}

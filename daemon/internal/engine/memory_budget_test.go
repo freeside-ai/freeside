@@ -136,7 +136,7 @@ func TestBudgetTooSmallRefusesAWaitingVerificationForGood(t *testing.T) {
 	fillMemory(t, f.store, runID, budget, 1024, *f.now)
 	reserve := func() error {
 		t.Helper()
-		_, err := w.reserveVerification(ctx, task, productionBinding{})
+		_, _, err := w.reserveVerification(ctx, task, productionBinding{})
 		if err != nil {
 			if holdErr := w.recordRetryableHold(ctx, task, err); holdErr != nil {
 				t.Fatal(holdErr)
