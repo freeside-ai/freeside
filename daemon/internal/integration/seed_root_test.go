@@ -28,7 +28,7 @@ func TestSeedRootHoldsOneCheckoutPerRun(t *testing.T) {
 	cfg := claude.StageConfig(claude.Config{
 		Lifetime: lifetime, Dir: filepath.Join(root, "driver"), SeedRoot: seedRoot, ExportRoot: root,
 		Gate: seedRootGate{}, Seeder: seeder, Exports: seedRootRecords{}, ImportStarts: seedRootRecords{},
-		Outcomes: seedRootRecords{}, Authority: seedRootAuthority{}, Artifacts: seedRootArtifacts{},
+		LaunchPrompts: seedRootRecords{}, Outcomes: seedRootRecords{}, Authority: seedRootAuthority{}, Artifacts: seedRootArtifacts{},
 		Volumes: seedRootVolumes{}, Now: func() time.Time { return fixedSeedRootNow },
 	})
 	cfg.WardLauncher = seedRootGate{}
@@ -160,6 +160,7 @@ type (
 	seedRootRecords struct {
 		stage.ExportRecorder
 		stage.ImportStartRecorder
+		stage.LaunchPromptRecorder
 		stage.OutcomeRecorder
 	}
 	seedRootAuthority struct{ stage.AdmissionAuthority }
@@ -171,6 +172,20 @@ func (seedRootGate) ReleaseFinishedHandoffs(context.Context, []string) {}
 
 func (seedRootVolumes) AuthStoreVolume(context.Context, domain.AuthIdentityID, domain.InvocationID) (string, error) {
 	return "auth-volume", nil
+}
+
+func (seedRootRecords) RecordLaunchPromptBinding(context.Context, domain.LaunchPromptBinding) error {
+	return nil
+}
+
+func (seedRootRecords) ReplaceLaunchPromptBinding(context.Context, domain.LaunchPromptBinding) error {
+	return nil
+}
+
+func (seedRootRecords) LookupLaunchPromptBinding(
+	context.Context, domain.InvocationID,
+) (domain.LaunchPromptBinding, bool, error) {
+	return domain.LaunchPromptBinding{}, false, nil
 }
 
 func (seedRootRecords) RecordExecutionOutcome(context.Context, domain.ExecutionOutcome) error {

@@ -588,6 +588,10 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetCurrentImportStart(ctx, domain.InvocationID(k.s[0])))
 		})},
+	{"launch prompt binding", []string{"execution_launch_prompts"}, eachKey(`SELECT invocation_id FROM execution_launch_prompts`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.GetLaunchPromptBinding(ctx, domain.InvocationID(k.s[0])))
+		})},
 	{"launch reservation", []string{"launch_reservations"}, eachKey(`SELECT invocation_id FROM launch_reservations`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.getLaunchReservation(ctx, domain.InvocationID(k.s[0])))

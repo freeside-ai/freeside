@@ -405,7 +405,7 @@ func TestTaskCancellationLiveHandoffCommitsCanceledResult(t *testing.T) {
 		CredentialMount: testCredentialMountPolicy, Lifetime: context.Background(),
 		Dir: d.dir, SeedRoot: d.seedRoot, ExportRoot: d.exportRoot,
 		Gate: gate, Seeder: stubSeeder{}, Exports: records,
-		ImportStarts: records, Outcomes: records, Authority: stubAuthority{},
+		ImportStarts: records, LaunchPrompts: records, Outcomes: records, Authority: stubAuthority{},
 		Artifacts: newStubArtifacts(), Now: func() time.Time { return fixedNow },
 	})
 	if err != nil {

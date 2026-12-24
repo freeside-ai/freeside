@@ -273,6 +273,14 @@ type ImportStartRecorder interface {
 	) (domain.CurrentImportStart, bool, error)
 }
 
+type LaunchPromptRecorder interface {
+	RecordLaunchPromptBinding(context.Context, domain.LaunchPromptBinding) error
+	ReplaceLaunchPromptBinding(context.Context, domain.LaunchPromptBinding) error
+	LookupLaunchPromptBinding(
+		context.Context, domain.InvocationID,
+	) (domain.LaunchPromptBinding, bool, error)
+}
+
 type OutcomeRecorder interface {
 	RecordExecutionOutcome(context.Context, domain.ExecutionOutcome) error
 	LookupExecutionOutcome(

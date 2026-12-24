@@ -160,6 +160,7 @@ func (h *stageContractHarness) build(t *testing.T, seeder Seeder) {
 		Seeder:          seeder,
 		Exports:         h.records,
 		ImportStarts:    h.records,
+		LaunchPrompts:   h.records,
 		Outcomes:        h.records,
 		Authority:       stubAuthority{},
 		Artifacts:       h.artifacts,

@@ -178,7 +178,7 @@ func newCordonDriver(t *testing.T, cordon *fakeCordon, gate *stubGate, exports *
 		Gate:       gate, Seeder: stubSeeder{}, Exports: exports,
 		Cordons:        map[domain.ExecutionHostID]CordonGate{domain.DaemonHostID: cordon},
 		CordonRunsRoot: cordon.runsRoot,
-		ImportStarts:   exports, Outcomes: exports,
+		ImportStarts:   exports, LaunchPrompts: exports, Outcomes: exports,
 		Authority: stubAuthority{},
 		Artifacts: newStubArtifacts(),
 		Now:       func() time.Time { return fixedNow },

@@ -39,6 +39,7 @@ type Config struct {
 	Seeder               Seeder
 	Exports              ExportRecorder
 	ImportStarts         ImportStartRecorder
+	LaunchPrompts        LaunchPromptRecorder
 	Outcomes             OutcomeRecorder
 	Authority            AdmissionAuthority
 	Artifacts            Artifacts
@@ -76,6 +77,7 @@ type Driver struct {
 	seeder              Seeder
 	exports             ExportRecorder
 	importStarts        ImportStartRecorder
+	launchPrompts       LaunchPromptRecorder
 	outcomes            OutcomeRecorder
 	authority           AdmissionAuthority
 	artifacts           Artifacts
@@ -470,6 +472,8 @@ func New(cfg Config) (*Driver, error) {
 		return nil, newError("nil export recorder")
 	case cfg.ImportStarts == nil:
 		return nil, newError("nil import-start recorder")
+	case cfg.LaunchPrompts == nil:
+		return nil, newError("nil launch-prompt recorder")
 	case cfg.Outcomes == nil:
 		return nil, newError("nil outcome recorder")
 	case cfg.Authority == nil:
@@ -515,7 +519,8 @@ func New(cfg Config) (*Driver, error) {
 		cordons: maps.Clone(cfg.Cordons), cordonRunsRoot: cfg.CordonRunsRoot,
 		seedFS:  seedFS,
 		exports: cfg.Exports, importStarts: cfg.ImportStarts,
-		outcomes: cfg.Outcomes, authority: cfg.Authority,
+		launchPrompts: cfg.LaunchPrompts,
+		outcomes:      cfg.Outcomes, authority: cfg.Authority,
 		artifacts: cfg.Artifacts, provider: cfg.Provider, providers: maps.Clone(cfg.Providers),
 		credentialMount: cfg.CredentialMount,
 		preJob:          cfg.PreJob,

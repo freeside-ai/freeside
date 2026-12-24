@@ -386,6 +386,41 @@ func (r ExportRecorder) LookupCurrentImportStart(
 	return start, err == nil, err
 }
 
+func (r ExportRecorder) RecordLaunchPromptBinding(
+	ctx context.Context, binding domain.LaunchPromptBinding,
+) error {
+	err := r.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordLaunchPromptBinding(ctx, binding)
+	})
+	if errors.Is(err, store.ErrImmutableConflict) {
+		return errors.Join(err, domain.ErrImmutableTransition)
+	}
+	return err
+}
+
+func (r ExportRecorder) ReplaceLaunchPromptBinding(
+	ctx context.Context, binding domain.LaunchPromptBinding,
+) error {
+	return r.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.ReplaceLaunchPromptBinding(ctx, binding)
+	})
+}
+
+func (r ExportRecorder) LookupLaunchPromptBinding(
+	ctx context.Context, id domain.InvocationID,
+) (domain.LaunchPromptBinding, bool, error) {
+	var binding domain.LaunchPromptBinding
+	err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		binding, err = tx.GetLaunchPromptBinding(ctx, id)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return domain.LaunchPromptBinding{}, false, nil
+	}
+	return binding, err == nil, err
+}
+
 func (r ExportRecorder) lookupExecutionExport(
 	ctx context.Context, id domain.InvocationID, requireCurrent bool,
 ) (domain.ExecutionExport, bool, error) {
@@ -966,15 +1001,16 @@ func composeClaudeDriver(
 	}
 
 	driver, driverErr := claude.New(claude.Config{
-		Lifetime:     driverLifetime,
-		Dir:          filepath.Join(cfg.StateDir, "claude-driver"),
-		SeedRoot:     cfg.SeedRoot,
-		ExportRoot:   filepath.Join(cfg.StateDir, "ward-exports"),
-		Gate:         retiredWardGate{store: st},
-		Seeder:       transportSeeder{transport: transport},
-		Exports:      ExportRecorder{Store: st, usage: usage, logger: logger},
-		ImportStarts: ExportRecorder{Store: st, usage: usage, logger: logger},
-		Outcomes:     ExportRecorder{Store: st, usage: usage, logger: logger},
+		Lifetime:      driverLifetime,
+		Dir:           filepath.Join(cfg.StateDir, "claude-driver"),
+		SeedRoot:      cfg.SeedRoot,
+		ExportRoot:    filepath.Join(cfg.StateDir, "ward-exports"),
+		Gate:          retiredWardGate{store: st},
+		Seeder:        transportSeeder{transport: transport},
+		Exports:       ExportRecorder{Store: st, usage: usage, logger: logger},
+		ImportStarts:  ExportRecorder{Store: st, usage: usage, logger: logger},
+		LaunchPrompts: ExportRecorder{Store: st, usage: usage, logger: logger},
+		Outcomes:      ExportRecorder{Store: st, usage: usage, logger: logger},
 		Authority: admissionauth.Authority{
 			Store: st, Blobs: blobs, Projects: projectAuthoritySource(cfg),
 			CommitAuthors:                 commitAuthors,
