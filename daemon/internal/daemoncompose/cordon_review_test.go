@@ -844,3 +844,56 @@ func TestCodexReviewAnswerStaysUnavailableUntilItsRunIsProvedEnded(t *testing.T)
 		t.Fatalf("poll after the release = %+v, %v; want the one stored answer", result, err)
 	}
 }
+
+func TestCordonedReviewSourceHoldsCompletedReviewUntilDrainLifts(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+	id := domain.InvocationID("inv-kept-review")
+	req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeCrashAfterResult})
+	if err := h.Source().RequestReview(ctx, id, req); err != nil {
+		t.Fatalf("RequestReview: %v", err)
+	}
+	runID := cordonedReviewRunID(id)
+	h.Finish(t, id)
+
+	var hold atomic.Bool
+	hold.Store(true)
+	candidate := h.Restart(t).(*cordonedReviewSource)
+	candidate.cfg.holdBeforeLift = &hold
+
+	if _, err := candidate.Inspect(ctx, id); err == nil || !strings.Contains(err.Error(), "until the update drain lifts") {
+		t.Fatalf("Inspect while held before lift = %v, want pre-lift hold refusal", err)
+	}
+	if h.cordon.run(runID) == nil {
+		t.Fatal("kept cordoned review run was released before the update drain lifted")
+	}
+	cordonRoot, err := os.OpenRoot(h.cordon.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cordonRoot.Close() }()
+	beforeBytes, err := cordonRoot.ReadFile(runID + ".jsonl")
+	if err != nil {
+		t.Fatalf("kept review transcript missing before lift: %v", err)
+	}
+
+	winner := h.Restart(t)
+	waitFor(t, "the winning build to collect the kept review once", func() bool {
+		status, err := winner.Inspect(ctx, id)
+		return err == nil && status == exec.StatusCompleted
+	})
+	result, err := winner.Poll(ctx, id)
+	if err != nil {
+		t.Fatalf("Poll collected review: %v", err)
+	}
+	if result.InvocationID != id {
+		t.Fatalf("collected review invocation = %s, want %s", result.InvocationID, id)
+	}
+	if h.cordon.run(runID) != nil {
+		t.Fatal("kept review run was not released after the winning build collected it")
+	}
+	if len(beforeBytes) == 0 {
+		t.Fatal("kept review transcript was empty")
+	}
+}

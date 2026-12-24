@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -13,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -165,5 +168,194 @@ func TestUndoUpdateCommandExitCodes(t *testing.T) {
 				t.Fatalf("checkpoint after a refusal: %v, want it kept", err)
 			}
 		})
+	}
+}
+
+func TestStoppedDaemonAccessRefusedDuringPendingUpdateRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newUndoUpdateFixture(t)
+	checkpointDir := filepath.Join(filepath.Dir(f.db), store.UpdateCheckpointDirName)
+	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkpointDB := filepath.Join(checkpointDir, "freeside.db")
+	if err := store.CopyDatabaseFile(ctx, f.checkpoint, checkpointDB); err != nil {
+		t.Fatal(err)
+	}
+	cpRoot, err := os.OpenRoot(checkpointDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cpRoot.Close() }()
+	checkpointBody, err := cpRoot.ReadFile("freeside.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpointSum := sha256.Sum256(checkpointBody)
+	checkpointSHA := hex.EncodeToString(checkpointSum[:])
+	if err := cpRoot.WriteFile("swapped", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := openStoreOrControl(f.db); err == nil || !strings.Contains(err.Error(), "update recovery is pending") {
+		t.Fatalf("openStoreOrControl during pending recovery = %v, want refusal", err)
+	}
+	if _, _, err := openCommandStore(ctx, f.db, store.Options{}, storeExisting); err == nil ||
+		!strings.Contains(err.Error(), "update recovery is pending") {
+		t.Fatalf("openCommandStore during pending recovery = %v, want refusal", err)
+	}
+	if _, err := requireNoDaemon("auth add", f.db); err == nil || !strings.Contains(err.Error(), "update recovery is pending") {
+		t.Fatalf("requireNoDaemon during pending recovery = %v, want refusal", err)
+	}
+
+	var out bytes.Buffer
+	if err := runUndoUpdateCommand(ctx, []string{"-db", f.db, "-checkpoint", checkpointDB, "-sha256", checkpointSHA}, &out, io.Discard); err != nil {
+		t.Fatalf("undo-update during pending recovery: %v", err)
+	}
+
+	access, err := openStoreOrControl(f.db)
+	if err != nil {
+		t.Fatalf("openStoreOrControl after undo cleared checkpoint db: %v", err)
+	}
+	if err := access.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunWithDriverlessRetryBlocksFallbackForProvisionalExecutionUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "freeside.db")
+	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldBuild := domain.Digest("sha256:" + strings.Repeat("a", 64))
+	newBuild := domain.Digest("sha256:" + strings.Repeat("b", 64))
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		now := time.Now().UTC()
+		if _, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
+			Section: domain.InstanceSectionExecution,
+			Value:   []byte(`{"enabled":true}`),
+			SetBy:   "test",
+		}, now); err != nil {
+			return err
+		}
+		if _, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
+			ProjectID: "project-widgets",
+			Section:   domain.ProjectSectionRepository,
+			Value:     []byte(`{"repo":"acme/widgets","repository_id":42,"base_ref":"main"}`),
+			SetBy:     "test",
+		}, now); err != nil {
+			return err
+		}
+		if _, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
+			ProjectID: "project-widgets",
+			Section:   domain.ProjectSectionAllowedPaths,
+			Value:     []byte(`["src/"]`),
+			SetBy:     "test",
+		}, now); err != nil {
+			return err
+		}
+		if _, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
+			ProjectID: "project-widgets",
+			Section:   domain.ProjectSectionApprovedRecipe,
+			Value:     []byte(`"sha256:` + strings.Repeat("c", 64) + `"`),
+			SetBy:     "test",
+		}, now); err != nil {
+			return err
+		}
+		if _, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
+			ProjectID: "project-widgets",
+			Section:   domain.ProjectSectionEnabled,
+			Value:     []byte(`{"enabled":true}`),
+			SetBy:     "test",
+		}, now); err != nil {
+			return err
+		}
+		return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+			State: domain.UpdateDrainDraining, Build: oldBuild, OccurredAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkpointDir := filepath.Join(root, store.UpdateCheckpointDirName)
+	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkpointDB := filepath.Join(checkpointDir, "freeside.db")
+	if err := store.CopyDatabaseFile(ctx, dbPath, checkpointDB); err != nil {
+		t.Fatal(err)
+	}
+	cpRoot, err := os.OpenRoot(checkpointDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cpRoot.Close() }()
+	body, err := cpRoot.ReadFile("freeside.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	env := "CHECKPOINT_VERSION=2\n" +
+		"CHECKPOINT_SHA256=" + hex.EncodeToString(sum[:]) + "\n" +
+		"NEW_DAEMON_DIGEST=" + strings.Repeat("b", 64) + "\n" +
+		"NEW_DAEMON_BUILD=" + string(newBuild) + "\n" +
+		"REQUIRE_EXECUTION=true\n" +
+		"CHECKPOINT_TAKEN_AT=2026-12-24T00:00:00Z\n" +
+		"LOG_SIZE=0\n" +
+		"PREVIOUS_APP_INODE=1\n" +
+		"DATABASE_PATH=" + dbPath + "\n"
+	if err := cpRoot.WriteFile("update.env", []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cpRoot.WriteFile("swapped", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	authDir := filepath.Join(root, "auth")
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authLock, err := publish.AcquireAuthorityWriterLock(authDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = authLock.Close() }()
+
+	cfg := config{
+		Environment:   environmentEphemeral,
+		DBPath:        dbPath,
+		StateDir:      root,
+		ListenAddr:    "127.0.0.1:0",
+		AuthorityLock: authLock,
+		StoredExecution: &daemoncompose.StoredExecution{
+			Launch: daemoncompose.RunLaunch{StateDir: root},
+		},
+	}
+	cfg.seams.Build = newBuild
+	h, _, stop, err := runWithDriverlessRetry(func() (context.Context, func()) {
+		return context.WithCancel(ctx)
+	}, cfg)
+	if stop != nil {
+		stop()
+	}
+	if h != nil {
+		_ = h.Close()
+		t.Fatal("runWithDriverlessRetry returned a driverless daemon for a checkpointed execution-required update")
+	}
+	if err == nil || !daemoncompose.BlocksDriverlessFallback(err) {
+		t.Fatalf("runWithDriverlessRetry err = %v, want ProvisionalUpdateError blocking driverless fallback", err)
+	}
+	log, err := store.ReadUpdateDrainLog(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("ReadUpdateDrainLog: %v", err)
+	}
+	if len(log) != 1 || log[0].Transition.State != domain.UpdateDrainDraining {
+		t.Fatalf("drain log after blocked driverless fallback = %+v, want drain still in force", log)
 	}
 }

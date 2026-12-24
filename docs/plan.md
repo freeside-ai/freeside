@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 180
+revision: 181
 status: active
 updated: 2026-12-24
 ---
@@ -976,7 +976,7 @@ pause and the stop and restarts it again. The pause is not the update drain
 below, which stays reserved for swapping builds, so a new build's start never
 lifts a pause.
 
-**Update drain** (revisions 116, 162, 174, and 180;
+**Update drain** (revisions 116, 162, 174, 180, and 181;
 [graceful-updates note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md),
 [handover-updates note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md)).
 An update drains the daemon before it replaces the build: the daemon keeps
@@ -1015,8 +1015,15 @@ An update that leaves the daemon unchanged keeps it running and needs no drain.
 A drain is not the durable operator stop. It exists only so an update can swap
 builds, so the new build's start ends it: the drain lifts by itself when a
 different build starts, before that start's first launch and before any
-publication. A restart of the same build keeps the drain, so a crash in the
-middle of a drain can't resume launches in the middle of a swap. An update
+publication. On a checkpointed update, the new build holds the drain and stays
+closed to client writes, background loops, and kept-run collection until its
+start-up checks, driver composition, and required execution proofs pass
+(refusing rather than falling back to driverless serving when the replaced
+daemon executed), then lifts the drain once as the commit boundary; an
+ordinary restart outside a checkpointed update keeps serving clients while
+its start-up checks run (revision 181). A restart of the same build keeps the
+drain, so a crash in the middle of a drain can't resume launches in the middle
+of a swap. An update
 that is abandoned or undone (Section [10](#10-operations-and-onboarding),
 Environments) ends its own drain. Lifting a drain never lifts an operator stop
 or a system stop. Nor does it admit work on an extra host whose launcher build
@@ -8068,7 +8075,10 @@ stop rules (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain):
    [5.2](#52-the-daemon-and-its-supervisor), Update drain, and GitHub App
    Agent Identity below).
 4. Checkpoint the database if a running daemon was drained, then swap the
-   bundle. The new daemon lifts the drain when it starts serving.
+   bundle. On a checkpointed update, the new daemon seals a final pre-migration
+   copy before opening the database, proves its start-up checks and required
+   execution readiness while holding the drain, and lifts the drain once it is
+   ready to serve (revision 181).
 5. Leave alone every extra host whose launcher build matches the daemon's.
    Replace the launcher on each of the others, one an earlier update left behind
    included, only once the installed control plane, changed or not, serves with
@@ -8081,7 +8091,7 @@ downgrade path:
 
 | What failed | What comes back | When the chance ends |
 | --- | --- | --- |
-| A checkpointed control-plane update that never reopened | The previous bundle and database, and the update's drain is canceled | When the new build lifts the drain. After that nothing is restored, even if its start checks fail, because restoring would discard what the new build recorded. The fix is a newer build. |
+| A checkpointed control-plane update that never lifted the drain | The previous bundle and pre-migration database (preserving unresolved installation mint holds from the failed candidate), and the update's drain is canceled | When the new build lifts the drain after its start-up checks and required execution proofs pass. After that nothing is restored, because restoring would discard what the new build recorded. The fix is a newer build. |
 | A replaced launcher's local hello, immediately after the swap | That host's one retained prior launcher | When that hello passes. A later failure leaves the host closed until a newer launcher is applied or the fault is fixed. |
 
 A host's failure never rolls back the control plane, and neither recovery
@@ -8381,15 +8391,23 @@ scopes are not the Workflow settings layers of Section
   The grant's wording, the command lines, and the record live in the
   exit-run skill (`.claude/skills/exit-run/`). Revisit once Stage 1 of
   tracker #3201 lands and `prod` carries real work.
-- **An update is provisional until the new build reopens** (revision 116; the
-  installer does this, and an in-app update must too). A new build is checked
-  against a copy of the database before the drain, so a build that can't read
-  the data is refused while the old one still runs. If the updated daemon fails
-  to start, the previous bundle and database come back and the update's drain
-  ends. This is not a downgrade path: it undoes only a checkpointed update that
-  never reopened, and nothing is restored once the new build has lifted the
-  drain. An update with no running daemon to drain takes no checkpoint, so it
-  has no undo.
+- **An update is provisional until the new build proves readiness and lifts
+  the drain** (revisions 116 and 181; the installer does this, and an in-app
+  update must too). A new build is checked against a copy of the database
+  before the drain, so a build that can't read the data is refused while the
+  old one still runs. On a checkpointed update, the new build seals a final
+  pre-migration copy before opening the database, holds the drain while its
+  start-up checks, driver composition, and required execution proofs run
+  (never falling back to driverless serving when the replaced daemon executed),
+  and opens client traffic and background loops only after the single drain
+  lift. If the updated daemon fails before lifting the drain, the previous
+  bundle and pre-migration database come back with any unresolved installation
+  mint holds preserved, and the update's drain ends. While pending update
+  recovery exists, stopped-daemon database commands refuse direct database
+  access. This is not a downgrade path: it undoes only a checkpointed update
+  that never lifted the drain, and nothing is restored once the new build has
+  lifted it. An update with no running daemon to drain takes no checkpoint, so
+  it has no undo.
 
 `dev` ships with the first installer change, alongside `prod`: the installer's
 identity constants become parameters of the environment either way, so a
@@ -9341,58 +9359,35 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 180 ("Hand Over Local Updates and Reuse Janitor Tokens")
+Revision 181 ("Prove Execution Readiness Before Lifting an Update Drain")
 
-1. **Handover replaces drain-wait as the default local update model**
-   (Sections [5.2](#52-the-daemon-and-its-supervisor), Update drain, and
-   [10](#10-operations-and-onboarding), Optional Signed Distribution and
-   Environments; revising revisions 116, 162, and 174; tracked in #5028 and
-   #5029). Local updates hand eligible running cordoned writers and eligible
-   cordoned reviews on the daemon's host over to the replacement build through
-   versioned records and controls rather than waiting for them or gating
-   handover on exact equality of both build stamps; drain-wait remains the
-   fallback when compatibility is unknown or broken, for non-handoverable
-   launches, and for remote execution-host launches when the launcher build
-   changes; forced update stays explicit, and remote execution-host matching
-   rules stay unchanged.
-2. **Post-start writer collection authenticates the launch-time rendered
-   prompt** (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
-   Writer Outcome Authority; tracked in #5028). Once a cordoned writer launch
-   has actually started, collection through export, pending import, and commit
-   authenticates the prompt bound to that launch rather than re-rendering with
-   the replacement build's template, while unstarted attempts and relaunches
-   keep current admission, policy, and prompt checks.
-3. **Interruptible daemon-side work exits promptly during a local update
-   drain** (Sections [5.2](#52-the-daemon-and-its-supervisor), Update drain,
-   and [10](#10-operations-and-onboarding), Optional Signed Distribution and
-   Environments; tracked in #5029). Verification waits and host checks run
-   again cleanly, background probes repeat, and publication resumes
-   idempotently from durable intent (Section
-   [5.9](#59-durability-effectively-once)) without duplicating external
-   effects or losing agent work or completed reviews; credential mutation
-   leases, CLI sign-in leases, janitor pre-swap quiesce, and launches that
-   cannot hand over still hold the swap.
-4. **The installation janitor reuses its `metadata: read` token in memory,
-   bounds outstanding token exposure durably across crashes and rollback, and
-   quiesces before swap readiness** (Section
-   [10](#10-operations-and-onboarding), GitHub App Agent Identity; revising
-   the 2026-10-13 and 2026-10-14 janitor-hold decisions; tracked in #5027).
-   Reuse preserves pre-token checks, minimum read scope, complete pagination,
-   and the memory-only credential boundary without extending stale grant
-   authority; planned updates stop new passes, settle active ones, and revoke
-   idle tokens before reporting ready, and a single transient fault no longer
-   locks out production execution while runaway unrevoked token creation stays
-   strictly bounded.
+1. **A checkpointed update holds the update drain until execution readiness
+   is proven** (Sections [5.2](#52-the-daemon-and-its-supervisor), Update
+   drain, and [10](#10-operations-and-onboarding), Optional Signed Distribution
+   and Environments). On a v2 checkpointed update, the new build keeps HTTP,
+   the control socket, background loops, kept-run collection, and review
+   collection closed until host checks, driver composition, and cordoned
+   conformance pass, and refuses driverless fallback when the replaced daemon
+   executed. Ordinary restarts outside a checkpointed update still serve
+   clients during start-up checks.
+2. **Rollback preserves late pre-migration writes and unresolved mint holds.**
+   Under the daemon lock and before opening the store, the new build seals one
+   final pre-migration database copy, and `undo-update` preserves unresolved
+   `publish_installation_mint_holds` rows recorded by a failed candidate
+   without migrating the restored schema. Stopped-daemon database commands
+   refuse direct access while update recovery is pending.
+3. **Once the drain lifts, nothing is restored.** The single post-check drain
+   lift remains the irreversible commit boundary, and legacy v1 checkpoints
+   keep their existing recovery path for upgrades from older builds.
 
-Rejected: waiting out compatible runs or checkpoint-and-resuming agent
-sessions across updates; keeping exact source-stamp or template re-rendering
-equality as the handover test; preserving interrupted verification checks
-instead of re-running them cleanly; and keeping single-strike 69-minute
-janitor lockouts or per-pass mint-and-revoke churn.
+Rejected: lifting the drain before start-up checks on a checkpointed update,
+which stranded an executing deployment on a non-executing build after failed
+host checks, composition, or conformance; rolling back after serving client
+writes, which would lose operator decisions; and migrating the restored
+database schema during undo to absorb candidate tables.
 
-(Owner decisions, 2026-12-24; tracked in #5025 and #5032; the owner accepts
-the revision by merging its pull request;
-[decision note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md).)
+(Planned in #5017; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-24-0800-prove-execution-readiness-before-lifting-update-drain.md).)
 
 ## 14. Risks
 

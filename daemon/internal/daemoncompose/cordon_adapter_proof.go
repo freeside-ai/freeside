@@ -207,12 +207,15 @@ type CordonAdapterProof struct {
 	CodexWriterAccess codexWriterAccessFunc
 	Antigravity       *antigravityReviews
 
-	ProveAntigravity bool
+	ProveAntigravity  bool
+	RejectDeferred    bool
+	SkipStandingWrite bool
 
-	candidate  *candidateAdapterProofs
-	unfinished map[cordonedProofKey]bool
-	unreleased map[domain.ExecutionHostID]bool
-	ranOn      map[cordonedProofKey]map[cordonProofObservation]struct{}
+	candidate       *candidateAdapterProofs
+	unfinished      map[cordonedProofKey]bool
+	unreleased      map[domain.ExecutionHostID]bool
+	ranOn           map[cordonedProofKey]map[cordonProofObservation]struct{}
+	pendingStanding []cordonedLaunchProof
 }
 
 type cordonProofRetryError struct{ err error }
@@ -438,6 +441,19 @@ func (p *CordonAdapterProof) markUnfinished(launches []cordonedLaunchProof, err 
 	}
 }
 
+func (p *CordonAdapterProof) CommitStandingBindings(ctx context.Context) {
+	p.SkipStandingWrite = false
+	p.RejectDeferred = false
+	if p.candidate != nil {
+		p.pendingStanding = nil
+		return
+	}
+	for _, launch := range p.pendingStanding {
+		p.recordStandingBinding(ctx, launch)
+	}
+	p.pendingStanding = nil
+}
+
 func (p *CordonAdapterProof) ProveHeld(ctx context.Context) (ran bool, err error) {
 	var held []cordonedLaunchProof
 	for _, launch := range p.launchProofs(ctx) {
@@ -463,6 +479,9 @@ func (p *CordonAdapterProof) ProveAtStart(ctx context.Context) (retry bool, err 
 		return false, errors.Join(ctx.Err(), err)
 	}
 	if adapterProofRetryable(err) {
+		if p.RejectDeferred {
+			return false, err
+		}
 		p.Logger.Warn("the start's cordoned adapter proof didn't finish; the cordoned launches it covers hold while the "+
 			"daemon retries it after a backoff", "error", err)
 		return true, nil
@@ -601,7 +620,11 @@ func (p *CordonAdapterProof) proveRecovered(ctx context.Context, launches []cord
 			continue
 		}
 		if p.candidate == nil {
-			p.recordStandingBinding(ctx, launch)
+			if p.SkipStandingWrite {
+				p.pendingStanding = append(p.pendingStanding, launch)
+			} else {
+				p.recordStandingBinding(ctx, launch)
+			}
 		}
 	}
 	return errors.Join(errs...)

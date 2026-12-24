@@ -37,6 +37,8 @@ const defaultFollowUpFilingInterval = time.Minute
 
 type StartSeams struct {
 	BeforeCompose         func(context.Context, *Daemon) error
+	BeforeLift            func(context.Context, *Daemon) error
+	AfterLift             func(context.Context, *Daemon) error
 	AfterBackgroundStart  func() error
 	BeforeStoreClose      func()
 	UsageCollectors       map[domain.HarnessClientKind]runnerio.UsageCollector
@@ -138,7 +140,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (*Daemon, erro
 		cfg.StartedAt = time.Now()
 	}
 	d, err := startDaemon(parent, stop, cfg, false)
-	if !errors.Is(err, errCrashLoopRecovery) || parent.Err() != nil {
+	if !errors.Is(err, errCrashLoopRecovery) || parent.Err() != nil || BlocksDriverlessFallback(err) {
 		return d, err
 	}
 	if cfg.Logger != nil {
@@ -171,6 +173,23 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			_ = lock.Close()
 		}
 	}()
+	build := cfg.Build
+	if build == "" {
+		build, err = ExecutableBuild()
+		if err != nil {
+			return nil, err
+		}
+	}
+	provisional, err := store.PrepareProvisionalUpdate(parent, cfg.DBPath, build, nowOrWallClock(cfg.Now)())
+	if err != nil {
+		return nil, err
+	}
+	provisionalErr := func(err error) error {
+		if provisional != nil && provisional.RequireExecution && err != nil {
+			return &ProvisionalUpdateError{Err: err}
+		}
+		return err
+	}
 	pairing, err := cfg.OpenControl(cfg.DBPath, cfg.StateDir)
 	if err != nil {
 		return nil, err
@@ -255,13 +274,6 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		return nil, err
 	}
 	storeOptions.BackupHealthSource = backupHealth
-	build := cfg.Build
-	if build == "" {
-		build, err = ExecutableBuild()
-		if err != nil {
-			return nil, err
-		}
-	}
 	st, topicKey, err := topicstore.Open(parent, cfg.DBPath, storeOptions)
 	if err != nil {
 		return nil, err
@@ -333,13 +345,13 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	} else if storedProceeds && authorityLock != nil {
 		gated = ExecutionConfigured
 	}
-	composeErr := func(err error) error { return err }
+	composeErr := func(err error) error { return provisionalErr(err) }
 	if storedProceeds && gated.Runs() {
 		composeErr = func(err error) error {
 			if parent.Err() != nil {
 				return err
 			}
-			return &StoredCompositionError{Err: err}
+			return provisionalErr(&StoredCompositionError{Err: err})
 		}
 		var claude ClaudeDriverConfig
 		if claude, err = storedDriverConfig(stored.projects, cfg.StoredExecution.Launch); err != nil {
@@ -355,6 +367,18 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	crashLoop, err := st.CrashLoopHoldInForce(parent)
 	if err != nil {
 		return nil, err
+	}
+	if provisional != nil && provisional.RequireExecution {
+		switch {
+		case driverless:
+			return nil, provisionalErr(errors.New("checkpointed update requires execution, but driverless recovery was requested"))
+		case crashLoop:
+			return nil, provisionalErr(errors.New("checkpointed update requires execution, but a crash-loop hold is in force"))
+		case gated != "" && !gated.Runs():
+			return nil, provisionalErr(fmt.Errorf("checkpointed update requires execution, but execution is gated (%s)", gated))
+		case cfg.Claude == nil && !cfg.FakeDriverEnabled && cfg.Scenario == nil:
+			return nil, provisionalErr(errors.New("checkpointed update requires execution, but no executing driver is configured"))
+		}
 	}
 	retryOnResume := crashLoop && (cfg.Claude != nil || cfg.StoredExecution != nil || cfg.pausedCodexUsage != nil)
 	if driverless && crashLoop {
@@ -409,6 +433,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		claudeWiring          *ClaudeComposition
 		scenarioWiring        *ScenarioComposition
 		settleDiscovery       func()
+		finishReconcile       func(context.Context) error
 		doctorConvergenceLock sync.Mutex
 		doctorAvailable       atomic.Bool
 		late                  = &StartupBindings{}
@@ -416,8 +441,15 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	)
 	updateDrain := engine.UpdateDrain{Store: st, Build: build, Now: cfg.Now}
 	claudeStartup.recoveryOnly = crashLoop
-	claudeStartup.LiftUpdateDrain = func(ctx context.Context) error {
-		return liftUpdateDrainAtStart(ctx, updateDrain, logger)
+	if provisional != nil {
+		claudeStartup.Provisional = true
+		claudeStartup.RequireExecution = provisional.RequireExecution
+		claudeStartup.DeferReconcile = true
+		claudeStartup.LiftUpdateDrain = func(context.Context) error { return nil }
+	} else {
+		claudeStartup.LiftUpdateDrain = func(ctx context.Context) error {
+			return liftUpdateDrainAtStart(ctx, updateDrain, logger)
+		}
 	}
 	running := engine.NewRunningWork()
 	verificationProgress := engine.NewVerificationProgress()
@@ -472,20 +504,24 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	pairing.RegisterStartRoutes(StartRouteInputs{
 		Attention: attention, ExecutionPause: executionPause, ExecutionMonitor: executionMonitor,
 	})
-	if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
-		return nil, err
-	}
-	d.StartServers(parent, ctx)
+	serversStarted := false
 	defer func() {
-		if !success {
+		if !success && serversStarted {
 			if stop != nil {
 				stop()
 			}
 			d.AbortStart()
 		}
 	}()
-	if err := pairing.Publish(); err != nil {
-		return nil, err
+	if provisional == nil {
+		if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
+			return nil, err
+		}
+		d.StartServers(parent, ctx)
+		serversStarted = true
+		if err := pairing.Publish(); err != nil {
+			return nil, err
+		}
 	}
 	if composesDriver && cfg.BeforeCompose != nil {
 		if err := cfg.BeforeCompose(parent, d); err != nil {
@@ -530,6 +566,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		served := claudeWiring.served
 		cfg.Claude, claudeStartup.Claude = &served, &served
 		settleDiscovery = claude.SettleDiscovery
+		finishReconcile = claude.FinishReconcile
 	} else if cfg.Scenario != nil {
 		var parts ScenarioParts
 		parts, err = newScenarioParts(st, attention, blobs, lock, bound, running, cfg)
@@ -661,11 +698,44 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			return nil, composeErr(fmt.Errorf("enable durable-stop recovery: %w", err))
 		}
 	}
+	if provisional != nil {
+		if provisional.RequireExecution && (workflow == nil || execution != ExecutionConfigured) {
+			return nil, provisionalErr(fmt.Errorf("checkpointed update requires execution, but composed execution state is %s", execution))
+		}
+		if cfg.BeforeLift != nil {
+			if err := cfg.BeforeLift(parent, d); err != nil {
+				return nil, provisionalErr(err)
+			}
+		}
+		if err := liftExpectedUpdateDrainAtStart(parent, updateDrain, provisional.ExpectedDrain, logger); err != nil {
+			return nil, provisionalErr(err)
+		}
+		if claudeWiring != nil && claudeWiring.releasePreLiftHold != nil {
+			claudeWiring.releasePreLiftHold(parent)
+		}
+		if cfg.AfterLift != nil {
+			if err := cfg.AfterLift(parent, d); err != nil {
+				return nil, err
+			}
+		}
+		if finishReconcile != nil {
+			if err := finishReconcile(parent); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	if err := late.checks.finish(parent, st, nowOrWallClock(cfg.Now)()); err != nil {
 		return nil, err
 	}
 	pairing.RegisterRoutes(routes)
+	if provisional != nil {
+		d.StartServers(parent, ctx)
+		serversStarted = true
+		if err := pairing.Publish(); err != nil {
+			return nil, err
+		}
+	}
 	d.startBackground(parent, ctx, cfg, st, attention, workflow, claudeWiring, settleDiscovery, localBackups, running, logger, crashLoop)
 	if cfg.AfterBackgroundStart != nil {
 		if err := cfg.AfterBackgroundStart(); err != nil {

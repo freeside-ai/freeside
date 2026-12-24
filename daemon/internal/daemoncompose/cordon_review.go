@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
@@ -48,6 +49,7 @@ type cordonedReviewConfig struct {
 	prove               func(context.Context) error
 	settle              func(context.Context, error) error
 	configurationDigest domain.Digest
+	holdBeforeLift      *atomic.Bool
 	now                 func() time.Time
 	logger              *slog.Logger
 }
@@ -83,7 +85,17 @@ func (s *cordonedReviewSource) SetTaskWorkGuard(begin func(context.Context, doma
 	s.beginTaskWork = begin
 }
 
+func (s *cordonedReviewSource) refuseWhileHeldBeforeLift() error {
+	if s.cfg.holdBeforeLift != nil && s.cfg.holdBeforeLift.Load() {
+		return transientReviewFailure(errors.New("cordoned review runs stay untouched until the update drain lifts"))
+	}
+	return nil
+}
+
 func (s *cordonedReviewSource) RequestReview(ctx context.Context, id domain.InvocationID, req exec.ReviewRequest) error {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return err
+	}
 	if err := req.Validate(); err != nil || !cordon.ValidRunID(cordonedReviewRunID(id)) || !req.Admission.Cordoned() ||
 		req.Admission.Host() != domain.DaemonHostID {
 		return &exec.ReviewSourceFailure{
@@ -414,6 +426,9 @@ func (s *cordonedReviewSource) release(ctx context.Context, id domain.Invocation
 }
 
 func (s *cordonedReviewSource) Inspect(ctx context.Context, id domain.InvocationID) (exec.Status, error) {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return "", err
+	}
 	outcome, ready, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id))
 	if err == nil {
 		if err := s.validOutcome(id, outcome); err != nil {
@@ -575,6 +590,9 @@ func (s *cordonedReviewSource) rejectedOutcome(ctx context.Context, id domain.In
 }
 
 func (s *cordonedReviewSource) Poll(ctx context.Context, id domain.InvocationID) (exec.ReviewResult, error) {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return exec.ReviewResult{}, err
+	}
 	outcome, ready, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id))
 	if errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		if _, err := s.request(ctx, id); err != nil {
@@ -606,6 +624,9 @@ func (s *cordonedReviewSource) Poll(ctx context.Context, id domain.InvocationID)
 }
 
 func (s *cordonedReviewSource) Verify(ctx context.Context, id domain.InvocationID, expectedBase, expectedHead string) error {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return err
+	}
 	request, err := s.request(ctx, id)
 	if err != nil {
 		return err
@@ -625,6 +646,9 @@ func (s *cordonedReviewSource) Verify(ctx context.Context, id domain.InvocationI
 }
 
 func (s *cordonedReviewSource) VerifyRequestAuthority(ctx context.Context, id domain.InvocationID, expected domain.Digest) error {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return err
+	}
 	request, err := s.request(ctx, id)
 	if err != nil {
 		return err
@@ -645,6 +669,9 @@ func (s *cordonedReviewSource) VerifyRequestAuthority(ctx context.Context, id do
 func (s *cordonedReviewSource) VerifyReviewRequestSupersession(
 	ctx context.Context, id domain.InvocationID, expected exec.ReviewRequest,
 ) error {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return err
+	}
 	request, err := s.request(ctx, id)
 	if err != nil {
 		return err
@@ -668,6 +695,9 @@ func (s *cordonedReviewSource) VerifyReviewRequestSupersession(
 }
 
 func (s *cordonedReviewSource) CancelReview(ctx context.Context, id domain.InvocationID) error {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return err
+	}
 	if _, err := s.cfg.journal.GetCodexReviewRequest(ctx, string(id)); err != nil {
 		return err
 	}
@@ -678,6 +708,9 @@ func (s *cordonedReviewSource) CancelReview(ctx context.Context, id domain.Invoc
 }
 
 func (s *cordonedReviewSource) AbortRecoveredReview(ctx context.Context, id domain.InvocationID) error {
+	if err := s.refuseWhileHeldBeforeLift(); err != nil {
+		return err
+	}
 	if _, err := s.cfg.journal.GetCodexReviewRequest(ctx, string(id)); errors.Is(err, exec.ErrUnknownInvocation) {
 		return err
 	} else if err != nil && !errors.Is(err, reviewjournal.ErrCodexReviewRequestRejected) {

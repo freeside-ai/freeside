@@ -220,6 +220,9 @@ func prepareDeputyStore(
 		return fmt.Errorf("acquire database daemon lock: %w", err)
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
+	if err := refusePendingUpdateRecovery(dbPath); err != nil {
+		return err
+	}
 	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{})
 	if err != nil {
 		return err

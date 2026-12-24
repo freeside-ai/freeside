@@ -608,9 +608,13 @@ lists only the names resolved against it. Entries are relative to
   (copies the live database, credentials and all, without reading its
   schema) and `cmd/freesided/check_database.go` (makes, guards, and removes
   that copy, and decides what of its failures may print). The undo of a
-  failed update joins them: `internal/store/update_undo.go` (the drain-log
-  gate that refuses once the new build lifted the drain, and the file swap
-  that replaces the live database) and `cmd/freesided/undo_update.go`
+  failed update joins them: `internal/store/update_checkpoint.go` (detects
+  pending update recovery, validates v2 checkpoint metadata, and seals the
+  pre-migration database once before the new build opens it),
+  `internal/store/update_undo.go` (the drain-log
+  gate that refuses once the new build lifted the drain, the unresolved
+  mint-hold preservation, and the file swap
+  that replaces the live database), and `cmd/freesided/undo_update.go`
   (takes the daemon lock and maps the gate's refusals to exit codes).
 - **Signed Mac releases and updates:** the release tools use signing and
   notarization credentials, and the update path decides which downloaded

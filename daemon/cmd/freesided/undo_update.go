@@ -69,7 +69,7 @@ func runUndoUpdateCommand(ctx context.Context, args []string, stdout, stderr io.
 		return fmt.Errorf("%w: -checkpoint: %w", errUndoUpdateUsage, err)
 	}
 
-	lock, err := requireNoDaemon("undo-update", db)
+	lock, err := requireNoDaemonForUndo("undo-update", db)
 	if err != nil {
 		return err
 	}
@@ -81,12 +81,18 @@ func runUndoUpdateCommand(ctx context.Context, args []string, stdout, stderr io.
 		}
 		return err
 	}
+	if result.PreservedLive {
+		_, err = fmt.Fprintf(stdout,
+			"preserved %s (untouched by the replacement); schema version %d; checkpoint cleared\n",
+			db, result.SchemaVersion)
+		return err
+	}
 	resumed := ""
 	if result.Resumed {
 		resumed = ", finishing an interrupted undo"
 	}
 	_, err = fmt.Fprintf(stdout,
-		"restored %s from the checkpoint taken %s%s; schema version %d; changes made after the checkpoint were discarded\n",
+		"restored %s from the checkpoint taken %s%s; schema version %d; unresolved mint holds preserved\n",
 		db, result.CheckpointTime.Format(time.RFC3339), resumed, result.SchemaVersion)
 	return err
 }

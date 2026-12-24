@@ -648,3 +648,462 @@ func TestUndoUpdateRemovesTheCheckpointLastSoAFailedRemovalResumes(t *testing.T)
 	}
 	requireRestored(t, f, result)
 }
+
+func writeV2UpdateCheckpoint(
+	t *testing.T, f undoFixture, newBuild domain.Digest, requireExecution bool,
+) string {
+	t.Helper()
+	dir := filepath.Dir(f.checkpoint)
+	env := "CHECKPOINT_VERSION=2\n" +
+		"CHECKPOINT_SHA256=" + f.sha256 + "\n" +
+		"NEW_DAEMON_DIGEST=" + strings.TrimPrefix(string(newBuild), "sha256:") + "\n" +
+		"NEW_DAEMON_BUILD=" + string(newBuild) + "\n" +
+		"REQUIRE_EXECUTION=" + strconv.FormatBool(requireExecution) + "\n" +
+		"CHECKPOINT_TAKEN_AT=2026-12-24T00:00:00Z\n" +
+		"LOG_SIZE=0\n" +
+		"PREVIOUS_APP_INODE=1\n" +
+		"DATABASE_PATH=" + f.db + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "update.env"), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "swapped"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func mintHoldSQL(installationID, registrationID int64, requestedAt, heldUntil time.Time) string {
+	return `INSERT INTO publish_installation_mint_holds (installation_id, registration_id, requested_at, held_until) VALUES (` +
+		strconv.FormatInt(installationID, 10) + `, ` + strconv.FormatInt(registrationID, 10) + `, '` +
+		requestedAt.UTC().Format(time.RFC3339Nano) + `', '` + heldUntil.UTC().Format(time.RFC3339Nano) + `')` +
+		` ON CONFLICT(installation_id) DO UPDATE SET registration_id=excluded.registration_id, requested_at=excluded.requested_at, held_until=excluded.held_until`
+}
+
+func readUndoMintHold(t *testing.T, dbPath string, installationID int64) (store.InstallationMintHold, bool) {
+	t.Helper()
+	s, err := store.OpenExisting(t.Context(), dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var (
+		hold  store.InstallationMintHold
+		found bool
+	)
+	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		hold, found, err = tx.InstallationMintHold(t.Context(), installationID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return hold, found
+}
+
+func appendLateExecutionSetting(t *testing.T, dbPath, setBy string) {
+	t.Helper()
+	ctx := t.Context()
+	s, err := store.OpenExisting(ctx, dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
+			Section: domain.InstanceSectionExecution,
+			Value:   []byte(`{"enabled":true}`),
+			SetBy:   setBy,
+		}, admissionEpoch.Add(5*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hasInstanceSettingSetBy(t *testing.T, dbPath, setBy string) bool {
+	t.Helper()
+	ctx := t.Context()
+	s, err := store.OpenExisting(ctx, dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var found bool
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		revs, err := tx.InstanceSettingsRevisions(ctx)
+		for _, rev := range revs {
+			if rev.SetBy == setBy {
+				found = true
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func TestPrepareProvisionalUpdateSealsLateWritesAndNeverRefreshes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newUndoFixture(t, nil)
+	checkpointDir := writeV2UpdateCheckpoint(t, f, newerDrainBuild, true)
+
+	appendLateExecutionSetting(t, f.db, "late-client")
+
+	first, err := store.PrepareProvisionalUpdate(ctx, f.db, newerDrainBuild, admissionEpoch)
+	if err != nil {
+		t.Fatalf("first PrepareProvisionalUpdate: %v", err)
+	}
+	if first == nil || !first.RequireExecution {
+		t.Fatalf("first provisional = %+v, want RequireExecution=true", first)
+	}
+	finalBefore := fileSHA256(t, filepath.Join(checkpointDir, "final.db"))
+
+	for _, stmt := range migrated(t) {
+		execSQL(t, f.db, stmt)
+	}
+	execSQL(t, f.db, `DELETE FROM instance_settings_revisions`)
+
+	second, err := store.PrepareProvisionalUpdate(ctx, f.db, newerDrainBuild, admissionEpoch.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("second PrepareProvisionalUpdate: %v", err)
+	}
+	if second == nil || second.FinalSHA256 != first.FinalSHA256 {
+		t.Fatalf("second provisional = %+v, want unchanged FinalSHA256 %s", second, first.FinalSHA256)
+	}
+	if got := fileSHA256(t, filepath.Join(checkpointDir, "final.db")); got != finalBefore {
+		t.Fatalf("final.db changed on candidate retry: %s != %s", got, finalBefore)
+	}
+
+	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("UndoUpdate: %v", err)
+	}
+	requireRestored(t, f, result)
+	requireAbsent(t, filepath.Join(checkpointDir, "final.db"), filepath.Join(checkpointDir, "final.env"))
+
+	if !hasInstanceSettingSetBy(t, f.db, "late-client") {
+		t.Fatal("late acknowledged write was lost after restore")
+	}
+}
+
+func TestUndoUpdateV2PreservesUntouchedLiveDatabaseBeforeSealing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newUndoFixture(t, nil)
+	writeV2UpdateCheckpoint(t, f, newerDrainBuild, true)
+
+	appendLateExecutionSetting(t, f.db, "late-before-seal")
+
+	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("UndoUpdate before sealing: %v", err)
+	}
+	if !result.PreservedLive {
+		t.Fatal("UndoUpdate before sealing did not report PreservedLive")
+	}
+	requireRestored(t, f, result)
+
+	if !hasInstanceSettingSetBy(t, f.db, "late-before-seal") {
+		t.Fatal("late write after PreservedLive undo was lost")
+	}
+}
+
+func TestUndoUpdateV2RefusesUnsealedCandidateMutation(t *testing.T) {
+	t.Parallel()
+	t.Run("migrated without final.env", func(t *testing.T) {
+		t.Parallel()
+		f := newUndoFixture(t, migrated(t))
+		writeV2UpdateCheckpoint(t, f, newerDrainBuild, true)
+		if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil ||
+			!strings.Contains(err.Error(), "without a sealed pre-migration copy") {
+			t.Fatalf("UndoUpdate = %v, want refusal for unsealed migration", err)
+		}
+	})
+	t.Run("daemon_starts recorded without final.env", func(t *testing.T) {
+		t.Parallel()
+		f := newUndoFixture(t, newerBuildWrites{
+			`INSERT INTO daemon_starts (process_started_at, build) VALUES ('2026-12-24T00:01:00Z', '` + string(newerDrainBuild) + `')`,
+		})
+		writeV2UpdateCheckpoint(t, f, newerDrainBuild, true)
+		if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil ||
+			!strings.Contains(err.Error(), "without a sealed pre-migration copy") {
+			t.Fatalf("UndoUpdate = %v, want refusal for unsealed candidate start", err)
+		}
+	})
+}
+
+func TestUndoUpdatePreservesUnresolvedMintHoldsAcrossRollbackAndRepeatFailures(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	t0 := admissionEpoch
+	t1 := t0.Add(time.Hour)
+	t2 := t0.Add(2 * time.Hour)
+	t3 := t0.Add(3 * time.Hour)
+
+	f := newUndoFixture(t, append(migrated(t),
+		mintHoldSQL(701, 11, t0, t2),
+		mintHoldSQL(702, 12, t0, t3),
+	))
+	execSQL(t, f.checkpoint, mintHoldSQL(701, 11, t0, t3))
+	f.sha256 = fileSHA256(t, f.checkpoint)
+
+	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("first UndoUpdate: %v", err)
+	}
+	requireRestored(t, f, result)
+
+	hold701, ok := readUndoMintHold(t, f.db, 701)
+	if !ok || !hold701.HeldUntil.Equal(t3) {
+		t.Fatalf("hold 701 = (%+v, %v), want longer expiry %s preserved", hold701, ok, t3)
+	}
+	hold702, ok := readUndoMintHold(t, f.db, 702)
+	if !ok || !hold702.HeldUntil.Equal(t3) {
+		t.Fatalf("hold 702 = (%+v, %v), want candidate hold %s carried over", hold702, ok, t3)
+	}
+
+	if err := store.CopyDatabaseFile(ctx, f.db, f.checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	f.sha256 = fileSHA256(t, f.checkpoint)
+	execSQL(t, f.db, mintHoldSQL(702, 12, t0, t1))
+	for _, stmt := range migrated(t) {
+		execSQL(t, f.db, stmt)
+	}
+
+	result, err = store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("second UndoUpdate: %v", err)
+	}
+	requireRestored(t, f, result)
+
+	hold702, ok = readUndoMintHold(t, f.db, 702)
+	if !ok || !hold702.HeldUntil.Equal(t3) {
+		t.Fatalf("repeat failure hold 702 = (%+v, %v), want %s never shortened to %s", hold702, ok, t3, t1)
+	}
+}
+
+func TestUndoUpdateResumesAndPreservesWALMintHold(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	t0 := admissionEpoch
+	t2 := t0.Add(2 * time.Hour)
+
+	f := newUndoFixture(t, append(migrated(t), mintHoldSQL(808, 22, t0, t2)))
+	renameFile(t, f.db, f.db+".update-failed")
+
+	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("resumed UndoUpdate after rename without WAL move: %v", err)
+	}
+	if !result.Resumed {
+		t.Fatal("expected Resumed=true")
+	}
+	requireRestored(t, f, result)
+
+	hold, ok := readUndoMintHold(t, f.db, 808)
+	if !ok || !hold.HeldUntil.Equal(t2) {
+		t.Fatalf("resumed WAL mint hold 808 = (%+v, %v), want %s", hold, ok, t2)
+	}
+}
+
+func TestUndoUpdateRefusesUnrepresentableMintHoldSchema(t *testing.T) {
+	t.Parallel()
+	t0 := admissionEpoch
+	f := newUndoFixture(t, append(migrated(t),
+		`ALTER TABLE publish_installation_mint_holds ADD COLUMN strikes INTEGER NOT NULL DEFAULT 1`,
+		mintHoldSQL(909, 33, t0, t0.Add(time.Hour)),
+	))
+	before := f.fileDigests(t)
+	if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil ||
+		!strings.Contains(err.Error(), "cannot preserve publish_installation_mint_holds column") {
+		t.Fatalf("UndoUpdate = %v, want refusal for unrepresentable mint hold schema", err)
+	}
+	requireUnchanged(t, f, before)
+}
+
+func TestUpdateRecoveryPendingTracksSwappedCheckpoint(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "freeside.db")
+	checkpointDir := filepath.Join(dir, "update-checkpoint")
+	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.UpdateRecoveryPending(dbPath); err != nil || pending {
+		t.Fatalf("before swapped: (%v, %v), want (false, nil)", pending, err)
+	}
+	if err := os.WriteFile(filepath.Join(checkpointDir, "swapped"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.UpdateRecoveryPending(dbPath); err != nil || pending {
+		t.Fatalf("swapped without checkpoint db: (%v, %v), want (false, nil)", pending, err)
+	}
+	if err := os.WriteFile(filepath.Join(checkpointDir, "freeside.db"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.UpdateRecoveryPending(dbPath); err != nil || !pending {
+		t.Fatalf("swapped with checkpoint db: (%v, %v), want (true, nil)", pending, err)
+	}
+	if err := os.Remove(filepath.Join(checkpointDir, "freeside.db")); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := store.UpdateRecoveryPending(dbPath); err != nil || pending {
+		t.Fatalf("after checkpoint db removed: (%v, %v), want (false, nil)", pending, err)
+	}
+}
+
+func TestPrepareProvisionalUpdateRejectsEmptyAndCorruptUpdateEnv(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	newBuild := domain.Digest("sha256:" + strings.Repeat("c", 64))
+	for _, tc := range []struct {
+		name string
+		env  string
+	}{
+		{name: "empty", env: ""},
+		{name: "log-only", env: "LOG_SIZE=0\n"},
+		{name: "v2-empty-db-path", env: "CHECKPOINT_VERSION=2\nCHECKPOINT_SHA256=" + strings.Repeat("a", 64) +
+			"\nNEW_DAEMON_DIGEST=" + strings.Repeat("c", 64) +
+			"\nNEW_DAEMON_BUILD=" + string(newBuild) +
+			"\nREQUIRE_EXECUTION=true\nDATABASE_PATH=\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newUndoFixture(t, nil)
+			checkpointDir := filepath.Dir(f.checkpoint)
+			cpRoot, err := os.OpenRoot(checkpointDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cpRoot.Close() }()
+			if err := cpRoot.WriteFile("update.env", []byte(tc.env), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := cpRoot.WriteFile("swapped", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.PrepareProvisionalUpdate(ctx, f.db, newBuild, admissionEpoch); err == nil {
+				t.Fatalf("PrepareProvisionalUpdate(%s) succeeded, want fail-closed error", tc.name)
+			}
+		})
+	}
+}
+
+func TestUndoUpdateClearsStaleStagedJournalSideFile(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newUndoFixture(t, migrated(t))
+	dbRoot, err := os.OpenRoot(filepath.Dir(f.db))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dbRoot.Close() }()
+	if err := dbRoot.WriteFile(filepath.Base(f.db)+".update-restore-journal", []byte("stale hot journal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("UndoUpdate with stale staged journal: %v", err)
+	}
+	requireRestored(t, f, result)
+	if _, err := os.Stat(f.db + ".update-restore-journal"); !os.IsNotExist(err) {
+		t.Fatalf("stale staged journal still present: %v", err)
+	}
+}
+
+func TestPrepareProvisionalUpdateAndUndoAllowHistoricalBuildStart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	newBuild := domain.Digest("sha256:" + strings.Repeat("d", 64))
+
+	t.Run("unsealed undo tolerates historical start", func(t *testing.T) {
+		t.Parallel()
+		f := newUndoFixture(t, nil)
+		st, err := store.OpenExisting(ctx, f.db, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			_, _, err := tx.RecordDaemonStart(ctx, admissionEpoch.Add(-2*time.Hour), newBuild)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(f.checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CopyDatabaseFile(ctx, f.db, f.checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		f.sha256 = fileSHA256(t, f.checkpoint)
+		writeV2UpdateCheckpoint(t, f, newBuild, true)
+
+		result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
+		if err != nil {
+			t.Fatalf("UndoUpdate with historical build start: %v", err)
+		}
+		if !result.PreservedLive {
+			t.Fatal("expected PreservedLive=true when only historical start exists")
+		}
+	})
+
+	t.Run("prepare seals despite historical start and still rejects new unsealed start", func(t *testing.T) {
+		t.Parallel()
+		f := newUndoFixture(t, nil)
+		st, err := store.OpenExisting(ctx, f.db, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			_, _, err := tx.RecordDaemonStart(ctx, admissionEpoch.Add(-2*time.Hour), newBuild)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(f.checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CopyDatabaseFile(ctx, f.db, f.checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		f.sha256 = fileSHA256(t, f.checkpoint)
+		writeV2UpdateCheckpoint(t, f, newBuild, true)
+
+		provisional, err := store.PrepareProvisionalUpdate(ctx, f.db, newBuild, admissionEpoch)
+		if err != nil || provisional == nil {
+			t.Fatalf("PrepareProvisionalUpdate with historical build start = (%+v, %v), want sealed provisional update", provisional, err)
+		}
+
+		checkpointDir := filepath.Dir(f.checkpoint)
+		if err := os.Remove(filepath.Join(checkpointDir, "final.env")); err != nil {
+			t.Fatal(err)
+		}
+		st, err = store.OpenExisting(ctx, f.db, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			_, _, err := tx.RecordDaemonStart(ctx, admissionEpoch.Add(time.Minute), newBuild)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.PrepareProvisionalUpdate(ctx, f.db, newBuild, admissionEpoch); err == nil {
+			t.Fatal("PrepareProvisionalUpdate succeeded after new post-checkpoint start without final.env")
+		}
+	})
+}

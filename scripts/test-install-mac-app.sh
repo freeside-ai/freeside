@@ -855,16 +855,6 @@ drain)
         printf '%s\n' "$count" >"$count_file"
         total=$(wc -l <"$STUB_CASE_DIR/drain-statuses")
         ((count <= total)) || count=$total
-        if [[ -f "$STUB_CASE_DIR/lift-at-seconds" && ! -f "$STUB_CASE_DIR/lift-logged" ]]; then
-            clock_ms=1000000
-            [[ ! -f "$STUB_CASE_DIR/sim-clock-ms" ]] || read -r clock_ms <"$STUB_CASE_DIR/sim-clock-ms"
-            elapsed=$((clock_ms / 1000 - 1000))
-            read -r lift_at <"$STUB_CASE_DIR/lift-at-seconds"
-            if ((elapsed >= lift_at)); then
-                : >"$STUB_CASE_DIR/lift-logged"
-                log-drain-lift
-            fi
-        fi
         answer=$(sed -n "${count}p" "$STUB_CASE_DIR/drain-statuses")
         [[ "$answer" != unanswered-after-lift ]] || log-drain-lift
         if [[ "$answer" == unanswered* ]]; then
@@ -1924,7 +1914,7 @@ reset_case_records() {
         "$CASE_DIR/drain-status-count" "$CASE_DIR/undo-calls" \
         "$CASE_DIR/new-daemon-started" "$CASE_DIR/lsof-calls" \
         "$CASE_DIR/sleep-args" "$CASE_DIR/sleep-count" \
-        "$CASE_DIR/sim-clock-ms" "$CASE_DIR/lift-logged" \
+        "$CASE_DIR/sim-clock-ms" \
         "$CASE_DIR/reopen-status-count"
 }
 
@@ -2729,37 +2719,6 @@ daemon_pids_seen() {
     printf '%s\n' "$@" >"$CASE_DIR/daemon-pids"
 }
 
-assert_update_left_checking() {
-    assert_rc 0
-    assert_contains "the update is installed, and the new freesided is still running its
-  start checks. Leave it running; it executes once they pass."
-    assert_omits "start it from the Freeside menu"
-    assert_file_omits "$CASE_DIR/install-steps" "app daemon"
-    assert_absent "$CASE_DIR/undo-calls"
-    assert_app_is new
-    assert_absent "$destination.install-superseded"
-    assert_absent "$checkpoint_dir"
-}
-
-begin_update_case "a new daemon still checking at the limit is left running" checking-steady
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-daemon_pids_seen 4101
-run_built_installer
-assert_update_left_checking
-assert_contains "hasn't confirmed that it executes; once they finish, check with
-  \"$destination/Contents/Resources/freesided\" execution status -db \"$prod_db\""
-
-begin_update_case "a new daemon replaced once after the lift and then steady is left running" \
-    checking-replaced-once
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-daemon_pids_seen 4101 "" 4102
-run_built_installer
-assert_update_left_checking
-
 assert_lifted_update_failed() {
     assert_rc 1
     assert_contains "the new build had already lifted the update drain, so
@@ -2774,17 +2733,43 @@ daemon_pids_at() {
     printf '%s\n' "$@" >"$CASE_DIR/daemon-pids-at"
 }
 
-lift_at() {
-    printf '%s\n' "$1" >"$CASE_DIR/lift-at-seconds"
+assert_update_undone() {
+    assert_rc 1
+    assert_contains "undid the update: $1"
+    assert_app_is old
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
 }
 
+limit_reached="the new freesided did not start and lift the drain within 10 seconds"
+
+# Under v2 checkpoints (#5017), logs and PIDs never authorize or skip undo:
+# if the new daemon has not established readiness by the limit, locked
+# undo-update decides. Pre-lift (exit 0) restores the old build; post-lift
+# (exit 3) keeps the new build and restarts it.
+begin_update_case "under v2 a lifted log and steady PID still defer to locked undo-update (post-lift kept)" checking-steady
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_lifted_update_failed
+assert_contains "The new daemon was started again."
+
+begin_update_case "under v2 a lifted log and steady PID undo cleanly when the DB never lifted" \
+    checking-log-cannot-skip-undo
+export STUB_LIFTS_ON_OPEN=true
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_update_undone "$limit_reached"
+
 begin_update_case "a new daemon that lifts the drain and exits fails the install" checking-exited
-export FREESIDE_MAC_REOPEN_TIMEOUT=60
 export STUB_LIFTS_ON_OPEN=true
 export STUB_UNDO_RC=3
 export STUB_APP_START_RC=4
 drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "60 "
+daemon_pids_seen ""
 run_built_installer
 assert_lifted_update_failed
 assert_contains "The new daemon did not start; start it from the Freeside menu."
@@ -2800,130 +2785,6 @@ run_built_installer
 assert_lifted_update_failed
 assert_contains "The new daemon is running but hasn't answered yet; leave it running."
 assert_omits "start it from the Freeside menu"
-
-begin_update_case "time a daemon ran before it lifted the drain doesn't count as steady" \
-    checking-late-lift-crash-loop
-export FREESIDE_MAC_REOPEN_TIMEOUT=60
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-lift_at 60
-daemon_pids_at "0 4101" "65 4102" "70 4103"
-run_built_installer
-assert_lifted_update_failed
-assert_contains "the new freesided did not keep running, but"
-assert_omits "did not start and lift the drain"
-
-begin_update_case "fast initial samples alone never establish 60s stability" checking-fast-samples-not-steady
-export FREESIDE_MAC_REOPEN_TIMEOUT=10
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-export STUB_APP_START_RC=4
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "15 "
-run_built_installer
-assert_lifted_update_failed
-assert_contains "checking for up to 120s more that it keeps running"
-
-begin_update_case "a daemon steady for 59s at the main deadline extends instead of passing early" \
-    checking-steady-59-extends
-export FREESIDE_MAC_REOPEN_TIMEOUT=59
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-export STUB_APP_START_RC=4
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "60 "
-run_built_installer
-assert_lifted_update_failed
-assert_contains "checking for up to 120s more that it keeps running"
-
-begin_update_case "a daemon steady for 60s at the main deadline finishes without extending" \
-    checking-steady-60-no-extend
-export FREESIDE_MAC_REOPEN_TIMEOUT=60
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101"
-run_built_installer
-assert_update_left_checking
-assert_omits "checking for up to 120s more that it keeps running"
-
-begin_update_case "a daemon steady for less than 60s at the 120s extension boundary fails" \
-    checking-extension-boundary-59
-export FREESIDE_MAC_REOPEN_TIMEOUT=10
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "55 " "71 4102"
-run_built_installer
-assert_lifted_update_failed
-if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
-    pass=$((pass + 1))
-else
-    report_failure "expected the extension message once"
-fi
-if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1130000 ]]; then
-    pass=$((pass + 1))
-else
-    report_failure "expected watch_update to stop at outer deadline 1130000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
-fi
-
-begin_update_case "a daemon steady for 60s at the 120s extension boundary succeeds" \
-    checking-extension-boundary-60
-export FREESIDE_MAC_REOPEN_TIMEOUT=10
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "55 " "70 4102"
-run_built_installer
-assert_update_left_checking
-if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
-    pass=$((pass + 1))
-else
-    report_failure "expected the extension message once"
-fi
-if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1130000 ]]; then
-    pass=$((pass + 1))
-else
-    report_failure "expected watch_update to succeed at outer deadline 1130000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
-fi
-
-begin_update_case "a PID gap resets stability so the same PID must hold for 60 continuous seconds" \
-    checking-pid-gap-resets
-export FREESIDE_MAC_REOPEN_TIMEOUT=60
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-export STUB_APP_START_RC=4
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "50 " "55 4101" "100 "
-run_built_installer
-assert_lifted_update_failed
-
-begin_update_case "a PID that recovers after a gap and holds for 60 continuous seconds succeeds" \
-    checking-pid-gap-recovers
-export FREESIDE_MAC_REOPEN_TIMEOUT=60
-export STUB_LIFTS_ON_OPEN=true
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered
-daemon_pids_at "0 4101" "50 " "55 4101"
-run_built_installer
-assert_update_left_checking
-
-begin_update_case "the old daemon's exit doesn't count as a replacement after the lift" \
-    checking-late-lift-steady
-export STUB_UNDO_RC=3
-drain_statuses "$READY" unanswered unanswered-after-lift unanswered
-daemon_pids_seen 4100 4101 4102
-run_built_installer
-assert_update_left_checking
-
-assert_update_undone() {
-    assert_rc 1
-    assert_contains "undid the update: $1"
-    assert_app_is old
-    assert_absent "$destination.install-superseded"
-    assert_absent "$checkpoint_dir"
-}
-limit_reached="the new freesided did not start and lift the drain within 10 seconds"
 
 begin_update_case "a steady new daemon that never lifts the drain is undone" checking-not-lifted
 drain_statuses "$READY" unanswered
@@ -2980,24 +2841,108 @@ begin_interrupted_lifted_update() {
 }
 stopped_earlier="a previous install stopped before the new freesided reopened"
 
-begin_interrupted_lifted_update "a re-run leaves a new daemon that is still checking running" \
-    checking-resume
-export STUB_UNDO_RC=3
-run_built_installer
-assert_rc 1
-assert_contains "the previous update is installed, and its freesided is still running its
+# A legacy v1 checkpoint (no CHECKPOINT_VERSION or v2 keys) preserves the
+# previous still-checking resume path for an update started by an older installer.
+begin_interrupted_legacy_update() {
+    begin_interrupted_lifted_update "$1" "$2"
+    grep -Ev '^(CHECKPOINT_VERSION|NEW_DAEMON_BUILD|REQUIRE_EXECUTION|DATABASE_PATH)=' "$checkpoint_dir/update.env" >"$CASE_DIR/legacy-update.env"
+    cp "$CASE_DIR/legacy-update.env" "$checkpoint_dir/update.env"
+    export STUB_UNDO_RC=3
+}
+
+assert_legacy_update_left_checking() {
+    assert_rc 1
+    assert_contains "the previous update is installed, and its freesided is still running its
   start checks. Leave it running. This run installed nothing; re-run the installer
   once they finish."
-assert_file_omits "$CASE_DIR/install-steps" "go build"
-assert_file_omits "$CASE_DIR/install-steps" "app daemon"
-assert_absent "$CASE_DIR/undo-calls"
-assert_app_is new
-assert_absent "$destination.install-superseded"
-assert_absent "$checkpoint_dir"
+    assert_file_omits "$CASE_DIR/install-steps" "go build"
+    assert_file_omits "$CASE_DIR/install-steps" "app daemon"
+    assert_absent "$CASE_DIR/undo-calls"
+    assert_app_is new
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
 
-begin_interrupted_lifted_update "a re-run with a checkpoint from an older installer undoes the update" \
+assert_extension_ran_to_its_limit() {
+    if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "expected the extension message once"
+    fi
+    if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1120000 ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "expected watch_update to stop at outer deadline 1120000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
+    fi
+}
+
+begin_interrupted_legacy_update "a re-run preserves legacy v1 still-checking resume" \
+    checking-resume-legacy-v1
+run_built_installer
+assert_legacy_update_left_checking
+
+begin_interrupted_legacy_update "fast initial samples alone never establish 60s stability" \
+    checking-fast-samples-not-steady
+export STUB_APP_START_RC=4
+daemon_pids_at "0 4101" "15 "
+run_built_installer
+assert_lifted_update_failed
+assert_contains "checking for up to 120s more that it keeps running"
+
+begin_interrupted_legacy_update "a daemon replaced more than once fails even when the last one stays" \
+    checking-crash-loop-legacy
+daemon_pids_at "0 4101" "5 4102" "10 4103"
+run_built_installer
+assert_lifted_update_failed
+
+begin_interrupted_legacy_update "a daemon steady for less than 60s at the 120s extension boundary fails" \
+    checking-extension-boundary-59
+daemon_pids_at "0 4101" "45 " "61 4102"
+run_built_installer
+assert_lifted_update_failed
+assert_extension_ran_to_its_limit
+
+begin_interrupted_legacy_update "a daemon steady for 60s at the 120s extension boundary succeeds" \
+    checking-extension-boundary-60
+daemon_pids_at "0 4101" "45 " "60 4102"
+run_built_installer
+assert_legacy_update_left_checking
+assert_extension_ran_to_its_limit
+
+begin_interrupted_legacy_update "a PID gap resets stability so the same PID must hold for 60 continuous seconds" \
+    checking-pid-gap-resets
+export STUB_APP_START_RC=4
+daemon_pids_at "0 4101" "50 " "55 4101" "100 "
+run_built_installer
+assert_lifted_update_failed
+
+begin_interrupted_legacy_update "a PID that recovers after a gap and holds for 60 continuous seconds succeeds" \
+    checking-pid-gap-recovers
+daemon_pids_at "0 4101" "50 " "55 4101"
+run_built_installer
+assert_legacy_update_left_checking
+
+begin_interrupted_lifted_update "a re-run of a v2 interrupted update consults locked undo-update" \
+    checking-resume-v2-lifted
+export STUB_UNDO_RC=3
+run_built_installer
+assert_lifted_update_failed
+assert_file_omits "$CASE_DIR/install-steps" "go build"
+
+begin_interrupted_lifted_update "a re-run with corrupt v2 checkpoint metadata fails closed" \
+    checking-resume-corrupt-v2
+grep -v '^REQUIRE_EXECUTION=' "$checkpoint_dir/update.env" >"$CASE_DIR/corrupt-update.env"
+cp "$CASE_DIR/corrupt-update.env" "$checkpoint_dir/update.env"
+run_built_installer
+assert_rc 1
+assert_contains "invalid REQUIRE_EXECUTION"
+assert_exists "$checkpoint_dir/update.env"
+assert_exists "$destination.install-superseded"
+assert_absent "$CASE_DIR/undo-calls"
+
+begin_interrupted_lifted_update "a re-run with a legacy checkpoint missing LOG_SIZE undoes the update" \
     checking-resume-no-log-size
-grep -v '^LOG_SIZE=' "$checkpoint_dir/update.env" >"$CASE_DIR/older-update.env"
+grep -Ev '^(CHECKPOINT_VERSION|NEW_DAEMON_BUILD|REQUIRE_EXECUTION|DATABASE_PATH|LOG_SIZE)=' "$checkpoint_dir/update.env" >"$CASE_DIR/older-update.env"
 cp "$CASE_DIR/older-update.env" "$checkpoint_dir/update.env"
 run_built_installer
 assert_update_undone "$stopped_earlier"
@@ -3166,31 +3111,35 @@ assert_contains "the running daemon executes; the new one must execute too"
 assert_contains "the new freesided started and lifted the drain; removed the checkpoint"
 assert_steps 'go build' 'execution status' 'drain request' 'drain status' 'defaults read' \
     'defaults delete' pgrep snapshot 'defaults delete' "open $destination" 'drain status' \
-    'execution status' 'execution status'
-if [[ "$(cat "$CASE_DIR/execution-calls" 2>/dev/null)" == "$(printf 'execution status -db %s\n' "$prod_db" "$prod_db" "$prod_db")" ]]; then
+    'execution status'
+if [[ "$(cat "$CASE_DIR/execution-calls" 2>/dev/null)" == "$(printf 'execution status -db %s\n' "$prod_db" "$prod_db")" ]]; then
     pass=$((pass + 1))
 else
-    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want three status reads of $prod_db"
+    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want two status reads of $prod_db"
 fi
 assert_app_is new
 assert_absent "$checkpoint_dir"
 assert_absent "$destination.install-superseded"
 
-# The new daemon lifted the drain but serves without executing, as after a
-# failed composition: it stays, nothing is restored, and the install fails.
-begin_update_case "an executing daemon replaced by one that doesn't execute fails" execution-lost
+# Under v2, serving without executing when execution was required routes
+# through locked undo-update: pre-lift restores the old build; post-lift
+# (exit 3) keeps the new build and gives actionable recovery instructions.
+begin_update_case "an executing daemon replaced by one that doesn't execute before lift is undone" execution-lost-prelift
 export STUB_EXECUTION=running
 execution_statuses "$EXECUTES" "$SERVES_ONLY"
 drain_statuses "$READY" "$LIFTED"
 run_built_installer
-assert_rc 1
-assert_contains "it serves without
-  executing, and the daemon it replaced executed. Nothing was restored"
-assert_omits "removed the checkpoint and the previous app"
-assert_app_is new
-assert_absent "$checkpoint_dir"
-assert_absent "$destination.install-superseded"
-assert_absent "$CASE_DIR/undo-calls"
+assert_update_undone "the new freesided serves without executing, and the daemon it replaced executed"
+
+begin_update_case "an executing daemon replaced by one that lifted without executing keeps the new build" execution-lost
+export STUB_EXECUTION=running
+export STUB_UNDO_RC=3
+execution_statuses "$EXECUTES" "$SERVES_ONLY"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_lifted_update_failed
+assert_contains "serves without executing, and the daemon it replaced executed"
+assert_contains "execution status -db \"$prod_db\""
 
 begin_update_case "an update waits for the new daemon's start-up checks to pass" checks-pass
 export STUB_EXECUTION=running
@@ -3203,7 +3152,14 @@ assert_contains "the new freesided started and lifted the drain; removed the che
 assert_app_is new
 assert_absent "$checkpoint_dir"
 
-begin_update_case "a new daemon that answers but is still checking at the limit is left running" \
+begin_update_case "unreadable execution status cannot establish success for an executing update" checks-unreadable
+export STUB_EXECUTION=running
+execution_statuses "$EXECUTES" "not-json"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_update_undone "$limit_reached"
+
+begin_update_case "pending checks at the limit undo pre-lift and keep post-lift" \
     checks-outlast-limit
 export STUB_EXECUTION=running
 export STUB_UNDO_RC=3
@@ -3211,7 +3167,7 @@ execution_statuses "$EXECUTES" "$CHECKING"
 drain_statuses "$READY" "$LIFTED"
 daemon_pids_seen 4101
 run_built_installer
-assert_update_left_checking
+assert_lifted_update_failed
 
 begin_update_case "a new daemon that answers but keeps crashing in its checks fails the install" \
     checks-crash-loop
@@ -3222,13 +3178,10 @@ drain_statuses "$READY" "$LIFTED"
 daemon_pids_seen 4101 4102 4103
 run_built_installer
 assert_lifted_update_failed
-assert_contains "the new freesided did not keep running, but"
-assert_omits "did not start and lift the drain"
 
-begin_update_case "a re-run leaves a new daemon that answers but is still checking running" \
+begin_update_case "an interrupted executing update remembers REQUIRE_EXECUTION on resume" \
     checks-resume
 export STUB_EXECUTION=running
-export STUB_UNDO_RC=3
 export STUB_TERM_ON_SLEEP=true
 execution_statuses "$EXECUTES" "$CHECKING"
 drain_statuses "$READY" "$LIFTED"
@@ -3236,32 +3189,24 @@ daemon_pids_seen 4101
 run_built_installer
 assert_rc 130
 assert_exists "$checkpoint_dir/freeside.db"
+assert_file_contains "$checkpoint_dir/update.env" "REQUIRE_EXECUTION=true"
 unset STUB_TERM_ON_SLEEP
 reset_case_records
-execution_statuses "$CHECKING"
+execution_statuses "$SERVES_ONLY"
 drain_statuses "$LIFTED"
 run_built_installer
-assert_rc 1
-assert_contains "This run installed nothing; re-run the installer
-  once they finish."
+assert_update_undone "the previous update's new freesided serves without executing, and the daemon it replaced executed"
 assert_file_omits "$CASE_DIR/install-steps" "go build"
-assert_absent "$CASE_DIR/undo-calls"
-assert_app_is new
-assert_absent "$destination.install-superseded"
-assert_absent "$checkpoint_dir"
 
-begin_update_case "an update whose new daemon fails its start-up checks fails" checks-fail
+begin_update_case "an update whose new daemon fails its start-up checks after lift keeps the new build" checks-fail
 export STUB_EXECUTION=running
+export STUB_UNDO_RC=3
 export FREESIDE_MAC_REOPEN_TIMEOUT=20
 execution_statuses "$EXECUTES" "$CHECKING" "$CHECKING" "$SERVES_ONLY"
 drain_statuses "$READY" "$LIFTED"
 run_built_installer
-assert_rc 1
-assert_contains "it serves without
-  executing, and the daemon it replaced executed. Nothing was restored"
-assert_app_is new
-assert_absent "$checkpoint_dir"
-assert_absent "$CASE_DIR/undo-calls"
+assert_lifted_update_failed
+assert_contains "serves without executing, and the daemon it replaced executed"
 
 # An old daemon that gave no execution status (a tier other than prod, or a
 # build without the route) is not compared: the update succeeds as before.
@@ -3314,7 +3259,7 @@ run_built_installer
 assert_rc 0
 assert_steps 'go build' 'execution status' 'check-database review' 'drain request' 'drain status' \
     'defaults read' 'defaults delete' pgrep snapshot 'defaults delete' "open $destination" \
-    'drain status' 'execution status' 'execution status'
+    'drain status' 'execution status'
 assert_app_is new
 
 begin_update_case "a daemon that begins executing during the check is checked before the drain" \

@@ -847,17 +847,45 @@ case_cancel_drain_with_honors_the_one_minute_budget() {
     is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,5,5,5,5,5,5,5,5,5,5,5,"
 }
 
-case_start_checks_that_outlast_the_wait_are_not_ready() {
-    begin_case 'start checks that outlast the wait are not ready'
+case_start_checks_that_outlast_the_wait_before_lift_are_undone() {
+    begin_case 'start checks that outlast the wait before lift are undone'
     touch "$CASE_DIR/still-checking"
     run_update
-    is outcome "$(status .outcome)" still_checking
+    is rc "$RC" 1
+    is outcome "$(status .outcome)" undone
+    is ready "$(status .ready)" false
+    is app "$(label)" old
+    ok "locked undo-update ran" grep -Fq undo-update "$CASE_DIR/steps"
+}
+
+case_start_checks_that_outlast_the_wait_after_lift_keep_new_build() {
+    begin_case 'start checks that outlast the wait after lift keep the new build until ready'
+    touch "$CASE_DIR/still-checking"
+    echo 3 >"$CASE_DIR/undo-rc"
+    run_update
+    is rc "$RC" 1
+    is outcome "$(status .outcome)" new_build_kept
     is ready "$(status .ready)" false
     is app "$(label)" new
     rm "$CASE_DIR/still-checking"
     run_update resume
     is rc "$RC" 0
     is ready "$(status .ready)" true
+}
+
+case_interrupted_executing_release_update_refuses_non_executing_on_resume() {
+    begin_case 'interrupted executing release update refuses non-executing on resume'
+    touch "$CASE_DIR/kill-on-open"
+    run_update
+    is pending "$(status .recovery_pending)" true
+    ok "checkpoint persisted REQUIRE_EXECUTION=true" grep -Fq 'REQUIRE_EXECUTION=true' "$STATE/update-checkpoint/update.env"
+    touch "$CASE_DIR/new-not-executing" "$CASE_DIR/swapped-in"
+    "$DEST/Contents/MacOS/FreesideMac" daemon restarted
+    run_update resume
+    is rc "$RC" 1
+    is outcome "$(status .outcome)" undone
+    is app "$(label)" old
+    unchanged
 }
 
 case_a_killed_run_before_the_swap_resumes_to_the_old_app() {

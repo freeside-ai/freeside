@@ -2987,22 +2987,34 @@ never lifted the drain the checkpoint was taken under:
   discard real state; any other later row refuses too, because an update
   that never reopened cannot explain it.
 
-It copies the checkpoint beside the live file (`<db>.update-restore`), gives
-the copy a new `sync_epoch` as `freesided restore` does, moves the live file
-and its `-wal`, `-shm`, and `-journal` aside to `<db>.update-failed`, and
-renames the copy into place. It then deletes the local backup checkpoint
-(`<db>.checkpoints/latest.backup`), the set-aside files, and, last, the
-checkpoint, so a missing checkpoint means the undo finished. The local
-backup goes because the failed build may have rewritten it at its newer
-schema, which the restored build refuses to start over; the restored build
-writes a fresh one when it starts. A run
-killed at any step resumes from those files on the next run with the same
-flags and never repeats a finished swap. With both the live file and the
-set-aside one present, it finishes only when the live file is the copy it
-staged (the checkpoint's drain log and schema version under a new
-`sync_epoch`); otherwise, such as when a daemon created an empty database
-at the live path mid-swap, it refuses and keeps both. It prints the checkpoint's time and
-the restored schema version, never row content. The restored database
+It copies the restore source beside the live file (`<db>.update-restore`),
+gives the copy a new `sync_epoch` as `freesided restore` does, preserves any
+unresolved `publish_installation_mint_holds` rows recorded by the failed
+candidate (keeping the longer `held_until` per installation and refusing if
+the candidate added columns the restored schema cannot represent), moves the
+live file and its `-wal`, `-shm`, and `-journal` aside to
+`<db>.update-failed`, and renames the copy into place. Under a v2 checkpoint,
+the restore source is the final pre-migration copy (`final.db` sealed by the
+new build before opening or migrating the database); if no candidate ever
+sealed `final.db` and the live database is proven untouched (same schema as
+the checkpoint, valid drain lineage, and no `daemon_starts` row for
+`NEW_DAEMON_BUILD`), `undo-update` preserves the live database in place under
+a fresh `sync_epoch` instead of discarding late writes. While pending update
+recovery exists (an active swapped checkpoint or `.update-failed` /
+`.update-restore` side files), stopped-daemon direct database commands refuse
+to open `-db` so nothing mutates the database ahead of `undo-update`. It then
+deletes the local backup checkpoint (`<db>.checkpoints/latest.backup`), the
+set-aside files, and, last, the checkpoint, so a missing checkpoint means the
+undo finished. The local backup goes because the failed build may have
+rewritten it at its newer schema, which the restored build refuses to start
+over; the restored build writes a fresh one when it starts. A run killed at
+any step resumes from those files on the next run with the same flags and
+never repeats a finished swap. With both the live file and the set-aside one
+present, it finishes only when the live file is the copy it staged (the
+checkpoint's drain log, schema version, and preserved mint holds under a new
+`sync_epoch`); otherwise, such as when a daemon created an empty database at
+the live path mid-swap, it refuses and keeps both. It prints the checkpoint's
+time and the restored schema version, never row content. The restored database
 carries the update drain the checkpoint was taken under; lift it with
 `freesided drain -cancel` once the old daemon runs.
 
@@ -3042,11 +3054,18 @@ blockers still running by kind. The `-status` forms also name each blocker
   ready.
 - **The new build lifts it.** At start, before its first launch, a daemon
   whose executable digest differs from the build that requested the drain
-  records the lift and clears the `update_drain` holds. It does so just
-  before it serves, so no client write or launch can come first, and the
-  start-up checks run after it (#4723). So once the daemon serves,
-  `undo-update` refuses and the update is kept, even if the checks then
-  fail. A restart of the same build
+  records the lift and clears the `update_drain` holds. On an uncheckpointed
+  start, it lifts just before it serves, so no client write or launch can
+  come first, and the start-up checks run after it (#4723). On a v2
+  checkpointed update, the new build seals a pre-migration database copy
+  before opening the store and holds the drain, HTTP, the control socket,
+  background loops, kept-run collection, and review collection until host
+  checks, driver composition, and cordoned conformance pass (#5017); when
+  the replaced daemon executed (`REQUIRE_EXECUTION=true`), a start-up or
+  composition failure refuses instead of falling back to driverless serving,
+  leaving rollback intact until the single post-check lift. Once the drain
+  lifts, `undo-update` refuses and the update is kept, even if a failure
+  happens afterward. A restart of the same build
   stays drained and logs a warning, so a crash in the middle of an update
   never resumes launches on the old build. The start-up checks don't wait for
   the drain. An operator stop is a separate gate and survives the lift.
@@ -4559,9 +4578,10 @@ with it:
 - An interrupted ward proof under `adapter-conformance/`.
 
 A record that can't be read counts as a leftover. To clear one, finish or stop
-that work with the previous Freeside build, then start this one again. Install
-that build by hand: the update's drain has already lifted by then, so
-`undo-update` refuses.
+that work with the previous Freeside build, then start this one again. On a
+checkpointed update where the replaced daemon executed, the new build fails
+before lifting the drain so the installer undoes the update automatically;
+otherwise, install the previous build by hand once the drain has lifted.
 
 A task that already ended can become a leftover again, and the next start then
 refuses. A Stop on one that ran or was verified in a container stays unproved.

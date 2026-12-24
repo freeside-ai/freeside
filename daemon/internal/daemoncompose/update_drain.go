@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,19 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
+
+type ProvisionalUpdateError struct {
+	Err error
+}
+
+func (e *ProvisionalUpdateError) Error() string { return e.Err.Error() }
+
+func (e *ProvisionalUpdateError) Unwrap() error { return e.Err }
+
+func BlocksDriverlessFallback(err error) bool {
+	var provisional *ProvisionalUpdateError
+	return errors.As(err, &provisional)
+}
 
 func ExecutableBuild() (domain.Digest, error) {
 	path, err := os.Executable()
@@ -52,6 +66,35 @@ func liftUpdateDrainAtStart(ctx context.Context, drain engine.UpdateDrain, logge
 		logger.Warn("an update drain this build requested is still in force; nothing launches until freesided drain -cancel",
 			"since", inForce.OccurredAt)
 	}
+	return nil
+}
+
+func liftExpectedUpdateDrainAtStart(
+	ctx context.Context, drain engine.UpdateDrain, expected store.UpdateDrainLogEntry, logger *slog.Logger,
+) error {
+	var inForce *domain.UpdateDrainTransition
+	if err := drain.Store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		inForce, err = tx.UpdateDrainInForce(ctx)
+		return err
+	}); err != nil {
+		return fmt.Errorf("read the update drain before lift: %w", err)
+	}
+	if inForce == nil ||
+		inForce.State != expected.Transition.State ||
+		inForce.Build != expected.Transition.Build ||
+		inForce.Forced != expected.Transition.Forced ||
+		!inForce.OccurredAt.Equal(expected.Transition.OccurredAt) {
+		return errors.New("the update drain in force no longer matches the checkpointed drain")
+	}
+	lifted, err := drain.LiftForBuild(ctx)
+	if err != nil {
+		return fmt.Errorf("lift the update drain: %w", err)
+	}
+	if !lifted {
+		return fmt.Errorf("update drain for build %s was not lifted by build %s", expected.Transition.Build, drain.Build)
+	}
+	logger.Info("lifted the update drain a previous build requested", "build", drain.Build)
 	return nil
 }
 
