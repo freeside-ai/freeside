@@ -43,8 +43,8 @@
 // agent CLI), a check (check.go: one recipe command in a fresh worktree with
 // no token, stdin on /dev/null, and stdout and stderr combined in the
 // transcript), a review (review.go), a probe (the conformance suite's), or an
-// Antigravity review, call, or session (below). All share the rule file and
-// run-end proof; only writers and reviews of the agent CLI get the token
+// Antigravity review, call, session, or writer (below). All share the rule file
+// and run-end proof; only writers and reviews of the agent CLI get the token
 // pipe, only those and an Antigravity session get streamed input, and only
 // writers export.
 // Rationale: devlog/2026-11-26-0355-cordoned-check-launch.md.
@@ -75,6 +75,7 @@
 //	           input-closed marker, supervisor stderr, and records
 //	           (record.go: request, claim, cancellation, end, and export)
 //	export/    export manifests and blobs, once Export runs
+//	withheld/  an Antigravity writer's repository configuration, kept from it
 //
 // given, ctl, and export sit under a protected root outside RUN_ROOT. The
 // launch can neither read nor write ctl and export. The rules reopen given
@@ -251,19 +252,56 @@
 // proves no turn. Once the process has ended, the feed discards its unread
 // input and closes that input only after the relay has read the end of its
 // output, so a turn the CLI left unfinished reads lost, never failed,
-// whichever pipe closes first. Nothing routes to it, and it never exports.
+// whichever pipe closes first. Nothing routes to a session, and it never exports.
 // Rationale: devlog/2026-12-17-1940-antigravity-acp-relay.md and
 // devlog/2026-12-18-2101-antigravity-feed-close-order.md.
 //
-// AntigravityWriter (acp_writer.go) is a contract with no launch behind it: it
-// validates a request and refuses it. A writer's result has its own file,
-// acp-writer-result.json, which names the launch it is for, so a session's
-// acp-result.json never passes for one. Export, recovery, and
-// AuthenticateReleasedExport check that result against the launch the caller
-// names, and refuse a run that holds one when the caller names none. No launch
-// kind exports for an ACP writer, so even a matching result releases nothing
-// until the writer unit adds that kind. Rationale:
-// devlog/2026-12-19-2032-antigravity-writer-contracts.md.
+// AntigravityWriter (acp_writer.go, antigravity_writer.go,
+// antigravity_writer_configuration.go) runs that relay
+// over a seeded worktree under a kind of its own, with no inbox and
+// acp.EditPolicy. In order, it:
+//
+//   - Withholds. Repository configuration (the names the review removes, every
+//     path a registry names, and every link and target that configuration
+//     reaches inside the checkout) moves from the worktree to withheld/ in the
+//     launch directory, outside RUN_ROOT, where the rules let nothing the run
+//     starts read or write. A link that reaches the whole checkout, .git, or a
+//     loop refuses the checkout.
+//   - Records its scope. ctl/writer-scope.json names what was withheld, the
+//     paths configuration names that don't exist, and the protected path
+//     patterns. The supervisor's policy and the export read it.
+//   - Stages input files under WriterInputFilesDir in the worktree, because the
+//     policy lets the agent read nothing outside it. One named like an
+//     instruction file gets a .txt suffix (WriterInputPath). An export never
+//     carries evidence-directory files that no source names.
+//   - Runs. The policy refuses an edit of configuration, a withheld or missing
+//     configured name, a protected path, .git, or an input file, in any letter
+//     case. The rules deny creating or writing the configuration names in the
+//     worktree, to the CLI and to all it starts. They match paths, so they
+//     don't stop a process from moving in a directory that already holds such
+//     a name, and they don't cover a path only a registry or a link names. The
+//     policy, which allows no command, and the export's check cover both.
+//   - Exports a view (withheldView). Withheld entries read from withheld/ and
+//     the rest from the worktree, so their content, modes, and links come out
+//     as seeded and nothing is ever moved back. A retry reads the same two
+//     trees. ErrWriterConfiguration refuses a worktree that holds
+//     configuration, an entry at a withheld or missing configured name, or a
+//     changed directory above a withheld one.
+//   - Hands over. The scope and the result are handover formats, so an update
+//     to a build that reads neither keeps no cordoned launch. An export learns
+//     the kind from the end record and the launch from the result, never from
+//     request.json.
+//
+// A writer's result has its own file, acp-writer-result.json, which names the
+// launch it is for, so a session's acp-result.json never passes for one.
+// Export, recovery, and AuthenticateReleasedExport check that result against
+// the launch the caller names, and refuse a run that holds one when the caller
+// names none. A refusal over a result that names the right launch carries it
+// (UnprovenWriterError), so its usage and a sign-out are still recorded. A
+// recovery whose export is refused after a proven run carries it too
+// (WriterExportError).
+// Rationale: devlog/2026-12-19-2032-antigravity-writer-contracts.md and
+// devlog/2026-12-24-1400-antigravity-acp-writer.md.
 //
 // SignInAntigravity (antigravity_signin.go) runs the sign-in at the host's own
 // terminal, creates a fresh home, and checks it with a confined model list.

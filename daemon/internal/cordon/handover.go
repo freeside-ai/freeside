@@ -45,6 +45,8 @@ const (
 	messageFormatName           = "freeside.cordon.message"
 	inputClosedFormatName       = "freeside.cordon.input-closed"
 	acpResultFormatName         = "freeside.cordon.acp-result"
+	writerScopeFormatName       = "freeside.cordon.writer-scope"
+	acpWriterFormatName         = "freeside.runner.acp-writer"
 	simulatorBaselineFormatName = "freeside.cordon.simulator-baseline"
 	simulatorHoldFormatName     = "freeside.cordon.simulator-hold"
 	simulatorDeviceFormatName   = "freeside.cordon.simulator-device"
@@ -60,6 +62,8 @@ var handoverFormats = []HandoverFormat{
 	{Name: messageFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverDaemonToSupervisor},
 	{Name: inputClosedFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
 	{Name: acpResultFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
+	{Name: writerScopeFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
+	{Name: acpWriterFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
 	{Name: simulatorBaselineFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
 	{Name: simulatorHoldFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
 	{Name: simulatorDeviceFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},

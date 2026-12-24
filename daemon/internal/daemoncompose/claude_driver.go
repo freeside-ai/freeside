@@ -28,6 +28,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/antigravity"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
@@ -223,7 +224,8 @@ func LoadAgentSelection(ctx context.Context, cfg ClaudeDriverConfig) (*engine.Ag
 	egress := slices.Clone(cfg.ProviderEndpoints)
 	slices.Sort(egress)
 	byVendor := map[domain.AgentVendor][]string{
-		domain.AgentVendorCodex: {"chatgpt.com:443"},
+		domain.AgentVendorCodex:       {"chatgpt.com:443"},
+		domain.AgentVendorAntigravity: antigravityEndpoints(),
 	}
 	if len(egress) > 0 {
 		byVendor[domain.AgentVendorClaude] = egress
@@ -963,6 +965,9 @@ func composeClaudeDriver(
 			cordonProof.CodexWriter = cordonBackend.Backend
 			cordonProof.CodexWriterAccess = gateConfig.codexAccess
 			cordonProof.Antigravity = newAntigravityReviews(st, utcNow)
+			cordonProof.AntigravityWriter = cordonBackend.Backend
+			cordonProof.AntigravityWriterContained = antigravity.MidRunConfigurationContained(
+				agentbaseline.AntigravityHarnessBuild)
 			cordonProof.ProveAntigravity = cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity
 		}
 		if cordonBackend != nil && codexAccess != nil {
@@ -1036,7 +1041,8 @@ func composeClaudeDriver(
 		CordonRunsRoot: cordonRuns,
 		HostLost:       hostLost(st),
 		Providers: map[domain.HarnessClientKind]stage.Provider{
-			domain.HarnessClientCodexCLI: codex.WriterProvider(),
+			domain.HarnessClientCodexCLI:       codex.WriterProvider(),
+			domain.HarnessClientAntigravityCLI: antigravity.WriterProvider(),
 		},
 	})
 	if driverErr != nil {
@@ -1078,6 +1084,12 @@ func composeClaudeDriver(
 		vendorInstructionsFor[domain.AgentVendorCodex] = engine.VendorInstructionConfig{
 			Vendor:             domain.AgentVendorCodex,
 			Delivery:           domain.VendorInstructionDeliveryAppendFile,
+			HostPath:           cfg.ReviewInstructions,
+			ForbiddenHostPaths: forbidden,
+		}
+		vendorInstructionsFor[domain.AgentVendorAntigravity] = engine.VendorInstructionConfig{
+			Vendor:             domain.AgentVendorAntigravity,
+			Delivery:           domain.VendorInstructionDeliveryACPPrompt,
 			HostPath:           cfg.ReviewInstructions,
 			ForbiddenHostPaths: forbidden,
 		}

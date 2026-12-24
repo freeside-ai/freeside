@@ -112,7 +112,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		promptOnStdin = true
 	case kindAntigravityReview:
 		promptAsArgument = true
-	case kindAntigravitySession:
+	case kindAntigravitySession, kindAntigravityWriter:
 		relayed = true
 	}
 	switch {
@@ -191,7 +191,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		case promptAsArgument:
 			spec.argv = append(slices.Clone(spec.argv), antigravityPromptFlag, string(prompt))
 		case relayed:
-			if feed, err = newACPFeed(s.l, s.runID, prompt, req.Model, req.Program.Dir, transcript, lim.endGrace); err != nil {
+			if feed, err = newACPFeed(s.l, req, prompt, transcript, lim.endGrace); err != nil {
 				return s.failWithoutProgram(ctx, target, lim, err)
 			}
 			defer func() { _, _ = feed.stop() }()
@@ -254,7 +254,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		if err != nil {
 			_, _ = fmt.Fprintf(said, "cordon supervise %s: the agent's input: %v\n", s.runID, err)
 		}
-		if err := writeACPResult(s.l, result); err != nil {
+		if err := writeRelayResult(s.l, req, endedBy, exitCode, result); err != nil {
 			return supervisorFailed, err
 		}
 	}

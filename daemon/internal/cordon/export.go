@@ -97,6 +97,15 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 		return ExportResult{}, err
 	}
 	defer func() { _ = root.Close() }()
+	workspace := root.FS()
+	if kind == kindAntigravityWriter {
+		view, closeHeld, err := viewWithWithheld(l, req.RunID, root)
+		if err != nil {
+			return ExportResult{}, err
+		}
+		defer func() { _ = closeHeld() }()
+		workspace = view
+	}
 	if err := os.Mkdir(l.export, 0o750); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return ExportResult{}, fmt.Errorf("%w: %s", ErrAlreadyExported, req.RunID)
@@ -113,7 +122,7 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if exportWorkspace == nil {
 		exportWorkspace = export.Export
 	}
-	manifest, err := exportWorkspace(root.FS(), l.export, opts)
+	manifest, err := exportWorkspace(workspace, l.export, opts)
 	if err != nil {
 		return ExportResult{}, fmt.Errorf("cordon: export %s: %w", req.RunID, err)
 	}

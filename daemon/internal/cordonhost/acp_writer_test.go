@@ -41,6 +41,7 @@ func writerRequest(runID string) cordon.AntigravityWriterRequest {
 			InputsDigest: runnerio.InputFilesDigest(inputs),
 		},
 		Prompt: prompt, Home: cordon.NewAntigravityHome(), RequireProof: true, Inputs: inputs, InputBlobs: writerInputs{},
+		ProtectedPaths: []string{"deploy/**"},
 	}
 }
 
@@ -62,7 +63,7 @@ func TestAWriterRequestAndItsResultCrossWhole(t *testing.T) {
 		digest: digestOf("config"),
 		writer: func(ctx context.Context, req cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
 			if req.Launch != asked.Launch || !bytes.Equal(req.Prompt, asked.Prompt) || req.Home != asked.Home ||
-				!req.RequireProof || !slices.Equal(req.Inputs, asked.Inputs) {
+				!req.RequireProof || !slices.Equal(req.Inputs, asked.Inputs) || !slices.Equal(req.ProtectedPaths, asked.ProtectedPaths) {
 				t.Errorf("the host was asked %+v, want %+v", req, asked)
 			}
 			body, err := req.InputBlobs.OpenContext(ctx, req.Inputs[0].Digest)
@@ -104,8 +105,12 @@ func TestAWriterClientRefusesAReplyThatDoesNotProveItsLaunch(t *testing.T) {
 				},
 			})
 			c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
-			if _, err := c.AntigravityWriter(t.Context(), asked); !errors.Is(err, runnerio.ErrACPWriterUnproven) {
+			_, err := c.AntigravityWriter(t.Context(), asked)
+			if !errors.Is(err, runnerio.ErrACPWriterUnproven) {
 				t.Fatalf("AntigravityWriter = %v, want ErrACPWriterUnproven", err)
+			}
+			if own := cordon.UnprovenWriterEvidence(&asked.Launch, err); cordon.WriterSignedOut(&asked.Launch, own) != (name == "signed out") {
+				t.Fatalf("the refusal carries %+v", own)
 			}
 		})
 	}

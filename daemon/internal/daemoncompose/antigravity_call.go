@@ -98,34 +98,45 @@ func (h antigravityHomes) acquire(
 	return hold, nil
 }
 
+func eachAntigravityEnrollment(
+	ctx context.Context, tx *store.ReadTx, visit func(domain.AuthIdentity, domain.ClientEnrollment) error,
+) error {
+	identities, err := tx.ListAuthIdentities(ctx)
+	if err != nil {
+		return err
+	}
+	for _, identity := range identities {
+		enrollments, err := tx.ListClientEnrollments(ctx, identity.ID)
+		if err != nil {
+			return err
+		}
+		for _, enrollment := range enrollments {
+			if enrollment.HarnessClient != domain.HarnessClientAntigravityCLI {
+				continue
+			}
+			if err := visit(identity, enrollment); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (h antigravityHomes) approvedOn(
 	ctx context.Context, host domain.ExecutionHostID, kind domain.AntigravityCallKind,
 ) (approved bool, _ error) {
 	err := h.store.Read(ctx, func(tx *store.ReadTx) error {
-		identities, err := tx.ListAuthIdentities(ctx)
-		if err != nil {
+		return eachAntigravityEnrollment(ctx, tx, func(identity domain.AuthIdentity, enrollment domain.ClientEnrollment) error {
+			if approved || !identity.Enabled {
+				return nil
+			}
+			_, err := tx.AntigravityCallApproved(ctx, enrollment.ID, host, kind)
+			if errors.Is(err, domain.ErrAntigravityCallNotApproved) || errors.Is(err, domain.ErrNoAntigravitySignIn) {
+				return nil
+			}
+			approved = err == nil
 			return err
-		}
-		for _, identity := range identities {
-			enrollments, err := tx.ListClientEnrollments(ctx, identity.ID)
-			if err != nil {
-				return err
-			}
-			for _, enrollment := range enrollments {
-				if !identity.Enabled || enrollment.HarnessClient != domain.HarnessClientAntigravityCLI {
-					continue
-				}
-				_, err := tx.AntigravityCallApproved(ctx, enrollment.ID, host, kind)
-				switch {
-				case err == nil:
-					approved = true
-					return nil
-				case !errors.Is(err, domain.ErrAntigravityCallNotApproved) && !errors.Is(err, domain.ErrNoAntigravitySignIn):
-					return err
-				}
-			}
-		}
-		return nil
+		})
 	})
 	return approved, err
 }
@@ -134,11 +145,7 @@ func (h antigravityHomes) confirm(ctx context.Context, hold antigravityHold, sig
 	if signedOut {
 		refused := fmt.Errorf("%w on host %s; %s",
 			cordon.ErrAntigravitySignedOut, hold.ExecutionHostID, antigravityReEnrollAdvice)
-		return errors.Join(refused, h.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-			return tx.RecordSignInLapse(ctx, domain.SignInLapse{
-				EnrollmentID: hold.EnrollmentID, Generation: hold.Generation, ObservedAt: h.now(),
-			})
-		}))
+		return errors.Join(refused, h.recordSignedOut(ctx, hold.EnrollmentID, hold.Generation))
 	}
 	return h.store.Read(ctx, func(tx *store.ReadTx) error {
 		if err := tx.RequireAntigravityCallApproved(
@@ -156,6 +163,16 @@ func (h antigravityHomes) confirm(ctx context.Context, hold antigravityHold, sig
 	})
 }
 
+func (h antigravityHomes) recordSignedOut(
+	ctx context.Context, enrollment domain.ClientEnrollmentID, generation int,
+) error {
+	return h.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordSignInLapse(ctx, domain.SignInLapse{
+			EnrollmentID: enrollment, Generation: generation, ObservedAt: h.now(),
+		})
+	})
+}
+
 func (h antigravityHomes) release(ctx context.Context, hold antigravityHold) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), antigravityHoldTeardown)
 	defer cancel()
@@ -167,6 +184,24 @@ func (h antigravityHomes) release(ctx context.Context, hold antigravityHold) err
 		return nil
 	}
 	return err
+}
+
+func (h antigravityHomes) releaseHolder(
+	ctx context.Context, enrollment domain.ClientEnrollmentID, host domain.ExecutionHostID, holder domain.InvocationID,
+) error {
+	var held domain.CLIHeldHomeHold
+	err := h.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		held, err = tx.GetCLIHeldHomeHold(ctx, enrollment, host, holder)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) || err == nil && held.ReleasedAt != nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return h.release(ctx, antigravityHold{CLIHeldHomeHold: held})
 }
 
 type antigravityCaller struct {

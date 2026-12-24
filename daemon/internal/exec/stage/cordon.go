@@ -2,6 +2,7 @@ package stage
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -62,9 +63,9 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 	launch.Inputs = slices.Clone(launch.Inputs)
 	req.Sources = slices.Clone(req.Sources)
 	switch {
-	case launch.Writer != nil || req.Writer != nil:
+	case launch.Writer != nil || req.Writer != nil || launch.ProtectedPaths != nil:
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
-			"%w: the provider names the ACP writer launch the daemon derives", ErrUnsupportedStart)
+			"%w: the provider names the ACP writer launch or scope the daemon derives", ErrUnsupportedStart)
 	case writer != nil && (len(launch.Args) != 0 || launch.AskUsage):
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: an ACP writer launch takes no CLI arguments or usage question", ErrUnsupportedStart)
@@ -99,6 +100,9 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 			"%w: cordoned evidence source names another producer", ErrUnsupportedStart)
 	}
 	launch.Writer, req.Writer = writer, writer
+	if writer != nil {
+		launch.ProtectedPaths = slices.Clone(in.Inputs.ProtectedPaths)
+	}
 	return launch, req, nil
 }
 
@@ -256,7 +260,7 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 	case CordonEndedByStalled:
 		return d.cordonFailedResult(ctx, in, end)
 	case CordonEndedByCanceled:
-		return d.cordonCanceledResult(in), nil
+		return d.cordonCanceledWriter(in, end), nil
 	case CordonEndedByLost:
 		return exec.StageResult{}, fmt.Errorf("%w: a cordoned launch reported a lost end", ErrRecoveryRetryable)
 	}
@@ -267,6 +271,7 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 		}
 		var refusal *CordonExportRefusal
 		if errors.As(err, &refusal) {
+			refusal.Writer = cmp.Or(refusal.Writer, end.Writer)
 			return d.cordonExportRefusedResult(in, refusal), nil
 		}
 		return exec.StageResult{}, fmt.Errorf("%w: export cordoned run: %w", ErrRecoveryRetryable, err)
@@ -326,7 +331,14 @@ func (d *Driver) cordonFailedResult(ctx context.Context, in intent, end CordonEn
 	}
 	return d.retainFailureEvidence(ctx, in, exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusFailed, Summary: summary,
+		Usage: d.writerTurnUsage(in, end.Writer),
 	}, end.Failure)
+}
+
+func (d *Driver) cordonCanceledWriter(in intent, end CordonEnd) exec.StageResult {
+	result := d.cordonCanceledResult(in)
+	result.Usage = d.writerTurnUsage(in, end.Writer)
+	return result
 }
 
 func (d *Driver) cordonCanceledResult(in intent) exec.StageResult {
@@ -342,6 +354,7 @@ func (d *Driver) cordonExportRefusedResult(in intent, refusal *CordonExportRefus
 	return exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusFailed,
 		Summary: truncateFailureSummary(d.providerDisplayName(in) + " " + cordonedRoleName(in) + "'s export was refused: " + refusal.Reason),
+		Usage:   d.writerTurnUsage(in, refusal.Writer),
 	}
 }
 
@@ -394,7 +407,7 @@ func (d *Driver) recoverCordoned(ctx context.Context, in intent) error {
 		}
 		return d.commitRecoveredTerminal(in.InvocationID, result)
 	case CordonRecoveryCanceled:
-		return d.commitRecoveredTerminal(in.InvocationID, d.cordonCanceledResult(in))
+		return d.commitRecoveredTerminal(in.InvocationID, d.cordonCanceledWriter(in, recovered.End))
 	case CordonRecoveryLost:
 		d.logger.Error("stage recovery lost the cordoned invocation",
 			"invocation", string(in.InvocationID), "run", in.RunID, "cause", recovered.Reason)

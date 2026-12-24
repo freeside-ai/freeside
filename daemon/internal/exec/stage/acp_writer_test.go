@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/acp"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -41,6 +42,20 @@ func (p acpProvider) RenderPrompt(inputs ProviderPromptInputs) (string, error) {
 		return p.prefix + work, err
 	}
 	return p.prefix + acpInstructionsHeading + string(inputs.Instructions.Body) + work, nil
+}
+
+func (acpProvider) ExtractTurnUsage(turns []acp.TurnResult, observedAt time.Time) []exec.UsageMeasurement {
+	var usage []exec.UsageMeasurement
+	for _, turn := range turns {
+		if turn.Usage != nil {
+			usage = append(usage, exec.UsageMeasurement{
+				Source: domain.UsageSourceAdapterTranscript, Kind: domain.UsageMeasurementReportedUsage,
+				Metric: "input_tokens", Unit: "tokens", Quantity: *turn.Usage.InputTokens,
+				Sequence: turn.Ordinal, ObservedAt: observedAt,
+			})
+		}
+	}
+	return usage
 }
 
 func (p acpProvider) CordonLaunch(
@@ -302,6 +317,7 @@ func TestACPWriterProviderCannotNameTheLaunch(t *testing.T) {
 		{"export request", func(_ *CordonLaunch, r *CordonExportRequest) { r.Writer = &runnerio.ACPWriterLaunch{} }},
 		{"arguments", func(l *CordonLaunch, _ *CordonExportRequest) { l.Args = []string{"--yolo"} }},
 		{"usage question", func(l *CordonLaunch, _ *CordonExportRequest) { l.AskUsage = true }},
+		{"protected paths", func(l *CordonLaunch, _ *CordonExportRequest) { l.ProtectedPaths = []string{"docs/**"} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -429,6 +445,85 @@ func TestACPWriterRecoveryChecksTheResult(t *testing.T) {
 			t.Fatalf("outcome = %+v, want canceled", got)
 		}
 	})
+}
+
+func TestACPWriterLaunchCarriesTheAdmittedProtectedPaths(t *testing.T) {
+	t.Parallel()
+	d, base := newACPDriver(t, &fakeCordon{}, newStubExports())
+	in := orphanACP(t, d, base, nil)
+	in.Inputs.ProtectedPaths = []string{"docs/plan.md", "policy/**"}
+	launch, _, err := d.cordonLaunch(t.Context(), in)
+	if err != nil || !slices.Equal(launch.ProtectedPaths, in.Inputs.ProtectedPaths) {
+		t.Fatalf("cordonLaunch = %q, %v; want the admitted protected paths", launch.ProtectedPaths, err)
+	}
+}
+
+func TestEndedACPWriterNamesItsReasonAndKeepsReportedUsage(t *testing.T) {
+	t.Parallel()
+	spent := func(outcome acp.Outcome, stop string) func(*runnerio.ACPWriterEvidence) {
+		return func(e *runnerio.ACPWriterEvidence) {
+			e.Relay.Turns = []acp.TurnResult{
+				{Ordinal: 1, Outcome: acp.OutcomeCompleted, StopReason: "end_turn", Usage: &acp.Usage{InputTokens: new(int64(5))}},
+				{Ordinal: 2, Outcome: outcome, StopReason: stop, Usage: &acp.Usage{InputTokens: new(int64(7))}},
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		endedBy CordonEndedBy
+		exit    int
+		change  func(*runnerio.ACPWriterEvidence)
+		summary string
+		status  exec.Status
+		usage   []int64
+	}{
+		{"refused", CordonEndedByExited, 0, spent(acp.OutcomeRefused, "refusal"), "the turn was refused", exec.StatusFailed, []int64{5, 7}},
+		{"cancelled turn", CordonEndedByExited, 0, spent(acp.OutcomeCancelled, "cancelled"), "the turn was cancelled", exec.StatusFailed, []int64{5, 7}},
+		{"failed", CordonEndedByExited, 0, spent(acp.OutcomeFailed, "max_tokens"), "the turn failed", exec.StatusFailed, []int64{5, 7}},
+		{"lost", CordonEndedByExited, 0, spent(acp.OutcomeLost, ""), "the turn's end was lost", exec.StatusFailed, []int64{5, 7}},
+		{"superseded", CordonEndedByExited, 0, func(e *runnerio.ACPWriterEvidence) {
+			e.Relay.Turns = []acp.TurnResult{{Ordinal: 1, Outcome: acp.OutcomeSuperseded}}
+		}, "superseded", exec.StatusFailed, nil},
+		{"signed out", CordonEndedByExited, 0, func(e *runnerio.ACPWriterEvidence) {
+			e.SignedOut = new(true)
+		}, "sign-in was refused", exec.StatusFailed, nil},
+		{"nonzero exit", CordonEndedByExited, 3, spent(acp.OutcomeFailed, "max_tokens"), "exited with status 3", exec.StatusFailed, []int64{5, 7}},
+		{"canceled run", CordonEndedByCanceled, -1, spent(acp.OutcomeCancelled, "cancelled"), "canceled by daemon request", exec.StatusCanceled, []int64{5, 7}},
+		{"another launch's evidence", CordonEndedByExited, 0, func(e *runnerio.ACPWriterEvidence) {
+			spent(acp.OutcomeRefused, "refusal")(e)
+			e.Launch.RunID = "another-run"
+		}, "does not prove", exec.StatusFailed, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cordon := &fakeCordon{}
+			d, base := newACPDriver(t, cordon, newStubExports())
+			cordon.launchFn = func(_ context.Context, launch CordonLaunch) (CordonEnd, error) {
+				evidence := acpEvidence(launch.Writer, acp.OutcomeCompleted)
+				evidence.End = runnerio.ACPWriterEnd{EndedBy: runnerio.ACPWriterEndedBy(tc.endedBy), ExitCode: tc.exit}
+				tc.change(evidence)
+				return CordonEnd{EndedBy: tc.endedBy, ExitCode: tc.exit, Writer: evidence}, nil
+			}
+			if err := startACP(t, d, acpSpec(base), domain.VendorInstructionDeliveryACPPrompt); err != nil {
+				t.Fatal(err)
+			}
+			awaitPipeline(t, d)
+			result, err := d.Collect(t.Context(), testInvoke)
+			if err != nil || result.Status != tc.status || !strings.Contains(result.Summary, tc.summary) {
+				t.Fatalf("Collect = %+v, %v; want %s saying %q", result, err, tc.status, tc.summary)
+			}
+			var usage []int64
+			for i, m := range result.Usage {
+				if m.Sequence != i+1 {
+					t.Fatalf("usage = %+v, want one entry per prompt in order", result.Usage)
+				}
+				usage = append(usage, m.Quantity)
+			}
+			if !slices.Equal(usage, tc.usage) || result.ClaudeUsage != nil {
+				t.Fatalf("usage = %v and Claude capture %+v, want %v and none", usage, result.ClaudeUsage, tc.usage)
+			}
+		})
+	}
 }
 
 func TestACPWriterEvidenceOnAnotherHarnessIsRefused(t *testing.T) {

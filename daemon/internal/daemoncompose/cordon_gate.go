@@ -40,6 +40,7 @@ type cordonLauncher interface {
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
 	AntigravityCall(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
+	AntigravityWriter(context.Context, cordon.AntigravityWriterRequest) (cordon.LaunchResult, error)
 }
 
 type codexWriteLauncher interface {
@@ -65,11 +66,13 @@ type cordonGate struct {
 	admission    func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	readToken    func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
 	codexAccess  codexWriterAccessFunc
+	antigravity  antigravityWriters
 	inputBlobs   runnerio.InputBlobSource
 	unattended   bool
 	scanRoot     string
 	logger       *slog.Logger
 	detaching    atomic.Bool
+	unreleased   unreleasedWriters
 }
 
 var (
@@ -117,7 +120,8 @@ func newCordonGate(
 			})
 			return admission, err
 		},
-		readToken: cfg.readToken, codexAccess: cfg.codexAccess, inputBlobs: cfg.inputBlobs,
+		readToken: cfg.readToken, codexAccess: cfg.codexAccess, antigravity: newAntigravityWriters(cfg.store),
+		inputBlobs: cfg.inputBlobs,
 		unattended: cfg.unattended, scanRoot: cfg.scanRoot, logger: cfg.logger,
 	}
 }
@@ -175,7 +179,8 @@ func (g *cordonGate) preJob(ctx context.Context, id domain.InvocationID) error {
 }
 
 func (g *cordonGate) requiresProof(admission domain.ExecutionAdmission) bool {
-	return g.unattended || admission.OperatingMode == domain.ModeUnattended
+	return g.unattended || admission.OperatingMode == domain.ModeUnattended ||
+		admission.AgentBinding != nil && admission.AgentBinding.HarnessClient == domain.HarnessClientAntigravityCLI
 }
 
 func pinCheckFailed(err error) bool {
@@ -310,9 +315,16 @@ func (g *cordonGate) prepareLaunch(
 			return g.codexBackend.CodexWrite(launchCtx, req)
 		}, nil
 	case domain.HarnessClientAntigravityCLI:
-		if _, err := g.antigravityWriterRequest(admission, launch); err != nil {
+		req, err := g.antigravityWriterRequest(admission, launch)
+		if err != nil {
 			return "", false, nil, err
 		}
+		if err := g.holdWriterHome(ctx, admission, launch.RunID); err != nil {
+			return "", false, nil, err
+		}
+		return class, requireProof, func(launchCtx context.Context) (cordon.LaunchResult, error) {
+			return g.antigravityWrite(launchCtx, req)
+		}, nil
 	}
 	return "", false, nil, fmt.Errorf("admission %s names harness %q, which this cordon gate does not launch",
 		launch.InvocationID, binding.HarnessClient)
@@ -393,8 +405,22 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 		ended(err)
 		return res, err
 	})
+	if evidence := cordon.UnprovenWriterEvidence(req.Writer, err); evidence != nil {
+		res, err = cordon.RecoveryResult{
+			Outcome: cordon.RecoveryFailed, EndedBy: cordon.EndedBy(evidence.End.EndedBy),
+			ExitCode: evidence.End.ExitCode, Writer: evidence,
+		}, nil
+	}
 	if err != nil {
-		return stage.CordonRecovery{}, cordonPortError(err)
+		refused := cordonPortError(err)
+		var refusal *stage.CordonExportRefusal
+		if errors.As(refused, &refusal) {
+			refusal.Writer = cordon.WriterExportEvidence(req.Writer, err)
+		}
+		return stage.CordonRecovery{}, refused
+	}
+	if err := g.confirmWriter(ctx, req.Writer, res.EndedBy, res.ExitCode, res.Writer); err != nil {
+		return stage.CordonRecovery{}, writerConfirmError(err, res.Writer)
 	}
 	out := stage.CordonRecovery{Reason: res.Reason}
 	switch res.Outcome {
@@ -412,7 +438,7 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 		return out, nil
 	case cordon.RecoveryCanceled:
 		out.Outcome = stage.CordonRecoveryCanceled
-		out.End = stage.CordonEnd{EndedBy: stage.CordonEndedByCanceled, ExitCode: res.ExitCode}
+		out.End = stage.CordonEnd{EndedBy: stage.CordonEndedByCanceled, ExitCode: res.ExitCode, Writer: res.Writer}
 		return out, nil
 	case cordon.RecoveryLost:
 		out.Outcome = stage.CordonRecoveryLost
@@ -450,11 +476,16 @@ func (g *cordonGate) AuthenticateReleasedExport(
 }
 
 func (g *cordonGate) ReleaseFinished(ctx context.Context, runIDs []string) {
+	runIDs = g.unreleased.take(runIDs)
 	if err := g.refuseLost(ctx); err != nil {
+		g.unreleased.keep(runIDs...)
 		return
 	}
 	if err := g.backend.ReleaseFinished(ctx, runIDs); err != nil {
 		g.logger.Warn("release finished cordoned runs", "runs", runIDs, "error", err)
+	}
+	if err := g.releaseWriterHomes(ctx, runIDs); err != nil {
+		g.logger.Warn("release finished writers' Antigravity homes; the next release retries", "runs", runIDs, "error", err)
 	}
 }
 
@@ -599,6 +630,8 @@ func cordonPortError(err error) error {
 		return fmt.Errorf("%w: %w", stage.ErrCordonNotStarted, err)
 	case errors.As(err, &scan):
 		return &stage.CordonExportRefusal{Reason: "the credential scan refused it: " + scan.Reason, Err: err}
+	case errors.Is(err, cordon.ErrWriterConfiguration):
+		return &stage.CordonExportRefusal{Reason: "the writer's worktree holds agent configuration or a replacement for a withheld file", Err: err}
 	case errors.Is(err, cordon.ErrWorktreeReplaced):
 		return &stage.CordonExportRefusal{Reason: "the writer replaced its worktree", Err: err}
 	case errors.Is(err, export.ErrLinkedFile):

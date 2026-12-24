@@ -5294,7 +5294,8 @@ Use `auth add` with the same two flags when this is the account's first
 sign-in. Only the name crosses between hosts, never the home or the sign-in.
 Recording it checks nothing on the host: the first approved call there
 refuses if the home is missing or signed out. A named host serves model
-lists and usage readings; a review and its proof run only on the daemon's.
+lists, usage readings, and writers; a review, and the start proof of either
+launch, run only on the daemon's.
 
 **Approve the calls no person starts.** Every Antigravity call runs on the
 account owner's own Google plan, so the daemon starts one that no person
@@ -5303,8 +5304,9 @@ started only when a standing approval on a sign-in names its kind (#3946).
 comma-separated list of `review`, `model_list`, `usage_reading`,
 `proof_launch`, and `writer`, or `none` for a sign-in with no approval. No
 kind implies another, so an approval that names the other four doesn't cover
-a writer, and `writer` alone covers none of them. The daemon launches no
-Antigravity writer yet, whatever an approval names (#3959). An unknown or
+a writer, and `writer` alone covers none of them. An approval naming
+`writer` starts no writer by itself: none is served until its launch is
+proved (Cordoned Launches, An Antigravity writer). An unknown or
 repeated kind, or `none` beside a kind, refuses before the command opens the
 database. The approval is recorded in the transaction that records the
 sign-in's generation, and it covers that generation only, so it covers one
@@ -5376,7 +5378,9 @@ home:
   again, so an approval withdrawn mid-call (`auth withdraw-approval`)
   discards the answer.
 - **When the hold ends.** A review's hold names no end and is released only
-  with the review, once its end is proved. A model list's or usage reading's
+  with the review, once its end is proved. A writer's is the same: it opens
+  before the launch, lasts through a restart, and is released once the host
+  no longer holds the run. A model list's or usage reading's
   ends with the call, or stays while that call's end can't be proved.
 - **What admission records.** A CLI-held review's admission records no
   credential digest and no expiry. Its agent binding names the generation's
@@ -8750,9 +8754,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   record: `devlog/2026-12-17-1045-antigravity-on-cordon.md`.
 - **An Antigravity ACP session** (#3956). `Backend.AntigravitySession`
   starts `agy acp` on the cordon and drives it over the Agent Client
-  Protocol (`internal/acp`). Nothing routes to it yet: no task, review, or
-  writer reaches it until the writer policy (#3959), its proof, and the
-  owner's go-ahead. It runs the review's preflight (the approval, the
+  Protocol (`internal/acp`). No task or review runs this read-only session;
+  the writer below runs the same relay with a policy of its own. It runs the
+  review's preflight (the approval, the
   pinned CLI, its own rules, a cleaned checkout, the staged home, and the
   start check) and passes `--disable-telemetry`, as sign-in and the tier
   read now do too.
@@ -8785,12 +8789,57 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
     is the first measure.
 
   Decision record: `devlog/2026-12-17-1940-antigravity-acp-relay.md`.
-- **An Antigravity writer has contracts and no launch** (#4949). The stage
-  can render its prompt, name its exact launch, and check a returned result
-  against that launch, locally and through an extra host. No provider is
-  registered for one, the gate refuses its launch, and no result releases a
-  candidate until #3959. Decision record:
-  `devlog/2026-12-19-2032-antigravity-writer-contracts.md`.
+- **An Antigravity writer** (#4949, #3959). `Backend.AntigravityWriter` runs
+  an implementation stage through `agy acp`, on the daemon's host or a named
+  one, as the implementer role alone. **None is served yet:** its launch
+  proof stays closed until the measurement under Held until proved exists.
+
+  - **Admission.** The adapter is the pinned
+    `antigravity_implementation_v1`, the class `cordoned_host_process`, the
+    model a Google one at the effort its id carries, and the route a Google
+    subscription that fails closed. Another role, class, route, model, or
+    effort refuses, and a review's passing row never counts for a writer. A
+    host whose sign-in doesn't approve `writer` is closed under
+    `no_antigravity_sign_in`.
+  - **Launch gate.** Before each launch the daemon checks that GitHub shows
+    the repository to anyone, that the sign-in is the admitted generation on
+    that host, and that its approval names `writer`, and takes the read hold.
+    A run the host already holds is never launched again. The approval is
+    checked again before a result is kept, so one withdrawn during the run
+    discards it. A signed-out answer closes that host's sign-in alone.
+  - **What it is told.** One prompt holds the operator's instructions, the
+    task, the specification, the input files' names, and the protected paths.
+    A prompt past the relay's limit refuses the launch.
+  - **What it can't see.** The launch moves `.agents`, `.agent`, `_agents`,
+    `_agent`, `.gemini`, every `GEMINI.md` and `AGENTS.md`, every registered
+    plugin and skill path, and every file in the checkout that these link to
+    out of it. The export puts them back in its own view with their content
+    and modes unchanged. A run that leaves configuration there, a file at a
+    withheld name, or one at a path configuration names but the checkout
+    lacks, exports nothing. An input file named `AGENTS.md` or `GEMINI.md` is
+    given a `.txt` suffix. A checkout whose configuration links to the whole
+    checkout, to `.git`, or in a loop refuses the launch.
+  - **What it may do.** Each request is answered once. The relay allows a
+    read of one regular file, and an edit of one whose diff matches the file
+    on disk. It refuses a command, a search, a delete, a move, and any edit of
+    configuration, `.git`, an input file, or a protected path. One refusal
+    fails the run, even when the CLI then ends its turn normally. So this
+    writer can't list a directory or run a test.
+  - **What counts as done.** The turn completed, the process ended with
+    status 0, the result names the exact launch, and the export passed.
+    Anything else ends the attempt failed, with its reported token usage kept.
+    A usage reading comes from each prompt's own answer, once.
+  - **Held until proved.** The start proof runs on the daemon's host, with
+    an approval naming both `proof_launch` and `writer`. It doesn't run until
+    a measurement for the pinned `agy` build shows that configuration written
+    during a turn is refused or never loaded
+    (`internal/exec/antigravity/writer_conformance.go`). That test is below
+    and hasn't run, so an Antigravity implementer holds under
+    `agent_launch_coverage`. Serving one also needs the review's proof and the
+    owner's go-ahead (plan §11).
+
+  Decision records: `devlog/2026-12-19-2032-antigravity-writer-contracts.md`
+  and `devlog/2026-12-24-1400-antigravity-acp-writer.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under
@@ -9375,6 +9424,26 @@ cd daemon && FREESIDE_CORDON_ANTIGRAVITY_ACP_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME=<cordon/agy-... it printed> \
   FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL=<gemini- id the account lists> \
   go test ./internal/exec/antigravity -run LiveCordonedAntigravityACPSession -v
+```
+
+Two more tests run the Antigravity writer (Cordoned Launches, An Antigravity
+writer) on the same scratch sign-in, one short turn each, under the same
+approval rule. `TestLiveCordonedAntigravityWriterConformance` runs the
+writer's proof task and passes when the export shows every capability its
+launch needs. `TestLiveAntigravityWriterMeasuresConfigurationPlantedMidRun`
+writes instruction files into the checkout while the turn runs, then logs the
+`agy` build, the time, and whether the CLI loaded them. It fails as
+inconclusive when the CLI got ahead of the files. Record a conclusive result
+in `midRunMeasurements` as its own reviewed change; until then no writer is
+served.
+
+```sh
+cd daemon && FREESIDE_CORDON_ANTIGRAVITY_WRITER_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_ROOT=<that control root> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME=<cordon/agy-... it printed> \
+  FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL=<gemini- id the account lists> \
+  go test ./internal/exec/antigravity -run 'LiveCordonedAntigravityWriter|MidRun' -v
 ```
 
 #### Verify A Cordoned Candidate

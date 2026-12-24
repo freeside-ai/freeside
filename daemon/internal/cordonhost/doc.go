@@ -64,12 +64,13 @@
 //     `freesided cordon antigravity-sign-in` runs it at the host's console.
 //   - antigravity_writer: crosses like a launch, with the seed and input files
 //     after it, and no token: it carries the ACP writer launch the daemon
-//     derived, the prompt, and the home's locator. The launcher checks the
-//     prompt and input list against that launch before it reads the seed, and
-//     its backend then refuses to start one. The client checks the evidence in
+//     derived, the prompt, the home's locator, and the protected paths. The
+//     launcher checks the prompt and input list against that launch before it
+//     reads the seed. The client checks the evidence in
 //     a launch's end, an export, or a recovery against its own copy of the
 //     launch, never the reply's, and a receipt keeps that evidence so a replay
-//     with no launcher is checked the same way.
+//     with no launcher is checked the same way. A refusal over the launch's own
+//     evidence carries it back, checked the same way.
 //   - started: a run the host has received but not yet claimed answers with
 //     ErrRunEndUnproven, never "no", for every kind of launch, so nobody reads
 //     a launch still preparing as one that never ran.

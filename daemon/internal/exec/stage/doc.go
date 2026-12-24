@@ -74,8 +74,18 @@
 // runnerio.ACPWriterLaunch from the authenticated intent and puts it on the
 // launch, the export, and the recovery. A provider that names one itself is
 // refused. A run that exits or stalls with evidence that doesn't match that
-// launch ends failed, with no retry; a canceled run stays canceled. Nothing
-// admits such a writer, and the cordon refuses to launch one (#3959).
+// launch ends failed, with no retry; a canceled run stays canceled.
+//
+// The driver puts the project's protected paths on the launch
+// (CordonLaunch.ProtectedPaths), and the cordon's edit policy refuses them, so
+// a run learns of one when it asks, not at import. A refused end or export that
+// carries this launch's own evidence (CordonExportRefusal.Writer) ends failed
+// with a reason per cause: signed out, refused call, canceled, failed, or lost.
+//
+// Usage has one source per path. A run whose export is accepted reads it from
+// the kept transcript (UsageExtractor). A failed, refused, or canceled one
+// reads it from the turns of its evidence (TurnUsageExtractor), so partial
+// usage is kept and no prompt counts twice.
 //
 // # Cordon, Gate Release, and Base Fetches
 //

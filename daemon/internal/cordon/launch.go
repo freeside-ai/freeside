@@ -103,6 +103,7 @@ type layout struct {
 	ended, exportRecord, request, claim, cancel         string
 	prompt, supervisorStderr                            string
 	messages, inputClosed, acpResult, acpWriterResult   string
+	writerScope, withheld                               string
 	dir, export, given, instructions, inputs, checkout  string
 	simulator, baseline, simulatorEnd, held, deviceHold string
 	codexHome, codexAuth, codexSchema, codexCatalog     string
@@ -125,6 +126,7 @@ func layoutFor(runsRoot, runID string) layout {
 		prompt: filepath.Join(ctl, "prompt"), supervisorStderr: filepath.Join(ctl, "supervisor.stderr"),
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		acpResult: filepath.Join(ctl, "acp-result.json"), acpWriterResult: filepath.Join(ctl, "acp-writer-result.json"),
+		writerScope: filepath.Join(ctl, "writer-scope.json"), withheld: filepath.Join(dir, "withheld"),
 		dir: dir, export: filepath.Join(dir, "export"),
 		given: filepath.Join(dir, "given"), instructions: filepath.Join(dir, "given", instructionsFile),
 		inputs: filepath.Join(dir, "given", "inputs"), checkout: filepath.Join(dir, "given", "checkout"),

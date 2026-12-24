@@ -349,14 +349,14 @@ func roleLineClient(
 	return "", false, nil
 }
 
-func treeHasCodexWriterAdapter(tree agenttree.Tree) bool {
+func treeHasWriterAdapter(tree agenttree.Tree, harness domain.HarnessClientKind) bool {
 	launch, err := agentbaseline.Launch(domain.StageNameImplementation)
 	if err != nil {
 		return false
 	}
 	required := launch.RequiredCapabilitiesUnder(domain.BackendCordonedHostProcess)
 	for _, adapter := range tree.Adapters {
-		if adapter.Fragment.ClientKind != domain.HarnessClientCodexCLI {
+		if adapter.Fragment.ClientKind != harness {
 			continue
 		}
 		if len(domain.MissingLaunchCapabilities(adapter.Fragment.LaunchCapabilities, required)) == 0 {

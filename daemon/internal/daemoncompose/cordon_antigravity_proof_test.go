@@ -12,10 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/acp"
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
+	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -252,6 +255,190 @@ func TestAnInterruptedAntigravityProofKeepsItsHoldUntilItsRunEnds(t *testing.T) 
 	}) {
 		t.Fatal("a daemon with another reviewer would spend a proof on Antigravity")
 	}
+	if err := restarted.recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := signInAgainNow(t.Context(), proof.Store); err != nil {
+		t.Fatalf("the recovered proof still holds the home: %v", err)
+	}
+	if left := antigravityProofLeftovers(t, proof); len(left) != 0 {
+		t.Fatalf("recovery left %v", left)
+	}
+}
+
+type antigravityProofWriter struct {
+	*fakeCordonLauncher
+	noCLI bool
+}
+
+func (w *antigravityProofWriter) HasAntigravityCLI() bool { return !w.noCLI }
+
+func newAntigravityWriterProof(
+	t *testing.T, kinds ...domain.AntigravityCallKind,
+) (*CordonAdapterProof, *antigravityProofWriter, engine.RoleAgent, cordon.AntigravityHome) {
+	t.Helper()
+	proof, _, agent, home := newAntigravityProof(t, kinds...)
+	writer := &antigravityProofWriter{fakeCordonLauncher: newFakeCordonLauncher()}
+	writer.gone = true
+	writer.writeFn = func(ctx context.Context, req cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
+		worktree := filepath.Join(t.TempDir(), "worktree")
+		if err := req.Seeder.FetchBaseWorktree(ctx, req.Launch.Base.Repo, req.Launch.Base.BaseRef, req.Launch.Base.BaseSHA, worktree); err != nil {
+			return cordon.LaunchResult{}, err
+		}
+		read, err := os.ReadFile(filepath.Join(worktree, "conformance", "input.txt")) //nolint:gosec // G304: test-owned worktree path
+		if err != nil {
+			return cordon.LaunchResult{}, err
+		}
+		_, token, _ := strings.Cut(string(req.Prompt), "Conformance instruction token: ")
+		token, _, _ = strings.Cut(token, "\n")
+		both := strings.TrimSpace(string(read)) + "\n" + token + "\n"
+		writer.export = conformanceExport(t, req.Launch.InvocationID, "{}\n", both, both)
+		writer.export.Writer = testWriterEvidence(req.Launch)
+		return cordon.LaunchResult{EndedBy: cordon.EndedByExited, Writer: writer.export.Writer}, nil
+	}
+	proof.AntigravityWriter, proof.AntigravityWriterContained = writer, true
+	proof.Hosts = []CordonProofHost{{ID: domain.DaemonHostID, Launcher: writer}}
+	proof.Selection = func(context.Context) (*engine.AgentSelection, error) {
+		return &engine.AgentSelection{Tree: agenttree.Tree{Lineup: []agenttree.LineupLine{{
+			Key: string(domain.RoleImplementer), Selection: domain.LineupSelection{
+				Names:      domain.AgentSelectionNames{Enrollment: string(antigravityTestEnrollment), Model: "gemini-4-neon-high", Effort: "high"},
+				PromptName: "impl", PromptDigest: domain.Digest("sha256:" + strings.Repeat("a", 64)),
+			},
+		}}}}, nil
+	}
+	adapter, err := agentbaseline.AntigravityImplementationAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Adapter = adapter
+	return proof, writer, agent, home
+}
+
+var antigravityWriterProofKinds = []domain.AntigravityCallKind{domain.AntigravityCallProofLaunch, domain.AntigravityCallWriter}
+
+func TestAntigravityWriterProofRunsOnlyContainedAndApprovedForBoth(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		kinds   []domain.AntigravityCallKind
+		edit    func(*CordonAdapterProof, *antigravityProofWriter)
+		offered bool
+	}{
+		"contained and approved": {kinds: antigravityWriterProofKinds, offered: true},
+		"no containment measured": {kinds: antigravityWriterProofKinds, edit: func(p *CordonAdapterProof, _ *antigravityProofWriter) {
+			p.AntigravityWriterContained = false
+		}},
+		"no pinned CLI": {kinds: antigravityWriterProofKinds, edit: func(_ *CordonAdapterProof, w *antigravityProofWriter) {
+			w.noCLI = true
+		}},
+		"another implementer": {kinds: antigravityWriterProofKinds, edit: func(p *CordonAdapterProof, _ *antigravityProofWriter) {
+			p.Selection = func(context.Context) (*engine.AgentSelection, error) { return &engine.AgentSelection{}, nil }
+		}},
+		"approved for a proof only":    {kinds: []domain.AntigravityCallKind{domain.AntigravityCallProofLaunch}},
+		"approved for a writer only":   {kinds: []domain.AntigravityCallKind{domain.AntigravityCallWriter}},
+		"approved for a review's work": {kinds: []domain.AntigravityCallKind{domain.AntigravityCallProofLaunch, domain.AntigravityCallReview}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			proof, writer, agent, _ := newAntigravityWriterProof(t, tc.kinds...)
+			if tc.edit != nil {
+				tc.edit(proof, writer)
+			}
+			offered := slices.ContainsFunc(proof.launchProofs(t.Context()), func(launch cordonedLaunchProof) bool {
+				return launch.key() == cordonedAntigravityWriterProof.key()
+			})
+			if offered != tc.offered {
+				t.Fatalf("offered = %t, want %t", offered, tc.offered)
+			}
+			if tc.offered || tc.edit != nil {
+				return
+			}
+			if _, err := proof.observeWriter(t.Context(), cordonedAntigravityWriterProof, agent, proof.prepareAntigravityWriter); !errors.Is(err, domain.ErrAntigravityCallNotApproved) || len(writer.writes) != 0 {
+				t.Fatalf("proof = %v after %d launches, want a refusal before the launch", err, len(writer.writes))
+			}
+		})
+	}
+}
+
+func TestAntigravityWriterProofJudgesItsOwnRunAndLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		edit   func(*CordonAdapterProof, *antigravityProofWriter)
+		passes bool
+	}{
+		"passed": {passes: true},
+		"containment never measured": {edit: func(p *CordonAdapterProof, _ *antigravityProofWriter) {
+			p.AntigravityWriterContained = false
+		}},
+		"the export carries no result": {edit: func(_ *CordonAdapterProof, w *antigravityProofWriter) {
+			run := w.writeFn
+			w.writeFn = func(ctx context.Context, req cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
+				result, err := run(ctx, req)
+				w.export.Writer = nil
+				return result, err
+			}
+		}},
+		"signed out": {edit: func(_ *CordonAdapterProof, w *antigravityProofWriter) {
+			w.writeFn = func(_ context.Context, req cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
+				evidence := testWriterEvidence(req.Launch)
+				evidence.SignedOut, evidence.Relay = new(true), acp.Result{}
+				return cordon.LaunchResult{}, &cordon.UnprovenWriterError{Evidence: evidence, Err: runnerio.ErrACPWriterUnproven}
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			proof, writer, agent, home := newAntigravityWriterProof(t, antigravityWriterProofKinds...)
+			if tc.edit != nil {
+				tc.edit(proof, writer)
+			}
+			var beside error
+			run := writer.writeFn
+			writer.writeFn = func(ctx context.Context, req cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
+				beside = signInAgainNow(ctx, proof.Store)
+				return run(ctx, req)
+			}
+			observed, err := proof.observeWriter(t.Context(), cordonedAntigravityWriterProof, agent, proof.prepareAntigravityWriter)
+			want := domain.LaunchCapabilitiesProvableUnder(domain.BackendCordonedHostProcess, agent.Adapter.LaunchCapabilities)
+			if passed := err == nil && len(domain.MissingLaunchCapabilities(observed, want)) == 0; passed != tc.passes {
+				t.Fatalf("proved %v, %v; want passed %t", observed, err, tc.passes)
+			}
+			if len(writer.writes) != 1 || writer.writes[0].Home != home || !writer.writes[0].RequireProof {
+				t.Fatalf("launches = %+v", writer.writes)
+			}
+			var held *store.HomeReadHeldError
+			if !errors.As(beside, &held) {
+				t.Fatalf("a sign-in beside the proof = %v, want it refused", beside)
+			}
+			if err := signInAgainNow(t.Context(), proof.Store); err != nil {
+				t.Fatalf("the ended proof still holds the home: %v", err)
+			}
+			if left := antigravityProofLeftovers(t, proof); len(left) != 0 {
+				t.Fatalf("the proof left %v", left)
+			}
+		})
+	}
+}
+
+func TestAnInterruptedAntigravityWriterProofKeepsItsHoldUntilItsRunEnds(t *testing.T) {
+	t.Parallel()
+	proof, writer, agent, _ := newAntigravityWriterProof(t, antigravityWriterProofKinds...)
+	writer.writeFn = func(context.Context, cordon.AntigravityWriterRequest) (cordon.LaunchResult, error) {
+		writer.startErr = cordon.ErrRunEndUnproven
+		return cordon.LaunchResult{}, cordon.ErrDetached
+	}
+	if _, err := proof.observeWriter(t.Context(), cordonedAntigravityWriterProof, agent, proof.prepareAntigravityWriter); err == nil {
+		t.Fatal("a proof whose run may live passed")
+	}
+	restarted := *proof
+	restarted.AntigravityWriter, restarted.AntigravityWriterContained = nil, false
+	if err := restarted.recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var held *store.HomeReadHeldError
+	if err := signInAgainNow(t.Context(), proof.Store); !errors.As(err, &held) {
+		t.Fatalf("a sign-in beside a run that may live = %v, want it refused", err)
+	}
+	writer.startErr = nil
 	if err := restarted.recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
