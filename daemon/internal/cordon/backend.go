@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
 type Backend struct {
@@ -39,6 +40,8 @@ type Backend struct {
 	codexModels              func(context.Context) ([]byte, error)
 	proveCodexClosure        func(ctx context.Context, catalog []byte, model string) error
 	codexSeal                codexSeal
+	exportWorkspace          func(fs.FS, string, export.Options) (export.Manifest, error)
+	syncExportTree           func(string) error
 
 	detached   chan struct{}
 	detachOnce sync.Once
@@ -94,7 +97,7 @@ func newBackend(cfg Config, class domain.RunnerBackendClass, seeder Seeder,
 		programs: programsFor(cfg, class), antigravity: antigravityCLISHA256, consoleArgv: sandboxedConsole,
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
 		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
-		facts: facts, detached: make(chan struct{}),
+		facts: facts, exportWorkspace: export.Export, syncExportTree: SyncTree, detached: make(chan struct{}),
 	}
 	b.codexModels, b.proveCodexClosure = b.codexBundledModels, b.proveCodexClosureCLI
 	return b, nil

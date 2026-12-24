@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -667,5 +668,101 @@ func TestExportRefusalShowsACredentialShapedNameOnlyRedacted(t *testing.T) {
 		if !strings.Contains(refusal.Reason, "worktree file "+domain.RedactedName(name)) || strings.Contains(refusal.Reason, name) {
 			t.Fatalf("reason = %q, want the file named only as %s", refusal.Reason, domain.RedactedName(name))
 		}
+	})
+}
+
+func TestExportSkipsPerBlobSyncsAndUsesSyncTreeAsItsDurabilityBoundary(t *testing.T) {
+	t.Parallel()
+	t.Run("passes SkipBlobSync and runs syncExportTree strictly before exportRecord", func(t *testing.T) {
+		t.Parallel()
+		cfg := testConfig(t)
+		synctest.Test(t, func(t *testing.T) {
+			b := launched(t, cfg, "run-sync-order", agentWriting(0, func(wt string) {
+				writeIn(t, wt, "src/change.txt", "the change\n")
+			}))
+			l := layoutFor(cfg.RunsRoot, "run-sync-order")
+			var gotOpts export.Options
+			var exportCalls, syncCalls int
+			var syncedDir string
+			var recordExistedAtSync bool
+			b.exportWorkspace = func(src fs.FS, outDir string, opts export.Options) (export.Manifest, error) {
+				exportCalls++
+				gotOpts = opts
+				return export.Export(src, outDir, opts)
+			}
+			b.syncExportTree = func(dir string) error {
+				syncCalls++
+				syncedDir = dir
+				_, statErr := os.Lstat(l.exportRecord)
+				recordExistedAtSync = !errors.Is(statErr, os.ErrNotExist)
+				return SyncTree(dir)
+			}
+			if _, err := b.Export(t.Context(), exportRequest("run-sync-order")); err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			if exportCalls != 1 {
+				t.Fatalf("exportWorkspace calls = %d, want 1", exportCalls)
+			}
+			if !gotOpts.SkipBlobSync || !gotOpts.RefuseLinkedFiles {
+				t.Fatalf("export options = %+v, want SkipBlobSync=true and RefuseLinkedFiles=true", gotOpts)
+			}
+			if syncCalls != 1 || syncedDir != l.export {
+				t.Fatalf("syncExportTree called %d times on %q, want 1 call on %q", syncCalls, syncedDir, l.export)
+			}
+			if recordExistedAtSync {
+				t.Fatal("exportRecord existed before syncExportTree ran")
+			}
+			if _, err := os.Lstat(l.exportRecord); err != nil {
+				t.Fatalf("exportRecord missing after Export: %v", err)
+			}
+		})
+	})
+
+	t.Run("writes no exportRecord when syncExportTree fails", func(t *testing.T) {
+		t.Parallel()
+		cfg := testConfig(t)
+		synctest.Test(t, func(t *testing.T) {
+			b := launched(t, cfg, "run-sync-fail", agentWriting(0, func(wt string) {
+				writeIn(t, wt, "src/change.txt", "the change\n")
+			}))
+			syncErr := errors.New("injected export sync failure")
+			b.syncExportTree = func(string) error { return syncErr }
+			_, err := b.Export(t.Context(), exportRequest("run-sync-fail"))
+			if !errors.Is(err, syncErr) {
+				t.Fatalf("Export = %v, want %v", err, syncErr)
+			}
+			l := layoutFor(cfg.RunsRoot, "run-sync-fail")
+			if _, err := os.Lstat(l.exportRecord); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("exportRecord exists after failed syncExportTree: %v", err)
+			}
+		})
+	})
+
+	t.Run("skips syncExportTree when ScanExportDir refuses the export", func(t *testing.T) {
+		t.Parallel()
+		cfg := testConfig(t)
+		key := "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n"
+		synctest.Test(t, func(t *testing.T) {
+			b := launched(t, cfg, "run-scan-nosync", agentWriting(0, func(wt string) {
+				writeIn(t, wt, "id_ed25519", key)
+			}))
+			syncCalls := 0
+			b.syncExportTree = func(string) error {
+				syncCalls++
+				return nil
+			}
+			_, err := b.Export(t.Context(), exportRequest("run-scan-nosync"))
+			var refusal *ScanRefusalError
+			if !errors.As(err, &refusal) {
+				t.Fatalf("Export = %v, want ScanRefusalError", err)
+			}
+			if syncCalls != 0 {
+				t.Fatalf("syncExportTree calls = %d, want 0 after scan refusal", syncCalls)
+			}
+			l := layoutFor(cfg.RunsRoot, "run-scan-nosync")
+			if _, err := os.Lstat(l.exportRecord); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("exportRecord exists after scan refusal: %v", err)
+			}
+		})
 	})
 }
