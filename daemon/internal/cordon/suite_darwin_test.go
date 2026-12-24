@@ -685,13 +685,18 @@ func TestRunOutsideReportsTheCancellationThatKilledIt(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	started, err := os.OpenFile(fifo, os.O_RDWR, 0o600) //nolint:gosec // G304: the test's own fifo
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = started.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
-		_, _ = os.ReadFile(fifo) //nolint:gosec // G304: the test's own fifo
+		_, _ = started.Read(make([]byte, 1))
 		cancel()
 	}()
-	_, err := runOutside(ctx, false, "/bin/sh", "-c", `echo > "$1"; exec /bin/sleep 3600`, "sh", fifo)
+	_, err = runOutside(ctx, false, "/bin/sh", "-c", `echo > "$1"; exec /bin/sleep 3600`, "sh", fifo)
 	var exit *exec.ExitError
 	if !errors.Is(err, context.Canceled) || errors.As(err, &exit) {
 		t.Fatalf("runOutside = %v, want the cancellation and no exit status", err)
