@@ -57,4 +57,12 @@ func TestHTTPRestartReadiness(t *testing.T) {
 		t.Fatalf("unpaired status = %d WWW-Authenticate %q, want 401 Bearer",
 			unpaired.Code, unpaired.Header().Get("WWW-Authenticate"))
 	}
+
+	report, err := f.service.RestartReadinessReport(ctx, domain.KeepCordonedDaemonHost, true)
+	if err != nil {
+		t.Fatalf("RestartReadinessReport: %v", err)
+	}
+	if !report.Readiness.Ready || report.CordonedReviewsKept != 0 || report.CordonedLaunchesKept != 0 {
+		t.Fatalf("empty report = %+v, want ready with zero kept", report)
+	}
 }

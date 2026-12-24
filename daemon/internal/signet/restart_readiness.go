@@ -22,19 +22,26 @@ type UpdateDrainResponse struct {
 	Forced bool      `json:"forced"`
 }
 
+type RestartReadinessReport struct {
+	Readiness            RestartReadinessResponse
+	Details              []store.RestartBlockerDetail
+	CordonedLaunchesKept int
+	CordonedReviewsKept  int
+}
+
 func (s *Service) RestartReadiness(ctx context.Context) (RestartReadinessResponse, error) {
-	out, _, _, err := s.RestartReadinessReport(ctx, domain.KeepCordonedNone)
-	return out, err
+	report, err := s.RestartReadinessReport(ctx, domain.KeepCordonedNone, false)
+	return report.Readiness, err
 }
 
 func (s *Service) UpdateRestartReadiness(ctx context.Context) (RestartReadinessResponse, int, error) {
-	out, _, kept, err := s.RestartReadinessReport(ctx, domain.KeepCordonedAllHosts)
-	return out, kept, err
+	report, err := s.RestartReadinessReport(ctx, domain.KeepCordonedAllHosts, false)
+	return report.Readiness, report.CordonedLaunchesKept, err
 }
 
 func (s *Service) RestartReadinessReport(
-	ctx context.Context, keep domain.KeepCordonedLaunches,
-) (RestartReadinessResponse, []store.RestartBlockerDetail, int, error) {
+	ctx context.Context, keep domain.KeepCordonedLaunches, keepReviews bool,
+) (RestartReadinessReport, error) {
 	var running []store.RestartBlockerDetail
 	if s.runningWork != nil {
 		running = s.runningWork()
@@ -42,10 +49,10 @@ func (s *Service) RestartReadinessReport(
 	var report store.RestartReadinessReport
 	if err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		report, err = tx.RestartReadinessReport(ctx, s.now().UTC(), running, keep)
+		report, err = tx.RestartReadinessReport(ctx, s.now().UTC(), running, keep, keepReviews)
 		return err
 	}); err != nil {
-		return RestartReadinessResponse{}, nil, 0, fmt.Errorf("restart readiness: %w", err)
+		return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
 	}
 	readiness := report.Readiness
 	out := RestartReadinessResponse{
@@ -54,7 +61,12 @@ func (s *Service) RestartReadinessReport(
 	if readiness.Drain != nil {
 		out.Drain = &UpdateDrainResponse{Since: readiness.Drain.OccurredAt, Forced: readiness.Drain.Forced}
 	}
-	return out, report.Details, report.CordonedLaunchesKept, nil
+	return RestartReadinessReport{
+		Readiness:            out,
+		Details:              report.Details,
+		CordonedLaunchesKept: report.CordonedLaunchesKept,
+		CordonedReviewsKept:  report.CordonedReviewsKept,
+	}, nil
 }
 
 func (h httpHandler) getRestartReadiness(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {

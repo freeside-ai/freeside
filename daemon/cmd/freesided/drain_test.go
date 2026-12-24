@@ -19,6 +19,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -522,6 +524,87 @@ func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
 		buildReadAhead := build("sha256:ra", 1, 1, 2, 1, 1, 1)
 		if got := buildReadAhead.keepCordonedFor(buildN.request()); got != domain.KeepCordonedNone {
 			t.Fatalf("read-ahead [1,2] w=1 -> [1,1] w=1 = %q, want %q", got, domain.KeepCordonedNone)
+		}
+	})
+
+	t.Run("review handover negotiates independently from writers", func(t *testing.T) {
+		t.Parallel()
+		withReview := drainedStoreWithCordonedWriter(t, "writer-with-review")
+		reviewID := domain.InvocationID("review-1")
+		admission := fake.ReviewAdmission(domain.RoleReviewer, "run-writer", reviewID)
+		admission.RunnerClass = domain.BackendCordonedHostProcess
+		admission.ExecutionHostID = domain.DaemonHostID
+		admission.AuthIdentityID = "auth-writer"
+		admission, err := domain.NewReviewAdmission(admission)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := withReview.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.PutReviewAdmission(t.Context(), admission)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := withReview.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+			return tx.RecordCodexReviewRequest(t.Context(), string(reviewID), []byte(`{"invocation_id":"review-1"}`))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reviewMux := http.NewServeMux()
+		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(
+			reviewMux, signet.NewService(withReview),
+			updateStamps{LauncherBuild: "sha256:build-n", IntentFormat: "sha256:old"}, baseCaps)
+		reviewClient := muxControlClient(reviewMux, "/state/freeside.db", nil)
+
+		compatibleReq := baseCaps.request()
+		compatibleReq.TargetLauncherBuild = "sha256:build-n-plus-1"
+		var status drainStatusResponse
+		if err := reviewClient.call(t.Context(), updateDrainStatusV3Route, compatibleReq, &status); err != nil {
+			t.Fatalf("compatible v3 call: %v", err)
+		}
+		if !status.Ready || status.CordonedLaunchesKept != 1 || status.CordonedReviewsKept != 1 || len(status.Blockers) != 0 {
+			t.Fatalf("compatible v3 status = %+v, want ready with 1 launch and 1 review kept", status)
+		}
+
+		noReviewFormatReq := baseCaps.request()
+		noReviewFormatReq.TargetLauncherBuild = "sha256:build-n-plus-1"
+		noReviewFormatReq.Formats = slices.DeleteFunc(noReviewFormatReq.Formats, func(f handoverFormatCapability) bool {
+			return f.Name == reviewstore.JournalFormatName
+		})
+		status = drainStatusResponse{}
+		if err := reviewClient.call(t.Context(), updateDrainStatusV3Route, noReviewFormatReq, &status); err != nil {
+			t.Fatalf("5028-shaped v3 call: %v", err)
+		}
+		wantReviewBlocker := []domain.RestartBlocker{{Kind: domain.RestartBlockerReviewLaunch, Count: 1}}
+		if status.Ready || status.CordonedLaunchesKept != 1 || status.CordonedReviewsKept != 0 ||
+			!slices.Equal(status.Blockers, wantReviewBlocker) {
+			t.Fatalf("5028-shaped v3 status = %+v, want 1 launch kept and blocked on review", status)
+		}
+
+		incompatibleReviewReq := baseCaps.request()
+		incompatibleReviewReq.TargetLauncherBuild = "sha256:build-n-plus-1"
+		for i := range incompatibleReviewReq.Formats {
+			if incompatibleReviewReq.Formats[i].Name == reviewstore.JournalFormatName {
+				incompatibleReviewReq.Formats[i].Write = 2
+				incompatibleReviewReq.Formats[i].ReadMin = 2
+				incompatibleReviewReq.Formats[i].ReadMax = 2
+			}
+		}
+		status = drainStatusResponse{}
+		if err := reviewClient.call(t.Context(), updateDrainStatusV3Route, incompatibleReviewReq, &status); err != nil {
+			t.Fatalf("incompatible review format v3 call: %v", err)
+		}
+		if status.Ready || status.CordonedLaunchesKept != 1 || status.CordonedReviewsKept != 0 ||
+			!slices.Equal(status.Blockers, wantReviewBlocker) {
+			t.Fatalf("incompatible review format v3 status = %+v, want 1 launch kept and blocked on review", status)
+		}
+
+		plainStatus := drainStatusResponse{}
+		if err := reviewClient.call(t.Context(), updateDrainStatusRoute, updateReadinessRequest{}, &plainStatus); err != nil {
+			t.Fatalf("plain status call: %v", err)
+		}
+		if plainStatus.Ready || plainStatus.CordonedLaunchesKept != 0 || plainStatus.CordonedReviewsKept != 0 ||
+			len(plainStatus.Blockers) != 2 {
+			t.Fatalf("plain status = %+v, want both launch and review counted as blockers", plainStatus)
 		}
 	})
 }

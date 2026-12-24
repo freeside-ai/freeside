@@ -229,7 +229,7 @@ func (p *pairingControl) registerUpdateReadinessRoutes(
 		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, domain.KeepCordonedNone)
+		return drainStatusInDaemon(ctx, attention, domain.KeepCordonedNone, false)
 	})
 	p.handle(mux, updateDrainStatusV2Route, func(ctx context.Context, body json.RawMessage) (any, error) {
 		target, err := decodeControlPayload[updateStamps](body)
@@ -240,14 +240,14 @@ func (p *pairingControl) registerUpdateReadinessRoutes(
 		if running.collectableBy(target) {
 			keep = domain.KeepCordonedAllHosts
 		}
-		return drainStatusInDaemon(ctx, attention, keep)
+		return drainStatusInDaemon(ctx, attention, keep, false)
 	})
 	p.handle(mux, updateDrainStatusV3Route, func(ctx context.Context, body json.RawMessage) (any, error) {
 		target, err := decodeControlPayloadAllowingUnknownFields[updateHandoverRequest](body)
 		if err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, handover.keepCordonedFor(target))
+		return drainStatusInDaemon(ctx, attention, handover.keepCordonedFor(target), handover.keepReviewsFor(target))
 	})
 }
 
