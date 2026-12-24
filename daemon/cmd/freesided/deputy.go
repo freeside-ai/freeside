@@ -49,7 +49,7 @@ func productionDeputyHost() deputyHost {
 		tailscaleIPs:   daemonshell.ReadTailscaleIPs,
 		accountHome:    currentAccountHome,
 		physicalMemory: physicalMemoryBytes,
-		prodExecution:  newProductionPreflightEnvironment().ProdExecution,
+		prodExecution:  probeProdExecution,
 	}
 }
 
@@ -103,7 +103,7 @@ func runDeputy(
 		host.physicalMemory = physicalMemoryBytes
 	}
 	if host.prodExecution == nil {
-		host.prodExecution = newProductionPreflightEnvironment().ProdExecution
+		host.prodExecution = probeProdExecution
 	}
 	if _, err := daemonshell.ResolveListenAddress(*listen, host.tailscaleIPs); err != nil {
 		return fmt.Errorf("%w: -listen: %w", errDeputyUsage, err)

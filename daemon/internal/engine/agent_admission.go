@@ -164,37 +164,6 @@ func unservedPart(err error, agent RoleAgent) *domain.AdmissionUnserved {
 	return &domain.AdmissionUnserved{Part: part, EnrollmentID: &id}
 }
 
-func CheckTaskLineSelection(
-	ctx context.Context, st *store.Store, tree agenttree.Tree,
-	launch func(domain.RoleName) (domain.LaunchSpec, error), role domain.RoleName,
-	selection domain.TaskLineSelection,
-) error {
-	spec, err := launch(role)
-	if err != nil {
-		return fmt.Errorf("role %s launch: %w", role, err)
-	}
-	var waived []domain.LaunchCapability
-	if role == domain.RoleReviewer || role == domain.RoleShadowReviewer {
-		waived = append(waived, domain.LaunchCapAuxiliaryInferenceControl)
-	}
-	return st.Read(ctx, func(tx *store.ReadTx) error {
-		agent, err := resolveNames(ctx, tx, tree, selection.Names(), nil)
-		if err != nil {
-			return err
-		}
-		agent.Line.Names = selection.Names()
-		adapter, err := tree.AdapterForLaunch(agent.Enrollment.HarnessClient, spec, selection.Effort, waived...)
-		if err != nil {
-			return hideCause(nil, "no one adapter launches its selection", err)
-		}
-		if _, err := checkCodexWriterJoin(role, agent, adapter, spec); err != nil {
-			return err
-		}
-		_, err = agent.Select(adapter)
-		return err
-	})
-}
-
 func ResolveRole(
 	ctx context.Context, st *store.Store, tree agenttree.Tree, role domain.RoleName,
 ) (RoleAgent, error) {

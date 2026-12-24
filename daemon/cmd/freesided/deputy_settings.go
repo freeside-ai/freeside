@@ -574,10 +574,23 @@ func validateDeputySecondWriter(s deputySettings) error {
 		return errors.New("agent_tree.second_writer.auth_identity must differ from agent_tree.auth_identity")
 	case second.AuthIdentity == s.AgentTree.ReviewAuthIdentity:
 		return errors.New("agent_tree.second_writer.auth_identity must differ from agent_tree.review_auth_identity")
-	case second.AuthVolume == s.AgentTree.AuthVolume:
+	case strings.EqualFold(second.AuthVolume, s.AgentTree.AuthVolume):
 		return errors.New("agent_tree.second_writer.auth_volume must differ from agent_tree.auth_volume")
 	case second.ClaudeAccount == s.AgentTree.ClaudeAccount:
 		return errors.New("agent_tree.second_writer.claude_account must differ from agent_tree.claude_account")
 	}
 	return nil
+}
+
+func imageDigestFromRef(ref string) string {
+	_, digest, ok := strings.Cut(ref, "@")
+	if !ok || !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+		return ""
+	}
+	for _, r := range digest[len("sha256:"):] {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return digest
 }

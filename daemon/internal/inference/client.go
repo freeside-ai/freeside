@@ -507,22 +507,6 @@ func checkRoleSites(
 	return out
 }
 
-func CheckRoles(ctx context.Context, roles RoleSource, sites []Site, now time.Time) ([]RoleCheck, error) {
-	launch, err := domain.NewCallLaunch()
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]roleSite, 0, len(sites))
-	for _, site := range sites {
-		role, ok := domain.RoleForSite(site.ID)
-		if !ok {
-			return nil, fmt.Errorf("inference site %s belongs to no role", site.ID)
-		}
-		entries = append(entries, roleSite{site: site, role: role})
-	}
-	return checkRoleSites(ctx, roles, launch, now, entries), nil
-}
-
 func (c *Client) CheckRoles(ctx context.Context) []RoleCheck {
 	c.reportLedger(ctx)
 	if c.roles == nil {

@@ -1,8 +1,9 @@
-package wardstore_test
+package credential_test
 
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 type failingAppendStore struct {
@@ -30,8 +32,10 @@ func (s *failingAppendStore) AppendGeneration(
 }
 
 func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T) {
-	ctx := context.Background()
-	st, adapters := openEnrollmentStore(t)
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	leaser, adoptionStore := credential.NewStoreLeaser(st), credential.NewStoreAdoption(st)
 	identity := domain.AuthIdentity{
 		ID: "claude-main", Provider: "claude", AuthStoreMutationLease: true,
 		Interim: domain.InterimClientFacts{AuthStoreVolume: "claude-main-auth", RefreshStrategy: domain.RefreshOnDemand},
@@ -48,9 +52,9 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 		clock = clock.Add(time.Second)
 		return clock
 	}
-	adoption := &failingAppendStore{AuthAdoptionStore: adapters.Adoption, failures: 1}
+	adoption := &failingAppendStore{AuthAdoptionStore: adoptionStore, failures: 1}
 	adopt := func() (credential.AuthAdoptionResult, error) {
-		current, err := adapters.Leaser.GetIdentity(ctx, identity.ID)
+		current, err := leaser.GetIdentity(ctx, identity.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,11 +62,11 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 			AuthAdoptionConfig: credential.AuthAdoptionConfig{
 				Identity: current, EnrollmentID: "claude-main/claude_code",
 				Route: "anthropic-subscription", CostOwner: "operator",
-				Store: adoption, AuthStoreLeaser: adapters.Leaser,
+				Store: adoption, AuthStoreLeaser: leaser,
 				Now: now,
 			},
 			AccountBinding: "acct-fixture-0002",
-			ObserveVolume: func(_ context.Context, volume string) (domain.Digest, error) {
+			HostTokenDigest: func(_ context.Context, volume string) (domain.Digest, error) {
 				observed++
 				if volume != "claude-main-auth" {
 					t.Fatalf("observed volume %q", volume)
@@ -72,7 +76,7 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 		})
 	}
 	leaseHeld := func() bool {
-		lease, err := adapters.Leaser.Get(ctx, identity.ID)
+		lease, err := leaser.Get(ctx, identity.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return false
 		}
@@ -88,10 +92,10 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 	if leaseHeld() {
 		t.Fatal("a failed adoption left its lease live")
 	}
-	if _, _, found, err := adapters.Adoption.Enrolled(ctx, identity.ID, domain.HarnessClientClaudeCode); err != nil || found {
+	if _, _, found, err := adoptionStore.Enrolled(ctx, identity.ID, domain.HarnessClientClaudeCode); err != nil || found {
 		t.Fatalf("enrolled after a failed append = %v, %v", found, err)
 	}
-	if stored, err := adapters.Leaser.GetIdentity(ctx, identity.ID); err != nil || !stored.Enabled {
+	if stored, err := leaser.GetIdentity(ctx, identity.ID); err != nil || !stored.Enabled {
 		t.Fatalf("identity after a failed append = %+v, %v", stored, err)
 	}
 
@@ -108,7 +112,7 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 	if err != nil || !again.Reused || !reflect.DeepEqual(again.Generation, result.Generation) || observed != 2 {
 		t.Fatalf("third run = %+v, %v (observed %d)", again, err, observed)
 	}
-	stored, err := adapters.Leaser.GetIdentity(ctx, identity.ID)
+	stored, err := leaser.GetIdentity(ctx, identity.ID)
 	if err != nil || !stored.SameFixedBindings(identity) || !stored.Enabled ||
 		stored.AccountBinding != "acct-fixture-0002" || stored.CostOwner != "operator" {
 		t.Fatalf("stored identity = %+v, %v", stored, err)

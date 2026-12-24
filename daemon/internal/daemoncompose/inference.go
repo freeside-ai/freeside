@@ -34,18 +34,28 @@ func ReadJudgmentPrompt(path string) ([]byte, error) {
 	return data, nil
 }
 
+func (cfg JudgmentConfig) withDigest() (JudgmentConfig, error) {
+	cfg.ExpectedDigest = ""
+	_, digest, err := ComposeJudgments(cfg)
+	if err != nil {
+		return JudgmentConfig{}, err
+	}
+	cfg.ExpectedDigest = digest
+	return cfg, nil
+}
+
 func composeRuntimeJudgments(cfg JudgmentConfig) (JudgmentRuntime, error) {
 	expected := cfg.ExpectedDigest
 	cfg.ExpectedDigest = ""
 	if cfg != (JudgmentConfig{}) && !contentaddr.Valid(expected) {
-		return JudgmentRuntime{}, errors.New("judgment startup requires a preflight configuration digest")
+		return JudgmentRuntime{}, errors.New("judgment startup requires a configuration digest")
 	}
 	runtime, actual, err := ComposeJudgments(cfg)
 	if err != nil {
 		return JudgmentRuntime{}, err
 	}
 	if actual != expected {
-		return JudgmentRuntime{}, errors.New("judgment configuration differs from preflight")
+		return JudgmentRuntime{}, errors.New("judgment configuration changed after its digest was taken")
 	}
 	return runtime, nil
 }

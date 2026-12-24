@@ -1,47 +1,21 @@
 package daemoncompose
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-func (cfg StartOptions) startupLaunchBound(
-	ctx context.Context, st *store.Store, manualProjects map[domain.ProjectID]engine.ManualInitiator,
-) (runnerio.LaunchBound, error) {
-	var (
-		recordedMiB int
-		recorded    bool
-	)
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		recordedMiB, recorded, err = tx.MemoryBudget(ctx)
-		return err
-	}); err != nil {
-		return runnerio.LaunchBound{}, err
-	}
-	source := "-memory-budget-mib"
-	if recorded {
-		if recordedMiB != cfg.MemoryBudgetMiB && cfg.Logger != nil {
-			cfg.Logger.Info("recorded memory budget overrides the declared one",
-				"recorded_budget_mib", recordedMiB, "declared_budget_mib", cfg.MemoryBudgetMiB,
-				"change_with", "freesided set-memory-budget")
-		}
-		cfg.MemoryBudgetMiB = recordedMiB
-		source = "recorded memory budget (change it with freesided set-memory-budget)"
-	}
+func (cfg StartOptions) startupLaunchBound() (runnerio.LaunchBound, error) {
 	bound, err := cfg.launchBound()
 	if err == nil {
-		err = RequireManualProjectsFit(manualProjects, bound)
+		err = RequireManualProjectsFit(cfg.ManualProjects, bound)
 	}
 	if errors.Is(err, domain.ErrLaunchNeverFits) {
-		return runnerio.LaunchBound{}, fmt.Errorf("%s %d MiB: %w", source, cfg.MemoryBudgetMiB, err)
+		return runnerio.LaunchBound{}, fmt.Errorf("-memory-budget-mib %d MiB: %w", cfg.MemoryBudgetMiB, err)
 	}
 	return bound, err
 }

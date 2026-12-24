@@ -2531,8 +2531,8 @@ explicit stop action and the existing credential-integrity and revoked-identity
 markers keep their own postures. An Antigravity probe records only the plan
 tier and the CLI version, and the account's label is the operator's (Antigravity: A Sign-In the CLI Holds).
 
-The gate is an exclusion list: no probe value is read by preflight, by
-scheduling, by the `max_parallel_executions` limit, or by any driver. Those
+The gate is an exclusion list: no probe value is read by scheduling, by the
+`max_parallel_executions` limit, or by any driver. Those
 consumers read only the operator's explicit identity, usage pool, and
 enrollment records, the tree, and the resolved policy. A probe that observes a lapsed
 plan or spare capacity produces a card or a proposal, never a changed
@@ -8188,15 +8188,12 @@ scopes are not the Workflow settings layers of Section
   daemon, and runs only when `prod` accepts every format this build writes and
   reports that it is not executing (or is not running); a `prod` that does not
   answer that read fails the check. A `prod` that starts while another process
-  holds the writer lock, or while a production rig lease manifest (live or
-  stale, still taken by `prelaunch` until #4630) exists, runs no driver and
-  serves without one; `prod`'s pause watcher counts either a held writer lock
-  or a rig lease manifest as a running deputy. The supervised `dev` label is
-  unaffected. A deputy's build must read and write the authority and janitor
+  holds the writer lock runs no driver and serves without one; `prod`'s pause
+  watcher counts a held writer lock as a running deputy. The supervised `dev`
+  label is unaffected. A deputy's build must read and write the authority and janitor
   journal formats that the installed `prod` build accepts. The daemon enforces
   the deputy exception on `freesided deputy` through the writer-lock gate
-  above; the standalone `-prod-app-authority` flag path keeps its production
-  rig lease check until #4630 prunes it.
+  above.
   The path rules fix where credentials live, not whose they are, so outside
   those directories this rule is operator discipline, not a check.
 - **A non-prod instance never names a prod root.** Provider credentials are
@@ -8245,8 +8242,7 @@ scopes are not the Workflow settings layers of Section
   While a daemon runs, `freesided follow`, `submit`, `approve-shadow-review`,
   `comprehension`, and the other store commands send their work over the
   daemon's control socket instead, and commands that need the daemon
-  stopped, such as `renew-codex`, `rig`, and `preflight`'s database checks,
-  refuse. To inspect a live supervised database, `freesided snapshot` writes
+  stopped, such as `renew-codex` and `enroll-codex`, refuse. To inspect a live supervised database, `freesided snapshot` writes
   an owner-only copy for offline `sqlite3` use.
 - **Production lifecycle control has three sanctioned paths, and a
   delegated proof session a fourth** (next rule). Revision 173 allows one
@@ -8310,7 +8306,7 @@ scopes are not the Workflow settings layers of Section
   of which issues to submit. Because the list is closed, it covers nothing
   it doesn't name: no kill by process ID; no other command against `prod`'s
   database, including every `auth` command but `auth list`, `renew-codex`,
-  `rig recover`, `execution-host add` and `remove`, `settings import`, and
+  `execution-host add` and `remove`, `settings import`, and
   `submit` with `-replace`, `-retry-submission-id`, `-task-line`, or
   `-attach`; no `execution-host public-key`; no direct
   `launchctl`; no edit under `prod`'s state root; nothing on the `dev` tier

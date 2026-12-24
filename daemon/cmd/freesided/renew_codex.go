@@ -10,13 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 func runRenewCodexMain(args []string) {
@@ -31,28 +30,14 @@ func runRenewCodexMain(args []string) {
 func runRenewCodexCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {
-	deps := productionAuthAddDeps()
-	return runRenewCodexCommandWithDeps(ctx, args, stdout, stderr, credential.NewCodexAuthHTTPRefresher(),
-		deps.runtime, deps.codexModelDiscovery)
+	return runRenewCodexCommandWithRefresher(ctx, args, stdout, stderr, credential.NewCodexAuthHTTPRefresher())
 }
 
 func runRenewCodexCommandWithRefresher(
 	ctx context.Context,
 	args []string,
 	stdout, stderr io.Writer,
-	refresher ward.CodexAuthRefresher,
-) (err error) {
-	deps := productionAuthAddDeps()
-	return runRenewCodexCommandWithDeps(ctx, args, stdout, stderr, refresher, deps.runtime, deps.codexModelDiscovery)
-}
-
-func runRenewCodexCommandWithDeps(
-	ctx context.Context,
-	args []string,
-	stdout, stderr io.Writer,
-	refresher ward.CodexAuthRefresher,
-	runtime func(containerBin string) ward.Runtime,
-	discovery func(ward.Runtime) codexModelDiscoverer,
+	refresher credential.CodexAuthRefresher,
 ) (err error) {
 	flags := flag.NewFlagSet("freesided renew-codex", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -60,8 +45,6 @@ func runRenewCodexCommandWithDeps(
 	authIdentityID := flags.String("auth-identity", "", "Codex auth identity id (required)")
 	authStoreRoot := flags.String("auth-store-root", "", "separate private root containing live Codex auth stores (required)")
 	authStorePath := flags.String("auth-store", "", "live auth.json path under auth-store-root (required; immutable after initial enrollment)")
-	agentImage := flags.String("agent-image", "", "optional digest-pinned Codex image model discovery runs in")
-	containerBin := flags.String("container-bin", "container", "Apple container CLI path")
 	approvedRecipes := digestSetFlag{}
 	flags.Var(&approvedRecipes, "approved-recipe",
 		"approved verification-recipe digest (repeatable)")
@@ -80,8 +63,6 @@ func runRenewCodexCommandWithDeps(
 		return errors.New("-auth-store-root is required")
 	case *authStorePath == "":
 		return errors.New("-auth-store is required")
-	case *agentImage != "" && domain.ImageRef(*agentImage).Validate() != nil:
-		return errors.New("-agent-image must be digest-pinned")
 	}
 
 	lock, err := requireNoDaemon("renew-codex", *dbPath)
@@ -99,14 +80,10 @@ func runRenewCodexCommandWithDeps(
 		return fmt.Errorf("open existing store without migration (use a schema-compatible daemon or the supported runtime upgrade): %w", err)
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		return err
-	}
 	result, err := credential.RenewCodexAuth(ctx, credential.CodexAuthRenewalConfig{
 		AuthStoreRoot: *authStoreRoot, AuthStorePath: *authStorePath,
 		AuthIdentityID: domain.AuthIdentityID(*authIdentityID),
-		AuthState:      adapters.AuthState, AuthStoreLeaser: adapters.Leaser,
+		AuthState:      credential.NewCodexAuthStore(st, time.Now), AuthStoreLeaser: credential.NewStoreLeaser(st),
 		AuthRefresher:               refresher,
 		AccessTokenLifetimeFloor:    credential.CodexAuthProductionLifetimeFloor,
 		AccessTokenRefreshThreshold: credential.CodexAuthProductionRefreshThreshold,
@@ -121,10 +98,9 @@ func runRenewCodexCommandWithDeps(
 	}
 	enrollments, err := codexOAuthEnrollments(ctx, st, result.AuthIdentityID)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "warning: model discovery skipped: enrollments not read: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "warning: enrollments not read, so none is listed for model discovery: %v\n", err)
 	} else {
-		discoverCodexAfterAuthChange(ctx, st, runtime, discovery, *containerBin, *agentImage,
-			*authStoreRoot, result.AuthStorePath, enrollments, stderr)
+		noteCodexModelDiscovery(stderr, enrollments)
 	}
 	if err := json.NewEncoder(stdout).Encode(result); err != nil {
 		return fmt.Errorf("write renewal result: %w", err)

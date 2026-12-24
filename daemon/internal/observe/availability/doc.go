@@ -97,6 +97,7 @@
 // resume that changed no setting. An operator action the report does not read,
 // such as a repair made outside Freeside, Run Doctor on a card, or a decision
 // on a task's own card (a Retry, say), is invisible to it.
-// A production rig lease counts as deliberate even when it is stale.
+// A production rig lease an older build recorded counts as deliberate even
+// when it was stale.
 // Report.Coverage names these gaps on every report.
 package availability

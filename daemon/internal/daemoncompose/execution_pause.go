@@ -254,7 +254,6 @@ type executionPauseWaiter struct {
 	store         *store.Store
 	readiness     func(context.Context) (signet.RestartReadinessResponse, error)
 	restart       func()
-	leaseRoot     string
 	stateDir      string
 	retryStateDir string
 	now           func() time.Time
@@ -264,9 +263,9 @@ type executionPauseWaiter struct {
 func (w executionPauseWaiter) run(ctx context.Context) error {
 	ticker := time.NewTicker(executionPauseInterval)
 	defer ticker.Stop()
-	leaseSeen := w.now()
+	authorityLastUsed := w.now()
 	for {
-		restartMessage, err := w.step(ctx, &leaseSeen)
+		restartMessage, err := w.step(ctx, &authorityLastUsed)
 		if err != nil {
 			return err
 		}
@@ -284,22 +283,22 @@ func (w executionPauseWaiter) run(ctx context.Context) error {
 	}
 }
 
-func (w executionPauseWaiter) step(ctx context.Context, leaseSeen *time.Time) (string, error) {
+func (w executionPauseWaiter) step(ctx context.Context, authorityLastUsed *time.Time) (string, error) {
 	pause, err := ReadExecutionPause(ctx, w.store)
 	if err != nil {
 		return "", err
 	}
-	if err := w.watchUnused(ctx, pause, leaseSeen); err != nil {
+	if err := w.watchUnused(ctx, pause, authorityLastUsed); err != nil {
 		return "", err
 	}
 	if pause == nil {
 		if w.retryStateDir == "" {
 			return "", nil
 		}
-		free, err := prodAuthorityFree(w.retryStateDir, w.leaseRoot)
+		free, err := prodAuthorityFree(w.retryStateDir)
 		if err != nil {
 			w.logger.Warn("app authority retry: cannot check whether the authority is free",
-				"state_dir", w.retryStateDir, "lease_root", w.leaseRoot, "error", err)
+				"state_dir", w.retryStateDir, "error", err)
 			return "", nil
 		}
 		if free {
@@ -322,24 +321,24 @@ func (w executionPauseWaiter) step(ctx context.Context, leaseSeen *time.Time) (s
 }
 
 func (w executionPauseWaiter) watchUnused(
-	ctx context.Context, pause *domain.ExecutionPauseSettings, leaseSeen *time.Time,
+	ctx context.Context, pause *domain.ExecutionPauseSettings, authorityLastUsed *time.Time,
 ) error {
 	now := w.now()
 	if pause == nil || pause.State != domain.ExecutionPauseReleased {
-		*leaseSeen = now
+		*authorityLastUsed = now
 		return syncUnusedPauseCard(ctx, w.store, false, "Resolved when the pause cleared.", now)
 	}
-	free, err := prodAuthorityFree(w.stateDir, w.leaseRoot)
+	free, err := prodAuthorityFree(w.stateDir)
 	if err != nil {
 		w.logger.Warn("execution pause: cannot check whether the App authority is in use",
-			"state_dir", w.stateDir, "lease_root", w.leaseRoot, "error", err)
+			"state_dir", w.stateDir, "error", err)
 		return nil
 	}
 	if !free {
-		*leaseSeen = now
+		*authorityLastUsed = now
 		return syncUnusedPauseCard(ctx, w.store, false, "Resolved when another process took the App authority.", now)
 	}
-	return syncUnusedPauseCard(ctx, w.store, now.Sub(*leaseSeen) >= executionPauseUnusedAfter, "", now)
+	return syncUnusedPauseCard(ctx, w.store, now.Sub(*authorityLastUsed) >= executionPauseUnusedAfter, "", now)
 }
 
 func syncUnusedPauseCard(ctx context.Context, st *store.Store, want bool, reason string, at time.Time) error {

@@ -58,7 +58,7 @@ type ClaudeAuthAdoptionConfig struct {
 	AuthAdoptionConfig
 	AccountBinding string
 
-	ObserveVolume func(ctx context.Context, volume string) (domain.Digest, error)
+	HostTokenDigest func(ctx context.Context, name string) (domain.Digest, error)
 }
 
 func AdoptClaudeAuth(ctx context.Context, cfg ClaudeAuthAdoptionConfig) (AuthAdoptionResult, error) {
@@ -78,15 +78,15 @@ func AdoptClaudeAuth(ctx context.Context, cfg ClaudeAuthAdoptionConfig) (AuthAdo
 			"auth identity %s: a setup-token store carries no account and none was attested: %w",
 			cfg.Identity.ID, ErrUnadoptable)
 	}
-	if cfg.ObserveVolume == nil {
-		return AuthAdoptionResult{}, errors.New("claude auth adoption needs a volume observer")
+	if cfg.HostTokenDigest == nil {
+		return AuthAdoptionResult{}, errors.New("claude auth adoption needs a host token digest reader")
 	}
-	digest, err := cfg.ObserveVolume(ctx, volume)
+	digest, err := cfg.HostTokenDigest(ctx, volume)
 	if err != nil {
-		return AuthAdoptionResult{}, fmt.Errorf("credential volume %q failed its manifest proof: %w", volume, err)
+		return AuthAdoptionResult{}, fmt.Errorf("auth identity %s: %w", cfg.Identity.ID, err)
 	}
 	if !contentaddr.Valid(string(digest)) {
-		return AuthAdoptionResult{}, errors.New("credential volume observation is not a content address")
+		return AuthAdoptionResult{}, errors.New("host token digest is not a content address")
 	}
 	return adoptStore(ctx, cfg.AuthAdoptionConfig, domain.ClientEnrollment{
 		ID: cfg.EnrollmentID, AuthIdentityID: cfg.Identity.ID,

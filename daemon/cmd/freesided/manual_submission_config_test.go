@@ -51,10 +51,11 @@ func TestManualSubmissionConfigSnapshot(t *testing.T) {
 	cfg.Projects = append(cfg.Projects, other)
 	path := filepath.Join(t.TempDir(), "manual.json")
 	writeManualConfig(t, path, cfg)
-	lookup, err := loadManualSubmissionConfig(path)
+	projects, err := readManualSubmissionProjects(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	lookup := daemoncompose.ManualInitiatorLookup(projects)
 	first, ok := lookup("project-client")
 	if !ok {
 		t.Fatal("configured project absent")
@@ -78,11 +79,11 @@ func TestManualSubmissionConfigSnapshot(t *testing.T) {
 		if disabled != "" {
 			writeManualConfig(t, disabled, manualSubmissionConfig{Version: 1, Projects: []manualSubmissionProject{}})
 		}
-		lookup, err := loadManualSubmissionConfig(disabled)
+		projects, err := readManualSubmissionProjects(disabled, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := lookup("project-client"); ok {
+		if _, ok := daemoncompose.ManualInitiatorLookup(projects)("project-client"); ok {
 			t.Fatal("disabled configuration accepted project")
 		}
 	}
@@ -181,7 +182,7 @@ func TestManualSubmissionConfigRefusesAnUnresolvableLaunchSize(t *testing.T) {
 			cfg.Projects[0].PolicyKeys = append(slices.Clone(keys), sized)
 			path := filepath.Join(t.TempDir(), "manual.json")
 			writeManualConfig(t, path, cfg)
-			if _, err := loadManualSubmissionConfig(path); !errors.Is(err, runnerio.ErrLaunchSizePolicy) {
+			if _, err := readManualSubmissionProjects(path, nil); !errors.Is(err, runnerio.ErrLaunchSizePolicy) {
 				t.Fatalf("load = %v, want ErrLaunchSizePolicy", err)
 			}
 		})

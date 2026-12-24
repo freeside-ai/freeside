@@ -5,16 +5,6 @@
 //
 // # External Host and Forge Facts
 //
-// Two GitHub API behaviors shape prelaunch's issue read: an issues-only
-// installation token gets 404 (not 200) for a pull request number (reported as
-// not found), and GitHub caps issue bodies at 65536 characters, so prelaunch
-// reads under a larger byte bound to avoid truncation.
-//
-// A host firewall (such as Mullvad on the Tailscale range) can drop
-// self-addressed non-loopback traffic instead of refusing it, so dialing the
-// daemon's own Tailscale address times out either way. Because binding sends
-// no packets, rig's occupancy probe falls back to binding the exact address.
-//
 // On macOS, sun_path is 104 bytes and Go keeps one byte for the terminating
 // NUL, so net.ListenUnix accepts at most 103 bytes. Because a state root or
 // os.TempDir() can exceed that limit, the pairing control socket sits in a
@@ -36,22 +26,19 @@
 // engine's launch guard to order stops against invocation launches.
 //
 // Installation polling only observes and resolves; promotion stays an operator
-// act. swift-cache and go-cache only parse flags while macverify owns the
-// checks and writes, keeping both off Tier A. shell_names.go forwards three
-// daemonshell symbols that Tier A files read (pairing_control.go,
-// prelaunch.go, and preflight.go); drop each forward when its reader next
-// changes.
+// act. shell_names.go forwards the one daemonshell symbol pairing_control.go
+// reads; drop it when that file next changes.
 //
 // # Deputy and App Authority
 //
 // freesided deputy composes from stored settings under a caller-held App
-// authority writer lock, without taking a Ward rig lease or running start-time
-// adoption or preflight. launchd starts prod with the account's own home, so
-// deputy environment checks inspect both $HOME and that home before taking the
-// writer lock, checking prod's formats and driverless state, verifying any
-// stored review.input_root, opening task runtime coverage, concluding legacy
-// deputy-preflight cards, and starting through daemoncompose's stored-execution
-// path; it stops its readiness watch before closing the store.
+// authority writer lock, without running start-time adoption. launchd starts
+// prod with the account's own home, so deputy environment checks inspect both
+// $HOME and that home before taking the writer lock, checking prod's formats
+// and driverless state, verifying any stored review.input_root, opening task
+// runtime coverage, concluding legacy deputy-preflight cards, and starting
+// through daemoncompose's stored-execution path; it stops its readiness watch
+// before closing the store.
 //
 // A Codex login placed in the review store by hand is spent by the first
 // refresh and leaves the reviewer unenrolled, so only enroll-codex creates
@@ -63,24 +50,15 @@
 // refuses a root holding an enabled Claude identity that the settings don't
 // name. auth prepare applies the adopted patch in a scratch repository and
 // never edits the agent-tree checkout. adoptAgentTree uses only the host's
-// inspectImage and adopt and a few deputy paths, so auth prepare can run it
-// against prod's or a deputy's database.
+// adopt and a few deputy paths, so auth prepare can run it against prod's or a
+// deputy's database.
 //
-// A -prod-app-authority run proves the rig lease, one prod root, and prod's
-// state formats before granting the path-check exemption, takes the App
-// authority writer lock, and then probes prod for a driver: a prod holding the
-// lock is refused, while a prod that starts later finds the lease and serves
-// driverless. prod takes the lock in gated order after opening its database
-// and serves driverless rather than exiting when it cannot.
-//
-// # Prelaunch
-//
-// Prelaunch models admission from the store and settings, not a live router:
-// it checks neither whether an enrollment's catalog serves the lineup model
-// nor the router's escalation order or wardless call-site timeouts. It holds a
-// writer credential to an attempt budget copied from the ward backend's
-// unexported default handoff timeout; any drift between the two misjudges a
-// credential that expires within the difference.
+// The App authority writer lock is what keeps two daemons off one App
+// authority. A deputy takes it before it probes prod for a driver, so a prod
+// that holds the lock refuses the deputy, and a prod that starts later finds
+// the lock held and serves driverless. prod takes the lock in gated order after
+// opening its database and serves driverless rather than exiting when it
+// cannot.
 //
 // # Submission
 //

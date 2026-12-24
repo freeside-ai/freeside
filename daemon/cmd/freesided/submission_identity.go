@@ -132,33 +132,6 @@ func matchingRetainedSubmission(cfg submitCommandConfig) (submitCommandConfig, e
 	return saved, nil
 }
 
-func retainedSubmissionHolds(db, id string, task, publication []byte) bool {
-	saved := retainedSubmissionInputs(db, id)
-	return saved != nil && sameSubmissionInputs(
-		map[string][]byte{"task": saved["task"], "publication": saved["publication"]},
-		map[string][]byte{"task": task, "publication": publication})
-}
-
-func retainedUndeclaredSubmissionHolds(db, id string, task, publication []byte) bool {
-	_, declared := retainedSubmissionInputs(db, id)["work-unit"]
-	return !declared && retainedSubmissionHolds(db, id, task, publication)
-}
-
-func retainedSubmissionInputs(db, id string) map[string][]byte {
-	if db == "" || !validSubmissionID(id) {
-		return nil
-	}
-	body, err := os.ReadFile(submissionJournalPath(db, id))
-	if err != nil {
-		return nil
-	}
-	var saved submitCommandConfig
-	if err := json.Unmarshal(body, &saved); err != nil || saved.SubmissionID != id {
-		return nil
-	}
-	return saved.SavedInputs
-}
-
 func sameSubmissionInputs(a, b map[string][]byte) bool {
 	if len(a) != len(b) {
 		return false
@@ -185,7 +158,6 @@ func sameSubmissionInputs(a, b map[string][]byte) bool {
 
 func decodedSubmissionInput(role string, body []byte) (any, error) {
 	var value any
-	utf8Policy := strictjson.TolerateInvalidUTF8
 	switch role {
 	case "policy":
 		value = new([]domain.PolicyKey)
@@ -193,16 +165,13 @@ func decodedSubmissionInput(role string, body []byte) (any, error) {
 		value = new(engine.ProductionPublication)
 	case "work-unit":
 		value = new(submittedWorkUnit)
-	case "composition":
-		value = new(compositionManifest)
-		utf8Policy = strictjson.RejectInvalidUTF8
 	default:
 		return nil, errors.New("unknown submission input")
 	}
 	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return nil, err
 	}
-	err := strictjson.Decode(body, value, utf8Policy, maxSubmissionFileBytes)
+	err := strictjson.Decode(body, value, strictjson.TolerateInvalidUTF8, maxSubmissionFileBytes)
 	return value, err
 }
 

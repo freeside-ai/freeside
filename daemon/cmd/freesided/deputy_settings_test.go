@@ -294,6 +294,11 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 			second["auth_volume"] = "claude-auth"
 			s["agent_tree"].(map[string]any)["second_writer"] = second
 		}, "agent_tree.second_writer.auth_volume must differ from agent_tree.auth_volume"},
+		"second writer on the writer volume in another case": {func(s map[string]any) {
+			second := secondWriterFixture()
+			second["auth_volume"] = "Claude-Auth"
+			s["agent_tree"].(map[string]any)["second_writer"] = second
+		}, "agent_tree.second_writer.auth_volume must differ from agent_tree.auth_volume"},
 		"second writer on the writer account": {func(s map[string]any) {
 			second := secondWriterFixture()
 			second["claude_account"] = "me@example.test"
@@ -499,3 +504,26 @@ func TestDeputyStoreReadsEvidenceUnderARetainedRecipe(t *testing.T) {
 		t.Fatalf("a store retaining the evidence's recipe refused it: %v", err)
 	}
 }
+
+func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
+	t.Helper()
+	settings := deputySettingsFixture(t)
+	settings["judgment"] = map[string]any{
+		"claude_bin": "/bin/claude", "claude_sha256": strings.Repeat("a", 64),
+		"model": "claude-opus", "effort": "medium", "publication_author_prompt": "/prompts/author.md",
+	}
+	settings["manual_submission_config"] = "/config/manual.json"
+	settings["build"] = map[string]any{"proxy": "", "base_build_ref": "base:local", "dns": []string{"1.1.1.1"}}
+	settings["macos_verification"] = macosVerificationFixture()
+	settings["cordon"] = map[string]any{
+		"agent_cli": "/opt/claude/bin/claude", "agent_cli_sha256": strings.Repeat("c", 64),
+		"projects": "/Users/run/projects", "protected_roots": []string{"/prod"},
+	}
+	settings["execution_host_launcher"] = map[string]any{"socket": "/var/run/freeside/launcher.sock"}
+	settings["images"].(map[string]any)["agent_base"] = deputyAgentBaseFixture
+	settings["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
+	settings["repository"].(map[string]any)["execution_mode"] = "ward"
+	return settings
+}
+
+const deputyAgentBaseFixture = "registry.local/agent-claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

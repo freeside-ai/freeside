@@ -431,10 +431,6 @@ const roleItemCloses = "This item closes on the next start whose writer-role che
 	"conformance check also closes, without a start, once a later adapter proof passes, including the " +
 	"daemon's retry of a proof that ran out its budget."
 
-func IsWriterRoleItem(id domain.ItemID) bool {
-	return strings.HasPrefix(string(id), AgentSelectionItemPrefix+RoleCausePrefix)
-}
-
 func ReportRoleFailure(ctx context.Context, st *store.Store, failure *RoleAdmissionError, now time.Time) error {
 	return convergeHealthItems(ctx, st, agentSelectionItemKind, agentSelectionCauses(map[string]string{
 		RoleCausePrefix + string(failure.Role): fmt.Sprintf(

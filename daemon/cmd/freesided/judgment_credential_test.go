@@ -26,8 +26,6 @@ import (
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -56,26 +54,26 @@ func fixedJudgmentCredentials(t *testing.T) *daemoncompose.JudgmentCredentials {
 
 type judgmentVolumes struct {
 	mu      sync.Mutex
-	answers map[string]func() (ward.SetupTokenRead, error)
+	answers map[string]func() (runnerio.SetupTokenRead, error)
 	reads   map[string]int
 }
 
 func newJudgmentVolumes() *judgmentVolumes {
-	return &judgmentVolumes{answers: map[string]func() (ward.SetupTokenRead, error){}, reads: map[string]int{}}
+	return &judgmentVolumes{answers: map[string]func() (runnerio.SetupTokenRead, error){}, reads: map[string]int{}}
 }
 
-func (v *judgmentVolumes) read(_ context.Context, volume string) (ward.SetupTokenRead, error) {
+func (v *judgmentVolumes) read(_ context.Context, volume string) (runnerio.SetupTokenRead, error) {
 	v.mu.Lock()
 	v.reads[volume]++
 	answer := v.answers[volume]
 	v.mu.Unlock()
 	if answer == nil {
-		return ward.SetupTokenRead{}, fmt.Errorf("credential volume %q: %w", volume, ward.ErrCredentialStoreAbsent)
+		return runnerio.SetupTokenRead{}, fmt.Errorf("credential volume %q: %w", volume, runnerio.ErrCredentialStoreAbsent)
 	}
 	return answer()
 }
 
-func (v *judgmentVolumes) set(volume string, answer func() (ward.SetupTokenRead, error)) {
+func (v *judgmentVolumes) set(volume string, answer func() (runnerio.SetupTokenRead, error)) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.answers[volume] = answer
@@ -166,8 +164,8 @@ func (r *judgmentCredentialRig) stores(id domain.ClientEnrollmentID, value strin
 	r.t.Helper()
 	generation := r.generation(id)
 	token := judgmentTestToken(r.t, value)
-	r.volumes.set(generation.AuthStoreVolume, func() (ward.SetupTokenRead, error) {
-		return ward.SetupTokenRead{
+	r.volumes.set(generation.AuthStoreVolume, func() (runnerio.SetupTokenRead, error) {
+		return runnerio.SetupTokenRead{
 			Token: token, TokenDigest: domain.Digest(contentaddr.Sum([]byte(value))),
 			TreeDigest: *generation.StoreManifestDigest,
 		}, nil
@@ -251,10 +249,7 @@ func (r *judgmentCredentialRig) enroll(
 ) domain.ClientEnrollmentID {
 	r.t.Helper()
 	ctx := r.t.Context()
-	adapters, err := wardstore.New(r.st)
-	if err != nil {
-		r.t.Fatal(err)
-	}
+	enrollments := credential.NewEnrollmentStore(r.st)
 	enrollment := r.first
 	enrollment.ID = domain.ClientEnrollmentID(string(id) + "/" + string(enrollment.HarnessClient))
 	enrollment.AuthIdentityID, enrollment.AccountBinding = id, string(id)+"@example.test"
@@ -267,7 +262,7 @@ func (r *judgmentCredentialRig) enroll(
 	}
 	at := time.Now().UTC()
 	holder := domain.InvocationID("enroll-" + string(id))
-	lease, err := adapters.Claude.Begin(ctx, identity, ward.EnrollmentBootstrap{
+	lease, err := enrollments.Begin(ctx, identity, runnerio.EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(recorded),
@@ -276,13 +271,13 @@ func (r *judgmentCredentialRig) enroll(
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+	if _, err := enrollments.AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(recorded),
 		LeaseFence: lease.Fence, AccountBinding: enrollment.AccountBinding, RecordedAt: at,
 	}, at); err != nil {
 		r.t.Fatal(err)
 	}
-	if err := adapters.Leaser.Release(ctx, id, holder, lease.Fence, at); err != nil {
+	if err := credential.NewStoreLeaser(r.st).Release(ctx, id, holder, lease.Fence, at); err != nil {
 		r.t.Fatal(err)
 	}
 	return enrollment.ID
@@ -405,14 +400,14 @@ func TestJudgmentRoleIsUnboundWhileItsCredentialCannotBeRead(t *testing.T) {
 	failures := map[string]func(r *judgmentCredentialRig){
 		"the volume is gone": func(r *judgmentCredentialRig) { r.volumes.set(volume, nil) },
 		"the volume read fails": func(r *judgmentCredentialRig) {
-			r.volumes.set(volume, func() (ward.SetupTokenRead, error) {
-				return ward.SetupTokenRead{}, errors.New("stored credential is not a setup token")
+			r.volumes.set(volume, func() (runnerio.SetupTokenRead, error) {
+				return runnerio.SetupTokenRead{}, errors.New("stored credential is not a setup token")
 			})
 		},
 		"the store is not the one the generation recorded": func(r *judgmentCredentialRig) {
 			token := judgmentTestToken(r.t, judgmentSentinelToken)
-			r.volumes.set(volume, func() (ward.SetupTokenRead, error) {
-				return ward.SetupTokenRead{
+			r.volumes.set(volume, func() (runnerio.SetupTokenRead, error) {
+				return runnerio.SetupTokenRead{
 					Token: token, TokenDigest: domain.Digest(contentaddr.Sum([]byte("other token"))),
 					TreeDigest: domain.Digest(contentaddr.Sum([]byte("other tree"))),
 				}, nil
@@ -542,15 +537,6 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 				record(label+" result", r.call(client, site))
 			}
 			record(label+" items", judgmentRoleItems(t, r.st))
-			manifest := compositionManifest{
-				Status: compositionPassed, Checks: []compositionCheck{{Name: "judgment_roles", Status: compositionNotRun}},
-			}
-			checks, err := inference.CheckRoles(ctx, daemoncompose.JudgmentRoles{
-				Store: r.st, Tree: r.tree, Revision: r.revision, Runtime: daemoncompose.JudgmentRuntime{Driver: r.driver},
-				Credentials: daemoncompose.NewJudgmentCredentials(r.reader().ReadUnheld, r.logger()),
-			}, daemoncompose.JudgmentSites(inference.Budget{}), r.now())
-			evaluateJudgmentRoles(&manifest, checks, err)
-			record(label+" preflight manifest", manifest)
 		}
 
 		pass("bound")
@@ -558,8 +544,8 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 			t.Fatalf("the sentinel did not reach the driver: %d calls", r.driver.calls())
 		}
 
-		r.volumes.set(volume, func() (ward.SetupTokenRead, error) {
-			return ward.SetupTokenRead{
+		r.volumes.set(volume, func() (runnerio.SetupTokenRead, error) {
+			return runnerio.SetupTokenRead{
 				Token: token, TokenDigest: domain.Digest(contentaddr.Sum([]byte("other token"))),
 				TreeDigest: domain.Digest(contentaddr.Sum([]byte("other tree"))),
 			}, nil
@@ -567,9 +553,9 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 		client = r.client(r.tree, health)
 		before := r.driver.calls()
 		pass("digest mismatch")
-		r.volumes.set(volume, func() (ward.SetupTokenRead, error) {
+		r.volumes.set(volume, func() (runnerio.SetupTokenRead, error) {
 			r.appendGeneration(r.first, domain.Digest(contentaddr.Sum([]byte(judgmentSentinelToken))))
-			return ward.SetupTokenRead{
+			return runnerio.SetupTokenRead{
 				Token: token, TokenDigest: domain.Digest(contentaddr.Sum([]byte(judgmentSentinelToken))),
 			}, nil
 		})
@@ -603,7 +589,7 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, output := range map[string][]byte{
-			"a result, error, item, or manifest": outputs.Bytes(), "a log line": r.logs.Bytes(), "the call ledger": ledger,
+			"a result, error, or item": outputs.Bytes(), "a log line": r.logs.Bytes(), "the call ledger": ledger,
 		} {
 			if len(output) == 0 {
 				t.Errorf("%s: nothing was captured", name)

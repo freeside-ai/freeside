@@ -47,7 +47,6 @@ type ClaudeDriverConfig struct {
 	ContainerBin                       string
 	SeedRoot                           string
 	StateDir                           string
-	RigTokenFile                       string
 	WriterStopTimeout                  time.Duration
 	WriterStallInterval                time.Duration
 	ProviderEndpoints                  []string
@@ -128,9 +127,6 @@ func (c ClaudeDriverConfig) Validate() error {
 		return fmt.Errorf("-allowed-paths must name explicit declared paths in claude driver mode")
 	case c.StateDir == "":
 		return fmt.Errorf("-state-dir is required in claude driver mode")
-	case c.RigTokenFile != "" &&
-		(!filepath.IsAbs(c.RigTokenFile) || filepath.Clean(c.RigTokenFile) != c.RigTokenFile):
-		return fmt.Errorf("-rig-token-file must be a clean absolute path")
 	case c.StateRoot == "" || c.CredentialsDir == "":
 		return fmt.Errorf("-publication-state-dir and -publication-credentials-dir are required in claude driver mode")
 	case c.OperatingMode == domain.ModeUnattended &&

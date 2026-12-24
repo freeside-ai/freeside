@@ -437,15 +437,5 @@ func readyReport(t *testing.T, p *productionPublicationHarness) verify.Report {
 
 func (p *productionPublicationHarness) budgetMemory(t *testing.T, budgetMiB int) {
 	t.Helper()
-	p.machineCapacity = &runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
-	p.recordMemoryBudget(t, budgetMiB)
-}
-
-func (p *productionPublicationHarness) recordMemoryBudget(t *testing.T, budgetMiB int) {
-	t.Helper()
-	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
-		return tx.RecordMemoryBudget(p.ctx, budgetMiB, p.now.UTC())
-	}); err != nil {
-		t.Fatal(err)
-	}
+	p.machineCapacity = &runnerio.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: runnerio.RuntimeNone}
 }

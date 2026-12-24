@@ -23,7 +23,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -424,46 +423,6 @@ func probeClientThroughProxy(env []string, handshake bool) error {
 	//nolint:gosec // G402: the stand-in provider's certificate is self-signed
 	client := tls.Client(conn, &tls.Config{ServerName: "api.anthropic.com", InsecureSkipVerify: true})
 	return client.Handshake()
-}
-
-func TestProbeLineupImageNamesBindUnderAHeldRigLease(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	state := filepath.Join(root, "state")
-	lease, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "operator", Host: "rig-host", PID: os.Getpid(), Note: "acceptance"},
-		StateRoot: state, DatabasePath: filepath.Join(state, "freeside.db"),
-		ListenAddress: "127.0.0.1:8677", SeedRoot: filepath.Join(root, "seed"),
-		LeaseRoot: filepath.Join(root, "rig-locks"),
-		Now:       func() time.Time { return time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC) },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lease.Close() })
-
-	rt := newLineupProbeFakeRuntime(t, lineupProbeOutputFiles("2.1.282 (Claude Code)\n", `{"type":"result"}`, "", "0\n")...)
-	var spec ContainerSpec
-	rt.onCreateContainer = func(s ContainerSpec) error { spec = s; return nil }
-	var manifest daemonlock.RigManifest
-	authorize := func(_ context.Context, names RuntimeResourceNames) error {
-		bound, err := daemonlock.BindRigRuntimeResources(state, lease.Token(), names.Containers, names.Volumes, names.Networks)
-		manifest = bound
-		return err
-	}
-
-	out, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), authorize)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(out.Stdout) != `{"type":"result"}` || out.ExitStatus != 0 {
-		t.Fatalf("output = %+v", out)
-	}
-	if !slices.Equal(manifest.Resources.Containers, []string{spec.Name}) ||
-		!slices.Equal(manifest.Resources.Networks, []string{spec.Network}) ||
-		len(manifest.Resources.Volumes) != 0 {
-		t.Fatalf("bound %+v for container %q on %q", manifest.Resources, spec.Name, spec.Network)
-	}
 }
 
 func TestProbeLineupImageRefusesAnExportStillHoldingTheCredential(t *testing.T) {

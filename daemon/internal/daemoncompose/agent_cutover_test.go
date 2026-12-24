@@ -40,7 +40,7 @@ func TestWriterRoleItemSaysWhatClosesIt(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if len(items) != 1 || !IsWriterRoleItem(items[0].ID) ||
+			if len(items) != 1 || !isWriterRoleItem(items[0].ID) ||
 				!strings.Contains(items[0].Reason, "closes on the next start whose writer-role check passes") ||
 				!strings.Contains(items[0].Reason, "reruns the adapter conformance proof") {
 				t.Errorf("%s: items %+v", name, items)
@@ -119,7 +119,7 @@ func TestAgentSelectionGateRechecksALaunchCoverageHold(t *testing.T) {
 				}
 				var role, retiredOpen bool
 				for _, item := range items {
-					role = role || IsWriterRoleItem(item.ID)
+					role = role || isWriterRoleItem(item.ID)
 					retiredOpen = retiredOpen || strings.HasPrefix(string(item.ID), AgentSelectionItemPrefix+retired)
 				}
 				if role == tc.wantOpen || !retiredOpen {
@@ -275,4 +275,8 @@ func TestTheWriterRoleCheckReadsOnlyCordonedProofs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func isWriterRoleItem(id domain.ItemID) bool {
+	return strings.HasPrefix(string(id), AgentSelectionItemPrefix+RoleCausePrefix)
 }

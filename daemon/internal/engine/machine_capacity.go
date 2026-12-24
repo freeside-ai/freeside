@@ -23,36 +23,15 @@ func WithMachineCapacity(bound runnerio.LaunchBound) Option {
 	}
 }
 
-func launchBoundAt(ctx context.Context, tx *store.ReadTx, startup runnerio.LaunchBound) (runnerio.LaunchBound, error) {
-	budgetMiB, recorded, err := tx.MemoryBudget(ctx)
-	if err != nil {
-		return runnerio.LaunchBound{}, err
-	}
-	if recorded {
-		startup.BudgetMiB = budgetMiB
-	}
-	return startup, nil
-}
-
-func currentLaunchBound(ctx context.Context, st *store.Store, startup runnerio.LaunchBound) (runnerio.LaunchBound, error) {
-	var bound runnerio.LaunchBound
-	err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		bound, err = launchBoundAt(ctx, tx, startup)
-		return err
-	})
-	return bound, err
-}
-
 func (e *Engine) executionMemory(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, admission domain.ExecutionAdmission,
 ) (*store.MemoryReservation, error) {
 	if admission.AuthIdentityID == nil || domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
 		return nil, nil
 	}
-	bound, err := launchBoundAt(ctx, tx, e.launchBound)
-	if err != nil || !bound.Budgeted() {
-		return nil, err
+	bound := e.launchBound
+	if !bound.Budgeted() {
+		return nil, nil
 	}
 	policy, err := runResolvedPolicy(ctx, tx, run)
 	if err != nil {
@@ -89,7 +68,7 @@ func launchMemoryRefusalReason(err error) string {
 	if errors.As(err, &never) {
 		return fmt.Sprintf("This task's launch can never fit the machine's memory budget: "+
 			"%d MiB declared plus %d MiB per-VM overhead exceeds the %d MiB budget. "+
-			"Raise the budget with freesided set-memory-budget or lower the policy's size, or stop the task.",
+			"Raise the daemon's -memory-budget-mib and restart it, lower the policy's size, or stop the task.",
 			never.SizeMiB, never.OverheadMiB, never.BudgetMiB)
 	}
 	var unknown *domain.RuntimeOverheadUnknownError

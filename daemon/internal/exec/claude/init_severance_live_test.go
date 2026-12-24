@@ -16,7 +16,7 @@ import (
 
 func TestPinnedClaudeInitSeveranceLive(t *testing.T) {
 	if os.Getenv("FREESIDE_INIT_SEVERANCE_LIVE") != "1" {
-		t.Skip("set FREESIDE_INIT_SEVERANCE_LIVE=1, FREESIDE_PROMPT_IMAGE, FREESIDE_RIG_ACQUISITION and FREESIDE_STATE_DIR; requires a held rig and a cached image at the pinned Claude version")
+		t.Skip("set FREESIDE_INIT_SEVERANCE_LIVE=1 and FREESIDE_PROMPT_IMAGE; requires a cached image at the pinned Claude version")
 	}
 	fixture, err := os.ReadFile("testdata/init_severance_probe.cjs")
 	if err != nil {

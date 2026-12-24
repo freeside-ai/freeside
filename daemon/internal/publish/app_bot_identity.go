@@ -55,18 +55,6 @@ func NewGitHubAppBotIdentityResolver(
 	}, nil
 }
 
-func InspectAppBotIdentity(
-	ctx context.Context,
-	app AppCredentials,
-	client *http.Client,
-	baseURL string,
-) (AppBotIdentity, error) {
-	if client == nil || strings.TrimSpace(baseURL) == "" || app.AppID <= 0 || app.Slug == "" {
-		return AppBotIdentity{}, errors.New("inspect App bot identity: invalid dependency or registration")
-	}
-	return lookupAppBotIdentity(ctx, app, noRedirect(client), strings.TrimRight(baseURL, "/"), "")
-}
-
 func (r *GitHubAppBotIdentityResolver) Resolve(
 	ctx context.Context,
 	repo string,

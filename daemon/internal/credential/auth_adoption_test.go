@@ -66,7 +66,7 @@ func newClaudeAdoptionFixture(t *testing.T) *claudeAdoptionFixture {
 			Store: fx.store, AuthStoreLeaser: leaser,
 		},
 		AccountBinding: "operator@example.test",
-		ObserveVolume: func(_ context.Context, volume string) (domain.Digest, error) {
+		HostTokenDigest: func(_ context.Context, volume string) (domain.Digest, error) {
 			fx.observed = append(fx.observed, volume)
 			return fx.tree, nil
 		},

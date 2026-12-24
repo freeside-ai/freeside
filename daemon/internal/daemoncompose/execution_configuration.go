@@ -104,7 +104,7 @@ func convergeLeftOutProjects(
 	case ExecutionConfigured:
 	case ExecutionNotConfigured, ExecutionNoEnabledProject:
 		leftOut = nil
-	case ExecutionAuthorityInUse, ExecutionRigLeasePresent, ExecutionPaused, ExecutionSettingsRefused,
+	case ExecutionAuthorityInUse, ExecutionPaused, ExecutionSettingsRefused,
 		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed:
 		return nil
 	}
@@ -203,11 +203,6 @@ func executionStateDiagnostic(state ExecutionState, detail string) (code, reason
 			"held the App authority when this daemon started. " + executionDriverlessScope +
 			" This daemon restarts with execution on its own once the App authority is free. " +
 			"Run freesided execution resume to retry at once."
-	case ExecutionRigLeasePresent:
-		return "rig_lease_present", "Agent execution is off: a production rig lease existed when this daemon " +
-			"started, so another command holds or held the rig. " + executionDriverlessScope +
-			" Once that command ends, run freesided execution resume to restart this daemon with execution. " +
-			"If nothing holds the lease, it is stale: run freesided rig recover first."
 	case ExecutionPaused:
 		return "execution_paused", "Agent execution is paused: an operator ran freesided execution pause, " +
 			"and this daemon finished its running work and restarted without execution, so a deputy run " +

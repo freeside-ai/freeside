@@ -122,9 +122,6 @@ func main() {
 		case "doctor":
 			runDoctorMain(os.Args[2:])
 			return
-		case "preflight":
-			runPreflightMain(os.Args[2:])
-			return
 		case "submit":
 			runSubmitMain(os.Args[2:])
 			return
@@ -182,9 +179,6 @@ func main() {
 		case "set-pool-limit":
 			runSetPoolLimitMain(os.Args[2:])
 			return
-		case "set-memory-budget":
-			runSetMemoryBudgetMain(os.Args[2:])
-			return
 		case "check-host":
 			runCheckHostMain(os.Args[2:])
 			return
@@ -193,9 +187,6 @@ func main() {
 			return
 		case "task-execution-mode":
 			runTaskExecutionModeMain(os.Args[2:])
-			return
-		case "task-slot-verification":
-			runTaskSlotVerificationMain(os.Args[2:])
 			return
 		case "execution-host":
 			runExecutionHostMain(os.Args[2:])
@@ -209,12 +200,6 @@ func main() {
 		case "settings":
 			runSettingsMain(os.Args[2:])
 			return
-		case "rig":
-			runRigMain(os.Args[2:])
-			return
-		case "macverify":
-			runMacverifyMain(os.Args[2:])
-			return
 		case "cordon":
 			os.Exit(cordonhost.Main(os.Args[2:], launcherBuildName()))
 		case "commit-plan":
@@ -223,14 +208,8 @@ func main() {
 		case "deputy":
 			runDeputyMain(os.Args[2:])
 			return
-		case "prelaunch":
-			runPrelaunchMain(os.Args[2:])
-			return
 		case "check-submission":
 			runCheckSubmissionMain(os.Args[2:])
-			return
-		case "probe-lineup":
-			runProbeLineupMain(os.Args[2:])
 			return
 		case "comprehension":
 			runComprehensionMain(os.Args[2:])
@@ -252,12 +231,6 @@ func main() {
 			return
 		case "publication-formats":
 			runPublicationFormatsMain(os.Args[2:])
-			return
-		case "swift-cache":
-			runSwiftCacheMain(os.Args[2:])
-			return
-		case "go-cache":
-			runGoCacheMain(os.Args[2:])
 			return
 		}
 	}
@@ -281,7 +254,6 @@ func main() {
 	listScenariosOnly := flags.Bool("list-scenarios", false, "print the scenarios -driver scenario plays, one per line, and exit")
 	var judgmentsConfig daemoncompose.JudgmentConfig
 	judgmentFlags(flags, &judgmentsConfig)
-	flags.StringVar(&judgmentsConfig.ExpectedDigest, "judgment-configuration-digest", "", "required preflight digest when subscription judgments are enabled")
 	seedWalkingSkeleton := flags.Bool("seed-walking-skeleton", false,
 		"seed the 1A.0 walking-skeleton demo run under the fake driver (off by default so a production store stays empty, #1127)")
 	seedFixture := flags.String("seed-fixture", "",
@@ -296,7 +268,6 @@ func main() {
 		"time a running writer may go without a provider response before an advisory invocation_stalled notice is raised; "+
 			"never changes -writer-stop-timeout; 0 uses the ward default (5m)")
 	stateDir := flags.String("state-dir", "", "production driver state directory")
-	rigTokenFile := flags.String("rig-token-file", "", "production rig acquisition file (optional)")
 	providerEndpoints := flags.String("provider-endpoints", "api.anthropic.com:443", "comma-separated provider host:port allowlist")
 	promptPackage := flags.String("prompt-package", "", "trusted prompt-package file (ingested into the artifact store at startup)")
 	specificationPromptPackage := flags.String("specification-prompt-package", "", "trusted specifier prompt-package file (ingested into the artifact store at startup)")
@@ -326,10 +297,6 @@ func main() {
 		"environment tier: prod, dev, or ephemeral (default; refuses supervised roots and ports)")
 	memoryBudget := flags.Int("memory-budget-mib", 0,
 		"memory budget in MiB every container launch reserves against; prod defaults to half of physical memory, and dev or ephemeral requires it with -driver claude")
-	prodAppAuthority := flags.Bool("prod-app-authority", false,
-		"ephemeral only: use prod's own App directories as -publication-state-dir and -publication-credentials-dir while holding the production rig lease (-rig-token-file)")
-	prodDaemon := flags.String("prod-daemon", "",
-		"with -prod-app-authority: the installed prod freesided whose publication formats this build must match")
 	doctorInterval := flags.Duration(
 		"doctor-interval", defaultDoctorInterval,
 		"scheduled operational-health cadence in production driver mode")
@@ -350,6 +317,10 @@ func main() {
 	flightRecorderFlag := flags.Bool("flight-recorder", false,
 		"enable runtime/trace.FlightRecorder (default on in dev and ephemeral, off in prod)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "freesided: %q is not a freesided command\n", flags.Arg(0))
 		os.Exit(2)
 	}
 	flightRecorderSet := false
@@ -396,27 +367,6 @@ func main() {
 		PublicationStateDir:       *publicationStateDir,
 		PublicationCredentialsDir: *publicationCredentialsDir,
 		ReviewInputRoot:           review.InputRoot,
-		ProdAppAuthority:          *prodAppAuthority,
-	}
-	if *prodDaemon != "" && !*prodAppAuthority {
-		fmt.Fprintln(os.Stderr, "freesided: -prod-daemon requires -prod-app-authority")
-		os.Exit(2)
-	}
-	if *prodAppAuthority {
-		accountHome, err := currentAccountHome()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "freesided:", err)
-			os.Exit(2)
-		}
-		leaseRoot, err := daemonlock.DefaultRigLeaseRoot()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "freesided:", err)
-			os.Exit(2)
-		}
-		if err := checkProdAppAuthority(context.Background(), env, home, accountHome, *rigTokenFile, leaseRoot, *prodDaemon); err != nil {
-			fmt.Fprintln(os.Stderr, "freesided:", err)
-			os.Exit(2)
-		}
 	}
 	if err := checkEnvironment(env, home, paths, *listenAddr); err != nil {
 		fmt.Fprintln(os.Stderr, "freesided:", err)
@@ -434,28 +384,14 @@ func main() {
 		}
 	}
 	var authorityLock *publish.AuthorityWriterLock
-	var prodAuthority *daemoncompose.ProdAuthorityGate
-	if env == environmentProd && (execution == executionClaude || execution == executionDisabled) {
-		leaseRoot, err := daemonlock.DefaultRigLeaseRoot()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "freesided:", err)
-			os.Exit(2)
-		}
-		prodAuthority = &daemoncompose.ProdAuthorityGate{LeaseRoot: leaseRoot}
-	} else if execution == executionClaude && *publicationStateDir != "" {
+	prodAuthority := env == environmentProd && (execution == executionClaude || execution == executionDisabled)
+	if !prodAuthority && execution == executionClaude && *publicationStateDir != "" {
 		lock, err := acquireAppAuthority(*publicationStateDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "freesided:", err)
 			os.Exit(2)
 		}
 		authorityLock = lock
-	}
-	if *prodAppAuthority {
-		err := checkProdDriverless(context.Background(), newProductionRigHost().ProdExecution, paths.PublicationStateDir)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "freesided:", err)
-			os.Exit(2)
-		}
 	}
 	logger.Info("environment", "tier", env)
 
@@ -522,7 +458,7 @@ func main() {
 			AgentImage: domain.ImageRef(*agentImage), ExporterImage: *exporterImage,
 			ContainerBin: *containerBin, SeedRoot: *seedRoot,
 			WriterStopTimeout: *writerStopTimeout, WriterStallInterval: *writerStallInterval,
-			StateDir: *stateDir, RigTokenFile: *rigTokenFile, Judgments: judgmentsConfig,
+			StateDir: *stateDir, Judgments: judgmentsConfig,
 			ProviderEndpoints:              strings.Split(*providerEndpoints, ","),
 			PromptPackageFile:              *promptPackage,
 			SpecificationPromptPackageFile: *specificationPromptPackage,
@@ -642,7 +578,7 @@ type config struct {
 	Claude                             *daemoncompose.ClaudeDriverConfig
 	Scenario                           *daemoncompose.Scenario
 	AuthorityLock                      *publish.AuthorityWriterLock
-	ProdAuthority                      *daemoncompose.ProdAuthorityGate
+	ProdAuthority                      bool
 	StoredExecution                    *daemoncompose.StoredExecution
 	ListenWait                         *daemoncompose.ListenWait
 	FlightRecorder                     *trace.FlightRecorder

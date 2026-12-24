@@ -87,7 +87,7 @@ func TestMintPublicationPermissionsFollowProfileStance(t *testing.T) {
 	}
 	for name, set := range map[string]publish.Permissions{
 		"workflow audit": publish.WorkflowAuditPermissions, "follow-up filing": publish.FollowUpFilingPermissions,
-		"issue read": publish.IssueReadPermissions, "issue inspection": publish.IssueInspectionPermissions,
+		"issue read":      publish.IssueReadPermissions,
 		"hand-back label": publish.HandBackLabelPermissions,
 	} {
 		if set.Workflows != "" {
@@ -167,8 +167,8 @@ func TestRegistrationPermissionsCoverEveryMintAndReserveTheirWrites(t *testing.T
 	for name, set := range map[string]publish.Permissions{
 		"publication": publish.PublishPermissions, "advisory publication": publish.PublishWorkflowPermissions,
 		"follow-up filing": publish.FollowUpFilingPermissions, "issue read": publish.IssueReadPermissions,
-		"issue inspection": publish.IssueInspectionPermissions, "hand-back label": publish.HandBackLabelPermissions,
-		"check rerun": publish.CheckRerunPermissions, "workflow audit": publish.WorkflowAuditPermissions,
+		"hand-back label": publish.HandBackLabelPermissions,
+		"check rerun":     publish.CheckRerunPermissions, "workflow audit": publish.WorkflowAuditPermissions,
 	} {
 		for scope, value := range scopes(set) {
 			if level[value] > level[registration[scope]] {

@@ -21,9 +21,6 @@ import (
 )
 
 func (cfg *authAddConfig) resolveClaudeFlags() error {
-	if cfg.AgentImage != "" {
-		return errors.New("-agent-image doesn't apply to claude_code, which probes its token with -agent-cli on this host")
-	}
 	if !filepath.IsAbs(cfg.AgentCLI) {
 		return errors.New("-agent-cli must be an absolute path")
 	}

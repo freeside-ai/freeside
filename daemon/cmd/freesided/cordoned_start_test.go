@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -40,7 +39,7 @@ func newCordonedInstallation(t *testing.T) cordonedInstallation {
 	f := cordonedInstallation{
 		adopt: adopt, instructions: filepath.Join(root, "review-instructions.md"),
 		prod: storedProdFixture{
-			root: root, dbPath: adopt.dbPath, appState: filepath.Join(root, "daemon"), leaseRoot: t.TempDir(),
+			root: root, dbPath: adopt.dbPath, appState: filepath.Join(root, "daemon"),
 			logger: slog.New(slog.NewTextHandler(t.Output(), nil)),
 		},
 	}
@@ -114,9 +113,7 @@ func newCordonedInstallation(t *testing.T) cordonedInstallation {
 
 func (f cordonedInstallation) writeHostToken(t *testing.T) {
 	t.Helper()
-	if err := f.tokens.Write(adoptClaudeVolume, []byte(authAddTestToken), []domain.Digest{
-		domain.Digest(contentaddr.Sum([]byte("tree of " + adoptClaudeVolume))),
-	}); err != nil {
+	if err := f.tokens.Write(adoptClaudeVolume, []byte(authAddTestToken), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -192,6 +189,11 @@ func (f cordonedInstallation) approveRepository(
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.approveDigest(t, digest, repo, repositoryID)
+}
+
+func (f cordonedInstallation) approveDigest(t *testing.T, digest domain.Digest, repo string, repositoryID int64) {
+	t.Helper()
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo: repo, RepositoryID: repositoryID,
 		PRExecution:                domain.PRExecutionAuditedSameRepo,

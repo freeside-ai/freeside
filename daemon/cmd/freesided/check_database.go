@@ -177,13 +177,16 @@ func runCheckDatabaseCommand(
 var (
 	errReviewApprovalMissing = errors.New("this build's reviewer configuration is not approved by " +
 		"every active trust profile, so after the update the daemon would serve without executing. " +
-		"The live database is unchanged. Before updating, run this build's freesided preflight with the " +
-		"deployment's flags, review its review_configuration_digest for every repository, approve it with " +
-		"freesided onboard -review-config-digest, and run the update again (daemon/README.md, " +
-		"Prepare A Reviewer Change Before An Update)")
+		"The live database is unchanged")
+	errReviewRepositoryMismatch = errors.New("a served repository's active trust profile doesn't read, or " +
+		"names another repository ID than the project's repository setting, so after the update the daemon would serve " +
+		"without executing. The live database is unchanged. Approving a reviewer digest doesn't fix this: " +
+		"compare the setting (freesided settings show) with the repository's ID on GitHub, correct the one " +
+		"that is wrong, and run the update again")
 	errReviewApprovalUnchecked = errors.New("the reviewer approval check could not complete on the copy, " +
 		"so whether this build would execute after the update is unknown. The live database is unchanged; " +
-		"run this build's freesided preflight with the deployment's flags to find the cause")
+		"to find the cause, read the running daemon's freesided inspect status and the stored settings " +
+		"(freesided settings show)")
 )
 
 func checkReviewApproval(ctx context.Context, st *store.Store, stateDir string) error {
@@ -194,8 +197,13 @@ func checkReviewApproval(ctx context.Context, st *store.Store, stateDir string) 
 		return nil
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.As(err, &unapproved):
-		return errReviewApprovalMissing
+	case errors.As(err, &unapproved) && unapproved.ApprovableDigest == "":
+		return errReviewRepositoryMismatch
+	case unapproved != nil:
+		return fmt.Errorf("%w. Before updating, review this build's reviewer configuration digest %s for every "+
+			"repository with an active trust profile, approve it with freesided onboard -review-config-digest %s, "+
+			"and run the update again (daemon/README.md, Prepare A Reviewer Change Before An Update)",
+			errReviewApprovalMissing, unapproved.ApprovableDigest, unapproved.ApprovableDigest)
 	default:
 		return errReviewApprovalUnchecked
 	}

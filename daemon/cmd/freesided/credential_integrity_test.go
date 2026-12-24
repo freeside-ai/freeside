@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -21,8 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -33,7 +32,7 @@ const (
 var integrityEnrolledAt = time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 
 func enrollIntegrityFixture(
-	t *testing.T, adapters *wardstore.Adapters,
+	t *testing.T, st *store.Store,
 	id domain.AuthIdentityID, client domain.HarnessClientKind, locator string, recorded domain.Digest,
 ) domain.ClientEnrollmentID {
 	t.Helper()
@@ -64,7 +63,8 @@ func enrollIntegrityFixture(
 		expiry = &at
 	}
 	holder := domain.InvocationID("enroll-" + string(id))
-	lease, err := adapters.Claude.Begin(ctx, identity, ward.EnrollmentBootstrap{
+	enrollments := credential.NewEnrollmentStore(st)
+	lease, err := enrollments.Begin(ctx, identity, runnerio.EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
 			EnrollmentID: enrollmentID, AuthStoreVolume: locator, StoreManifestDigest: new(recorded),
@@ -73,14 +73,14 @@ func enrollIntegrityFixture(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+	if _, err := enrollments.AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: enrollmentID, AuthStoreVolume: locator, StoreManifestDigest: new(recorded),
 		LeaseFence: lease.Fence, AccountBinding: binding,
 		TokenExpiry: expiry, RecordedAt: integrityEnrolledAt,
 	}, integrityEnrolledAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapters.Leaser.Release(ctx, id, holder, lease.Fence, integrityEnrolledAt); err != nil {
+	if err := credential.NewStoreLeaser(st).Release(ctx, id, holder, lease.Fence, integrityEnrolledAt); err != nil {
 		t.Fatal(err)
 	}
 	return enrollmentID
@@ -113,10 +113,6 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 			_ = st.Close()
 		}
 	})
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -138,10 +134,10 @@ func TestDoctorCommandProbesStoredCredentialsWithoutLeakingThem(t *testing.T) {
 	}
 
 	recorded := domain.Digest(contentaddr.Sum([]byte("recorded at enrollment")))
-	damaged := enrollIntegrityFixture(t, adapters, "claude-damaged", domain.HarnessClientClaudeCode, "claude-damaged-auth", recorded)
-	absent := enrollIntegrityFixture(t, adapters, "claude-absent", domain.HarnessClientClaudeCode, "claude-absent-auth", recorded)
-	codexCutOff := enrollIntegrityFixture(t, adapters, "codex-cut-off", domain.HarnessClientCodexCLI, cutOff, recorded)
-	codexExposed := enrollIntegrityFixture(t, adapters, "codex-exposed", domain.HarnessClientCodexCLI, exposed, recorded)
+	damaged := enrollIntegrityFixture(t, st, "claude-damaged", domain.HarnessClientClaudeCode, "claude-damaged-auth", recorded)
+	absent := enrollIntegrityFixture(t, st, "claude-absent", domain.HarnessClientClaudeCode, "claude-absent-auth", recorded)
+	codexCutOff := enrollIntegrityFixture(t, st, "codex-cut-off", domain.HarnessClientCodexCLI, cutOff, recorded)
+	codexExposed := enrollIntegrityFixture(t, st, "codex-exposed", domain.HarnessClientCodexCLI, exposed, recorded)
 
 	observers := daemoncompose.ProductionCredentialIntegrityObservers(daemoncompose.ClaudeDriverConfig{
 		ReviewInputRoot: root,

@@ -32,6 +32,7 @@ type (
 	Leaser     = credential.StoreLeaser
 	AuthState  = credential.CodexAuthStore
 	Enrollment = credential.CodexEnrollmentJournal
+	Adoption   = credential.StoreAdoption
 )
 
 func New(st *store.Store) (*Adapters, error) {
@@ -39,14 +40,13 @@ func New(st *store.Store) (*Adapters, error) {
 		return nil, errors.New("ward store adapters: nil store")
 	}
 	authState := credential.NewCodexAuthStore(st, time.Now)
-	claude := credential.NewEnrollmentStore(st)
 	return &Adapters{
 		Journal:    &Journal{Journal: reviewstore.New(st), store: st},
 		Leaser:     credential.NewStoreLeaser(st),
 		AuthState:  authState,
 		Enrollment: credential.NewCodexEnrollmentJournal(st, authState),
-		Claude:     claude,
-		Adoption:   &Adoption{EnrollmentStore: claude, store: st},
+		Claude:     credential.NewEnrollmentStore(st),
+		Adoption:   credential.NewStoreAdoption(st),
 	}, nil
 }
 

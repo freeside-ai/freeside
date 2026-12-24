@@ -555,7 +555,7 @@ func TestEnsureReviewAdmissionRefusesAResolverAnswerForAnotherInvocation(t *test
 	}
 }
 
-func TestReviewAdmissionRetiresAMemoryNoticeARecordedBudgetRaisedWithNoStartupBudget(t *testing.T) {
+func TestReviewAdmissionWithNoBudgetRetiresAnEarlierStartsMemoryNotice(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
@@ -574,10 +574,10 @@ func TestReviewAdmissionRetiresAMemoryNoticeARecordedBudgetRaisedWithNoStartupBu
 	}
 	id := ProductionReviewInvocationID(runID, 1)
 	size := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
-	recordBudget(t, f.store, size-1)
+	w.launchBound.BudgetMiB = size - 1
 	_, err = w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
 	if !launchMemoryRefusal(err) {
-		t.Fatalf("admission under a recorded budget below the review = %v, want a refusal for good", err)
+		t.Fatalf("admission under a budget below the review = %v, want a refusal for good", err)
 	}
 	if err := noticeLaunchMemoryRefusal(ctx, f.store, f.signet, &w.holdPace, runID, id, run.ProjectID, err); err != nil {
 		t.Fatal(err)
@@ -585,12 +585,12 @@ func TestReviewAdmissionRetiresAMemoryNoticeARecordedBudgetRaisedWithNoStartupBu
 	if item, found := memoryNotice(t, f.store, runID); !found || item.Status != domain.StatusOpen {
 		t.Fatalf("notice = %#v, %v; want it open", item, found)
 	}
-	recordBudget(t, f.store, 4*size)
+	w.launchBound.BudgetMiB = 0
 	_, _, _, _ = w.requestReviewRound(ctx,
 		productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, HeadSHA: strings.Repeat("b", 40)},
 		productionBinding{}, productionVerificationCheckpoint{}, exec.ReviewInstructionBinding{}, 1)
 	if item, _ := memoryNotice(t, f.store, runID); item.Status == domain.StatusOpen {
-		t.Fatal("an admitted review left the notice a recorded budget raised open under an unbudgeted startup bound")
+		t.Fatal("an unbudgeted start left an earlier start's memory notice open")
 	}
 }
 

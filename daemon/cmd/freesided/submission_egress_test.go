@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -219,163 +217,5 @@ func assertEgressPolicyAbsent(t *testing.T, st *store.Store, blobs *signet.BlobS
 	}
 	if found, err := blobs.Has(digest); err != nil || found {
 		t.Fatalf("policy blob = %t, %v, want absent", found, err)
-	}
-}
-
-func TestPreflightEgressPolicy(t *testing.T) {
-	t.Parallel()
-	for _, tc := range submissionEgressCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			args, env := preflightFixture(t)
-			args = append(args, "-work-unit", declaredWorkUnit(t), "-submission-id", "egress")
-			cfg, err := parsePreflightConfig(args, &bytes.Buffer{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeSubmissionEgressPolicy(t, cfg.PolicyPath, tc.values)
-			_, err = inspectCompositionIdentity(t.Context(), cfg)
-			checkSubmissionEgressError(t, err, tc)
-			var stdout bytes.Buffer
-			err = runPreflightCommandWithEnvironment(t.Context(), args, &stdout, &bytes.Buffer{}, env,
-				time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC), "2dce6570ee23")
-			var manifest compositionManifest
-			if decodeErr := json.Unmarshal(stdout.Bytes(), &manifest); decodeErr != nil {
-				t.Fatal(decodeErr)
-			}
-			want := compositionPassed
-			if tc.wantErr != nil {
-				want = compositionFailed
-				if !errors.Is(err, errCompositionPreflight) || manifest.Status != compositionFailed {
-					t.Fatalf("preflight = %v, status %s, want failed manifest", err, manifest.Status)
-				}
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if got := checkStatus(manifest, "source_implementation_identity"); got != want {
-				t.Fatalf("composition input check = %s, want %s", got, want)
-			}
-		})
-	}
-}
-
-func TestPreflightRetainedModernEgressPolicyInspection(t *testing.T) {
-	t.Parallel()
-	for name, values := range map[string]map[string]string{
-		"unknown profile":             {domain.EgressProfilePolicyKey: "provider_unknown"},
-		"provider only malformed set": {domain.EgressProfilePolicyKey: "provider_only", domain.RegistrySetPolicyKey: "[]"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			args, env := preflightFixture(t)
-			args = append(args, "-work-unit", declaredWorkUnit(t), "-submission-id", "retained-modern")
-			cfg, err := parsePreflightConfig(args, &bytes.Buffer{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeSubmissionEgressPolicy(t, cfg.PolicyPath, values)
-			cfg.DBPath = filepath.Join(t.TempDir(), "state.db")
-			env.rig.Resources.DatabasePath = cfg.DBPath
-			policy := preflightResolvedPolicy(t, cfg)
-			seedPreflightResolvedPolicy(t, cfg.DBPath, cfg.ProjectID, policy, cfg.TaskPath)
-			identity, err := inspectCompositionIdentity(t.Context(), cfg)
-			if err != nil {
-				t.Fatalf("retained modern inspection = %v", err)
-			}
-			if identity.SubmissionID != cfg.SubmissionID {
-				t.Fatalf("retained modern identity submission = %q, want %q", identity.SubmissionID, cfg.SubmissionID)
-			}
-			var stdout bytes.Buffer
-			if err := runPreflightCommandWithEnvironment(t.Context(), args, &stdout, &bytes.Buffer{}, env, time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC), "2dce6570ee23"); err != nil {
-				t.Fatal(err)
-			}
-			var manifest compositionManifest
-			if err := json.Unmarshal(stdout.Bytes(), &manifest); err != nil {
-				t.Fatal(err)
-			}
-			if got := checkStatus(manifest, "source_implementation_identity"); got != compositionPassed {
-				t.Fatalf("identity check = %s, want passed", got)
-			}
-		})
-	}
-}
-
-func TestPreflightRetainedModernEgressPolicyRequiresMatchingStoredPolicy(t *testing.T) {
-	t.Parallel()
-	args, env := preflightFixture(t)
-	args = append(args, "-work-unit", declaredWorkUnit(t), "-submission-id", "retained-modern")
-	cfg, err := parsePreflightConfig(args, &bytes.Buffer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeSubmissionEgressPolicy(t, cfg.PolicyPath, map[string]string{domain.EgressProfilePolicyKey: "provider_unknown"})
-	cfg.DBPath = filepath.Join(t.TempDir(), "state.db")
-	env.rig.Resources.DatabasePath = cfg.DBPath
-	other := cfg
-	other.SubmissionID = "other-retained-modern"
-	seedPreflightResolvedPolicy(t, cfg.DBPath, cfg.ProjectID, preflightResolvedPolicy(t, other), cfg.TaskPath)
-	if _, err := inspectCompositionIdentity(t.Context(), cfg); !errors.Is(err, domain.ErrInvalidEgressProfile) {
-		t.Fatalf("reused identity with another stored policy = %v, want invalid egress profile", err)
-	}
-}
-
-func preflightResolvedPolicy(t *testing.T, cfg preflightConfig) domain.ResolvedPolicy {
-	t.Helper()
-	spec, err := readSubmissionFile(cfg.TaskPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policyFile, err := readSubmissionFile(cfg.PolicyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keys []domain.PolicyKey
-	if err := json.Unmarshal(policyFile.body, &keys); err != nil {
-		t.Fatal(err)
-	}
-	policyDigest, err := (domain.ResolvedPolicy{Keys: keys}).ComputeDigest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	publicationFile, err := readSubmissionFile(cfg.PublicationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var publication engine.ProductionPublication
-	if err := json.Unmarshal(publicationFile.body, &publication); err != nil {
-		t.Fatal(err)
-	}
-	publicationBody, err := json.Marshal(publication)
-	if err != nil {
-		t.Fatal(err)
-	}
-	workUnit, err := readSubmissionFile(cfg.WorkUnitPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runID := engine.ManualSubmissionRunID("cli:"+cfg.SubmissionID, cfg.ProjectID, spec.digest, policyDigest, submissionBytes(publicationBody).digest, workUnit.digest)
-	specificationRunID, err := engine.SpecificationRunIDForImplementation(runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, err := domain.NewResolvedPolicy(specificationRunID, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return policy
-}
-
-func seedPreflightResolvedPolicy(t *testing.T, dbPath string, projectID domain.ProjectID, policy domain.ResolvedPolicy, taskPath string) {
-	t.Helper()
-	spec, err := readSubmissionFile(taskPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := storetest.Open(t, dbPath, store.Options{})
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		if err := tx.PutRun(t.Context(), engine.NewReservedSpecificationRun(policy.RunID, projectID, spec.digest, policy.Digest)); err != nil {
-			return err
-		}
-		return tx.PutResolvedPolicy(t.Context(), policy)
-	}); err != nil {
-		t.Fatal(err)
 	}
 }

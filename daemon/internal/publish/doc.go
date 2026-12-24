@@ -6,8 +6,8 @@
 // TokenSource and send them only to GitHub: project-image clone and identity
 // requests (WorkflowAuditPermissions), research issue reads in specify and
 // open-issue listing for duplicate search (IssueReadPermissions,
-// OpenIssueLister), issue claim reads (IssueReadPermissions,
-// IssueClaimReader), and prelaunch issue reads (IssueInspectionPermissions).
+// OpenIssueLister), and issue claim reads (IssueReadPermissions,
+// IssueClaimReader).
 // cmd/freesided and daemoncompose compose Minter and choose each consumer's
 // source. No GitHub write credential ever enters any workspace (§5.4).
 //
@@ -21,9 +21,9 @@
 //     a trusted registration and installation, Minter mints trust-gated
 //     per-repository tokens with pinned minimum permission sets
 //     (PublishPermissions, FollowUpFilingPermissions, IssueReadPermissions,
-//     IssueInspectionPermissions, WorkflowAuditPermissions), Recorder stores a
-//     per-mint audit record (MintRecord) naming the registration, and Secret
-//     redacts credential values.
+//     WorkflowAuditPermissions), Recorder stores a per-mint audit record
+//     (MintRecord) naming the registration, and Secret redacts credential
+//     values.
 //   - Onboarding and hygiene: CredentialOnboarder coordinates public
 //     registration and per-machine-key onboarding (personal manifest,
 //     key-settings, and native installation actions without owning CLI

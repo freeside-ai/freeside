@@ -72,13 +72,6 @@ var issueReadPermissionScopes = map[string]string{
 	"metadata":      IssueReadPermissions.Metadata,
 }
 
-var IssueInspectionPermissions = Permissions{Issues: "read", Metadata: "read"}
-
-var issueInspectionPermissionScopes = map[string]string{
-	"issues":   IssueInspectionPermissions.Issues,
-	"metadata": IssueInspectionPermissions.Metadata,
-}
-
 var HandBackLabelPermissions = Permissions{PullRequests: "write", Metadata: "read"}
 
 var handBackLabelPermissionScopes = map[string]string{

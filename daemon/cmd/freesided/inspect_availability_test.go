@@ -351,9 +351,11 @@ func TestAnAbandonedTasksLeftoverHoldsEndAtTheAbandon(t *testing.T) {
 
 func TestAnOperatorsStopAndPauseReadAsPlanned(t *testing.T) {
 	t.Parallel()
-	notice := domain.AttentionItem{HealthDiagnostic: &domain.HealthDiagnostic{Code: signet.UnattendedStoppedCode}}
-	if got := availabilityCategory(notice); got != availability.CategoryIntentional {
-		t.Errorf("operator stop notice = %s, want intentional", got)
+	for _, code := range []string{signet.UnattendedStoppedCode, "rig_lease_present"} {
+		notice := domain.AttentionItem{HealthDiagnostic: &domain.HealthDiagnostic{Code: code}}
+		if got := availabilityCategory(notice); got != availability.CategoryIntentional {
+			t.Errorf("%s notice = %s, want intentional", code, got)
+		}
 	}
 	for name, tc := range map[string]struct {
 		value, setBy string

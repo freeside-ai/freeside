@@ -23,8 +23,8 @@ import (
 )
 
 type storedProdFixture struct {
-	root, dbPath, appState, leaseRoot string
-	logger                            *slog.Logger
+	root, dbPath, appState string
+	logger                 *slog.Logger
 }
 
 func newStoredProdFixture(t *testing.T) storedProdFixture {
@@ -32,7 +32,6 @@ func newStoredProdFixture(t *testing.T) storedProdFixture {
 	root := t.TempDir()
 	f := storedProdFixture{
 		root: root, dbPath: filepath.Join(root, "daemon", "freeside.db"), appState: filepath.Join(root, "daemon"),
-		leaseRoot: t.TempDir(),
 	}
 	for _, dir := range []string{f.appState, filepath.Join(root, "credentials")} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -87,7 +86,7 @@ func (f storedProdFixture) startWith(t *testing.T, seams daemoncompose.StartSeam
 	t.Helper()
 	h, _, _, err := runWithDriverlessRetry(func() (context.Context, func()) { return t.Context(), func() {} }, config{
 		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
-		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		ProdAuthority:   true,
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
 		seams:           seams, recoversStartFailures: true, Logger: f.logger,
 	})
@@ -171,7 +170,7 @@ func TestInstalledDaemonServesDriverlessWhenItsSettingsStopIt(t *testing.T) {
 				}
 			}
 			requireLockFree(t, f.appState)
-			mode, running, err := newProductionRigHost().ProdExecution(t.Context(), f.dbPath)
+			mode, running, err := probeProdExecution(t.Context(), f.dbPath)
 			if err != nil || !running || mode != executionDisabled {
 				t.Fatalf("probe = %q, running %t, %v; want disabled, running", mode, running, err)
 			}
@@ -184,11 +183,9 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		lockHeld bool
-		lease    bool
 		wantCode string
 	}{
 		{name: "a deputy holds the lock", lockHeld: true, wantCode: "app_authority_in_use"},
-		{name: "a lease is present", lease: true, wantCode: "rig_lease_present"},
 		{name: "the seed root is missing", wantCode: "host_check_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,9 +194,6 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 			f.importRunSettings(t)
 			f.set(t, "", "execution", `{"enabled":true}`)
 			f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
-			if tc.lease {
-				_, f.leaseRoot, _ = acquireTestRig(t)
-			}
 			if tc.lockHeld {
 				lock, err := publish.AcquireAuthorityWriterLock(f.appState)
 				if err != nil {
@@ -222,7 +216,7 @@ func TestInstalledDaemonRunsTheGatedOrderOnItsSettings(t *testing.T) {
 			if !tc.lockHeld {
 				requireLockFree(t, f.appState)
 			}
-			mode, running, err := newProductionRigHost().ProdExecution(t.Context(), f.dbPath)
+			mode, running, err := probeProdExecution(t.Context(), f.dbPath)
 			if err != nil || !running || mode != executionDisabled {
 				t.Fatalf("probe = %q, running %t, %v; want disabled, running", mode, running, err)
 			}
@@ -273,17 +267,16 @@ func TestInstalledDaemonPausesAndResumesThroughItsControlSocket(t *testing.T) {
 	f.importRunSettings(t)
 	f.set(t, "", "execution", `{"enabled":true}`)
 	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
-	lease, leaseRoot, _ := acquireTestRig(t)
-	f.leaseRoot = leaseRoot
+	deputy := holdAppAuthority(t, f.appState)
 
 	h := f.start(t)
-	executionCard(t, h, "rig_lease_present")
+	executionCard(t, h, "app_authority_in_use")
 	if stdout, _ := execution(t, f.dbPath, executionPauseRequest); !strings.Contains(stdout, `"state":"released"`) {
 		t.Fatalf("pause output %q never reported the release", stdout)
 	}
 	requireRestartRequested(t, h)
 	closeDaemon(t, h)
-	if err := lease.Close(); err != nil {
+	if err := deputy.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -361,7 +354,7 @@ func TestInstalledDaemonInspectsARunAsTheDeputyDoes(t *testing.T) {
 
 	h, _, _, err := runWithDriverlessRetry(func() (context.Context, func()) { return ctx, func() {} }, config{
 		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
-		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		ProdAuthority:   true,
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
 	})
 	if err != nil {
@@ -399,7 +392,7 @@ func TestInstalledDaemonServesLoopbackWhenTailscaleIsLate(t *testing.T) {
 		t.Helper()
 		h, _, _, err := runWithDriverlessRetry(func() (context.Context, func()) { return t.Context(), func() {} }, config{
 			Environment: environmentProd, DBPath: f.dbPath, ListenAddr: listen,
-			ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+			ProdAuthority:   true,
 			StoredExecution: storedExecution(f.root, f.appState, listen, nil),
 			ListenWait: &daemoncompose.ListenWait{TailscaleIPs: func() ([]netip.Addr, error) {
 				return nil, errors.New("tailscale ip: not connected")
@@ -487,28 +480,22 @@ func TestInstalledDaemonAdvertisesExecutionOnlyWhileItsDriverRuns(t *testing.T) 
 				t.Fatal(err)
 			}
 
-			probe := newProductionRigHost().ProdExecution
 			want := executionDisabled
 			if state.Runs() {
 				want = executionClaude
 			}
-			if mode, running, err := probe(t.Context(), f.dbPath); err != nil || !running || mode != want {
+			if mode, running, err := probeProdExecution(t.Context(), f.dbPath); err != nil || !running || mode != want {
 				t.Fatalf("probe = %q, running %t, %v; want %q, running", mode, running, err, want)
 			}
-			err = checkProdDriverless(t.Context(), probe, f.appState)
-			manifest := compositionManifest{Checks: []compositionCheck{{Name: "prod_execution", Status: compositionNotRun}}}
-			passed := evaluateProdExecution(t.Context(), &manifest, preflightConfig{PublicationStateDir: f.appState},
-				newProductionPreflightEnvironment())
+			err = checkProdDriverless(t.Context(), probeProdExecution, f.appState)
 			if state.Runs() {
-				if err == nil || !strings.Contains(err.Error(), "-driver claude") || passed {
-					t.Fatalf("beside an executing installed daemon: checkProdDriverless %v, prod_execution passed %t",
-						err, passed)
+				if err == nil || !strings.Contains(err.Error(), "-driver claude") {
+					t.Fatalf("beside an executing installed daemon: checkProdDriverless %v", err)
 				}
 				return
 			}
-			if err != nil || !passed {
-				t.Fatalf("beside a driverless installed daemon: checkProdDriverless %v, prod_execution passed %t",
-					err, passed)
+			if err != nil {
+				t.Fatalf("beside a driverless installed daemon: checkProdDriverless %v", err)
 			}
 		})
 	}

@@ -1,13 +1,22 @@
 package main
 
 import (
-	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
+	"github.com/freeside-ai/freeside/daemon/internal/specify"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 var (
@@ -15,8 +24,14 @@ var (
 	errCheckSubmissionFailed = errors.New("the submit inputs fail the check")
 )
 
+const checkSubmissionID = "check-submission"
+
+type checkSubmissionConfig struct {
+	Root, TaskPath, PolicyPath, PublicationPath, WorkUnitPath string
+}
+
 func runCheckSubmissionMain(args []string) {
-	if err := runCheckSubmissionCommand(context.Background(), args, os.Stdout, os.Stderr); err != nil {
+	if err := runCheckSubmissionCommand(args, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "freesided check-submission:", err)
 		if errors.Is(err, errCheckSubmissionUsage) {
 			os.Exit(2)
@@ -25,10 +40,10 @@ func runCheckSubmissionMain(args []string) {
 	}
 }
 
-func runCheckSubmissionCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func runCheckSubmissionCommand(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("freesided check-submission", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var cfg prelaunchConfig
+	var cfg checkSubmissionConfig
 	flags.StringVar(&cfg.Root, "root", "", "the root whose <root>/daemon/settings.json the run uses (required)")
 	flags.StringVar(&cfg.TaskPath, "task", "", "the task file the run will submit (required)")
 	flags.StringVar(&cfg.PolicyPath, "policy", "", "the resolved policy file the run will submit (required)")
@@ -54,21 +69,125 @@ func runCheckSubmissionCommand(ctx context.Context, args []string, stdout, stder
 	if err != nil {
 		return err
 	}
-	record := prelaunchRecord{}
-	checkPrelaunchInputs(ctx, &record, cfg, settings)
-	failed := false
-	for _, check := range record.Checks {
-		if check.Status == compositionFailed {
-			failed = true
-			_, _ = fmt.Fprintf(stderr, "%s %s: %s; fix: %s\n", check.Group, check.Name, check.Evidence, check.Fix)
-			continue
-		}
-		if _, err := fmt.Fprintf(stdout, "%s %s: %s\n", check.Group, check.Name, check.Evidence); err != nil {
-			return err
-		}
-	}
-	if failed {
+	if err := checkSubmissionInputs(cfg, settings); err != nil {
+		_, _ = fmt.Fprintf(stderr,
+			"inputs submission: %s; fix: correct the task, policy, publication, or work-unit file before submission\n", err)
 		return errCheckSubmissionFailed
 	}
-	return nil
+	_, err = fmt.Fprintf(stdout, "inputs submission: the inputs pass submit's checks for a new submission to project %s\n",
+		settings.Repository.Project)
+	return err
+}
+
+func checkSubmissionInputs(cfg checkSubmissionConfig, settings loadedDeputySettings) error {
+	spec, err := readSubmissionFile(cfg.TaskPath)
+	if err != nil {
+		return err
+	}
+	policyFile, err := readSubmissionFile(cfg.PolicyPath)
+	if err != nil {
+		return err
+	}
+	if err := strictjson.RejectDuplicateJSONKeys(policyFile.body); err != nil {
+		return err
+	}
+	var keys []domain.PolicyKey
+	if err := strictjson.Decode(
+		policyFile.body, &keys, strictjson.TolerateInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
+	); err != nil {
+		return err
+	}
+	policyDigest, err := (domain.ResolvedPolicy{Keys: keys}).ComputeDigest()
+	if err != nil {
+		return err
+	}
+	publicationFile, err := readSubmissionFile(cfg.PublicationPath)
+	if err != nil {
+		return err
+	}
+	if err := strictjson.RejectDuplicateJSONKeys(publicationFile.body); err != nil {
+		return err
+	}
+	var publication engine.ProductionPublication
+	if err := strictjson.Decode(
+		publicationFile.body, &publication,
+		strictjson.TolerateInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
+	); err != nil {
+		return err
+	}
+	if err := publication.Validate(); err != nil {
+		return err
+	}
+	if _, err := submittedSourceReference(spec.body, publication); err != nil {
+		return err
+	}
+	publicationBody, err := json.Marshal(publication)
+	if err != nil {
+		return err
+	}
+	publicationDigest := submissionBytes(publicationBody).digest
+	if cfg.WorkUnitPath == "" {
+		return errWorkUnitRequired
+	}
+	workUnitFile, err := readSubmissionFile(cfg.WorkUnitPath)
+	if err != nil {
+		return err
+	}
+	if err := strictjson.RejectDuplicateJSONKeys(workUnitFile.body); err != nil {
+		return err
+	}
+	var declared submittedWorkUnit
+	if err := strictjson.Decode(
+		workUnitFile.body, &declared,
+		strictjson.TolerateInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
+	); err != nil {
+		return err
+	}
+	slices.Sort(declared.DependsOnIssues)
+	declared.DependsOnIssues = slices.Compact(declared.DependsOnIssues)
+	workUnit := domain.WorkUnitDeclarationInput{
+		CompletionCriterion: declared.CompletionCriterion,
+		BoundIssue:          declared.BoundIssue,
+		DependsOnIssues:     declared.DependsOnIssues,
+		DeclaredPaths:       engine.DeclaredPathScope(keys),
+		ContractSerialized:  declared.ContractSerialized,
+	}
+	canonicalBody, err := json.Marshal(declared)
+	if err != nil {
+		return err
+	}
+	workUnitDigest := submissionBytes(canonicalBody).digest
+	runID := engine.ManualSubmissionRunID("cli:"+checkSubmissionID,
+		settings.Repository.Project, spec.digest, policyDigest, publicationDigest, workUnitDigest)
+	specificationRunID, err := engine.SpecificationRunIDForImplementation(runID)
+	if err != nil {
+		return err
+	}
+	resolvedPolicy, err := domain.NewResolvedPolicy(specificationRunID, keys)
+	if err != nil {
+		return err
+	}
+	if err := engine.SubmittedPathBoundary(resolvedPolicy); err != nil {
+		return err
+	}
+	if err := engine.SubmittedEgressPolicy(resolvedPolicy); err != nil {
+		return err
+	}
+	if _, err := admissionauth.ResolvedPathAllowlist(resolvedPolicy, resolvedPolicy.Digest, settings.Repository.AllowedPaths); err != nil {
+		return err
+	}
+	if _, err := domain.NewWorkUnitDeclaration(
+		workUnit, runID, settings.Repository.Project, time.Unix(0, 0).UTC(),
+	); err != nil {
+		return err
+	}
+	if _, err := runnerio.ResolveLaunchSizes(resolvedPolicy.Keys, runnerio.LaunchBound{}); err != nil {
+		return err
+	}
+	if _, err := specify.ParsePolicy(resolvedPolicy); err != nil {
+		return fmt.Errorf("validate specification policy: %w", err)
+	}
+	_, err = engine.SubmissionArtifact(
+		domain.ArtifactKindSpecification, spec.digest, domain.EvidenceMediaTextMarkdown, int64(len(spec.body)))
+	return err
 }

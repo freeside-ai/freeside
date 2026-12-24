@@ -1,21 +1,24 @@
-package wardstore
+package credential
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
-	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-type Adoption struct {
-	*credential.EnrollmentStore
+type StoreAdoption struct {
+	*EnrollmentStore
 	store *store.Store
 }
 
-func (a *Adoption) Enrolled(
+func NewStoreAdoption(st *store.Store) *StoreAdoption {
+	return &StoreAdoption{EnrollmentStore: NewEnrollmentStore(st), store: st}
+}
+
+func (a *StoreAdoption) Enrolled(
 	ctx context.Context, identity domain.AuthIdentityID, client domain.HarnessClientKind,
 ) (domain.ClientEnrollment, domain.EnrollmentGeneration, bool, error) {
 	var (

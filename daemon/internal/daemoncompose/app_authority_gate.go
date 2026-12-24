@@ -4,17 +4,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
 type AppAuthority struct {
 	Lock *publish.AuthorityWriterLock
-	Prod *ProdAuthorityGate
-}
-
-type ProdAuthorityGate struct {
-	LeaseRoot string
+	Prod bool
 }
 
 type ExecutionState string
@@ -23,7 +18,6 @@ const (
 	ExecutionConfigured        ExecutionState = "configured"
 	ExecutionNotConfigured     ExecutionState = "not_configured"
 	ExecutionAuthorityInUse    ExecutionState = "app_authority_in_use"
-	ExecutionRigLeasePresent   ExecutionState = "rig_lease_present"
 	ExecutionPaused            ExecutionState = "execution_paused"
 	ExecutionSettingsRefused   ExecutionState = "settings_refused"
 	ExecutionNoEnabledProject  ExecutionState = "no_enabled_project"
@@ -36,7 +30,6 @@ var AllExecutionStates = []ExecutionState{
 	ExecutionConfigured,
 	ExecutionNotConfigured,
 	ExecutionAuthorityInUse,
-	ExecutionRigLeasePresent,
 	ExecutionPaused,
 	ExecutionSettingsRefused,
 	ExecutionNoEnabledProject,
@@ -47,7 +40,7 @@ var AllExecutionStates = []ExecutionState{
 
 func (s ExecutionState) valid() bool {
 	switch s {
-	case ExecutionConfigured, ExecutionNotConfigured, ExecutionAuthorityInUse, ExecutionRigLeasePresent,
+	case ExecutionConfigured, ExecutionNotConfigured, ExecutionAuthorityInUse,
 		ExecutionPaused, ExecutionSettingsRefused, ExecutionNoEnabledProject,
 		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed:
 		return true
@@ -58,7 +51,7 @@ func (s ExecutionState) valid() bool {
 
 func (s ExecutionState) Runs() bool { return s == ExecutionConfigured }
 
-func gateProdAppAuthority(stateDir, leaseRoot string) (ExecutionState, *publish.AuthorityWriterLock, error) {
+func gateProdAppAuthority(stateDir string) (ExecutionState, *publish.AuthorityWriterLock, error) {
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 	if errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
 		return ExecutionAuthorityInUse, nil, nil
@@ -66,29 +59,11 @@ func gateProdAppAuthority(stateDir, leaseRoot string) (ExecutionState, *publish.
 	if err != nil {
 		return "", nil, fmt.Errorf("take the App authority writer lock: %w", err)
 	}
-	present, err := daemonlock.RigManifestPresent(leaseRoot)
-	if err != nil {
-		return "", nil, errors.Join(
-			fmt.Errorf("check for a production rig lease under %q: %w", leaseRoot, err), lock.Close())
-	}
-	if present {
-		if err := lock.Close(); err != nil {
-			return "", nil, fmt.Errorf("release the App authority writer lock: %w", err)
-		}
-		return ExecutionRigLeasePresent, nil, nil
-	}
 	return ExecutionConfigured, lock, nil
 }
 
-func prodAuthorityFree(stateDir, leaseRoot string) (bool, error) {
-	present, err := daemonlock.RigManifestPresent(leaseRoot)
-	if err != nil {
-		return false, fmt.Errorf("check for a production rig lease under %q: %w", leaseRoot, err)
-	}
-	if present {
-		return false, nil
-	}
-	state, lock, err := gateProdAppAuthority(stateDir, leaseRoot)
+func prodAuthorityFree(stateDir string) (bool, error) {
+	state, lock, err := gateProdAppAuthority(stateDir)
 	if err != nil {
 		return false, err
 	}

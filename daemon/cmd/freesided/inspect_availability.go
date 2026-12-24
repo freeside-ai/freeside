@@ -207,6 +207,8 @@ func availabilityHealthItem(item domain.AttentionItem) availability.HealthItem {
 	return out
 }
 
+const retiredRigLeasePresentCode = "rig_lease_present"
+
 func availabilityCategory(item domain.AttentionItem) availability.Category {
 	if item.Posture != nil && *item.Posture == domain.HealthPostureAdvisory {
 		return availability.CategoryAdvisory
@@ -221,7 +223,7 @@ func availabilityCategory(item domain.AttentionItem) availability.Category {
 	case daemoncompose.StartChecksRunningCode:
 		return availability.CategoryStartupChecks
 	case string(daemoncompose.ExecutionPaused), string(daemoncompose.ExecutionAuthorityInUse),
-		string(daemoncompose.ExecutionRigLeasePresent), signet.UnattendedStoppedCode:
+		retiredRigLeasePresentCode, signet.UnattendedStoppedCode:
 		return availability.CategoryIntentional
 	case daemoncompose.ExecutionNotConfiguredCode, string(daemoncompose.ExecutionNoEnabledProject):
 		return availability.CategoryDisabled

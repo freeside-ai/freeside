@@ -135,7 +135,7 @@ func TestJudgmentBindingAndReceipt(t *testing.T) {
 	}
 }
 
-func TestJudgmentStartupRequiresPreflightBinding(t *testing.T) {
+func TestJudgmentStartupRequiresTheDigestItTookFirst(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"unchanged", "changed CLI", "missing digest", "invalid digest"} {
 		t.Run(change, func(t *testing.T) {
@@ -156,7 +156,7 @@ func TestJudgmentStartupRequiresPreflightBinding(t *testing.T) {
 			binding, err := composeRuntimeJudgments(cfg)
 			if change == "unchanged" {
 				if err != nil || binding.Driver == nil {
-					t.Fatalf("unchanged preflight binding rejected: %v", err)
+					t.Fatalf("unchanged binding rejected: %v", err)
 				}
 			} else if err == nil || binding.Driver != nil {
 				t.Fatal("startup accepted an unattested binding")
@@ -202,7 +202,7 @@ func TestProductionJudgmentsComposeWithTheFlagsAbsent(t *testing.T) {
 	}
 	cfg.ExpectedDigest = ""
 	if _, _, err := composeProductionJudgments(stateDir, cfg); err == nil {
-		t.Fatal("a configured runtime composed without its preflight digest")
+		t.Fatal("a configured runtime composed without its digest")
 	}
 }
 
@@ -221,10 +221,10 @@ func TestJudgmentConfigRefusesAPartialPin(t *testing.T) {
 
 func TestAnAbsentJudgmentSectionTurnsSubscriptionJudgmentsOff(t *testing.T) {
 	t.Parallel()
-	if cfg := newJudgmentConfig(nil, "sha256:launch"); cfg != (JudgmentConfig{}) {
+	if cfg := newJudgmentConfig(nil); cfg != (JudgmentConfig{}) {
 		t.Fatalf("absent judgment section composed %+v, want the zero configuration", cfg)
 	}
-	unavailable, _, err := ComposeJudgments(newJudgmentConfig(nil, "sha256:launch"))
+	unavailable, _, err := ComposeJudgments(newJudgmentConfig(nil))
 	if err != nil || unavailable.Driver != nil {
 		t.Fatalf("absent judgment section: driver %v, err %v; want judgments off", unavailable.Driver, err)
 	}

@@ -22,7 +22,6 @@ type deputyPaths struct {
 	StateRoot   string
 	Settings    string
 	DB          string
-	Acquisition string
 	Patch       string
 	AdoptReport string
 	AdoptLog    string
@@ -34,7 +33,6 @@ func newDeputyPaths(stateRoot string) deputyPaths {
 		StateRoot:   stateRoot,
 		Settings:    filepath.Join(stateRoot, "settings.json"),
 		DB:          filepath.Join(stateRoot, "freeside.db"),
-		Acquisition: filepath.Join(stateRoot, "rig-acquisition.json"),
 		Patch:       filepath.Join(stateRoot, "agent-tree.patch"),
 		AdoptReport: filepath.Join(stateRoot, "auth-adopt.json"),
 		AdoptLog:    filepath.Join(stateRoot, "auth-adopt.log"),
@@ -50,14 +48,11 @@ type deputySelfCheckResult struct {
 func (r deputySelfCheckResult) passed() bool { return len(r.Failed) == 0 }
 
 type authPrepareDeps struct {
-	adopt        authAdoptDeps
-	inspectImage func(ctx context.Context, ref string) error
+	adopt authAdoptDeps
 }
 
 func productionAuthPrepareDeps() authPrepareDeps {
-	return authPrepareDeps{adopt: productionAuthAdoptDeps(), inspectImage: func(ctx context.Context, ref string) error {
-		return daemoncompose.CheckImageInStore(ctx, deputyContainerBin, ref)
-	}}
+	return authPrepareDeps{adopt: productionAuthAdoptDeps()}
 }
 
 type authPrepareResult struct {
@@ -290,12 +285,6 @@ func adoptAgentTree(
 	if err := removeIfPresent(paths.Patch); err != nil {
 		return failed("could not clear " + paths.Patch)
 	}
-	if err := host.inspectImage(ctx, settings.Images.Exporter); err != nil {
-		evidence, fix := daemoncompose.ImageStoreFailure(settings.Images.Exporter, err)
-		return false, deputySelfCheckResult{
-			Failed: []string{"exporter_image"}, Remediation: "images.exporter " + evidence + "; " + fix,
-		}
-	}
 	report, err := os.OpenFile(paths.AdoptReport, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return failed("could not write " + paths.AdoptReport)
@@ -326,14 +315,13 @@ func adoptAgentTree(
 
 func deputyAdoptArgs(settings loadedDeputySettings, paths deputyPaths) []string {
 	args := []string{
-		"-db", paths.DB,
+		"-db", paths.DB, "-state-dir", filepath.Dir(paths.DB),
 		"-approved-recipe", string(settings.ApprovedRecipe),
 		"-auth-identity", settings.AgentTree.AuthIdentity,
 		"-review-auth-identity", settings.AgentTree.ReviewAuthIdentity,
 		"-cost-owner", settings.AgentTree.CostOwner,
 		"-review-cost-owner", settings.AgentTree.ReviewCostOwner,
 		"-claude-account", settings.AgentTree.ClaudeAccount,
-		"-exporter-image", settings.Images.Exporter,
 		"-review-harness", string(settings.reviewHarness()),
 		"-review-model", settings.Review.Model,
 		"-review-effort", string(settings.Review.Effort),
