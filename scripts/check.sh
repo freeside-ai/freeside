@@ -73,7 +73,10 @@
 #   `app comment-tools` in app/CommentTools/.build. In a cordoned run's
 #   worktree they build in the run's own tmp instead, whatever the
 #   environment, because the import limit counts ignored files
-#   (app/scripts/swift-scratch.sh).
+#   (app/scripts/swift-scratch.sh). When APP_MACVERIFY is unset or empty,
+#   `app build-mac` and `app build-ios` write Xcode derived data under
+#   app/DerivedData/check in an ordinary checkout, or in the run's own
+#   tmp (`swift-xcode-derived-data`) in a cordoned run's worktree.
 #
 # Daemon Go flags:
 #   Every daemon step appends -trimpath to GOFLAGS: unset becomes
@@ -1054,6 +1057,12 @@ xcodebuild_scheme() {
       -IDEPackageSupportDisablePluginExecutionSandbox=YES)
     # shellcheck disable=SC2016 # $(inherited) is xcodebuild's, not the shell's
     settings+=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
+  else
+    local scratch
+    # shellcheck source=app/scripts/swift-scratch.sh
+    source "$ROOT/app/scripts/swift-scratch.sh"
+    scratch=$(swift_scratch_path "$ROOT" xcode-derived-data) || return
+    options+=(-derivedDataPath "${scratch:-$ROOT/app/DerivedData/check}")
   fi
   in_dir "$ROOT/app" xcodebuild "${options[@]}" "${settings[@]}" "$@" build
 }
