@@ -397,6 +397,13 @@
 // requires the process's main thread; since Go runs package init there,
 // locking init's goroutine keeps the main goroutine on it.
 //
+// A process forked while retain copies a CLI inherits the copy's write
+// descriptor until it execs. Linux refuses to start a file that any process has
+// open for writing ("text file busy"), so there retain blocks forks through
+// syscall.ForkLock until it closes the copy. macOS starts such a file, so the
+// daemon doesn't hold every fork for as long as copying a CLI takes. Rationale:
+// devlog/2026-12-23-1800-retained-copy-fork-lock.md.
+//
 // # Other Host Facts
 //
 // confstr's DARWIN_USER_TEMP_DIR and DARWIN_USER_CACHE_DIR name the account's
