@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
@@ -77,4 +78,53 @@ func Git(t *testing.T, dir string, args ...string) string {
 func ProcessLive(t *testing.T, pid int) bool {
 	t.Helper()
 	return processLive(t, pid)
+}
+
+var (
+	WriteCodexTurn     = writeCodexTurn
+	CodexCommandOutput = codexCommandOutput
+	CodexOfferedTools  = codexOfferedTools
+	CodexApprovedTools = codexApprovedTools
+)
+
+func PinnedCodexConfig(t *testing.T) (cfg Config, model string) {
+	t.Helper()
+	f, model := pinnedCodexFixture(t)
+	return f.cfg, model
+}
+
+func InertCodexSnapshot(t *testing.T) runnerio.CodexAccessSnapshot {
+	t.Helper()
+	body, _, err := inertCodexSnapshot(newNonce(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := runnerio.NewCodexAccessSnapshot(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func RelayCodexReviewTo(t *testing.T, b *Backend, runID, upstream string) {
+	t.Helper()
+	start := b.startSupervisor
+	b.startSupervisor = func(spec supervisorSpec) (supervisorProcess, error) {
+		if spec.argv[len(spec.argv)-1] != runID {
+			return start(spec)
+		}
+		path := layoutFor(b.cfg.RunsRoot, runID).request
+		var req supervisorRequest
+		if err := readRecord(path, &req); err != nil {
+			return nil, err
+		}
+		req.CodexRelay = &codexRelayRequest{Upstream: upstream}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+		if err := writeRecord(path, req); err != nil {
+			return nil, err
+		}
+		return start(spec)
+	}
 }

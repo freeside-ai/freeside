@@ -8884,7 +8884,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   process-path rule would let a patch copy the snapshot. Hence the
   relay. The cordon also closes the CLI's other file tools: it seals the
   CLI's bundled model list (no `apply_patch` tool, no experimental
-  tools, text input only, no search tool) into the run's given
+  tools, text input only, no search tool, no code mode, no agent tools
+  the list turns on by itself) into the run's given
   directory, appends `model_catalog_json` and `--disable` for apps,
   image generation, agents, goals, hooks, plugins, browser and computer
   use, and `view_image`, accepts only the configuration keys Freeside's
@@ -8896,16 +8897,21 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   model on a pin, the daemon runs the pinned CLI under the launch's
   rules through the relay to a local stand-in provider, with an inert
   snapshot, and refuses the launch unless every request carried the
-  staged snapshot's token, offered only `exec_command`, `write_stdin`,
-  and `message_user`, the scripted command ran, and neither a request
-  body nor any file the run can read holds the token afterward. Before
+  staged snapshot's token, offered `exec_command` and nothing beyond it
+  but `write_stdin` and `message_user`, the scripted command ran, and
+  neither a request body nor any file the run can read holds the token
+  afterward. The check reads every place a request can declare a tool,
+  its own `tools` and an `additional_tools` input item, and
+  refuses a request with a field, input kind, or tool kind it doesn't
+  know. Before
   every launch a probe with a stand-in program at the CLI's path checks
   the rule file on this host: reads of the snapshot, through aliases of
   its path too, and commands, links, and renames are refused. Either
   failure stages nothing. The stand-in proves no capability; the
   adapter's row still comes from the real start proof. The retained
-  copy needs no companion executable (Codex 0.177.4 runs `exec` turns
-  without `codex-code-mode-host` or `codex-exec-server` beside it).
+  copy needs no companion executable: with code mode sealed off, Codex
+  0.177.4 runs `exec` turns without `codex-code-mode-host` or
+  `codex-exec-server` beside it.
 
   Two limits stand. A process that learns the relay's address, which is
   in the CLI's arguments, can send model requests through it while the
@@ -9550,17 +9556,26 @@ cd daemon && FREESIDE_CORDON_CODEX_LIVE_TEST=1 \
 `TestCodexProbeFailsWhenARuleIsMissing` run the per-launch rule probe on
 real Seatbelt, offline, and skip inside the check script's sandbox. To
 check a Codex build's tool closure, relay, cordoned writer instruction
-precedence, export hygiene, and resume/fork refusal offline, with an inert
-snapshot and a local stand-in provider (no sign-in, no network, no quota), point
-`FREESIDE_CORDON_CODEX_PINNED_CLI` at the binary; set
-`FREESIDE_CORDON_CODEX_PINNED_MODEL` when its bundled list lacks
-`gpt-5.5`. Run it on every Codex pin change:
+precedence, export hygiene, resume/fork refusal, and review proof offline,
+with an inert snapshot and a local stand-in provider (no sign-in, no network, no
+quota), point `FREESIDE_CORDON_CODEX_PINNED_CLI` at the pinned binary and
+`FREESIDE_CORDON_CODEX_PINNED_MODEL` at the reviewer's model (default
+`gpt-5.5`), since bundled models differ in the tools they turn on. The
+review runs at effort `high` unless
+`FREESIDE_CORDON_CODEX_PINNED_EFFORT` names another. Run it on every Codex
+pin change and every reviewer model change:
 
 ```sh
-FREESIDE_CORDON_CODEX_PINNED_CLI="$(realpath /opt/homebrew/bin/codex)" \
+FREESIDE_CORDON_CODEX_PINNED_CLI=<pinned codex binary> \
+  FREESIDE_CORDON_CODEX_PINNED_MODEL=<reviewer model> \
   DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- \
   ./internal/cordon -run 'TestCodexRules|TestCodexProbe|TestThePinnedCodexCLI' -v
 ```
+
+The stand-in answers for the model, so a pass shows that the pinned CLI,
+the cordon, and the proof's judge work together, not that the real model
+follows the review prompt. Only the start proof on a real subscription
+shows that.
 
 `TestLiveCordonedCodexWriterConformance` runs the cordoned Codex writer's
 start proof (`codex_implementation_v1`) against a real subscription
