@@ -270,3 +270,63 @@ func TestCodexReviewSourceNamesInContainerRefreshAttempt(t *testing.T) {
 		t.Fatalf("long terminal message %q lost its cause", outcome.Failure)
 	}
 }
+
+func TestFailureMessageWithholdsCredentialAcrossTheCut(t *testing.T) {
+	t.Parallel()
+	const withheld = "Withheld because it may contain a credential."
+	const lead = "quota exceeded for "
+	token := "gh" + "p_" + strings.Repeat("A", 36)
+	leaked := lead + strings.Repeat("x", 120-len(lead)-1) + " " + token + " " + strings.Repeat("y", exec.MaxSummaryBytes)
+	plain := lead + strings.Repeat("x", exec.MaxSummaryBytes)
+	codex := func(message string) (domain.ReviewFailureClass, string) {
+		outcome := newFixedReviewSource().normalizeCollection("review-run-1-1", exec.ReviewRequest{}, CodexReviewCollection{
+			Events:     []byte(`{"type":"turn.failed","error":{"message":"` + message + `"}}`),
+			ExitStatus: 1,
+		})
+		return outcome.FailureClass, outcome.Failure
+	}
+	antigravity := func(result string) (domain.ReviewFailureClass, string) {
+		_, failure := AntigravityReviewReading{}.ReviewFindingsDocument([]byte(`{"event":"result","result":`+result+`}`), nil)
+		if failure == nil {
+			t.Fatalf("result %s has no failure", result)
+		}
+		return failure.Class, failure.Message
+	}
+	for _, tc := range []struct {
+		name   string
+		read   func(text string) (domain.ReviewFailureClass, string)
+		class  domain.ReviewFailureClass
+		prefix string
+	}{
+		{"codex turn failure", codex, domain.ReviewFailureQuota, "Codex review exited with status 1: "},
+		{
+			"antigravity response", func(text string) (domain.ReviewFailureClass, string) {
+				return antigravity(`{"status":"ERROR","response":"` + text + `"}`)
+			},
+			domain.ReviewFailureQuota, "Antigravity review reported status ERROR: ",
+		},
+		{
+			"antigravity status", func(text string) (domain.ReviewFailureClass, string) {
+				return antigravity(`{"status":"` + text + `"}`)
+			},
+			domain.ReviewFailureTransient, "Antigravity review reported status ",
+		},
+		{
+			"antigravity without an answer", func(text string) (domain.ReviewFailureClass, string) {
+				return antigravity(`{"status":"SUCCESS","response":"` + text + `"}`)
+			},
+			domain.ReviewFailureContradiction, "Antigravity review returned no structured answer: ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if class, message := tc.read(leaked); class != tc.class || message != tc.prefix+withheld {
+				t.Errorf("credential message = %s %q, want %s %q", class, message, tc.class, tc.prefix+withheld)
+			}
+			want := tc.prefix + exec.TruncateFailureSummary(plain)
+			if class, message := tc.read(plain); class != tc.class || message != want {
+				t.Errorf("plain message = %s %q, want %s %q", class, message, tc.class, want)
+			}
+		})
+	}
+}

@@ -65,6 +65,15 @@ func (o CodexReviewSourceOutcome) ServableCollection() *CodexReviewRetainedColle
 	return o.Collection
 }
 
+const withheldText = "Withheld because it may contain a credential."
+
+func ServableText(text string) string {
+	if credentialpattern.Match([]byte(text)) {
+		return withheldText
+	}
+	return text
+}
+
 func retainedReviewProvider(invocationID domain.InvocationID, body []byte, digest string) (ReviewReading, error) {
 	if len(body) == 0 || contentaddr.Sum(body) != digest {
 		return nil, domain.ErrInvalidReviewCompletionEvidence

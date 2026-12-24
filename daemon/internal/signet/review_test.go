@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,114 @@ func TestReviewEvidenceFailedRoundWithoutJournalBinding(t *testing.T) {
 	}
 }
 
+const withheldReviewerText = "Withheld because it may contain a credential."
+
+func TestRunReviewTimelineWithholdsCredentialInFailureReason(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newCorpusFixture(t)
+	run := corpusRun("review-reason")
+	leaked := "Codex review exited with status 1: rejected " + "gh" + "p_" + strings.Repeat("A", 36)
+	const plain = "Codex review exited with status 1: connection reset"
+	reasons := []string{leaked, plain}
+	failures := make([]domain.ReviewFailure, len(reasons))
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		for i, reason := range reasons {
+			failures[i] = domain.ReviewFailure{
+				InvocationID: domain.InvocationID("review-reason-" + strconv.Itoa(i+1)), RunID: run.ID, Round: i + 1,
+				BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40),
+				Class: domain.ReviewFailureTransient, Reason: reason, ObservedAt: f.at.Add(time.Duration(i) * time.Minute),
+			}
+			if err := tx.PutReviewRequest(ctx, domain.ReviewRequestRecord{
+				InvocationID: failures[i].InvocationID, RunID: run.ID, Round: i + 1,
+				BaseSHA: failures[i].BaseSHA, HeadSHA: failures[i].HeadSHA, RequestedAt: failures[i].ObservedAt,
+			}); err != nil {
+				return err
+			}
+			if err := tx.PutReviewFailure(ctx, failures[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	timeline, err := f.service.GetRunTimeline(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{withheldReviewerText, plain} {
+		got := timeline.Review.Rounds[i].Failure
+		if got == nil || got.Reason != want || got.Class != domain.ReviewFailureTransient {
+			t.Errorf("round %d failure = %#v, want reason %q", i+1, got, want)
+		}
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		stored, err := tx.GetReviewFailure(ctx, failures[0].InvocationID)
+		if err == nil && stored.Reason != leaked {
+			t.Errorf("stored reason changed to %q", stored.Reason)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunOutcomesWithholdCredentialInFindingText(t *testing.T) {
+	t.Parallel()
+	const servedTextLimit = 4 << 10
+	token := "gh" + "p_" + strings.Repeat("A", 36)
+	for name, tc := range map[string]struct {
+		message, reason         string
+		wantMessage, wantReason string
+	}{
+		"message":              {"the diff adds " + token, "out of scope", withheldReviewerText, "out of scope"},
+		"reason":               {"retry budget is unbounded", "it quotes " + token, "retry budget is unbounded", withheldReviewerText},
+		"token across the cut": {strings.Repeat("x ", servedTextLimit/2-10) + token, "out of scope", withheldReviewerText, "out of scope"},
+		"plain":                {"retry budget is unbounded", "out of scope", "retry budget is unbounded", "out of scope"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			entry, err := domain.NewModelAdjudicationEntry(
+				reviewSubjectFindingID, domain.GoalAdjacent, nil, domain.RouteDefer, domain.ConfidenceHigh,
+				"adjacent to the goal", nil, nil, nil, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newAdjudicatedReviewSubjectFixture(t, tc.message, entry)
+			f.mustWrite(t, func(tx *store.WriteTx) error {
+				return tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
+					FindingID: f.finding.ID, RunID: f.run.ID, Round: 1,
+					Disposition: domain.ReviewDispositionDeferred, Reason: tc.reason,
+					AdjudicationDigest: f.adjudicate.Digest, CreatedAt: f.at.Add(3 * time.Minute),
+				})
+			})
+			if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+				outcomes, faults, err := signet.ReadRunOutcomes(ctx, tx, f.run.ID)
+				if err != nil {
+					return err
+				}
+				if len(faults) > 0 || len(outcomes.Findings) != 1 {
+					t.Fatalf("outcomes = %#v, faults %v", outcomes, faults)
+				}
+				if got := outcomes.Findings[0]; got.Message != tc.wantMessage || got.Reason != tc.wantReason {
+					t.Errorf("served (%q, %q), want (%q, %q)", got.Message, got.Reason, tc.wantMessage, tc.wantReason)
+				}
+				stored, err := tx.GetFinding(ctx, f.finding.ID)
+				if err == nil && stored.Message != tc.message {
+					t.Errorf("stored message changed to %q", stored.Message)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 type reviewSubjectFixture struct {
 	corpusFixture
 	run        domain.Run
@@ -278,6 +387,7 @@ type reviewSubjectFixture struct {
 }
 
 const (
+	reviewSubjectFindingID = domain.FindingID("finding-note")
 	subjectImplHead        = "91b3bf9c"
 	subjectRemediationHead = "af66c692"
 )
@@ -287,6 +397,20 @@ func subjectDigest(component string) domain.Digest {
 }
 
 func newReviewSubjectFixture(t *testing.T) reviewSubjectFixture {
+	t.Helper()
+	compatibility := domain.CompatibilityAllowed
+	entry, err := domain.NewEngineAdjudicationEntry(
+		reviewSubjectFindingID, domain.GoalRequired, &compatibility, domain.RouteRemediate,
+		"in declared scope", nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("new entry: %v", err)
+	}
+	return newAdjudicatedReviewSubjectFixture(t, "Add the decision note", entry)
+}
+
+func newAdjudicatedReviewSubjectFixture(
+	t *testing.T, message string, entry domain.FindingAdjudicationEntry,
+) reviewSubjectFixture {
 	t.Helper()
 	ctx := context.Background()
 	f := reviewSubjectFixture{corpusFixture: newCorpusFixture(t)}
@@ -304,20 +428,14 @@ func newReviewSubjectFixture(t *testing.T) reviewSubjectFixture {
 			}}},
 		},
 	}
-	f.finding = domain.Finding{ID: "finding-note", RunID: runID, Source: "codex_local", Severity: domain.FindingSeverityP2, Message: "Add the decision note", RawText: "Reviewer claim", CreatedAt: f.at}
+	f.finding = domain.Finding{ID: reviewSubjectFindingID, RunID: runID, Source: "codex_local", Severity: domain.FindingSeverityP2, Message: message, RawText: "Reviewer claim", CreatedAt: f.at}
 	f.round1 = domain.ReviewRecord{
 		InvocationID: "review-subject-1", RunID: runID, Round: 1, Admission: fake.SeededReviewAdmission(runID, "review-subject-1"),
 		ConfigurationDigest: subjectDigest("c"), InstructionDigest: subjectDigest("d"),
 		BaseSHA: corpusBaseSHA, HeadSHA: subjectImplHead, CompletedAt: f.at.Add(time.Minute),
 		CompletionEvidence: subjectDigest("e"), Outcome: domain.ReviewFindings, FindingIDs: []domain.FindingID{f.finding.ID},
 	}
-	compatibility := domain.CompatibilityAllowed
-	entry, err := domain.NewEngineAdjudicationEntry(
-		f.finding.ID, domain.GoalRequired, &compatibility, domain.RouteRemediate,
-		"in declared scope", nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatalf("new entry: %v", err)
-	}
+	var err error
 	f.adjudicate, err = domain.NewFindingAdjudication(runID, 1, f.run.SpecDigest, f.round1.InstructionDigest, f.run.PolicyDigest,
 		[]domain.FindingAdjudicationEntry{entry}, "", f.at.Add(2*time.Minute))
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -361,8 +362,8 @@ func readRunOutcomeFindings(ctx context.Context, tx *store.ReadTx, runID domain.
 		if err != nil {
 			return nil, err
 		}
-		out[index].Message = boundedRunOutcomeText(finding.Message)
-		out[index].Reason = boundedRunOutcomeText(out[index].Reason)
+		out[index].Message = boundedRunOutcomeText(reviewjournal.ServableText(finding.Message))
+		out[index].Reason = boundedRunOutcomeText(reviewjournal.ServableText(out[index].Reason))
 	}
 	return out, nil
 }

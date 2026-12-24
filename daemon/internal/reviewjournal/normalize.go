@@ -48,7 +48,7 @@ func NormalizeCollection(
 			message = "Codex review attempted an in-container credential refresh"
 		}
 		if terminalMessage != "" {
-			message += ": " + exec.TruncateFailureSummary(terminalMessage)
+			message += ": " + exec.TruncateFailureSummary(ServableText(terminalMessage))
 		}
 		return failure(class, message)
 	}

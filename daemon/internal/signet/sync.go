@@ -1120,7 +1120,7 @@ func (s *Service) withSurfaceView(
 }
 
 func (s *Service) itemSnapshot(item domain.AttentionItem, snapshot store.Snapshot) AttentionItemSnapshot {
-	normalized := projectEvidenceAvailability(normalizeAttentionItem(renderItem(item)), s.blobs)
+	normalized := projectEvidenceAvailability(withholdCredentialText(normalizeAttentionItem(renderItem(item))), s.blobs)
 	return AttentionItemSnapshot{
 		AsOfRevision: snapshot.AsOfRevision, EntityVersion: snapshot.EntityVersion, Item: normalized,
 	}

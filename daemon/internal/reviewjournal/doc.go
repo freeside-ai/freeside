@@ -64,5 +64,8 @@
 //     container runs it, but it stays an input, so the digests that approvals
 //     already name stay the same
 //   - review_evidence.go decoding a kept review for the read-only client
-//     API, and withholding output that matches a credential pattern
+//     API, and withholding output that matches a credential pattern:
+//     ServableCollection for the kept bytes, and ServableText for a failure
+//     message or finding text, which it replaces whole with one fixed
+//     sentence that names no rule
 package reviewjournal

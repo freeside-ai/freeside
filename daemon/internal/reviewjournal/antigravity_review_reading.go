@@ -75,9 +75,9 @@ func (p AntigravityReviewReading) ReviewFindingsDocument(
 	}
 	if line.Status != antigravityResultSuccess {
 		class, _ := ClassifyReviewTerminalFailure(p, result, nil)
-		message := "Antigravity review reported status " + exec.TruncateFailureSummary(line.Status)
+		message := "Antigravity review reported status " + exec.TruncateFailureSummary(ServableText(line.Status))
 		if line.Response != "" {
-			message += ": " + exec.TruncateFailureSummary(line.Response)
+			message += ": " + exec.TruncateFailureSummary(ServableText(line.Response))
 		}
 		return nil, &ReviewDocumentFailure{Class: class, Message: message}
 	}
@@ -85,7 +85,7 @@ func (p AntigravityReviewReading) ReviewFindingsDocument(
 	if len(output) == 0 || bytes.Equal(output, []byte("null")) {
 		message := "Antigravity review returned no structured answer"
 		if line.Response != "" {
-			message += ": " + exec.TruncateFailureSummary(line.Response)
+			message += ": " + exec.TruncateFailureSummary(ServableText(line.Response))
 		}
 		return nil, &ReviewDocumentFailure{Class: domain.ReviewFailureContradiction, Message: message}
 	}
