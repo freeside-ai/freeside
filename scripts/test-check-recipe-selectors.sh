@@ -425,16 +425,26 @@ cases = [
     (['.github/workflows/tier-a-paths.yml'], None, {'scripts'}, False, False),
     (['.github/workflows/daemon-vuln.yml'], None, {'scripts'}, False, False),
     (['.github/workflows/new-check.yml'], None, {'scripts'}, False, False),
-    (['scripts/check.sh'], None, all_components, True, False),
+    (['scripts/check.sh'], None, all_components, False, False),
     (['app/scripts/install-mac-app.sh'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
-    (['.githooks/commit-msg'], None, {'scripts'}, True, False),
+    (['scripts/test-install-mac-app.sh'], None, {'scripts', 'vocabulary'}, True, False),
+    (['scripts/test-install-ios-app.sh'], None, {'scripts', 'vocabulary'}, True, False),
+    (['app/Apps/iOS/Info.plist'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
+    (['app/Freeside.xcodeproj/project.pbxproj'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
+    (['.githooks/commit-msg'], None, {'scripts'}, False, False),
     (['.github/workflows/daemon-ci.yml', 'app/scripts/install-mac-app.sh'], None,
      {'daemon', 'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
     (['daemon/cmd/freesided/main.go'], None, {'daemon', 'convergence', 'vocabulary'}, False, True),
     (['daemon/cmd/freesided/main.go', 'app/Sources/FreesideCore/X.swift'], None,
      {'daemon', 'app', 'convergence', 'vocabulary'}, False, False),
     (['app/Sources/FreesideCore/X.swift'], None, {'app', 'convergence', 'vocabulary'}, False, False),
-    (['scripts/daemon-test-shards.py'], None, {'daemon', 'scripts', 'vocabulary'}, True, False),
+    (['scripts/daemon-test-shards.py'], None, {'daemon', 'scripts', 'vocabulary'}, False, False),
+    (['scripts/check-recipe-selectors.py'], None, {'scripts', 'vocabulary'}, False, False),
+    (['.claude/skills/plan-wave/SKILL.md'], None, {'scripts'}, False, False),
+    (['.agents/skills/plan-wave/SKILL.md'], None, {'scripts'}, False, False),
+    (['skills/example.md'], None, {'scripts'}, False, False),
+    (['mise.toml'], None, {'scripts'}, False, False),
+    (['mise.lock'], None, {'scripts'}, False, False),
     (['prompts/example.md'], None, {'daemon', 'vocabulary'}, False, False),
     (['README.md'], 3000, all_components, True, False),
 ]
@@ -474,7 +484,7 @@ set -e
 assert_rc 0
 assert_contains 'PASS: select step scopes workflow files and scripts_mac_installer'
 
-begin_case "pull-request.yml and scripts-ci.yml wire mac_installer and keep path parity"
+begin_case "pull-request.yml and scripts-ci.yml wire mac_installer and keep narrowed installer-input parity"
 set +e
 OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
 import re
@@ -526,18 +536,29 @@ mac_match = re.search(
 )
 assert mac_match, 'missing scripts_mac_installer changed_under guard'
 mac_paths = shlex.split(mac_match.group(1), comments=True)
-expected_mac = {p for p in scripts_paths if not p.startswith('.github/workflows/')} | {
-    '.github/workflows/scripts-ci.yml'
+expected_mac = {
+    'app/scripts/',
+    'scripts/test-install-mac-app.sh',
+    'scripts/test-install-ios-app.sh',
+    'app/Apps/iOS/Info.plist',
+    'app/Freeside.xcodeproj/project.pbxproj',
+    '.github/workflows/scripts-ci.yml',
 }
 assert len(mac_paths) == len(set(mac_paths)), mac_paths
 assert set(mac_paths) == expected_mac, (sorted(mac_paths), sorted(expected_mac))
-print('PASS: mac_installer wiring and path parity match')
+for path in mac_paths:
+    assert f'!{path}' not in scripts_paths and any(
+        (pattern.endswith('/') and path.startswith(pattern)) or path == pattern
+        for pattern in scripts_paths
+        if not pattern.startswith('!')
+    ), (path, scripts_paths)
+print('PASS: mac_installer wiring and narrowed installer-input parity match')
 PY
 )
 RC=$?
 set -e
 assert_rc 0
-assert_contains 'PASS: mac_installer wiring and path parity match'
+assert_contains 'PASS: mac_installer wiring and narrowed installer-input parity match'
 
 echo
 echo "passed $pass assertion(s), failed $fail"

@@ -1108,7 +1108,7 @@ for name in sys.argv[1:]:
             ('', ['approved'], 'xcode-27'),
         ]:
             with self.subTest(head_repo=head_repo, labels=labels):
-                jobs = pull_request_jobs(['daemon/main.go', 'app/Package.swift', 'scripts/check.sh'],
+                jobs = pull_request_jobs(['daemon/main.go', 'app/Package.swift', 'scripts/test-install-mac-app.sh'],
                                          head_repo=head_repo, labels=labels)
                 runners = {(file, name): runner_label(job, context) for file, name, job, context in jobs}
                 self.assertEqual({runner for runner in runners.values() if not runner.startswith('ubuntu')}, {expected})
