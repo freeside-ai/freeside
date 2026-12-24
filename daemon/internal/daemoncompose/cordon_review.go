@@ -155,7 +155,7 @@ func (s *cordonedReviewSource) start(ctx context.Context, id domain.InvocationID
 	}
 	go s.run(context.WithoutCancel(ctx), id, req, func(runCtx context.Context) (cordon.LaunchResult, error) {
 		res, err := launch(launchCtx)
-		if err != nil {
+		if err != nil && !errors.Is(err, cordon.ErrDetached) {
 			if settleErr := s.cfg.settle(runCtx, err); settleErr != nil {
 				s.cfg.logger.Warn("settle the daemon host's proof condition after a failed review", "error", settleErr)
 			}
@@ -305,6 +305,18 @@ func (s *cordonedReviewSource) run(
 ) {
 	defer s.unclaim(id)
 	res, err := launch(ctx)
+	if errors.Is(err, cordon.ErrDetached) {
+		return
+	}
+	if err != nil {
+		started, startedErr := s.cfg.backend.Started(ctx, cordonedReviewRunID(id))
+		if startedErr != nil || started {
+			res, err = s.cfg.backend.RecoverReview(ctx, cordonedReviewRunID(id))
+			if errors.Is(err, cordon.ErrDetached) {
+				return
+			}
+		}
+	}
 	if err := s.finish(ctx, id, s.outcome(ctx, id, req, res, err)); err != nil {
 		s.cfg.logger.Warn("finish a cordoned review", "invocation", id, "error", err)
 	}
@@ -317,18 +329,12 @@ func (s *cordonedReviewSource) outcome(
 		return reviewjournal.CodexReviewSourceOutcome{InvocationID: id, FailureClass: class, Failure: fmt.Sprintf(format, args...)}
 	}
 	if launchErr != nil {
-		started, startedErr := s.cfg.backend.Started(ctx, cordonedReviewRunID(id))
-		if startedErr != nil || started {
-			res, launchErr = s.cfg.backend.RecoverReview(ctx, cordonedReviewRunID(id))
+		class := domain.ReviewFailureTransient
+		var refused *exec.ReviewSourceFailure
+		if errors.As(launchErr, &refused) {
+			class = refused.Class
 		}
-		if launchErr != nil {
-			class := domain.ReviewFailureTransient
-			var refused *exec.ReviewSourceFailure
-			if errors.As(launchErr, &refused) {
-				class = refused.Class
-			}
-			return failed(class, "the cordoned review didn't run to its end: %v", launchErr)
-		}
+		return failed(class, "the cordoned review didn't run to its end: %v", launchErr)
 	}
 	events, err := readReviewTranscript(res.TranscriptPath)
 	if err != nil {

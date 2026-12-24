@@ -71,16 +71,30 @@ func (c *fakeReviewCordon) end(runID string, result cordon.LaunchResult) {
 }
 
 type fakeReviewCordonView struct {
-	cordon *fakeReviewCordon
-	gone   chan struct{}
+	cordon   *fakeReviewCordon
+	gone     chan struct{}
+	detached chan struct{}
 }
 
 func (v *fakeReviewCordonView) alive() error {
+	select {
+	case <-v.detached:
+		return cordon.ErrDetached
+	default:
+	}
 	select {
 	case <-v.gone:
 		return errDaemonGone
 	default:
 		return nil
+	}
+}
+
+func (v *fakeReviewCordonView) detach() {
+	select {
+	case <-v.detached:
+	default:
+		close(v.detached)
 	}
 }
 
@@ -92,6 +106,8 @@ func (v *fakeReviewCordonView) wait(runID string, run *fakeReviewRun, cancelRun 
 		v.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByCanceled})
 		<-run.ended
 		return run.result, nil
+	case <-v.detached:
+		return cordon.LaunchResult{}, cordon.ErrDetached
 	case <-v.gone:
 		return cordon.LaunchResult{}, errDaemonGone
 	}
@@ -273,6 +289,7 @@ type cordonedReviewHarness struct {
 	journal    reviewjournal.Journal
 	blobs      reviewInstructionBlobs
 	gone       chan struct{}
+	view       *fakeReviewCordonView
 	source     *cordonedReviewSource
 	scenarios  map[domain.InvocationID]contract.Scenario
 }
@@ -361,6 +378,7 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 		h.kill()
 	}
 	h.gone = make(chan struct{})
+	h.view = &fakeReviewCordonView{cordon: h.cordon, gone: h.gone, detached: make(chan struct{})}
 	token, err := runnerio.NewSetupToken([]byte("sk-ant-oat-" + strings.Repeat("x", 40)))
 	if err != nil {
 		t.Fatal(err)
@@ -380,7 +398,7 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 			homes: antigravityHomes{store: h.st, now: now}, admitted: h.admissions.get,
 			public: func(context.Context, int64) error { return h.publicErr },
 		},
-		backend:   &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
+		backend:   h.view,
 		journal:   mortalReviewJournal{Journal: h.journal, gone: h.gone},
 		artifacts: h.blobs,
 		readToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
@@ -967,6 +985,59 @@ func TestCordonedReviewConfigurationGateAppliesToAllVendors(t *testing.T) {
 						t.Fatalf("poll = %+v, %v; want configuration %q", result, err, wantDigest)
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestCordonedReviewDetachWritesNoOutcomeAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	vendors := map[string]func(*testing.T) contract.ReviewSourceHarness{
+		"claude":      newCordonedReviewHarness,
+		"codex":       newCordonedCodexReviewHarness,
+		"antigravity": newCordonedAntigravityReviewHarness,
+	}
+	for vendorName, newHarness := range vendors {
+		t.Run(vendorName, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			h := newHarness(t).(*cordonedReviewHarness)
+			id := domain.InvocationID("review-detach-" + vendorName)
+			req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+			if err := h.source.RequestReview(ctx, id, req); err != nil {
+				t.Fatal(err)
+			}
+			h.AwaitReady(t, id)
+			runID := cordonedReviewRunID(id)
+
+			h.view.detach()
+			waitFor(t, "the detached review goroutine to exit", func() bool {
+				return !h.source.isRunning(id)
+			})
+			if outcome, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
+				t.Fatalf("outcome after detach = %+v, ready %t, %v; want no outcome written", outcome, ready, err)
+			}
+			select {
+			case <-h.cordon.run(runID).ended:
+				t.Fatal("detached review run was ended or canceled on shutdown")
+			default:
+			}
+
+			restarted := h.Restart(t)
+			status, err := restarted.Inspect(ctx, id)
+			if err != nil || status != exec.StatusRunning {
+				t.Fatalf("Inspect after restart = %s, %v; want running", status, err)
+			}
+			select {
+			case <-h.cordon.run(runID).ended:
+				t.Fatal("restarted Inspect canceled the detached review run")
+			default:
+			}
+
+			h.Finish(t, id)
+			result, err := restarted.Poll(ctx, id)
+			if err != nil || result.InvocationID != id {
+				t.Fatalf("Poll after recovery = %+v, %v; want completed review %s", result, err, id)
 			}
 		})
 	}
