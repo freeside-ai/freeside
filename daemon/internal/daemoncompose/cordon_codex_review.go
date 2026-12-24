@@ -23,20 +23,6 @@ var codexCordonedReview = cordonedReviewVendor{
 	result:       reviewjournal.CodexReviewFinalMessage,
 	normalize:    reviewjournal.NormalizeCodexReview,
 	verify:       reviewjournal.CodexReviewSourceOutcome.VerifyCodexEvidence,
-	confirm:      confirmCodexReviewConfiguration,
-}
-
-func confirmCodexReviewConfiguration(
-	_ context.Context, s *cordonedReviewSource, _ domain.InvocationID, res cordon.LaunchResult,
-) error {
-	if res.EndedBy != cordon.EndedByExited || res.Configuration == s.cfg.configurationDigest {
-		return nil
-	}
-	return &exec.ReviewSourceFailure{
-		Class: domain.ReviewFailureTransient,
-		Err: fmt.Errorf("the review ran under configuration %q, and the approved one is %s",
-			res.Configuration, s.cfg.configurationDigest),
-	}
 }
 
 func codexCordonedReviewArgs(s *cordonedReviewSource, req exec.ReviewRequest, runID string) ([]string, error) {

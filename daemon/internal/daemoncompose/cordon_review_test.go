@@ -100,6 +100,9 @@ func (v *fakeReviewCordonView) wait(runID string, run *fakeReviewRun, cancelRun 
 func (v *fakeReviewCordonView) Review(ctx context.Context, req cordon.ReviewRequest) (cordon.LaunchResult, error) {
 	token := req.Token.Reveal()
 	defer clear(token)
+	v.cordon.mu.Lock()
+	v.cordon.configurations[req.RunID] = req.Configuration
+	v.cordon.mu.Unlock()
 	return v.launch(ctx, req.RunID, len(token) != 0 && len(req.Instructions) != 0 && len(req.Prompt) != 0 && req.Checkout != nil)
 }
 
@@ -127,6 +130,7 @@ func (v *fakeReviewCordonView) AntigravityReview(
 ) (cordon.LaunchResult, error) {
 	v.cordon.mu.Lock()
 	v.cordon.antigravityHomes = append(v.cordon.antigravityHomes, req.Home)
+	v.cordon.configurations[req.RunID] = req.Configuration
 	err := v.cordon.antigravityErr
 	v.cordon.mu.Unlock()
 	if err != nil {
@@ -895,5 +899,75 @@ func TestCordonedReviewSourceHoldsCompletedReviewUntilDrainLifts(t *testing.T) {
 	}
 	if len(beforeBytes) == 0 {
 		t.Fatal("kept review transcript was empty")
+	}
+}
+
+func TestCordonedReviewConfigurationGateAppliesToAllVendors(t *testing.T) {
+	t.Parallel()
+	vendors := map[string]func(*testing.T) contract.ReviewSourceHarness{
+		"claude":      newCordonedReviewHarness,
+		"codex":       newCordonedCodexReviewHarness,
+		"antigravity": newCordonedAntigravityReviewHarness,
+	}
+	for vendorName, newHarness := range vendors {
+		t.Run(vendorName, func(t *testing.T) {
+			t.Parallel()
+			for caseName, tc := range map[string]struct {
+				overrideConfig bool
+				configuration  domain.Digest
+				wantTransient  bool
+			}{
+				"matching launch configuration": {},
+				"different launch configuration": {
+					overrideConfig: true,
+					configuration:  "sha256:another-build",
+					wantTransient:  true,
+				},
+				"missing launch configuration": {
+					overrideConfig: true,
+					configuration:  "",
+					wantTransient:  true,
+				},
+			} {
+				t.Run(caseName, func(t *testing.T) {
+					t.Parallel()
+					ctx := t.Context()
+					h := newHarness(t).(*cordonedReviewHarness)
+					id := domain.InvocationID("review-cfg-" + vendorName)
+					req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeCrashAfterResult})
+					if err := h.source.RequestReview(ctx, id, req); err != nil {
+						t.Fatal(err)
+					}
+					h.AwaitReady(t, id)
+					wantDigest := h.source.cfg.configurationDigest
+					runID := cordonedReviewRunID(id)
+					h.cordon.mu.Lock()
+					recorded := h.cordon.configurations[runID]
+					if tc.overrideConfig {
+						h.cordon.configurations[runID] = tc.configuration
+					}
+					h.cordon.mu.Unlock()
+					if recorded != wantDigest {
+						t.Fatalf("recorded launch configuration = %q, want %q", recorded, wantDigest)
+					}
+					h.Finish(t, id)
+					source := h.Restart(t)
+					if _, err := source.Inspect(ctx, id); err != nil {
+						t.Fatal(err)
+					}
+					h.awaitOutcome(t, id)
+					result, err := source.Poll(ctx, id)
+					if tc.wantTransient {
+						if got := exec.ClassifyReviewSourceFailure(err); !errors.Is(err, exec.ErrNoResult) || got != domain.ReviewFailureTransient {
+							t.Fatalf("poll = %+v, %v (%s); want transient failure", result, err, got)
+						}
+						return
+					}
+					if err != nil || result.ConfigurationDigest != wantDigest {
+						t.Fatalf("poll = %+v, %v; want configuration %q", result, err, wantDigest)
+					}
+				})
+			}
+		})
 	}
 }

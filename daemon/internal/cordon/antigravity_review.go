@@ -32,19 +32,20 @@ const (
 )
 
 type AntigravityReviewRequest struct {
-	Class        domain.RunnerBackendClass
-	RunID        string
-	Repository   string
-	BaseRef      string
-	HeadSHA      string
-	Prompt       []byte
-	Instructions []byte
-	Model        string
-	Home         AntigravityHome
-	RequireProof bool
-	Checkout     Seeder
-	Inputs       []runnerio.InputFile
-	InputBlobs   runnerio.InputBlobSource
+	Class         domain.RunnerBackendClass
+	RunID         string
+	Repository    string
+	BaseRef       string
+	HeadSHA       string
+	Prompt        []byte
+	Instructions  []byte
+	Model         string
+	Home          AntigravityHome
+	RequireProof  bool
+	Checkout      Seeder
+	Inputs        []runnerio.InputFile
+	InputBlobs    runnerio.InputBlobSource
+	Configuration domain.Digest
 
 	DeniedMarker string
 }
@@ -119,7 +120,7 @@ func (b *Backend) AntigravityReview(ctx context.Context, req AntigravityReviewRe
 		return LaunchResult{}, err
 	}
 	return b.supervise(ctx, l, supervisorRequest{
-		RunID: req.RunID, Kind: kindAntigravityReview,
+		RunID: req.RunID, Kind: kindAntigravityReview, Configuration: req.Configuration,
 		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.HeadSHA,
 		Program: supervisedProcess{
 			Argv: b.programArgv(l, paths.program,

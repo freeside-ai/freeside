@@ -256,8 +256,9 @@ func launchClaudeCordonedReview(
 		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
 		Prompt:       []byte(reviewjournal.ClaudeReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
 		Instructions: start.instructions, Args: start.args, Token: token, RequireProof: true,
-		Checkout: workspaceSeeder{workspace: req.Workspace},
-		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
+		Configuration: s.cfg.configurationDigest,
+		Checkout:      workspaceSeeder{workspace: req.Workspace},
+		Inputs:        start.inputs, InputBlobs: s.cfg.inputBlobs,
 	}
 	return func(ctx context.Context) (cordon.LaunchResult, error) { return s.cfg.backend.Review(ctx, launch) }, nil
 }
@@ -346,6 +347,13 @@ func (s *cordonedReviewSource) outcome(
 		outcome.Usage = usage
 		return outcome
 	}
+	if res.Configuration != s.cfg.configurationDigest {
+		outcome := failed(domain.ReviewFailureTransient,
+			"the cordoned review's answer was discarded: the review ran under configuration %q, and the approved one is %s",
+			res.Configuration, s.cfg.configurationDigest)
+		outcome.Usage = usage
+		return outcome
+	}
 	result := s.cfg.vendor.result(events)
 	if len(result) > reviewjournal.MaxReviewResultBytes || res.ExitCode < 0 || res.ExitCode > 255 {
 		outcome := failed(domain.ReviewFailureContradiction, "the cordoned review returned an out-of-bounds result")
@@ -353,7 +361,7 @@ func (s *cordonedReviewSource) outcome(
 		return outcome
 	}
 	outcome := s.cfg.vendor.normalize(id, req, reviewjournal.CodexReviewCollection{
-		ExitStatus: res.ExitCode, Result: result, Events: events, ConfigurationDigest: s.cfg.configurationDigest,
+		ExitStatus: res.ExitCode, Result: result, Events: events, ConfigurationDigest: res.Configuration,
 	}, s.cfg.now)
 	if err := errors.Join(s.cfg.vendor.verify(outcome), outcome.VerifyReturnedAdmission(req)); err != nil || outcome.InvocationID != id {
 		if outcome.Result != nil {
