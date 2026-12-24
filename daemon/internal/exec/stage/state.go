@@ -33,6 +33,7 @@ const (
 )
 
 type intent struct {
+	FormatVersion  int                         `json:"format_version,omitempty"`
 	InvocationID   domain.InvocationID         `json:"invocation_id"`
 	RunID          string                      `json:"run_id"`
 	Harness        domain.HarnessClientKind    `json:"harness,omitempty"`
@@ -123,6 +124,9 @@ func providerHandoffInputFrom(in intent) ProviderHandoffInput {
 
 func (i intent) validate() error {
 	switch {
+	case i.FormatVersion != 0 && (i.FormatVersion < IntentFormatReadMin || i.FormatVersion > IntentFormatReadMax):
+		return fmt.Errorf("driver intent format_version %d is outside supported range [%d, %d]",
+			i.FormatVersion, IntentFormatReadMin, IntentFormatReadMax)
 	case !i.PromptDelivery.valid():
 		return fmt.Errorf("driver intent has invalid prompt delivery %q", i.PromptDelivery)
 	case i.InvocationID == "":
@@ -440,12 +444,39 @@ func decodeIntent(body []byte) (intent, error) {
 	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return intent{}, err
 	}
+	var header struct {
+		FormatVersion json.RawMessage `json:"format_version"`
+	}
+	if err := strictjson.DecodeAllowingUnknownFields(body, &header, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
+		if errors.Is(err, strictjson.ErrTrailingData) {
+			return intent{}, errors.New("trailing JSON value")
+		}
+		return intent{}, err
+	}
+	version := 1
+	if len(header.FormatVersion) > 0 {
+		var parsed *int
+		if err := strictjson.Decode(header.FormatVersion, &parsed, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
+			return intent{}, fmt.Errorf("driver intent format_version: %w", err)
+		}
+		if parsed == nil {
+			return intent{}, errors.New("driver intent format_version must not be null")
+		}
+		version = *parsed
+	}
+	if version < IntentFormatReadMin || version > IntentFormatReadMax {
+		return intent{}, fmt.Errorf("driver intent format_version %d is outside supported range [%d, %d]",
+			version, IntentFormatReadMin, IntentFormatReadMax)
+	}
 	var in intent
 	if err := strictjson.Decode(body, &in, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
 		if errors.Is(err, strictjson.ErrTrailingData) {
 			return intent{}, errors.New("trailing JSON value")
 		}
 		return intent{}, err
+	}
+	if in.FormatVersion == 0 {
+		in.FormatVersion = version
 	}
 	in.Spec = withStoredIntentClass(in.Spec)
 	if err := in.validate(); err != nil {
@@ -756,6 +787,7 @@ func currentAuthorityFailure(err error) error {
 }
 
 func (d *Driver) saveIntent(in intent) error {
+	in.FormatVersion = IntentFormatWrite
 	if err := in.validate(); err != nil {
 		return err
 	}

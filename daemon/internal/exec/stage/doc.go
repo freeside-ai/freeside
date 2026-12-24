@@ -40,22 +40,30 @@
 //
 // # Intent Format
 //
-// An update keeps a running cordoned launch only when both builds carry the
-// same IntentFormat, because the new build must decode the intent the old one
-// wrote and accept it. A test derives the value from the intent's JSON shape,
-// nested types included, and the accepted prompt deliveries, and fails with the
-// new digest when either changes. It can't see a change in which values of the
-// same shape a build writes or accepts. For such a change, add a line naming it
-// to the test's intentReaderChanges, which changes the digest too:
+// Each durable intent file carries an integer format_version (omitted in
+// version 1, written as IntentFormatWrite in version 2). decodeIntent checks
+// format_version against [IntentFormatReadMin, IntentFormatReadMax] before
+// strict decoding and refuses unsupported versions loudly. Update handover
+// negotiates that version range on /update-drain/status/v3, while IntentFormat
+// remains on /update-drain/status/v2 for older daemons.
+//
+// TestIntentFormatNamesTheDurableShape derives IntentFormat from the intent's
+// JSON shape, nested types included, and the accepted prompt deliveries, and
+// fails with the new digest when either changes. When it moves, decide whether
+// IntentFormatWrite must rise; if it does, add golden fixtures of the prior
+// version under testdata/intent/ and keep reading it in [IntentFormatReadMin,
+// IntentFormatReadMax]. The shape test can't see a change in which values of
+// the same shape a build writes or accepts. For such a change, add a line
+// naming it to intentReaderChanges, which moves the digest too:
 //
 //   - A stricter or looser validate, an added or removed phase or other named
 //     value, a changed custom codec, or a new refusal when recovery rebuilds
-//     the launch (cordonLaunch and the provider's CordonLaunch). A looser reader
-//     counts because an older build can be installed over a newer one's run.
-//   - A different value for anything derived again and compared on every read:
-//     the rendered prompt, the run ID, the workspace, the seed path, and the
-//     start spec rebuilt from the admission (exec.StartSpecFromAdmission). A
-//     test in internal/exec/claude pins the first three.
+//     the launch (cordonLaunch and the provider's CordonLaunch).
+//   - A different value for anything derived again and compared on read: the
+//     run ID, the workspace, the seed path, and the start spec rebuilt from
+//     the admission (exec.StartSpecFromAdmission). Started cordoned writers
+//     authenticate their stored prompt against their durable
+//     LaunchPromptBinding rather than re-rendering under a new template.
 //
 // # An ACP Writer's Launch and Result
 //

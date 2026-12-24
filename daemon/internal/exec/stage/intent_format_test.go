@@ -25,8 +25,9 @@ func TestIntentFormatNamesTheDurableShape(t *testing.T) {
 	want := contentaddr.Sum(fmt.Appendf(nil, "reader changes %q\nprompt deliveries %q\n%s",
 		intentReaderChanges, AllPromptDeliveries, shape))
 	if IntentFormat != want {
-		t.Fatalf("IntentFormat = %q, want %q: the durable intent's format changed, so set IntentFormat to the new digest "+
-			"and an update will wait for runs the running build recorded; shape:\n%s", IntentFormat, want, shape)
+		t.Fatalf("IntentFormat = %q, want %q: the durable intent's shape changed; decide whether IntentFormatWrite must rise "+
+			"(if it does, add golden fixtures of the prior version under testdata/intent/ and keep reading it) and update IntentFormat; shape:\n%s",
+			IntentFormat, want, shape)
 	}
 }
 
