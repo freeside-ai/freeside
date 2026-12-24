@@ -301,6 +301,10 @@ def unique_rows(rows, key):
     return result
 
 
+def metric_values(usage):
+    return [usage[key] for key in METRICS]
+
+
 def claude_stage(events, measured):
     def counters(row, names):
         values = [row.get(k) for k in names]
@@ -330,9 +334,10 @@ def claude_stage(events, measured):
             parent.update(counters(event["usage"], METRICS))
             intervals.update(models(event["model_usage_since_last_result"]))
             cumulative = models(event["modelUsage"])
-            if cumulative != intervals:
+            if metric_values(cumulative) != metric_values(intervals):
                 raise ReportError("Claude model totals disagree with interval counters")
-    if not messages or parent != measured or not parent.total() or not parent <= cumulative:
+    if (not messages or metric_values(parent) != metric_values(measured)
+            or not any(parent.values()) or any(parent[k] > cumulative[k] for k in METRICS)):
         raise ReportError("Claude results disagree with invocation usage")
     for nested, expected in [(False, parent), (True, cumulative - parent)]:
         inputs = collections.Counter()
@@ -343,7 +348,7 @@ def claude_stage(events, measured):
             if key != "output_tokens" and inputs[key] != expected[key]:
                 raise ReportError("Claude message inputs disagree with model totals")
     first = next(iter(messages.values()))[1]
-    return cumulative, len(messages), first.total() - first["output_tokens"]
+    return cumulative, len(messages), sum(first.values()) - first["output_tokens"]
 
 
 def reconcile_turns(observation, measured):
@@ -362,7 +367,7 @@ def reconcile_turns(observation, measured):
             summed.update(turn)
         else:
             raise ReportError("unknown counter mode")
-    if summed != measured or not sum(summed.values()):
+    if metric_values(summed) != metric_values(measured) or not any(summed.values()):
         raise ReportError("transcript does not reconcile with invocation usage")
     return len(turns), sum(turns[0].values()) - turns[0]["output_tokens"]
 
