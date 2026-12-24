@@ -21,8 +21,7 @@ What it reads:
 
 - The OS and CPU, from Python's `platform` module.
 - The Apple `container` CLI on PATH: it runs `container --version` and
-  nothing else, and parses the output the way ParseRuntimeVersion in
-  daemon/internal/ward/runtime_cli.go does.
+  nothing else, and parses the output with this script's own rules.
 - The host's memory: its physical size, its pressure level (the key the
   daemon's own pressure hold reads, daemon/internal/cordon/
   memory_pressure_darwin.go; 1 is normal), and the free-memory percentage
@@ -81,8 +80,6 @@ def read_platform() -> dict:
 
 
 def parse_container_version(out: str) -> str | None:
-    # Mirrors ParseRuntimeVersion: the whole trimmed output must start with
-    # the prefix, and the version is the next word, with no whitespace in it.
     rest = out.strip()
     if not rest.startswith(CONTAINER_VERSION_PREFIX):
         return None
