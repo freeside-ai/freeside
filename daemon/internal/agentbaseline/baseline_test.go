@@ -3,10 +3,7 @@ package agentbaseline_test
 import (
 	"errors"
 	"maps"
-	"os"
-	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
-	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 func must[T any](value T, err error) T {
@@ -352,69 +348,6 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	}
 	if _, err := agentbaseline.Launch(domain.StageNameVerification); !errors.Is(err, domain.ErrInvalidStageName) {
 		t.Fatalf("verification launch = %v", err)
-	}
-}
-
-func TestHarnessBuildsMatchTheImagePins(t *testing.T) {
-	for _, tc := range []struct{ image, arg, prefix, build string }{
-		{"agent-claude", "CLAUDE_CODE_VERSION", "claude-code ", agentbaseline.ClaudeCodeHarnessBuild},
-		{"agent-codex", "CODEX_VERSION", "codex-cli ", agentbaseline.CodexHarnessBuild},
-		{"agent-agy", "AGY_VERSION", "agy ", agentbaseline.AntigravityHarnessBuild},
-	} {
-		path := filepath.Join("..", "..", "..", "images", tc.image, "Containerfile")
-		body, err := os.ReadFile(path) //nolint:gosec // G304: fixed repository path
-		if err != nil {
-			t.Fatal(err)
-		}
-		match := regexp.MustCompile(`(?m)^ARG ` + tc.arg + `=(\S+)$`).FindSubmatch(body)
-		if match == nil {
-			t.Fatalf("%s pins no %s", path, tc.arg)
-		}
-		if want := tc.prefix + string(match[1]); tc.build != want {
-			t.Fatalf("harness build %q, image pins %q", tc.build, want)
-		}
-	}
-}
-
-const claudeBuiltinPluginsMeasuredOn = "claude-code 2.1.319"
-
-var claudeBuiltinPlugins = []string{
-	"cc-plugin-sec-default", "cc-plugin-agents-md", "cc-plugin-telemetry",
-	"cc-plugin-privacy", "cc-plugin-plugin-authoring", "cc-plugin-mods-guide",
-	"cc-plugin-tips", "cc-plugin-mermaid", "cc-plugin-responsive-mode",
-	"cc-plugin-diff", "cc-plugin-you-should-know", "cc-plugin-easel",
-	"cc-plugin-claude-platform", "cc-plugin-claude-test",
-}
-
-func TestClaudeImageDisablesEveryBuiltinPlugin(t *testing.T) {
-	if claudeBuiltinPluginsMeasuredOn != agentbaseline.ClaudeCodeHarnessBuild {
-		t.Fatalf("the Claude CLI pin moved to %q, but the built-in plugin list was measured on %q. "+
-			"List the cc-plugin-* ids the new bundle's built-in plugin registration names "+
-			"(the strings of the npm linux-arm64 binary, near builtinPluginsInitialized), "+
-			"set them all to false under enabledPlugins in images/agent-claude/managed-settings.json, "+
-			"and update claudeBuiltinPlugins and this constant together",
-			agentbaseline.ClaudeCodeHarnessBuild, claudeBuiltinPluginsMeasuredOn)
-	}
-	path := filepath.Join("..", "..", "..", "images", "agent-claude", "managed-settings.json")
-	body, err := os.ReadFile(path) //nolint:gosec // G304: fixed repository path
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got map[string]any
-	if err := strictjson.Decode(body, &got, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	plugins := map[string]any{}
-	for _, name := range claudeBuiltinPlugins {
-		plugins[name+"@builtin"] = false
-	}
-	want := map[string]any{
-		"autoUpdates":    false,
-		"env":            map[string]any{"DISABLE_AUTOUPDATER": "1"},
-		"enabledPlugins": plugins,
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("%s = %v, want %v", path, got, want)
 	}
 }
 

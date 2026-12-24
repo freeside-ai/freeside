@@ -11,7 +11,7 @@
 # through this script, so the step list here is the authoritative
 # definition of "the standard lint, build, and test checks" for a
 # component; the per-component README documents operator tools that
-# are not checks (installers, image builds, live runs).
+# are not checks (installers, live runs).
 #
 # Components and steps (`--list` prints the same table):
 #   daemon       build test vet lint
@@ -318,7 +318,7 @@ PROG=$(basename "$0")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 APP_MACVERIFY=${APP_MACVERIFY:-}
-SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-freeside-update.sh:37 test-check.sh:33 test-check-agent-image.sh:32 test-dev-instance.sh:24 test-mac-release.sh:20 test-mac-release-build.sh:18 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
+SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-freeside-update.sh:37 test-check.sh:33 test-dev-instance.sh:24 test-mac-release.sh:20 test-mac-release-build.sh:18 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
 scripts_suite_shard=''
 scripts_suite_selected=()
 
@@ -449,9 +449,6 @@ use_pinned_tool() {
 
 daemon_build() {
   in_dir "$ROOT/daemon" go build ./...
-  # The exporter and commit-plan validator must stay static cross-compilable
-  # binaries for their container images (#73 acceptance 4, #988); a creeping
-  # cgo dependency fails here instead of at image-build time.
   in_dir "$ROOT/daemon" env CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
     go build -o /dev/null ./cmd/freeside-export
   in_dir "$ROOT/daemon" env CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \

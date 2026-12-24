@@ -9,5 +9,3 @@ app/CommentTools/.build/
 # Xcode derived data from the install scripts and dev-instance.sh
 # (app/.gitignore DerivedData/)
 app/DerivedData/
-# Exporter binary the image build cross-compiles (images/exporter/.gitignore)
-images/exporter/freeside-export
