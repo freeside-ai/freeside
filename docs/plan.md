@@ -982,10 +982,9 @@ lifts a pause.
 An update drains the daemon before it replaces the build: the daemon keeps
 accepting submissions and starts no new launch. Handover is the default local
 update model (revision 180, revising revisions 116, 162, and 174; writer
-handover and `/update-drain/status/v3` shipped in #5028; review handover and
-interruptible daemon-side work are tracked in #5029, not built yet, so until
-#5029 merges the shipped build waits for cordoned reviews and daemon-side work,
-as `daemon/README.md`, Drain For An Update, describes). Under handover, a local update hands eligible running cordoned writers and
+handover and `/update-drain/status/v3` shipped in #5028, and review handover
+and interruptible daemon-side work shipped in #5029, as `daemon/README.md`,
+Drain For An Update, describes). Under handover, a local update hands eligible running cordoned writers and
 eligible cordoned reviews on the daemon's host over to the replacement build
 under their existing per-run supervisors whenever both builds can exchange the
 versioned records and controls those runs need, rather than waiting for them
@@ -8065,9 +8064,9 @@ stop rules (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain):
    and skip to step 5.
 3. Drain, or force behind a separate confirmation. An operator or system stop
    stays in force throughout. Under revision 180 (revising revisions 116, 162,
-   and 174; tracked in #5028 and #5029, not built yet; today's build still
-   requires matching launcher build and stage intent format for cordoned
-   writers and waits for all other work), compatible running cordoned writers
+   and 174; writer handover shipped in #5028, review handover and interruptible
+   daemon-side work shipped in #5029; janitor pre-swap quiesce remains tracked
+   in #5027), compatible running cordoned writers
    and eligible cordoned reviews continue through the local swap,
    interruptible daemon-side work exits promptly to repeat or resume on the
    new build, and the swap waits only for launches that cannot hand over
@@ -8316,16 +8315,15 @@ scopes are not the Workflow settings layers of Section
   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
   Execution Hosts; revisions 137, 159, and 173).
   The installer drains through the daemon before it swaps the bundle. Under
-  revision 180 (revising revisions 116, 162, and 174; tracked in #5028 and
-  #5029, not built yet), local updates hand compatible running cordoned
+  revision 180 (revising revisions 116, 162, and 174; writer handover shipped
+  in #5028 and review handover and interruptible work shipped in #5029), local
+  updates hand compatible running cordoned
   writers and eligible cordoned reviews over to the replacement build and exit
   interruptible daemon-side work promptly, waiting only for launches that
   cannot hand over (including incompatible, uncordoned, and
   mismatched-launcher remote launches), non-interruptible leases, and janitor
   pre-swap quiesce (Section [5.2](#52-the-daemon-and-its-supervisor), Update
-  drain, and GitHub App Agent Identity below; until #5028 and #5029 merge, the
-  shipped build keeps only cordoned writer launches when both launcher build
-  and stage intent format match).
+  drain, and GitHub App Agent Identity below).
   The installed app's `daemon start|stop|status` command is the
   second, and it is the operator's, or a delegated proof session's (next
   rule). No procedure names it for a script: since #2080 a deputy run

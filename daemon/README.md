@@ -3043,14 +3043,29 @@ blockers still running by kind. The `-status` forms also name each blocker
   credential-integrity probes. A held run shows an `update_drain` hold, and
   unattended operation reports an `update_drain` stop. Submissions are
   still accepted and wait.
-- **Work already admitted runs to its end.** An attempt recorded before the
-  drain still starts, and a review that holds its slot is still collected:
-  publication passes keep running while one does, since only a pass frees
-  that slot.
-- **Ready needs the drain and nothing running.** The store's kinds and the
-  daemon's in-process work (verification jobs, image builds, probes, and
+- **Work already admitted vs. interruptible daemon-side work.** An attempt
+  recorded before the drain still starts. A drain request or forced drain
+  interrupts in-flight daemon-side verification jobs, host checks, check
+  cleanup, cordon CLI adoption proofs and confirmations, model discovery, and
+  credential-integrity probes so they drop their blockers immediately and
+  repeat cleanly on the new build (or after `-cancel`) without recording
+  failures, fallbacks, or integrity findings; interrupted verification and
+  host checks request cordon cancellation and leave any `check-*` directory
+  and open check admission for `Settle` or `releaseEndedCordonedChecks`
+  recovery. In-flight publication runs finish the GitHub call they are in and
+  stop before their next step so durable §5.9 intents resume without
+  duplicating branches or PRs. Under a drain, a publication pass starts only
+  when an unkept held review exists, taking the target's keep-reviews answer
+  from the latest `/update-drain/status/v3` poll for that drain (with no v3
+  poll, passes run for any held review so v1, v2, and plain-readiness clients
+  still drain by waiting). Active `credential_lease` holds still block
+  `ready: true`.
+- **Ready needs the drain and nothing unkept running.** The store's kinds and
+  the daemon's in-process work (verification jobs, image builds, probes, and
   publication passes) all count; with no drain in force the read is never
-  ready.
+  ready. After `ready: true`, daemon shutdown detaches from cordon
+  supervisors without waiting for kept reviews or interrupted checks still
+  ending, keeping teardown within launchd's 60-second exit timeout.
 - **The new build lifts it.** At start, before its first launch, a daemon
   whose executable digest differs from the build that requested the drain
   records the lift and clears the `update_drain` holds. On an uncheckpointed
@@ -3070,19 +3085,22 @@ blockers still running by kind. The `-status` forms also name each blocker
   the drain. An operator stop is a separate gate and survives the lift.
 - **It needs a running daemon.** On a database no daemon holds it refuses
   without opening the store: there is nothing to drain.
-- **`-force` cancels the running writers.** It records a forced drain
-  (over a plain drain, one more row; over a forced one, none), then cancels
-  every root implementation invocation that has no terminal yet. Other
-  work, such as remediation rounds, reviews, and verification, still runs
-  to its end. An admitted attempt that had not started when the force ran
-  starts anyway; a repeat `-force` cancels it.
+- **`-force` cancels the running writers and interrupts daemon-side waits.**
+  It records a forced drain (over a plain drain, one more row; over a forced
+  one, none), interrupts daemon-side verification, host checks, check cleanup,
+  probes, and between-step publication runs, and cancels every root
+  implementation invocation that has no terminal yet. Remediation rounds and
+  kept cordoned reviews continue under their own rules. An admitted attempt
+  that had not started when the force ran starts anyway; a repeat `-force`
+  cancels it.
 - **`-status -update-target` asks for an update to this binary.** It sends
   the running daemon this binary's handover capabilities on
   `/update-drain/status/v3`: `target_launcher_build` and the list of record
-  formats this binary writes and reads (`cordon.HandoverFormats()` plus
-  `stage.IntentFormatName`, decoded allowing unknown members and ignoring
-  unknown format names so later units can extend it without a new route).
-  When every format the running daemon lists is satisfied (for
+  formats this binary writes and reads (`cordon.HandoverFormats()`,
+  `stage.IntentFormatName`, and `reviewstore.JournalFormatName`, decoded
+  allowing unknown members and ignoring unknown format names so later units
+  can extend it without a new route).
+  When every writer format the running daemon lists is satisfied (for
   run-to-daemon formats, the target reads at least the running daemon's
   full readable range; for
   daemon-to-supervisor markers such as `cancel.json` and inbox messages,
@@ -3091,20 +3109,36 @@ blockers still running by kind. The `-status` forms also name each blocker
   and adds `cordoned_launches_kept`, their count; when
   `target_launcher_build` is also non-empty and matches the running
   daemon's own, it keeps non-terminal `cordoned_host_process` executions
-  on remote execution hosts too. Any missing or incompatible format keeps
-  0. Against an older daemon without `v3` (404 or 405), `-update-target`
+  on remote execution hosts too. Reviews are judged apart from writers: when
+  the target keeps cordoned writers on the daemon host and also satisfies
+  `freeside.review.journal` under the same `run_to_daemon` rule, the read
+  leaves out launched, unended cordoned reviews on `domain.DaemonHostID`
+  (Claude, Codex, and Antigravity) and reports their count in
+  `cordoned_reviews_kept`; a target that omits `freeside.review.journal` or
+  names an incompatible version still keeps writers and counts every review
+  as a `review_launch` blocker. Every review vendor stamps its launch-time
+  configuration digest in the format-5 supervisor record, attributes
+  collected results to that digest, and discards answers from a different or
+  missing configuration as transient failures; detaching at shutdown
+  (`cordon.ErrDetached`) writes no outcome, and a review finishing while a
+  drain is in force keeps its run directory and unready outcome so a failed
+  swap and database rollback recovers it without replay. Any missing or
+  incompatible writer format keeps 0 writers and 0 reviews. Against an older
+  daemon without `v3` (404 or 405), `-update-target`
   falls back to `/update-drain/status/v2`, which sends `main.launcherBuild`
   and `stage.IntentFormat` and keeps cordoned launches on all hosts only
   when both non-empty stamps match; against a daemon without `v2`, it falls
   back to `/update-drain/status` (which keeps 0) and then `/update-drain`.
   `-update-target` is valid only with `-status`. The installer passes it;
   `GET /restart-readiness`, plain `-status`, and the execution pause keep
-  counting every launch. When to bump intent or cordon record versions:
-  `internal/exec/stage/doc.go` (Intent Format) and
-  `internal/cordon/doc.go`. Rationale:
+  counting every launch and every review. When to bump intent, review
+  journal, or cordon record versions:
+  `internal/exec/stage/doc.go` (Intent Format), `internal/reviewstore/doc.go`,
+  and `internal/cordon/doc.go`. Rationale:
   `devlog/2026-12-11-0941-cordoned-runs-outlive-update.md`,
-  `devlog/2026-12-17-0823-intent-format-stamp.md`, and
-  `devlog/2026-12-24-1705-versioned-writer-handover.md`.
+  `devlog/2026-12-17-0823-intent-format-stamp.md`,
+  `devlog/2026-12-24-1705-versioned-writer-handover.md`, and
+  `devlog/2026-12-24-1521-review-handover-and-short-drain.md`.
 - **Both `-status` forms name what blocks.** They read the local control
   route `/update-drain/status`, or `/update-drain/status/v3` (falling back
   to `v2` then `/update-drain/status` on 404/405) with `-update-target`,
