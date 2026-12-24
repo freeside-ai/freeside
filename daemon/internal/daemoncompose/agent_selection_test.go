@@ -397,10 +397,6 @@ func TestAdapterProofLaunchesNothingOnceCanceled(t *testing.T) {
 
 func TestAnAdapterProofHoldsOnlyTheLaunchesItsRowFailsToCover(t *testing.T) {
 	t.Parallel()
-	adapter, err := agentbaseline.ClaudeWardAdapter()
-	if err != nil {
-		t.Fatal(err)
-	}
 	review := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
 		domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)
 	writer := domain.NewLaunchCapabilitySet(append(slices.Clone(review), domain.LaunchCapMutationTools)...)
@@ -416,6 +412,11 @@ func TestAnAdapterProofHoldsOnlyTheLaunchesItsRowFailsToCover(t *testing.T) {
 		"a complete review without mutation": {proof: cordonedReviewProof, seen: []domain.LaunchCapabilitySet{review}, wantStands: true},
 		"a review without severance": {
 			proof: cordonedReviewProof, seen: []domain.LaunchCapabilitySet{without(review, domain.LaunchCapContextSeverance)},
+			wantHeld: "held_launches=[review]",
+		},
+		"a complete Codex review": {proof: cordonedCodexReviewProof.proof, seen: []domain.LaunchCapabilitySet{review}, wantStands: true},
+		"a Codex review whose finding omits the file": {
+			proof: cordonedCodexReviewProof.proof, seen: []domain.LaunchCapabilitySet{without(review, domain.LaunchCapReadTools)},
 			wantHeld: "held_launches=[review]",
 		},
 		"a writer without mutation": {
@@ -435,10 +436,14 @@ func TestAnAdapterProofHoldsOnlyTheLaunchesItsRowFailsToCover(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			adapter, err := tc.proof.adapter()
+			if err != nil {
+				t.Fatal(err)
+			}
 			candidates := make([]engine.RoleAgent, len(tc.seen))
 			for i := range candidates {
 				candidates[i] = engine.RoleAgent{Adapter: adapter}
-				candidates[i].Enrollment.ID = domain.ClientEnrollmentID(fmt.Sprintf("claude-%d/claude_code", i))
+				candidates[i].Enrollment.ID = domain.ClientEnrollmentID(fmt.Sprintf("agent-%d/client", i))
 				candidates[i].Generation.EnrollmentID = candidates[i].Enrollment.ID
 			}
 			var logs strings.Builder
@@ -458,7 +463,7 @@ func TestAnAdapterProofHoldsOnlyTheLaunchesItsRowFailsToCover(t *testing.T) {
 			if held != (tc.wantHeld != "") || !strings.Contains(logs.String(), tc.wantHeld) {
 				t.Fatalf("logs claim a hold %t, want %q:\n%s", held, tc.wantHeld, logs.String())
 			}
-			scope := fmt.Sprintf("runner_class=%s launch=%s vendor=claude", tc.proof.Class, tc.proof.launchName())
+			scope := fmt.Sprintf("runner_class=%s launch=%s vendor=%s", tc.proof.Class, tc.proof.launchName(), adapter.Vendor)
 			for line := range strings.Lines(logs.String()) {
 				if !strings.Contains(line, scope) {
 					t.Fatalf("log record %q doesn't name %q", line, scope)
