@@ -295,8 +295,9 @@ translate agent jargon or search for the conclusion.
 
 Run standard checks from the repo root with
 `bash scripts/check.sh <component> [step...]`; `--list` lists components and
-steps, and `daemon test -- <go test argument>...` runs selected daemon
-packages. Its step table is authoritative. Read its header for tool overrides
+steps, `daemon test -- <go test argument>...` runs selected daemon packages,
+and `scripts [step...] -- <suite>...` runs selected script regression
+suites. Its step table is authoritative. Read its header for tool overrides
 and opt-in live suites. CI uses the same script except daemon lint, which
 uses golangci-lint-action at the same pinned version.
 `.github/workflows/pull-request.yml` has no path filter: it calls reusable
@@ -341,6 +342,15 @@ with `bash scripts/check.sh daemon test -- ./internal/<package>/...`, not a
 bare `go test`, which skips the run limit, git change, and decoy and may not
 reuse their cached results. Run the full `bash scripts/check.sh daemon` once
 before push. Detail: `daemon/README.md` (Local Test Runs on a Shared Machine).
+
+While iterating on a `scripts/` change, run only the affected regression
+suites with `bash scripts/check.sh scripts suites -- <suite>...`. Before
+pushing a narrow `scripts/` change, run
+`bash scripts/check.sh scripts -- <suite>...` so all fast checks and the
+affected suites pass locally; CI (`scripts-ci.yml`) still runs every suite
+across its three shards on every pull request. Run the full
+`bash scripts/check.sh scripts` locally when changing `scripts/check.sh` or
+shared helpers that span suites.
 
 When a hosted Mac check is `cancelled` with no steps or log, GitHub never
 assigned it a runner. On an unapproved PR, run
@@ -1102,8 +1112,11 @@ and lint and formatting are clean.
   handoff, the checked tip's SHA named in the handoff report (see
   Integration ordering and merge-result audit)
 - `bash scripts/check.sh <component>` passes for every component in scope;
-  for `scripts/` that includes its regression suites and the vocabulary
-  check
+  for a narrow `scripts/` change,
+  `bash scripts/check.sh scripts -- <suite>...` (all fast checks plus the
+  affected regression suites) satisfies the local bar while CI runs every
+  suite, and full `bash scripts/check.sh scripts` remains required when
+  changing `scripts/check.sh` or shared helpers that span suites
 - Decision note written or updated when the work hits a Decision notes
   trigger or the mandatory-note list; most work needs none
 
