@@ -1951,6 +1951,197 @@ for shard in 0/3 4/3 3 a/3 1/0 01/3 1/3/1 ''; do
   fi
 done
 
+target_root=$TMP/target-root
+target_bin=$TMP/target-bin
+target_record=$TMP/target-record
+mkdir -p "$target_root/scripts" "$target_root/app/scripts" "$target_root/.githooks" "$target_bin"
+cp "$CHECK" "$target_root/scripts/check.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$target_root/app/scripts/noop.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$target_root/.githooks/noop"
+for check_name in vocabulary tier-a-paths skill-mirrors credential-literals; do
+  cat >"$target_root/scripts/check-$check_name.sh" <<'STUB'
+#!/usr/bin/env bash
+name=${BASH_SOURCE[0]##*/}
+name=${name#check-}
+printf '%s\n' "${name%.sh}" >>"$TARGET_RECORD"
+STUB
+done
+for suite_name in test-alpha.sh test-beta.sh test-gamma.sh; do
+  cat >"$target_root/scripts/$suite_name" <<'STUB'
+#!/usr/bin/env bash
+printf 'suite:%s\n' "${BASH_SOURCE[0]##*/}" >>"$TARGET_RECORD"
+STUB
+done
+cat >"$target_root/scripts/test-fail.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'suite:test-fail.sh\n' >>"$TARGET_RECORD"
+exit 3
+STUB
+cat >"$target_bin/shellcheck" <<'STUB'
+#!/usr/bin/env bash
+printf 'shellcheck\n' >>"$TARGET_RECORD"
+STUB
+cat >"$target_bin/python3" <<'STUB'
+#!/usr/bin/env bash
+printf 'python3:%s\n' "$1" >>"$TARGET_RECORD"
+STUB
+cat >"$target_bin/go" <<'STUB'
+#!/usr/bin/env bash
+printf 'go:%s\n' "$*" >>"$TARGET_RECORD"
+STUB
+chmod +x "$target_bin/shellcheck" "$target_bin/python3" "$target_bin/go"
+
+run_target_check() {
+  local env_args=() cmd_env=() shellcheck_override=$target_bin/shellcheck
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    if [ "$1" = --no-shellcheck ]; then
+      shellcheck_override=''
+    else
+      env_args+=("$1")
+    fi
+    shift
+  done
+  if [ "$#" -gt 0 ] && [ "$1" = -- ]; then
+    shift
+  fi
+  cmd_env=(env -u SHELLCHECK "TARGET_RECORD=$target_record" "PATH=$target_bin:$PATH")
+  if [ -n "$shellcheck_override" ]; then
+    cmd_env+=("SHELLCHECK=$shellcheck_override")
+  fi
+  if [ "${#env_args[@]}" -gt 0 ]; then
+    cmd_env+=("${env_args[@]}")
+  fi
+  : >"$target_record"
+  set +e
+  OUT=$("${cmd_env[@]}" bash "$target_root/scripts/check.sh" "$@" 2>&1)
+  RC=$?
+  set -e
+}
+
+assert_no_step_ran() {
+  case $OUT in
+    *'== '*) report_failure "a step started before usage error" ;;
+    *) pass=$((pass + 1)) ;;
+  esac
+}
+
+assert_target_record() {
+  local expected=$1 actual
+  actual=$(cat "$target_record")
+  if [ "$actual" = "$expected" ]; then
+    pass=$((pass + 1))
+  else
+    OUT="expected:"$'\n'"$expected"$'\n'"actual:"$'\n'"$actual"
+    report_failure "unexpected target record"
+  fi
+}
+
+begin_case "scripts suites -- normalizes, preserves order, and deduplicates suites"
+run_target_check -- scripts suites -- \
+  scripts/test-gamma.sh ./scripts/test-alpha.sh test-gamma.sh test-beta.sh ./scripts/test-alpha.sh
+assert_rc 0
+assert_contains 'PASS: scripts suites -- test-gamma.sh test-alpha.sh test-beta.sh'
+case $OUT in
+  *'(suites shard'*) report_failure "targeted PASS line names a shard" ;;
+  *) pass=$((pass + 1)) ;;
+esac
+assert_target_record $'suite:test-gamma.sh\nsuite:test-alpha.sh\nsuite:test-beta.sh'
+
+begin_case "scripts -- runs all 10 steps with suites filtered to named suites"
+run_target_check -- scripts -- scripts/test-beta.sh
+assert_rc 0
+assert_contains '== scripts syntax'
+assert_contains 'PASS: scripts syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors test-guards trackercollect -- test-beta.sh'
+assert_target_record $'shellcheck\nsuite:test-beta.sh\nvocabulary\ntier-a-paths\nskill-mirrors\ncredential-literals\npython3:scripts/check-recipe-selectors.py\npython3:scripts/check-test-guards.py\ngo:-C scripts/trackercollect build ./...\ngo:-C scripts/trackercollect test ./...\ngo:-C scripts/trackercollect vet ./...'
+
+begin_case "scripts <step...> -- runs only named steps and named suites"
+run_target_check -- scripts syntax suites -- ./scripts/test-gamma.sh test-alpha.sh
+assert_rc 0
+assert_contains '== scripts syntax'
+assert_contains 'PASS: scripts syntax suites -- test-gamma.sh test-alpha.sh'
+assert_target_record $'suite:test-gamma.sh\nsuite:test-alpha.sh'
+
+begin_case "failing targeted suite propagates exit code, stops early, and omits PASS"
+run_target_check -- scripts suites -- test-alpha.sh test-fail.sh test-beta.sh
+assert_rc 3
+case $OUT in
+  *'PASS:'*) report_failure "failing targeted run printed PASS" ;;
+  *) pass=$((pass + 1)) ;;
+esac
+assert_target_record $'suite:test-alpha.sh\nsuite:test-fail.sh'
+
+begin_case "empty -- after scripts is a usage error before any step or tool runs"
+run_target_check --no-shellcheck -- scripts --
+assert_rc 2
+assert_contains "'--' after 'scripts' must precede at least one suite"
+assert_no_step_ran
+assert_target_record ''
+run_target_check --no-shellcheck -- scripts suites --
+assert_rc 2
+assert_contains "'--' after 'scripts' must precede at least one suite"
+assert_no_step_ran
+assert_target_record ''
+run_target_check --no-shellcheck -- scripts syntax suites --
+assert_rc 2
+assert_contains "'--' after 'scripts' must precede at least one suite"
+assert_no_step_ran
+assert_target_record ''
+
+begin_case "scripts -- without suites step is a usage error before any step or tool runs"
+run_target_check --no-shellcheck -- scripts syntax -- test-alpha.sh
+assert_rc 2
+assert_contains "'--' for scripts requires the 'suites' step"
+assert_no_step_ran
+assert_target_record ''
+run_target_check --no-shellcheck -- scripts shellcheck -- test-alpha.sh
+assert_rc 2
+assert_contains "'--' for scripts requires the 'suites' step"
+assert_no_step_ran
+assert_target_record ''
+
+begin_case "unknown or invalid scripts suite after -- is a usage error before any step or tool runs"
+mkdir -p "$target_root/scripts/test-dir.sh"
+for bad_suite in \
+    test-nope.sh \
+    test-ALPHA.sh \
+    scripts/check.sh \
+    check.sh \
+    ../scripts/test-alpha.sh \
+    scripts/scripts/test-alpha.sh \
+    ./test-alpha.sh \
+    --changed \
+    '' \
+    test-dir.sh; do
+  run_target_check --no-shellcheck -- scripts -- "$bad_suite"
+  assert_rc 2
+  assert_contains "unknown scripts suite '$bad_suite' (expected scripts/test-*.sh)"
+  assert_no_step_ran
+  assert_target_record ''
+done
+rmdir "$target_root/scripts/test-dir.sh"
+run_target_check --no-shellcheck -- scripts suites -- test-alpha.sh test-nope.sh
+assert_rc 2
+assert_contains "unknown scripts suite 'test-nope.sh' (expected scripts/test-*.sh)"
+assert_no_step_ran
+assert_target_record ''
+run_target_check --no-shellcheck -- scripts -- -- test-alpha.sh
+assert_rc 2
+assert_contains "unknown scripts suite '--' (expected scripts/test-*.sh)"
+assert_no_step_ran
+assert_target_record ''
+
+begin_case "SCRIPTS_SUITE_SHARD combined with scripts -- is a usage error before any step or tool runs"
+run_target_check --no-shellcheck SCRIPTS_SUITE_SHARD=1/3 -- scripts suites -- test-alpha.sh
+assert_rc 2
+assert_contains "SCRIPTS_SUITE_SHARD cannot be combined with '--' suite selection"
+assert_no_step_ran
+assert_target_record ''
+run_target_check --no-shellcheck SCRIPTS_SUITE_SHARD=1/3 -- scripts -- test-alpha.sh
+assert_rc 2
+assert_contains "SCRIPTS_SUITE_SHARD cannot be combined with '--' suite selection"
+assert_no_step_ran
+assert_target_record ''
+
 echo "assertions: $pass passed, $fail failed"
 if [ "$fail" -ne 0 ]; then
   exit 1

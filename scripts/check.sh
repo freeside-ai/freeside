@@ -3,6 +3,7 @@
 #
 # Usage: check.sh <component> [step...]
 #        check.sh daemon test -- <go test argument>...
+#        check.sh scripts [step...] -- <suite>...
 #        check.sh --list
 #
 # Runs the named steps for one component, in the order given, or every
@@ -236,6 +237,15 @@
 #                        timing only skews the balance. A shard runs its
 #                        suites in name order, and the PASS line names the
 #                        shard so a shard's pass never reads as a full run.
+#   Arguments after `scripts [step...] --` select specific scripts/test-*.sh
+#   suites for the `suites` step, accepting test-<name>.sh,
+#   scripts/test-<name>.sh, or ./scripts/test-<name>.sh, preserving given
+#   order and deduplicating repeats. `suites` must be among the selected
+#   steps (including the default full step list of `scripts -- <suite>...`),
+#   at least one suite must follow `--`, every argument must name an
+#   existing scripts/test-*.sh file, and SCRIPTS_SUITE_SHARD cannot be
+#   combined with `--`. The PASS line names the normalized basenames after
+#   `--` so a targeted run never reads as a full one.
 #
 # Convergence runs:
 #   CONVERGENCE_ALL_TESTS  non-empty runs every Swift test suite in the
@@ -298,8 +308,10 @@
 #      of a pinned tool the steps need could be found
 #   2  usage error: unknown component or step, malformed daemon test limit,
 #      partition count, sandbox setting, or Go cache limit, a malformed
-#      SCRIPTS_SUITE_SHARD, or a misplaced `--` (anywhere but after
-#      `daemon test`, with nothing after it, or in a shard run)
+#      SCRIPTS_SUITE_SHARD, an unknown or invalid scripts suite, or a
+#      misplaced `--` (anywhere but after `daemon test` or `scripts [step...]`,
+#      with nothing after it, without `suites` among selected `scripts` steps,
+#      or in a shard run)
 set -euo pipefail
 
 PROG=$(basename "$0")
@@ -308,6 +320,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 APP_MACVERIFY=${APP_MACVERIFY:-}
 SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-freeside-update.sh:37 test-check.sh:33 test-check-agent-image.sh:32 test-dev-instance.sh:24 test-mac-release.sh:20 test-mac-release-build.sh:18 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
 scripts_suite_shard=''
+scripts_suite_selected=()
 
 COMPONENTS='daemon app api scripts convergence docs'
 steps_for() { # <component>; prints the component's steps in default order
@@ -323,7 +336,7 @@ steps_for() { # <component>; prints the component's steps in default order
 }
 
 usage() {
-  echo "usage: $PROG <component> [step...] | $PROG daemon test -- <go test argument>... | $PROG --list" >&2
+  echo "usage: $PROG <component> [step...] | $PROG daemon test -- <go test argument>... | $PROG scripts [step...] -- <suite>... | $PROG --list" >&2
   exit 2
 }
 
@@ -1174,8 +1187,50 @@ scripts_suite_shard_members() { # <i/n>; prints shard i's suite names in name or
     ' |
     LC_ALL=C sort
 }
+scripts_suite_resolve_args() {
+  local raw name t found existing seen
+  scripts_suite_selected=()
+  for raw in "$@"; do
+    case $raw in
+      ./scripts/*) name=${raw#./scripts/} ;;
+      scripts/*) name=${raw#scripts/} ;;
+      *) name=$raw ;;
+    esac
+    found=0
+    if [[ $name =~ ^test-[^/]+\.sh$ ]]; then
+      for t in "$ROOT"/scripts/test-*.sh; do
+        if [ -f "$t" ] && [ "${t##*/}" = "$name" ]; then
+          found=1
+          break
+        fi
+      done
+    fi
+    if [ "$found" -eq 0 ]; then
+      echo "$PROG: unknown scripts suite '$raw' (expected scripts/test-*.sh)" >&2
+      exit 2
+    fi
+    seen=0
+    if [ "${#scripts_suite_selected[@]}" -gt 0 ]; then
+      for existing in "${scripts_suite_selected[@]}"; do
+        if [ "$existing" = "$name" ]; then
+          seen=1
+          break
+        fi
+      done
+    fi
+    if [ "$seen" -eq 0 ]; then
+      scripts_suite_selected+=("$name")
+    fi
+  done
+}
 scripts_suites() {
   local t name names
+  if [ "${#scripts_suite_selected[@]}" -gt 0 ]; then
+    for name in "${scripts_suite_selected[@]}"; do
+      run bash "$ROOT/scripts/$name"
+    done
+    return
+  fi
   if [ -z "$scripts_suite_shard" ]; then
     for t in "$ROOT"/scripts/test-*.sh; do run bash "$t"; done
     return
@@ -1232,18 +1287,39 @@ if ! all_steps=$(steps_for "$component"); then
   echo "$PROG: unknown component '$component' (one of: $COMPONENTS)" >&2
   exit 2
 fi
-# Everything after the first `--` passes to go test verbatim, so it is split
-# off before the step names are read.
 daemon_test_args=()
+scripts_suite_args=()
 for ((i = 1; i <= $#; i++)); do
   if [ "${!i}" = -- ]; then
-    daemon_test_args=("${@:i+1}")
-    set -- "${@:1:i-1}"
-    if [ "$component" != daemon ] || [ "$#" -ne 1 ] || [ "$1" != test ] ||
-        [ "${#daemon_test_args[@]}" -eq 0 ]; then
-      echo "$PROG: '--' must follow 'daemon test' as its only step and precede at least one go test argument" >&2
-      exit 2
+    extra_args=()
+    if [ "$i" -lt "$#" ]; then
+      extra_args=("${@:i+1}")
     fi
+    if [ "$i" -gt 1 ]; then
+      set -- "${@:1:i-1}"
+    else
+      set --
+    fi
+    case $component in
+      daemon)
+        if [ "$#" -ne 1 ] || [ "$1" != test ] || [ "${#extra_args[@]}" -eq 0 ]; then
+          echo "$PROG: '--' must follow 'daemon test' as its only step and precede at least one go test argument" >&2
+          exit 2
+        fi
+        daemon_test_args=("${extra_args[@]}")
+        ;;
+      scripts)
+        if [ "${#extra_args[@]}" -eq 0 ]; then
+          echo "$PROG: '--' after 'scripts' must precede at least one suite" >&2
+          exit 2
+        fi
+        scripts_suite_args=("${extra_args[@]}")
+        ;;
+      *)
+        echo "$PROG: '--' must follow 'daemon test' or 'scripts [step...]'" >&2
+        exit 2
+        ;;
+    esac
     break
   fi
 done
@@ -1275,10 +1351,25 @@ if [ "$component" = daemon ]; then
   esac
   daemon_trim_go_cache
 fi
-if [ "$component" = scripts ] && [ -n "${SCRIPTS_SUITE_SHARD+x}" ]; then
+if [ "$component" = scripts ]; then
+  scripts_has_suites=0
   case " $* " in
-    *' suites '*) scripts_suite_read_shard ;;
+    *' suites '*) scripts_has_suites=1 ;;
   esac
+  if [ "$scripts_has_suites" -eq 1 ] && [ -n "${SCRIPTS_SUITE_SHARD+x}" ]; then
+    scripts_suite_read_shard
+  fi
+  if [ "${#scripts_suite_args[@]}" -gt 0 ]; then
+    if [ "$scripts_has_suites" -eq 0 ]; then
+      echo "$PROG: '--' for scripts requires the 'suites' step" >&2
+      exit 2
+    fi
+    if [ -n "$scripts_suite_shard" ]; then
+      echo "$PROG: SCRIPTS_SUITE_SHARD cannot be combined with '--' suite selection" >&2
+      exit 2
+    fi
+    scripts_suite_resolve_args "${scripts_suite_args[@]}"
+  fi
 fi
 case "$component $* " in
   scripts*' shellcheck '*) use_pinned_tool shellcheck SHELLCHECK ;;
@@ -1291,8 +1382,10 @@ for step in "$@"; do
 done
 if [ -n "$scripts_suite_shard" ]; then
   echo "PASS: $component ${*} (suites shard $scripts_suite_shard)"
-elif [ "${#daemon_test_args[@]}" -eq 0 ]; then
-  echo "PASS: $component ${*}"
-else
+elif [ "${#scripts_suite_selected[@]}" -gt 0 ]; then
+  echo "PASS: $component ${*} -- ${scripts_suite_selected[*]}"
+elif [ "${#daemon_test_args[@]}" -gt 0 ]; then
   echo "PASS: $component ${*} -- ${daemon_test_args[*]}"
+else
+  echo "PASS: $component ${*}"
 fi
