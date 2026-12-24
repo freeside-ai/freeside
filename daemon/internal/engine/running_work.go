@@ -39,13 +39,14 @@ type runningWorkEntry struct {
 }
 
 type RunningWork struct {
-	drainMu     sync.Mutex
-	mu          sync.Mutex
-	next        uint64
-	inFlight    map[uint64]runningWorkEntry
-	interrupted bool
-	interruptCh chan struct{}
-	keepReviews bool
+	drainMu        sync.Mutex
+	mu             sync.Mutex
+	next           uint64
+	inFlight       map[uint64]runningWorkEntry
+	interrupted    bool
+	interruptEpoch uint64
+	interruptCh    chan struct{}
+	keepReviews    bool
 }
 
 func (r *RunningWork) WithDrainLock(fn func() error) error {
@@ -141,6 +142,7 @@ func (r *RunningWork) Interrupt() {
 			delete(r.inFlight, key)
 		}
 	}
+	r.interruptEpoch++
 	if !r.interrupted {
 		r.interrupted = true
 		if r.interruptCh != nil {
@@ -174,6 +176,15 @@ func (r *RunningWork) Interrupted() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.interrupted
+}
+
+func (r *RunningWork) InterruptEpoch() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.interruptEpoch
 }
 
 func (r *RunningWork) InterruptSignal() <-chan struct{} {

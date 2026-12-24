@@ -15,12 +15,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
@@ -1299,4 +1301,62 @@ func TestCordonedReviewFinishedUnderDrainDiscardedWhenNewBuildChangesDigest(t *t
 	if h.cordon.run(cordonedReviewRunID(id)) != nil {
 		t.Fatal("discarded review run directory was not released after new build inspected it")
 	}
+}
+
+func TestShutdownReturnsWithoutWaitingForKeptReviewOrInterruptedCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+		id := domain.InvocationID("review-shutdown-kept")
+		req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+		if err := h.source.RequestReview(ctx, id, req); err != nil {
+			t.Fatal(err)
+		}
+		h.AwaitReady(t, id)
+		runID := cordonedReviewRunID(id)
+
+		running := engine.NewRunningWork()
+		checkCtx, endCheck := running.BeginInterruptible(ctx, domain.RestartBlockerVerificationJob, engine.OperationWork("slow-check"))
+		defer endCheck()
+		checkDetached := make(chan struct{})
+		checkExited := make(chan struct{})
+		go func() {
+			defer close(checkExited)
+			<-checkCtx.Done()
+			select {
+			case <-time.After(120 * time.Second):
+			case <-checkDetached:
+			}
+		}()
+
+		drainStart := time.Now()
+		running.Interrupt()
+		if elapsed := time.Since(drainStart); elapsed >= 5*time.Second {
+			t.Fatalf("readiness took %v, want < 5s", elapsed)
+		}
+		if got := running.Counts(); len(got) != 0 {
+			t.Fatalf("running counts after drain interrupt = %v, want empty", got)
+		}
+
+		shutdownStart := time.Now()
+		h.view.detach()
+		close(checkDetached)
+		synctest.Wait()
+		<-checkExited
+		if h.source.isRunning(id) {
+			t.Fatal("kept review goroutine did not exit immediately on backend detach")
+		}
+		if elapsed := time.Since(shutdownStart); elapsed >= 60*time.Second {
+			t.Fatalf("shutdown took %v, want < 60s", elapsed)
+		}
+		if _, _, err := h.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
+			t.Fatalf("shutdown wrote an outcome for the kept review: %v", err)
+		}
+		select {
+		case <-h.cordon.run(runID).ended:
+			t.Fatal("shutdown canceled the kept review")
+		default:
+		}
+	})
 }

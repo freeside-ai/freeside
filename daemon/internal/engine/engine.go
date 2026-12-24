@@ -363,6 +363,7 @@ func (e *Engine) reconcileProductionPublications(ctx context.Context, wait bool)
 	if e.productionPublication == nil {
 		return ReconcileResult{}, errors.New("production publication workflow is not configured")
 	}
+	startEpoch := e.running.InterruptEpoch()
 	end, run, err := e.beginPublicationPass(ctx)
 	if err != nil {
 		return ReconcileResult{}, err
@@ -383,7 +384,7 @@ func (e *Engine) reconcileProductionPublications(ctx context.Context, wait bool)
 	if err := e.productionPublication.observeClosedWorkflows(ctx); err != nil {
 		return ReconcileResult{}, err
 	}
-	publication, err := e.productionPublication.reconcile(ctx, wait)
+	publication, err := e.productionPublication.reconcileAtEpoch(ctx, wait, startEpoch)
 	result := ReconcileResult{
 		RunTransitions:            publication.feedbackTransitions,
 		ResultsAccepted:           publication.accepted,

@@ -1157,6 +1157,9 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		return productionTaskOutcome{}, err
 	}
 	if task.Successor.HandsOffInPlace() {
+		if w.running.Interrupted() {
+			return productionTaskOutcome{}, nil
+		}
 		if _, outcome, err := w.reconcileHandoff(
 			ctx, task, binding, checkout, checkoutDir, checkpoint); err != nil || outcome != nil {
 			if outcome == nil {
@@ -1165,6 +1168,9 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 			return *outcome, err
 		}
 		if task.Successor.ReworksCheckFailure() {
+			if w.running.Interrupted() {
+				return productionTaskOutcome{}, nil
+			}
 			return w.remediateCheckFailure(ctx, task, binding.checksOnly(), checkoutDir)
 		}
 		readiness, _, err = w.withPublishedHandoff(ctx, task, binding, readiness)
@@ -1173,6 +1179,9 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 	}
 	if err != nil {
 		return productionTaskOutcome{}, err
+	}
+	if w.running.Interrupted() {
+		return productionTaskOutcome{}, nil
 	}
 	yieldHistory, err := w.reviewYieldHistory(ctx, task.RunID)
 	if err != nil {
@@ -1187,6 +1196,9 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 	if !readyExists {
 		if err := persistReadiness(ctx); err != nil {
 			return productionTaskOutcome{}, err
+		}
+		if w.running.Interrupted() {
+			return productionTaskOutcome{}, nil
 		}
 		ready, err := w.readyItem(ctx, task, binding.checksOnly(), checkpoint, published, readiness, yieldHistory)
 		if err != nil {
