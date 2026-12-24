@@ -1030,3 +1030,111 @@ func TestACodexFallbackNeedsTheEarlierBuildsApproval(t *testing.T) {
 		t.Fatal("the saved pin moved")
 	}
 }
+
+func TestDrainInterruptsCordonAdoptionProofAndConfirmationWithoutFailure(t *testing.T) {
+	t.Parallel()
+	t.Run("proof interrupted ends deferred within five seconds", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			h := newAdoptionHost(t, domain.AgentVendorClaude)
+			h.install(domain.AgentVendorClaude, "second", "signed 2.1.4")
+
+			started := make(chan struct{})
+			canceled := make(chan struct{})
+			release := make(chan struct{})
+			h.worker.tools.prove = func(ctx context.Context, _ domain.CordonSettings, _ cordon.RetainedCLI) (domain.Digest, error) {
+				close(started)
+				<-ctx.Done()
+				close(canceled)
+				select {
+				case <-time.After(10 * time.Second):
+				case <-release:
+				}
+				return "", ctx.Err()
+			}
+
+			done := make(chan struct{})
+			go func() {
+				h.step()
+				close(done)
+			}()
+			<-started
+			if counts := h.worker.work.Counts(); counts[domain.RestartBlockerProbe] != 1 {
+				t.Fatalf("counts during adoption proof = %v, want 1 probe", counts)
+			}
+
+			start := time.Now()
+			h.worker.work.Interrupt()
+			<-canceled
+			if elapsed := time.Since(start); elapsed >= 5*time.Second {
+				t.Fatalf("readiness took %v after drain interrupt, want < 5s", elapsed)
+			}
+			if counts := h.worker.work.Counts(); len(counts) != 0 {
+				t.Fatalf("counts immediately after interrupt = %v, want empty", counts)
+			}
+			close(release)
+			<-done
+			h.requireEnd(domain.CordonAdoptionDeferred, domain.CordonAdoptionOtherControl)
+		})
+	})
+
+	t.Run("confirmation interrupted skips fallback and repeats cleanly", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			h := newAdoptionHost(t, domain.AgentVendorClaude)
+			h.install(domain.AgentVendorClaude, "second", "signed 2.1.4")
+			h.step()
+			if !h.step() {
+				t.Fatal("the proved build wasn't saved")
+			}
+			committed := h.requireEnd(domain.CordonAdoptionCommitted, "")
+			h.restart()
+			h.now = h.now.Add(cordonAdoptionConfirmFor + time.Minute)
+
+			started := make(chan struct{})
+			canceled := make(chan struct{})
+			release := make(chan struct{})
+			h.worker.tools.confirm = func(ctx context.Context, _ time.Time) (bool, error) {
+				close(started)
+				<-ctx.Done()
+				close(canceled)
+				select {
+				case <-time.After(10 * time.Second):
+				case <-release:
+				}
+				return false, ctx.Err()
+			}
+
+			done := make(chan bool, 1)
+			go func() {
+				done <- h.step()
+			}()
+			<-started
+			start := time.Now()
+			h.worker.work.Interrupt()
+			<-canceled
+			if elapsed := time.Since(start); elapsed >= 5*time.Second {
+				t.Fatalf("readiness took %v after drain interrupt, want < 5s", elapsed)
+			}
+			if counts := h.worker.work.Counts(); len(counts) != 0 {
+				t.Fatalf("counts immediately after interrupt = %v, want empty", counts)
+			}
+			close(release)
+			if restart := <-done; restart {
+				t.Fatal("interrupted confirmation triggered fallback restart")
+			}
+			if h.saved().Pin(domain.AgentVendorClaude) != committed.Proposed() {
+				t.Fatal("interrupted confirmation moved the saved pin")
+			}
+			h.requireEnd(domain.CordonAdoptionCommitted, "")
+
+			h.worker.work.ClearInterrupt()
+			h.now = h.now.Add(cordonAdoptionConfirmEvery + time.Second)
+			h.worker.tools.confirm = func(context.Context, time.Time) (bool, error) { return true, nil }
+			if h.step() {
+				t.Fatal("confirmation requested restart after proving")
+			}
+			h.requireEnd(domain.CordonAdoptionServing, "")
+		})
+	})
+}

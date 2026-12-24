@@ -12,6 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -105,8 +106,9 @@ func ProbeUnlessDraining(
 	if probe == nil {
 		return nil, func() {}, nil
 	}
-	end, err := running.BeginUnlessDraining(ctx, st, domain.RestartBlockerProbe, engine.OperationWork("credential-integrity-probe"))
-	if store.NewWorkClosed(err) {
+	probeCtx, end, err := running.BeginInterruptibleUnlessDraining(
+		ctx, st, domain.RestartBlockerProbe, engine.OperationWork("credential-integrity-probe"))
+	if store.NewWorkClosed(err) || errors.Is(err, engine.ErrWorkInterrupted) {
 		if logger != nil {
 			logger.Info("credential-integrity probe skipped while an update drain or an execution pause is in force")
 		}
@@ -115,5 +117,19 @@ func ProbeUnlessDraining(
 	if err != nil {
 		return nil, nil, err
 	}
-	return probe, end, nil
+	wrapped := CredentialIntegrityProbe(func(callCtx context.Context) ([]operations.CredentialIntegrityOutcome, error) {
+		runCtx, stop := context.WithCancelCause(probeCtx)
+		stopParent := context.AfterFunc(callCtx, func() { stop(context.Cause(callCtx)) })
+		defer stopParent()
+		defer stop(nil)
+		outcomes, err := probe(runCtx)
+		if errors.Is(context.Cause(probeCtx), engine.ErrWorkInterrupted) {
+			if logger != nil {
+				logger.Info("credential-integrity probe interrupted by update drain; skipped")
+			}
+			return nil, engine.ErrWorkInterrupted
+		}
+		return outcomes, err
+	})
+	return wrapped, end, nil
 }

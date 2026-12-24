@@ -22,7 +22,7 @@ import (
 
 func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
 	t.Parallel()
-	if replay := CredentialIntegrityProbe(nil).runOnce(t.Context()); replay != nil {
+	if replay := CredentialIntegrityProbe(nil).RunOnce(t.Context()); replay != nil {
 		t.Error("a nil probe produced a replay, so a pass with no probe would claim it probed")
 	}
 	calls := 0
@@ -34,9 +34,9 @@ func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
 		}
 		return []operations.CredentialIntegrityOutcome{{EnrollmentID: "claude-main/claude_code"}}, nil
 	})
-	first := probe.runOnce(t.Context())
+	first := probe.RunOnce(t.Context())
 	if calls != 1 {
-		t.Fatalf("runOnce observed %d times, want once before it returns", calls)
+		t.Fatalf("RunOnce observed %d times, want once before it returns", calls)
 	}
 	for range 2 {
 		outcomes, err := first(t.Context())
@@ -44,7 +44,7 @@ func TestCredentialIntegrityProbeRunOnce(t *testing.T) {
 			t.Fatalf("replay = %+v, %v after %d observations, want the first result and no new observation", outcomes, err, calls)
 		}
 	}
-	second := probe.runOnce(t.Context())
+	second := probe.RunOnce(t.Context())
 	if _, err := second(t.Context()); !errors.Is(err, failure) || calls != 2 {
 		t.Errorf("second pass = %v after %d observations, want a fresh observation's own error", err, calls)
 	}
