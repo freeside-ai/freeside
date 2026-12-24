@@ -372,7 +372,8 @@ unchanged.
 
 The socket answers as soon as the daemon serves, which is before its start-up
 checks finish (What Runs While The Start-Up Checks Run). Until they do,
-`execution status`, `drain -status`, and the update readiness read answer;
+`execution status`, `execution monitor`, `drain -status`, and the update
+readiness read answer;
 every other command is told that the checks are still running, and changes
 nothing.
 
