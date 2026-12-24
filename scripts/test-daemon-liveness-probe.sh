@@ -2,19 +2,18 @@
 # test-daemon-liveness-probe.sh — regression suite for daemon-liveness-probe.sh.
 #
 # Runs the probe under a synthetic HOME with stand-ins for curl, launchctl,
-# and the clock (`date +%s`) first on PATH, so it uses no network and never
-# touches a real LaunchAgent. The curl stand-in answers health polls from a
-# control file, records every ntfy send, and logs every argument list it
-# receives. The suite checks the unreachable alarm, its recovery notice, and
-# re-arm; the crash-loop alarm, its window, and re-arm; that a malformed
-# health body fails the poll; that a failed send is retried, a crash-loop
-# notice even once its window thins; that a non-private or symlinked config
-# is refused; that the probe is executable; that the topic and token reach
-# curl only on standard input and appear in no output, log, or argument; and
-# that install and uninstall write and reverse the plist and launchctl calls,
-# and that a failed unload keeps the agent's files.
+# sleep, freesided, and the clock (`date +%s`), so it uses no network, asks no
+# real daemon, and never touches a real LaunchAgent. The curl stand-in answers
+# health polls from a control file, records every ntfy send, and logs every
+# argument list it receives. The launchctl stand-in keeps one marker per
+# loaded label, and `tick` runs each loaded job from its installed plist, as
+# launchd would. The suite covers the unreachable and crash-loop alarms; the
+# execution, startup, update, review, and coverage alarms behind a health
+# check that stays good; the two jobs watching each other; unusable state; delivery, retry, and
+# recovery; config and state refusal; secrecy of the topic, the token, and
+# what freesided prints; and install, upgrade, partial failure, and uninstall.
 # The probe runs under /bin/bash, which is Bash 3.2 on macOS, as the
-# LaunchAgent runs it.
+# LaunchAgents run it.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -49,6 +48,11 @@ done
 if ((send)); then
   cat >>"$STANDIN/curl-config"
   code=$(cat "$STANDIN/ntfy-code")
+  if [[ -s "$STANDIN/ntfy-queue" ]]; then
+    code=$(head -n 1 "$STANDIN/ntfy-queue")
+    tail -n +2 "$STANDIN/ntfy-queue" >"$STANDIN/ntfy-queue.next"
+    mv "$STANDIN/ntfy-queue.next" "$STANDIN/ntfy-queue"
+  fi
   [[ "$code" != down ]] || exit 7
   [[ "$code" != 2?? ]] || printf '%s\n' "$message" >>"$STANDIN/sent"
   printf '%s' "$code"
@@ -63,41 +67,72 @@ cat >"$BIN/date" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$*" == +%s ]]; then cat "$STANDIN/now"; else exec /bin/date "$@"; fi
 EOF
+cat >"$BIN/sleep" <<'EOF'
+#!/usr/bin/env bash
+exec /bin/sleep 0.01
+EOF
 cat >"$BIN/launchctl" <<'EOF'
 #!/usr/bin/env bash
-# launchctl stand-in: fails the next N bootstraps, N from launchctl-fail,
-# and every bootout while launchctl-bootout-fail exists. launchctl-loaded
-# marks the job loaded; print and bootout of an absent job fail as
-# launchctl does.
 printf '%s\n' "$*" >>"$STANDIN/launchctl-log"
+label=${2##*/}
+[[ "$1" != bootstrap ]] || label=$(basename "$3" .plist)
+mkdir -p "$STANDIN/loaded"
 case $1 in
 bootstrap)
-  if [[ -s "$STANDIN/launchctl-fail" ]]; then
+  if [[ -s "$STANDIN/launchctl-fail" && "$label" == "$(cat "$STANDIN/launchctl-fail-label")" ]]; then
     n=$(cat "$STANDIN/launchctl-fail")
     if ((n > 0)); then
       echo $((n - 1)) >"$STANDIN/launchctl-fail"
       exit 5
     fi
   fi
-  touch "$STANDIN/launchctl-loaded"
+  touch "$STANDIN/loaded/$label"
   ;;
 bootout)
   [[ ! -e "$STANDIN/launchctl-bootout-fail" ]] || exit 5
-  [[ -e "$STANDIN/launchctl-loaded" ]] || exit 3
-  rm -f "$STANDIN/launchctl-loaded"
+  [[ -e "$STANDIN/loaded/$label" ]] || exit 3
+  rm -f "$STANDIN/loaded/$label"
   ;;
-print) [[ -e "$STANDIN/launchctl-loaded" ]] || exit 113 ;;
+print) [[ -e "$STANDIN/loaded/$label" ]] || exit 113 ;;
 esac
 EOF
-chmod +x "$BIN/curl" "$BIN/date" "$BIN/launchctl"
+chmod +x "$BIN/curl" "$BIN/date" "$BIN/launchctl" "$BIN/sleep"
+
+write_freesided() {
+  mkdir -p "${1%/*}"
+  cat >"$1" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STANDIN/freesided-args"
+echo "DIAGNOSTICSECRET on stderr" >&2
+answer=$(cat "$STANDIN/execution")
+case $answer in
+hang) exec /bin/sleep 30 ;;
+fail) echo "DIAGNOSTICSECRET"; exit 1 ;;
+esac
+printf '%s\n' "$answer"
+EOF
+  chmod 755 "$1"
+}
+
+LEAKS=''
+: >"$TMP/all-output"
+check_leaks() {
+  local found
+  [[ -d "$TMP/standin" ]] || return 0
+  found=$(find "$HOME_DIR" "$TMP/standin" "$TMP/all-output" -type f ! -name config ! -name curl-config \
+    ! -name execution ! -name freesided -exec grep -l -e SECRET {} + || true)
+  LEAKS=$LEAKS$found
+}
 
 # reset: a fresh home and stand-in state; writes a valid prod config holding
 # the extra lines given.
 reset() {
+  check_leaks
   rm -rf "$HOME_DIR" "$TMP/standin"
   export STANDIN=$TMP/standin
   mkdir -p "$STANDIN"
   PROBE_DIR="$HOME_DIR/Library/Application Support/Freeside Liveness Probe/prod"
+  OBSERVER_DIR="$HOME_DIR/Library/Application Support/Freeside Liveness Observer/prod"
   mkdir -p "$PROBE_DIR"
   (
     umask 077
@@ -105,7 +140,11 @@ reset() {
     for line in "$@"; do printf '%s\n' "$line" >>"$PROBE_DIR/config"; done
   )
   echo 200 >"$STANDIN/ntfy-code"
+  FREESIDED=$HOME_DIR/Applications/Freeside.app/Contents/Resources/freesided
+  write_freesided "$FREESIDED"
+  execution_is available available
   : >"$STANDIN/sent"
+  : >"$STANDIN/freesided-args"
   : >"$STANDIN/curl-args"
   : >"$STANDIN/curl-config"
   echo 1000000 >"$STANDIN/now"
@@ -115,13 +154,15 @@ reset() {
 up() { printf '200\n{"status":"ok","contract_digest":"d","version":"v","started_at":"%s"}\n' "$1" >"$STANDIN/health"; }
 down() { echo down >"$STANDIN/health"; }
 raw() { printf '%s\n%s\n' "$1" "$2" >"$STANDIN/health"; }
+execution_is() { echo "freeside-execution-monitor-v1 $1 $2" >"$STANDIN/execution"; }
+execution_answers() { printf '%s\n' "$1" >"$STANDIN/execution"; }
 advance_clock() { echo $(($(cat "$STANDIN/now") + $1)) >"$STANDIN/now"; }
 
 # probe <args...>: runs the probe; sets RC and OUT, and keeps every output
 # for the leak check.
 probe() {
   set +e
-  OUT=$(HOME=$HOME_DIR PATH="$BIN:$PATH" /bin/bash "$SCRIPT" "$@" 2>&1)
+  OUT=$(HOME=$HOME_DIR PATH="$BIN:$PATH" LC_ALL=en_US.UTF-8 /bin/bash "$SCRIPT" "$@" 2>&1)
   RC=$?
   set -e
   printf '%s\n' "$OUT" >>"$TMP/all-output"
@@ -132,6 +173,43 @@ poll() {
   advance_clock 60
   probe check
 }
+
+polls() {
+  local n=$1
+  while ((n > 0)); do
+    poll
+    n=$((n - 1))
+  done
+}
+
+PROBE_LABEL=ai.freeside.liveness-probe
+OBSERVER_LABEL=ai.freeside.liveness-observer
+
+run_job() {
+  local plist="$HOME_DIR/Library/LaunchAgents/$1.plist" argument
+  local arguments=()
+  [[ -e "$STANDIN/loaded/$1" ]] || return 0
+  while IFS= read -r argument; do arguments+=("$argument"); done \
+    < <(sed -n 's|^\t\t<string>\(.*\)</string>$|\1|p' "$plist")
+  set +e
+  OUT=$(HOME=$HOME_DIR PATH="$BIN:$PATH" "${arguments[@]}" 2>&1)
+  RC=$?
+  set -e
+  printf '%s\n' "$OUT" >>"$TMP/all-output"
+}
+
+ticks() {
+  local n=$1
+  while ((n > 0)); do
+    advance_clock 60
+    run_job "$PROBE_LABEL"
+    run_job "$OBSERVER_LABEL"
+    n=$((n - 1))
+  done
+}
+
+lose_job() { rm -f "$STANDIN/loaded/$1"; }
+restore_job() { touch "$STANDIN/loaded/$1"; }
 
 sent() { wc -l <"$STANDIN/sent" | tr -d ' '; }
 last_sent() { tail -n 1 "$STANDIN/sent"; }
@@ -416,14 +494,8 @@ expect "a failed test notice exits 1" eq "$RC" 1
 echo "case: the topic and token reach curl only on standard input"
 expect "the stand-in received the topic on stdin" has "$(cat "$STANDIN/curl-config")" "url = \"$TOPIC_URL\""
 expect "and the token as a header" has "$(cat "$STANDIN/curl-config")" "header = \"Authorization: Bearer $TOKEN\""
-leaks=0
-for f in "$TMP/all-output" "$STANDIN/curl-args" "$STANDIN/sent"; do
-  if grep -q -e SECRETTOPIC -e SECRETTOKEN "$f"; then leaks=1; fi
-done
-if find "$HOME_DIR" -type f -exec grep -l -e SECRETTOPIC -e SECRETTOKEN {} + | grep -v '/config$' | grep -q .; then
-  leaks=1
-fi
-expect "neither appears in output, curl arguments, notices, or probe files" eq "$leaks" 0
+check_leaks
+expect "neither appears in output, curl arguments, notices, or probe files" eq "$LEAKS" ""
 
 echo "case: install writes the plist and loads it; uninstall reverses both"
 reset poll_interval=45
@@ -468,15 +540,448 @@ expect "a retried uninstall succeeds" eq "$RC" 0
 expect "and removes the plist" test ! -e "$PLIST"
 
 echo "case: install retries a bootstrap refused during teardown"
+refuse_bootstraps() {
+  echo "$1" >"$STANDIN/launchctl-fail"
+  echo "$2" >"$STANDIN/launchctl-fail-label"
+}
 reset
-echo 1 >"$STANDIN/launchctl-fail"
+refuse_bootstraps 1 "$PROBE_LABEL"
 probe install
 expect "one refusal is retried" eq "$RC" 0
-expect "bootstrap ran twice" eq "$(grep -c '^bootstrap' "$STANDIN/launchctl-log")" 2
+expect "bootstrap ran twice" eq "$(grep -c "^bootstrap.*/$PROBE_LABEL.plist" "$STANDIN/launchctl-log")" 2
 reset
-echo 3 >"$STANDIN/launchctl-fail"
+refuse_bootstraps 3 "$PROBE_LABEL"
 probe install
 expect "three refusals fail the install" eq "$RC" 1
+
+echo "case: a daemon that answers but cannot execute alarms"
+reset
+polls 2
+execution_is unavailable not_checked
+polls 2
+expect "two unavailable polls send nothing" eq "$(sent)" 0
+poll
+expect "the third sends one notice" eq "$(sent)" 1
+expect "it says execution is unavailable" eq "$(last_sent)" "Freeside prod execution unavailable"
+polls 6
+expect "a lasting outage sends nothing more" eq "$(sent)" 1
+expect "health answered throughout" eq "$(grep -c '^failures=0$' "$PROBE_DIR/state")" 1
+execution_is available available
+polls 3
+expect "recovery sends one notice" eq "$(sent)" 2
+expect "it says execution is available again" eq "$(last_sent)" "Freeside prod execution available again"
+execution_is unavailable not_checked
+polls 3
+expect "a second outage alarms again" eq "$(sent)" 3
+
+echo "case: a blocked required review alarms while execution is available"
+reset
+poll
+execution_is available blocked
+polls 3
+expect "three blocked polls send one notice" eq "$(sent)" 1
+expect "it says the required review is blocked" eq "$(last_sent)" "Freeside prod required review blocked"
+polls 6
+expect "a lasting block sends nothing more" eq "$(sent)" 1
+execution_is available available
+polls 2
+expect "a valid pass sends one recovery notice" eq "$(sent)" 2
+expect "it says review can start again" eq "$(last_sent)" "Freeside prod required review can start again"
+execution_is available blocked
+polls 3
+expect "a second block alarms again" eq "$(sent)" 3
+
+echo "case: a blocked required review alarms beside unknown execution"
+reset
+execution_is unknown available
+polls 3
+expect "unknown execution sends one notice" eq "$(cat "$STANDIN/sent")" "Freeside prod execution checks incomplete"
+execution_is unknown blocked
+polls 3
+expect "a later block sends its own" eq "$(last_sent)" "Freeside prod required review blocked"
+polls 3
+expect "neither repeats" eq "$(sent)" 2
+
+echo "case: deliberate and ordinary states stay quiet"
+for state in 'stopped not_checked' 'stopped blocked' 'stopped unknown' 'available not_checked' 'available available'; do
+  reset
+  execution_is "${state% *}" "${state#* }"
+  polls 5
+  expect "\"$state\" sends nothing" eq "$(sent)" 0
+done
+reset
+execution_is unavailable not_checked
+polls 2
+execution_is available available
+poll
+execution_is unavailable not_checked
+polls 2
+expect "a brief fault sends nothing" eq "$(sent)" 0
+
+echo "case: a start-up and an update each get their own bounded grace"
+for case in 'starting startup 60' 'updating update 720'; do
+  read -r word name interval <<<"$case"
+  reset "poll_interval=$interval"
+  execution_is "$word" not_checked
+  polls 9
+  expect "nine tenths of the $name grace sends nothing" eq "$(sent)" 0
+  poll
+  expect "all of it sends one notice" eq "$(sent)" 1
+  expect "it says the $name is stuck" eq "$(last_sent)" "Freeside prod $name stuck"
+  polls 5
+  expect "a longer $name sends nothing more" eq "$(sent)" 1
+  execution_is available available
+  polls 2
+  expect "its end sends one notice" eq "$(sent)" 2
+  expect "it says the $name finished" eq "$(last_sent)" "Freeside prod $name finished"
+done
+echo "case: only a good answer clears an outage"
+for state in 'stopped not_checked' 'stopped available' 'unavailable available' 'starting not_checked' \
+  'updating blocked' 'unknown not_checked' 'available unknown'; do
+  reset
+  execution_is unavailable blocked
+  polls 3
+  expect "both faults alarm in one poll" eq "$(sent)" 2
+  execution_is "${state% *}" "${state#* }"
+  polls 5
+  expect "\"$state\" never announces that review can start" eq "$(grep -c 'can start again' "$STANDIN/sent")" 0
+  [[ "$state" == 'available unknown' ]] ||
+    expect "\"$state\" never announces that execution is available" eq "$(grep -c 'available again' "$STANDIN/sent")" 0
+done
+reset
+execution_is unavailable not_checked
+polls 3
+down
+polls 4
+expect "a daemon that stops answering adds only its own notice" eq "$(sent)" 2
+up 2026-09-30T10:00:00.123456789Z
+execution_is available available
+polls 2
+expect "each alarm recovers once" eq "$(sent)" 4
+
+echo "case: an unusable answer is unknown coverage, never health"
+PREFIX=freeside-execution-monitor-v1
+for answer in fail hang '' "$PREFIX available" "$PREFIX available available extra" \
+  "$PREFIX fine available" "$PREFIX available fine" 'freeside-execution-monitor-v2 available available' \
+  "x $PREFIX available available" "$PREFIX available available"$'\n'"DIAGNOSTICSECRET" 'DIAGNOSTICSECRET' $'\xff\xfe'; do
+  reset failure_count=1
+  execution_is unavailable not_checked
+  poll
+  execution_answers "$answer"
+  poll
+  expect "answer \"$answer\" alarms" eq "$(last_sent)" "Freeside prod execution checks incomplete"
+  poll
+  expect "answer \"$answer\" clears nothing and repeats nothing" eq "$(sent)" 2
+done
+execution_is available available
+poll
+expect "no poll leaves its scratch file" test -z "$(find "$PROBE_DIR" -name 'body.*')"
+expect "a usable answer recovers coverage" has "$(cat "$STANDIN/sent")" "Freeside prod execution checks complete again"
+reset
+execution_answers fail
+polls 2
+expect "two unusable answers send nothing" eq "$(sent)" 0
+
+echo "case: only a trusted freesided runs"
+reset "freesided_path=$TMP/absent" failure_count=1
+poll
+expect "a missing freesided is unknown coverage" eq "$(last_sent)" "Freeside prod execution checks incomplete"
+write_freesided "$TMP/writable/freesided"
+chmod 775 "$TMP/writable/freesided"
+reset "freesided_path=$TMP/writable/freesided" failure_count=1
+poll
+expect "a group-writable freesided is refused" eq "$(last_sent)" "Freeside prod execution checks incomplete"
+expect "and never runs" test ! -s "$STANDIN/freesided-args"
+ln -sf "$FREESIDED" "$TMP/writable/link"
+reset "freesided_path=$TMP/writable/link" failure_count=1
+poll
+expect "a symlinked freesided never runs" test ! -s "$STANDIN/freesided-args"
+reset freesided_path=freesided
+probe check
+expect "a relative freesided_path is refused" eq "$RC" 2
+reset db_path=freeside.db
+probe check
+expect "a relative db_path is refused" eq "$RC" 2
+reset
+poll
+expect "freesided gets the monitor command and prod's database" eq "$(cat "$STANDIN/freesided-args")" \
+  "execution monitor -db $HOME_DIR/Library/Application Support/Freeside/daemon/freeside.db"
+
+echo "case: a remote health_url is liveness only"
+for url in https://prod.example/health http://127.0.0.1.example/health http://localhost.example:7331/health; do
+  reset "health_url=$url"
+  execution_is unavailable blocked
+  polls 4
+  expect "$url sends nothing" eq "$(sent)" 0
+  expect "$url asks no local daemon" test ! -s "$STANDIN/freesided-args"
+done
+
+echo "case: simultaneous alarms are delivered, retried, and kept apart"
+reset
+execution_is unavailable blocked
+polls 2
+printf '200\ndown\n' >"$STANDIN/ntfy-queue"
+poll
+expect "one accepted and one timed-out notice deliver one" eq "$(cat "$STANDIN/sent")" "Freeside prod execution unavailable"
+expect "the failed delivery exits 1" eq "$RC" 1
+echo 503 >"$STANDIN/ntfy-code"
+poll
+expect "a rejected retry delivers nothing" eq "$(sent)" 1
+echo 200 >"$STANDIN/ntfy-code"
+poll
+expect "the next retry sends only the undelivered one" eq "$(sent)" 2
+expect "as the review notice" eq "$(last_sent)" "Freeside prod required review blocked"
+polls 3
+expect "and nothing repeats" eq "$(sent)" 2
+execution_is available available
+printf '503\n200\n' >"$STANDIN/ntfy-queue"
+polls 3
+expect "each recovery is delivered once" eq "$(sent)" 4
+reset
+echo 503 >"$STANDIN/ntfy-code"
+execution_is unavailable not_checked
+polls 4
+echo 200 >"$STANDIN/ntfy-code"
+execution_is available available
+polls 2
+expect "an outage that ends before delivery sends nothing" eq "$(sent)" 0
+
+echo "case: install sets up two jobs that watch each other"
+reset poll_interval=60
+probe install
+OBSERVER_PLIST=$HOME_DIR/Library/LaunchAgents/$OBSERVER_LABEL.plist
+expect "install exits 0" eq "$RC" 0
+expect "install names what it watches" has "$OUT" "prod watches liveness, execution, and required review"
+expect "the observer has its own plist" test -f "$OBSERVER_PLIST"
+expect "the observer runs its own copy" has "$(cat "$OBSERVER_PLIST")" "<string>$OBSERVER_DIR/daemon-liveness-probe.sh</string>"
+expect "the copy matches the script" cmp -s "$SCRIPT" "$OBSERVER_DIR/daemon-liveness-probe.sh"
+expect "install verifies the observer" has "$(cat "$STANDIN/launchctl-log")" "print gui/$uid/$OBSERVER_LABEL"
+expect "the observer's config holds only the delivery settings" eq "$(cat "$OBSERVER_DIR/config")" \
+  "ntfy_url=$TOPIC_URL"$'\n'"ntfy_token=$TOKEN"
+expect "the observer's config is private" test -z "$(find "$OBSERVER_DIR/config" -perm +077 2>/dev/null || find "$OBSERVER_DIR/config" -perm /077)"
+expect "neither plist holds a secret" eq "$(cat "$OBSERVER_PLIST" "$PLIST" | grep -c SECRET)" 0
+if command -v plutil >/dev/null; then
+  expect "the observer's plist is well-formed" plutil -lint -s "$OBSERVER_PLIST"
+fi
+ticks 12
+expect "two healthy jobs send nothing" eq "$(sent)" 0
+probe notify-test
+expect "notify-test sends through both configs" eq "$(cat "$STANDIN/sent")" \
+  "Freeside prod liveness probe test notice"$'\n'"Freeside prod liveness observer test notice"
+
+echo "case: each job reports the other's end once, and its return once"
+for lost in probe observer; do
+  reset
+  probe install
+  ticks 2
+  lose_job "ai.freeside.liveness-$lost"
+  ticks 5
+  expect "five polls without the $lost send nothing" eq "$(sent)" 0
+  ticks 2
+  expect "the sixth without a new heartbeat sends one notice" eq "$(sent)" 1
+  expect "it names the $lost" eq "$(last_sent)" "Freeside prod liveness $lost not reporting"
+  ticks 8
+  expect "a lasting loss of the $lost sends nothing more" eq "$(sent)" 1
+  restore_job "ai.freeside.liveness-$lost"
+  ticks 3
+  expect "the $lost's return sends one notice" eq "$(sent)" 2
+  expect "it says the $lost reports again" eq "$(last_sent)" "Freeside prod liveness $lost reporting again"
+  lose_job "ai.freeside.liveness-$lost"
+  ticks 7
+  expect "a second loss of the $lost alarms again" eq "$(sent)" 3
+
+  reset
+  probe install
+  lose_job "ai.freeside.liveness-$lost"
+  ticks 5
+  expect "installation gives the $lost its grace" eq "$(sent)" 0
+  ticks 1
+  expect "a $lost that never ran alarms" eq "$(last_sent)" "Freeside prod liveness $lost not reporting"
+done
+
+echo "case: a broken job, state, heartbeat, or clock can't keep the monitor quiet"
+break_probe() {
+  case $1 in
+  "a missing script") rm -f "$PROBE_DIR/daemon-liveness-probe.sh" ;;
+  "a refused config") chmod 644 "$PROBE_DIR/config" ;;
+  "a corrupt state") echo garbage >"$PROBE_DIR/state" ;;
+  "an unwritable directory") chmod 500 "$PROBE_DIR" ;;
+  "a corrupt heartbeat")
+    lose_job "$PROBE_LABEL"
+    echo garbage >"$PROBE_DIR/heartbeat"
+    ;;
+  "an unreadable heartbeat")
+    lose_job "$PROBE_LABEL"
+    rm -f "$PROBE_DIR/heartbeat"
+    mkdir "$PROBE_DIR/heartbeat"
+    ;;
+  "a clock stepped back")
+    lose_job "$PROBE_LABEL"
+    advance_clock -864000
+    ;;
+  "a clock stepped forward")
+    lose_job "$PROBE_LABEL"
+    advance_clock 864000
+    ;;
+  esac
+}
+for fault in "a missing script" "a refused config" "a corrupt state" "an unwritable directory" \
+  "a corrupt heartbeat" "an unreadable heartbeat" "a clock stepped back" "a clock stepped forward"; do
+  reset
+  probe install
+  ticks 1
+  break_probe "$fault"
+  ticks 7
+  chmod 700 "$PROBE_DIR"
+  expect "$fault alarms once" eq "$(cat "$STANDIN/sent")" "Freeside prod liveness probe not reporting"
+done
+reset
+probe install
+ticks 1
+echo garbage >"$OBSERVER_DIR/state"
+ticks 7
+expect "a corrupt observer state alarms" eq "$(cat "$STANDIN/sent")" "Freeside prod liveness observer not reporting"
+probe install
+expect "a reinstall removes the corrupt state" has "$OUT" "removed the unreadable alarm state of $OBSERVER_LABEL"
+ticks 2
+expect "and the observer reports again" eq "$(last_sent)" "Freeside prod liveness observer reporting again"
+reset
+probe install
+ticks 2
+advance_clock -864000
+ticks 3
+advance_clock 1728000
+ticks 3
+expect "a changed clock alone sends nothing" eq "$(sent)" 0
+
+echo "case: a fault that stops both jobs keeping state is still told, once an hour"
+break_states() {
+  case $1 in
+  "two corrupt states") echo garbage | tee "$PROBE_DIR/state" >"$OBSERVER_DIR/state" ;;
+  "two unwritable directories") chmod 500 "$PROBE_DIR" "$OBSERVER_DIR" ;;
+  esac
+}
+for fault in "two corrupt states" "two unwritable directories"; do
+  reset
+  probe install
+  echo 1000700 >"$STANDIN/now"
+  break_states "$fault"
+  ticks 1
+  expect "$fault wait for the hour" eq "$(sent)" 0
+  expect "$fault complete no poll" eq "$RC" 2
+  expect "$fault are logged" has "$OUT" "cannot keep the alarm state"
+  echo 1000740 >"$STANDIN/now"
+  ticks 60
+  expect "$fault are told twice by each job in an hour" eq "$(sort "$STANDIN/sent" | uniq -c | sed 's/^ *//')" \
+    "2 Freeside prod liveness observer cannot keep its state"$'\n'"2 Freeside prod liveness probe cannot keep its state"
+  chmod 700 "$PROBE_DIR" "$OBSERVER_DIR"
+done
+
+echo "case: only a completed scheduled poll counts as a heartbeat"
+reset
+probe install
+lose_job "$PROBE_LABEL"
+poll
+expect "a check run by hand writes no heartbeat" test ! -e "$PROBE_DIR/heartbeat"
+restore_job "$PROBE_LABEL"
+ticks 1
+beat=$(cat "$PROBE_DIR/heartbeat")
+down
+echo 503 >"$STANDIN/ntfy-code"
+ticks 2
+expect "a completed poll writes a new heartbeat" test "$beat" != "$(cat "$PROBE_DIR/heartbeat")"
+beat=$(cat "$PROBE_DIR/heartbeat")
+ticks 1
+expect "a poll that can't deliver its notice writes none" eq "$beat" "$(cat "$PROBE_DIR/heartbeat")"
+probe observe
+expect "the observer runs only as a scheduled job" eq "$RC" 2
+
+echo "case: install upgrades the old single job and repairs a missing script"
+reset
+probe install
+lose_job "$OBSERVER_LABEL"
+rm -rf "$OBSERVER_DIR" "$OBSERVER_PLIST" "$PROBE_DIR/daemon-liveness-probe.sh"
+(
+  umask 077
+  printf 'failures=4\nunreachable=1\nstarted_at=2026-09-30T10:00:00.123456789Z\nchanges=\ncrash_loop=0\ncrash_loop_owed=0\n' >"$PROBE_DIR/state"
+)
+cp "$PROBE_DIR/config" "$TMP/config-before"
+probe install
+expect "the upgrade exits 0" eq "$RC" 0
+expect "both jobs are loaded" eq "$(find "$STANDIN/loaded" -type f | wc -l | tr -d ' ')" 2
+expect "the config is unchanged" cmp -s "$TMP/config-before" "$PROBE_DIR/config"
+ticks 3
+expect "the old job's outage recovers once" eq "$(cat "$STANDIN/sent")" "Freeside prod daemon reachable again"
+
+echo "case: a repeated install keeps private settings and raised alarms"
+execution_is unavailable not_checked
+ticks 3
+expect "the outage alarms" eq "$(sent)" 2
+(umask 077 && printf 'ntfy_url=https://ntfy.example/SECRETTOPICother\n' >"$OBSERVER_DIR/config")
+probe install
+expect "a repeated install exits 0" eq "$RC" 0
+expect "it says the observer's settings differ" has "$OUT" "kept the observer's own ntfy settings"
+expect "and keeps them" eq "$(cat "$OBSERVER_DIR/config")" "ntfy_url=https://ntfy.example/SECRETTOPICother"
+ticks 8
+expect "a raised alarm isn't repeated" eq "$(sent)" 2
+echo stray >>"$OBSERVER_DIR/config"
+: >"$STANDIN/launchctl-log"
+probe install
+expect "an invalid observer config is refused" eq "$RC" 2
+expect "before any job is touched" test ! -s "$STANDIN/launchctl-log"
+
+echo "case: a partial install names what runs, and a rerun repairs it"
+for failed in probe observer; do
+  other=observer
+  [[ "$failed" == probe ]] || other=probe
+  reset
+  refuse_bootstraps 3 "ai.freeside.liveness-$failed"
+  probe install
+  expect "a failed $failed fails the install" eq "$RC" 1
+  expect "it says the $failed isn't loaded" has "$OUT" "ai.freeside.liveness-$failed is NOT loaded"
+  expect "and that the $other is" has "$OUT" "ai.freeside.liveness-$other is loaded"
+  ticks 6
+  expect "the $other reports the missing $failed" eq "$(cat "$STANDIN/sent")" "Freeside prod liveness $failed not reporting"
+  probe install
+  expect "a rerun repairs the $failed" eq "$RC" 0
+  ticks 2
+  expect "and it reports again" eq "$(last_sent)" "Freeside prod liveness $failed reporting again"
+done
+reset
+probe install
+chmod 500 "$HOME_DIR/Library/LaunchAgents"
+probe install
+chmod 700 "$HOME_DIR/Library/LaunchAgents"
+expect "an unwritable LaunchAgents fails the install" eq "$RC" 1
+expect "and leaves the running probe loaded" has "$OUT" "$PROBE_LABEL is loaded"
+expect "and the running observer" has "$OUT" "$OBSERVER_LABEL is loaded"
+expect "with no temporary file left behind" eq "$(find "$PROBE_DIR" "$OBSERVER_DIR" -name '*.??????' | wc -l | tr -d ' ')" 0
+
+echo "case: uninstall removes only its own files, and only once both jobs stop"
+reset
+probe install
+ticks 1
+for dir in "$PROBE_DIR" "$OBSERVER_DIR"; do
+  echo log >"$dir/kept.log"
+  echo other >"$dir/other"
+done
+touch "$HOME_DIR/Library/LaunchAgents/other.plist" "$STANDIN/launchctl-bootout-fail"
+probe uninstall
+expect "a job that stays loaded fails the uninstall" eq "$RC" 1
+expect "and keeps both jobs loaded" eq "$(find "$STANDIN/loaded" -type f | wc -l | tr -d ' ')" 2
+expect "and keeps both scripts" test -f "$PROBE_DIR/daemon-liveness-probe.sh" -a -f "$OBSERVER_DIR/daemon-liveness-probe.sh"
+rm "$STANDIN/launchctl-bootout-fail"
+probe uninstall
+expect "uninstall exits 0" eq "$RC" 0
+expect "only configs, logs, and other files are left" eq \
+  "$(cd "$HOME_DIR/Library" && find "Application Support/Freeside Liveness Probe" "Application Support/Freeside Liveness Observer" LaunchAgents -type f | sort)" \
+  "Application Support/Freeside Liveness Observer/prod/config
+Application Support/Freeside Liveness Observer/prod/kept.log
+Application Support/Freeside Liveness Observer/prod/other
+Application Support/Freeside Liveness Probe/prod/config
+Application Support/Freeside Liveness Probe/prod/kept.log
+Application Support/Freeside Liveness Probe/prod/other
+LaunchAgents/other.plist"
 
 echo "case: the dev tier uses its own label, directory, and port"
 reset
@@ -501,6 +1006,10 @@ probe check --tier staging
 expect "an unknown tier is a usage error" eq "$RC" 2
 probe status
 expect "an unknown command is a usage error" eq "$RC" 2
+
+echo "case: no secret or diagnostic text leaves the private configs"
+check_leaks
+expect "none appeared in any case's output, curl arguments, notices, or files" eq "$LEAKS" ""
 
 echo "case: the probe is executable, as the setup guide runs it"
 expect "the script carries the executable bit" test -x "$SCRIPT"

@@ -263,6 +263,10 @@ lists only the names resolved against it. Entries are relative to
   evaluator joins them: `internal/daemoncompose/project_readiness.go`
   (reads the base ref, fetches the base, and resolves the App bot on the
   publication token).
+- **The operator's independent alerts:**
+  `../scripts/daemon-liveness-probe.sh` (reads the ntfy topic and token,
+  chooses the `freesided` it runs, and unloads its jobs and removes their
+  files on uninstall).
 - **Publication decisions in the engine:**
   `internal/engine/production_publication.go` (replays the import and
   re-gates trust before publishing),

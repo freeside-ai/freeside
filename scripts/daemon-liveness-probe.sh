@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # daemon-liveness-probe.sh — tell the operator over ntfy when the daemon is
-# dead or crash-looping.
+# dead, crash-looping, or unable to do its work, or when this monitor itself
+# stops.
 #
 # Usage: daemon-liveness-probe.sh <check|install|uninstall|notify-test>
 #                                 [--tier prod|dev]
 #
-# The probe runs outside the daemon process (plan §5.2): the daemon's own
-# ntfy channel cannot deliver its own death notice. Each `check` polls the
-# unauthenticated `GET /health` once and exits; a per-user LaunchAgent runs
-# it on a timer, so launchd starts every poll and a poll that crashes loses
-# only that poll.
+# Two per-user LaunchAgents run outside the daemon process (plan §5.2),
+# because the daemon's own ntfy channel cannot deliver its own death notice.
+# The probe (`check`) watches the daemon. The observer (`observe`) watches
+# the probe, and the probe watches the observer, so the operator hears when
+# either one stops. launchd starts every poll of each, so a poll that
+# crashes loses only that poll.
 #
 # Alarms (each fires once, then stays quiet until it re-arms):
 #   unreachable   `failure_count` polls in a row fail. A poll fails unless it
@@ -20,78 +22,131 @@
 #                 `restart_window` seconds, meaning the supervisor keeps
 #                 respawning the daemon. One clean restart is one change and
 #                 raises nothing. Re-arms once no change is left in the window.
+#   execution     the daemon answers but cannot run unattended work:
+#                 `failure_count` polls report no driver, a closed unattended
+#                 gate, a crash-loop hold, or writers that would be refused. An
+#                 operator's pause or stop raises nothing.
+#   startup       start-up checks last `startup_grace` seconds of polls.
+#   update        an update drain or a CLI adoption, which waits for running
+#                 attempts, lasts `update_grace` seconds of polls.
+#   review        `failure_count` polls report that the configured primary
+#                 reviewer has no usable launch, agent, or sign-in, no
+#                 current passing proof of its own adapter, or a daemon host
+#                 whose cordon proof failed. A pass says only that the reviewer
+#                 may start, not that a review will succeed, and clears the
+#                 alarm only while nothing else is known to hold work.
+#   coverage      `failure_count` polls get no usable answer to the four
+#                 checks above.
+#   peer          the other job completes no poll for 3 of its intervals plus
+#                 180 seconds, counted in this job's own polls from its
+#                 install, so a job that never ran alarms too.
+#   state         a job cannot read or save its alarm state, for example on a
+#                 full disk. It cannot remember what it sent, so it sends this
+#                 notice in the first two polls of each clock hour until the
+#                 state works, with no recovery notice, and completes no poll.
+# The execution, startup, update, review, and coverage alarms run only for prod
+# with a loopback health_url. They ask the installed app's `freesided
+# execution monitor`, which reads the running daemon over its control socket
+# and changes nothing. Dev, and a health_url on another host, get the
+# unreachable, crash-loop, and peer alarms alone.
+#
 # An alarm counts as raised or cleared only after ntfy accepts its notice; a
 # failed send is retried on the next poll. A crash-loop notice stays owed
 # until it is delivered, even once the window no longer holds enough
-# changes. An unreachable notice is dropped if the daemon answers again
-# before it is delivered: the operator was never told of the outage, so no
-# "reachable again" follows either. A notice names only the tier and
-# the alarm: no hostname, address, or version.
+# changes. Any other notice is dropped if the fault ends before it is
+# delivered: the operator was never told, so no recovery notice follows
+# either. Only a good answer clears an alarm; a missing one never does. A
+# notice names only the tier and the alarm: no hostname, address, version, or
+# cause. `freesided execution status` and `freesided inspect` give the cause.
 #
 # Operator setup (macOS):
 #   1. Choose an unguessable ntfy topic, for example the output of
 #      `openssl rand -hex 16`, and subscribe to it in an ntfy client on the
 #      phone. The topic is its own capability: anyone who knows it can read
 #      it. It cannot be a device topic from pairing, because the daemon
-#      derives those from a key only it holds.
+#      derives those from a key only it holds. The alarms need no Freeside
+#      app, paired device, or Freeside notification setting.
 #   2. Write the config for the tier, one key=value per line, private to you:
 #        dir="$HOME/Library/Application Support/Freeside Liveness Probe/prod"
 #        mkdir -p "$dir" && chmod 700 "$dir"
 #        (umask 077; printf 'ntfy_url=https://ntfy.sh/<topic>\n' >"$dir/config")
 #      Keys (only these; the file is read, never sourced):
-#        ntfy_url        required; https URL of the topic
-#        ntfy_token      optional; access token for a protected topic
-#        health_url      default http://127.0.0.1:7331/health (prod),
-#                        http://127.0.0.1:7332/health (dev)
-#        poll_interval   seconds between polls, default 60 (read by install)
-#        failure_count   failed polls in a row that alarm, default 3
-#        restart_count   started_at changes that alarm, default 3
-#        restart_window  seconds those changes must fall within, default 600
-#      The probe refuses a config that is not a private (0600) regular file.
-#   3. From the repository root, `scripts/daemon-liveness-probe.sh
-#      notify-test` sends one test notice, so you can confirm the
-#      subscription before relying on it.
-#   4. `scripts/daemon-liveness-probe.sh install` copies this script into
-#      the tier's probe directory, writes
-#      ~/Library/LaunchAgents/<label>.plist, and loads it. Labels:
-#      ai.freeside.liveness-probe (prod), ai.freeside.liveness-probe.dev
-#      (dev). Rerun it after changing poll_interval or updating the
-#      checkout.
-#   5. `scripts/daemon-liveness-probe.sh uninstall` unloads the agent and
-#      removes the plist, the installed copy, and the alarm state. It keeps
-#      config and the log. If launchd cannot unload a loaded agent, it
-#      removes nothing and exits 1.
+#        ntfy_url          required; https URL of the topic
+#        ntfy_token        optional; access token for a protected topic
+#        health_url        default http://127.0.0.1:7331/health (prod),
+#                          http://127.0.0.1:7332/health (dev)
+#        poll_interval     seconds between polls, default 60 (read by install)
+#        failure_count     bad polls that alarm, default 3
+#        restart_count     started_at changes that alarm, default 3
+#        restart_window    seconds those changes must fall within, default 600
+#        startup_grace     seconds start-up checks may take, default 600
+#        update_grace      seconds an update may take, default 7200: a
+#                          60-minute attempt, a 30-minute adoption check, and
+#                          a margin
+#        freesided_path    default Contents/Resources/freesided in
+#                          ~/Applications/Freeside.app, or in
+#                          /Applications/Freeside.app when only that exists
+#        db_path           default ~/Library/Application Support/Freeside/
+#                          daemon/freeside.db
+#      The probe refuses a config that is not a private (0600) regular file,
+#      and runs only a freesided that you or root own and nobody else can
+#      write.
+#   3. From the repository root, `scripts/daemon-liveness-probe.sh install`
+#      copies this script into each job's own directory, writes both plists
+#      in ~/Library/LaunchAgents/, loads both jobs, and checks that launchd
+#      lists them. Labels: ai.freeside.liveness-probe and
+#      ai.freeside.liveness-observer (prod), each with .dev added for dev.
+#      The first install copies ntfy_url and ntfy_token into the observer's
+#      own config, which later installs keep; it takes no other key. Rerun
+#      install to repair either job, and after changing poll_interval or
+#      updating the checkout. Install the app version that has `freesided
+#      execution monitor` first, or the coverage alarm fires. A refused
+#      config, either job's, stops install before it touches a job. If a job
+#      fails, install names it, leaves the other running, and exits 1.
+#   4. `scripts/daemon-liveness-probe.sh notify-test` sends one test notice
+#      through each job's config. Confirm that both arrive.
+#   5. `scripts/daemon-liveness-probe.sh uninstall` unloads both jobs and
+#      removes their plists, installed copies, state, and heartbeats. It
+#      keeps the configs and logs. If launchd cannot unload a loaded job, it
+#      removes nothing and exits 1. Uninstall before installing an older
+#      version of this script, which cannot read this one's state.
 #   To see a real alert safely, give a dev-tier config a health_url on a port
 #   nothing listens on (http://127.0.0.1:9/health) and install it with
 #   --tier dev; the unreachable notice arrives after failure_count polls.
 #
 # Files, per tier, in "~/Library/Application Support/Freeside Liveness
-# Probe/<tier>/", beside the daemon's state roots, never inside them:
-# config, state (the alarm state), probe.log, and the installed script.
+# Probe/<tier>/" and "~/Library/Application Support/Freeside Liveness
+# Observer/<tier>/", beside the daemon's state roots, never inside them:
+# config, state (the alarm state), heartbeat (written when a scheduled poll
+# completes), probe.log or observer.log, and the installed script.
 #
-# Limits: the reference install runs on the daemon's host as a per-user
-# agent, so it stops with the host and at logout, as the daemon does. It
-# cannot report a dead host or a logged-out session. health_url accepts
-# another host for a probe on a second machine, but that setup is not
-# built here. /health carries no operational state, so a stopped or stalled
-# daemon that still answers raises nothing. A refused config or state
-# makes every poll exit 2 and send nothing; the reason is in probe.log.
-# `check` is portable, so cron or a systemd timer can call it; only the
-# LaunchAgent install is built.
+# Limits: the reference install runs on the daemon's host as per-user
+# agents, so both jobs stop with the host and at logout, as the daemon does.
+# They cannot report a dead host, a logged-out session, or both jobs being
+# removed. Neither can report anything while the ntfy service, the network,
+# or the topic's token fails; notices wait for the next poll that gets
+# through. health_url accepts another host for a probe on a second machine,
+# but that setup is not built here. A refused config or state makes every
+# poll of that job exit 2 without a heartbeat, so the other job alarms; the
+# reason is in the log. Two refused configs are silent. `check` is portable, so cron or a systemd timer can
+# call it, but only the LaunchAgents built here watch each other.
 #
 # The ntfy topic URL and token go to curl on standard input (--config -),
 # never as arguments, which every process on the host can read through ps.
 # Neither is ever printed or logged; a failed send is logged by HTTP status
-# alone. curl runs with -q, so ~/.curlrc does not apply.
+# alone. curl runs with -q, so ~/.curlrc does not apply. What freesided
+# prints is matched against its fixed status words and otherwise discarded.
 #
-# Bash 3.2 compatible (macOS /bin/bash, which the LaunchAgent runs).
+# Bash 3.2 compatible (macOS /bin/bash, which the LaunchAgents run).
 #
 # Exit codes:
 #   0  the command finished; for check, the poll ran, whatever the daemon's
 #      state
-#   1  a notice could not be sent, or launchctl failed
+#   1  a notice could not be sent, or a job could not be installed or
+#      unloaded
 #   2  usage or config error
 set -euo pipefail
+export LC_ALL=C
 
 PROG=daemon-liveness-probe
 
@@ -110,6 +165,7 @@ log() { # <message>: one timestamped line on stdout, the agent's log
 }
 
 RFC3339='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})'
+BEAT_PATTERN='[0-9]{1,12}-[0-9]{1,10}-[0-9]{1,5}'
 
 # --- files -------------------------------------------------------------------
 
@@ -159,66 +215,87 @@ read_keys() {
 
 positive_int() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]]; }
 
-# load_config: reads and validates the tier's config into C_* variables.
-load_config() {
-  local port=7331
-  [[ "$TIER" == prod ]] || port=7332
-  C_ntfy_url='' C_ntfy_token='' C_health_url="http://127.0.0.1:$port/health"
-  C_poll_interval=60 C_failure_count=3 C_restart_count=3 C_restart_window=600
-  [[ -e "$CONFIG" || -L "$CONFIG" ]] || die "no config at \"$CONFIG\"; see the setup steps in this script's header"
-  private_file_ok "$CONFIG" || die "refusing config \"$CONFIG\": it must be a private (0600) regular file, not a symlink"
-  read_keys "$CONFIG" C_ ntfy_url ntfy_token health_url poll_interval \
-    failure_count restart_count restart_window || exit 2
-  # The URL and token go into a curl config file inside double quotes, so a
-  # quote, backslash, or whitespace could not be carried safely.
+validate_delivery() {
   [[ "$C_ntfy_url" =~ ^https://[^[:space:]\"\\]+$ ]] || die "config ntfy_url must be an https URL"
   [[ -z "$C_ntfy_token" || "$C_ntfy_token" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || die "config ntfy_token has characters a token cannot carry"
-  [[ "$C_health_url" =~ ^https?://[^[:space:]\"\\]+$ ]] || die "config health_url must be an http or https URL"
-  positive_int "$C_poll_interval" || die "config poll_interval must be a positive integer"
-  positive_int "$C_failure_count" || die "config failure_count must be a positive integer"
-  positive_int "$C_restart_count" || die "config restart_count must be a positive integer"
-  positive_int "$C_restart_window" || die "config restart_window must be a positive integer"
 }
 
-# load_state: reads the alarm state into S_* variables; a missing file is
-# the first poll ever.
+read_config() {
+  [[ -e "$CONFIG" || -L "$CONFIG" ]] || die "no config at \"$CONFIG\"; see the setup steps in this script's header"
+  private_file_ok "$CONFIG" || die "refusing config \"$CONFIG\": it must be a private (0600) regular file, not a symlink"
+  C_ntfy_url='' C_ntfy_token=''
+  read_keys "$CONFIG" C_ ntfy_url ntfy_token "$@" || exit 2
+  validate_delivery
+}
+
+load_config() {
+  local port=7331 app="$HOME/Applications/Freeside.app" key key_value
+  [[ "$TIER" == prod ]] || port=7332
+  [[ -e "$app" || ! -e /Applications/Freeside.app ]] || app=/Applications/Freeside.app
+  C_health_url="http://127.0.0.1:$port/health"
+  C_poll_interval=60 C_failure_count=3 C_restart_count=3 C_restart_window=600
+  C_startup_grace=600 C_update_grace=7200 C_freesided_path="$app/Contents/Resources/freesided"
+  C_db_path="$HOME/Library/Application Support/Freeside/daemon/freeside.db"
+  read_config health_url poll_interval failure_count restart_count \
+    restart_window startup_grace update_grace freesided_path db_path
+  [[ "$C_health_url" =~ ^https?://[^[:space:]\"\\]+$ ]] || die "config health_url must be an http or https URL"
+  for key in poll_interval failure_count restart_count restart_window startup_grace update_grace; do
+    key_value="C_$key"
+    positive_int "${!key_value}" || die "config $key must be a positive integer"
+  done
+  [[ "$C_freesided_path" == /* ]] || die "config freesided_path must be an absolute path"
+  [[ "$C_db_path" == /* ]] || die "config db_path must be an absolute path"
+}
+
+checks_execution() {
+  [[ "$TIER" == prod && "$C_health_url" =~ ^https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(/|$) ]]
+}
+
 load_state() {
-  S_failures=0 S_unreachable=0 S_started_at='' S_changes='' S_crash_loop=0
-  S_crash_loop_owed=0
+  local key name re
+  for key in $STATE_KEYS; do
+    case $key in
+    started_at | changes | peer_beat) printf -v "S_$key" '%s' '' ;;
+    *) printf -v "S_$key" '%s' 0 ;;
+    esac
+  done
   [[ -e "$STATE" || -L "$STATE" ]] || return 0
   private_file_ok "$STATE" || die "refusing state \"$STATE\": it must be a private regular file"
-  read_keys "$STATE" S_ failures unreachable started_at changes crash_loop \
-    crash_loop_owed || exit 2
-  [[ "$S_failures" =~ ^[0-9]{1,9}$ && "$S_unreachable" =~ ^[01]$ &&
-    "$S_crash_loop" =~ ^[01]$ && "$S_crash_loop_owed" =~ ^[01]$ && "$S_changes" =~ ^([0-9]{1,12}( [0-9]{1,12})*)?$ ]] ||
-    die "state \"$STATE\" is invalid; remove it to start over"
-  [[ -z "$S_started_at" || "$S_started_at" =~ ^$RFC3339$ ]] ||
-    die "state \"$STATE\" is invalid; remove it to start over"
+  # shellcheck disable=SC2086
+  read_keys "$STATE" S_ $STATE_KEYS || exit 2
+  for key in $STATE_KEYS; do
+    name="S_$key"
+    case $key in
+    started_at) re="^($RFC3339)?$" ;;
+    changes) re='^([0-9]{1,12}( [0-9]{1,12})*)?$' ;;
+    peer_beat) re="^($BEAT_PATTERN)?$" ;;
+    failures | *_count) re='^[0-9]{1,9}$' ;;
+    *) re='^[01]$' ;;
+    esac
+    [[ "${!name}" =~ $re ]] || die "state \"$STATE\" is invalid; remove it to start over"
+  done
+}
+
+replace_file() {
+  local path=$1 tmp
+  tmp=$(mktemp "$path.XXXXXX") || return 1
+  if cat >"$tmp" && mv -f "$tmp" "$path"; then return 0; fi
+  rm -f -- "$tmp"
+  return 1
 }
 
 save_state() {
-  local tmp
-  tmp=$(mktemp "$PROBE_DIR/state.XXXXXX")
-  printf 'failures=%s\nunreachable=%s\nstarted_at=%s\nchanges=%s\ncrash_loop=%s\ncrash_loop_owed=%s\n' \
-    "$S_failures" "$S_unreachable" "$S_started_at" "$S_changes" "$S_crash_loop" \
-    "$S_crash_loop_owed" >"$tmp"
-  mv -f "$tmp" "$STATE"
+  local key name
+  for key in $STATE_KEYS; do
+    name="S_$key"
+    printf '%s=%s\n' "$key" "${!name}"
+  done | replace_file "$STATE"
 }
 
 # --- the alarm rules ---------------------------------------------------------
 
-# advance <now> <ok:0|1> <started_at>: applies one poll to the S_* state and
-# sets DUE to the notices this poll owes, as space-separated names from
-# unreachable, recovered, and crash_loop. It performs no I/O. The alarm
-# flags are left alone: the caller flips a flag only once its notice is
-# delivered, so an undelivered notice is owed again on the next poll. The
-# crash-loop alarm re-arms without a notice, so advance clears it itself.
-# Whether a crash loop is owed is kept in S_crash_loop_owed rather than
-# recomputed, because the change count can fall below the threshold, as the
-# oldest change leaves the window, before a failed send is retried.
 advance() {
   local now=$1 ok=$2 started_at=$3 t kept='' count=0
-  DUE=''
   if ((ok)); then
     S_failures=0
     if [[ -n "$S_started_at" && "$started_at" != "$S_started_at" ]]; then
@@ -245,7 +322,76 @@ advance() {
     S_crash_loop_owed=1
   fi
   ((S_crash_loop_owed == 0)) || DUE="$DUE crash_loop"
-  DUE=${DUE# }
+}
+
+count_fault() {
+  local name=$1 limit=$2 count="S_$1_count" down="S_$1_down"
+  printf -v "$count" '%s' $((${!count} + 1))
+  ((${!down} == 1 || ${!count} < limit)) || DUE="$DUE $name"
+}
+
+clear_fault() {
+  local down="S_$1_down"
+  forget_fault "$1"
+  ((${!down} == 0)) || DUE="$DUE $1_cleared"
+}
+
+forget_fault() { printf -v "S_$1_count" '%s' 0; }
+
+polls_in() { echo $((($1 + INTERVAL - 1) / INTERVAL)); }
+
+grace_polls() {
+  local polls
+  polls=$(polls_in "$1")
+  echo $((polls < C_failure_count ? C_failure_count : polls))
+}
+
+advance_execution() {
+  local execution=$1 review=$2
+  case $execution in
+  available)
+    clear_fault execution
+    clear_fault startup
+    clear_fault update
+    ;;
+  unavailable)
+    count_fault execution "$C_failure_count"
+    forget_fault startup
+    forget_fault update
+    ;;
+  starting) count_fault startup "$(grace_polls "$C_startup_grace")" ;;
+  updating)
+    forget_fault startup
+    count_fault update "$(grace_polls "$C_update_grace")"
+    ;;
+  stopped)
+    forget_fault execution
+    forget_fault startup
+    forget_fault update
+    ;;
+  esac
+  case $review/$execution in
+  available/available | available/unknown) clear_fault review ;;
+  blocked/available | blocked/unavailable | blocked/unknown) count_fault review "$C_failure_count" ;;
+  available/* | */stopped) forget_fault review ;;
+  esac
+  if [[ "$execution/$review" == stopped/unknown ]]; then
+    forget_fault coverage
+  elif [[ "$execution" == unknown || "$review" == unknown ]]; then
+    count_fault coverage "$C_failure_count"
+  else
+    clear_fault coverage
+  fi
+}
+
+advance_peer() {
+  local beat=$1
+  if [[ -n "$beat" && "$beat" != "$S_peer_beat" ]]; then
+    S_peer_beat=$beat
+    clear_fault peer
+  else
+    count_fault peer "$(polls_in $((3 * INTERVAL + 180)))"
+  fi
 }
 
 # --- I/O ---------------------------------------------------------------------
@@ -282,6 +428,64 @@ poll() {
   POLL_STARTED_AT=${BASH_REMATCH[1]}
 }
 
+trusted_executable() {
+  local path=$1 meta mode owner
+  [[ -f "$path" && ! -L "$path" && -x "$path" ]] || return 1
+  if ! meta=$(stat -c '%a %u' -- "$path" 2>/dev/null); then
+    meta=$(stat -f '%Lp %u' -- "$path" 2>/dev/null) || return 1
+  fi
+  mode=${meta% *}
+  owner=${meta#* }
+  [[ "$mode" =~ ^[0-7]+$ && ("$owner" == 0 || "$owner" == "$(id -u)") ]] || return 1
+  (((8#$mode & 8#022) == 0))
+}
+
+DIAGNOSTIC_TENTHS=150
+
+ask_execution() {
+  local answer_file=$1 pid tenths=0 answer
+  local re='^freeside-execution-monitor-v1 (available|starting|updating|stopped|unavailable|unknown) (available|blocked|not_checked|unknown)$'
+  EXECUTION=unknown REVIEW=unknown ASK_WHY=''
+  if ! trusted_executable "$C_freesided_path"; then
+    ASK_WHY="no trusted freesided"
+    return 0
+  fi
+  "$C_freesided_path" execution monitor -db "$C_db_path" \
+    </dev/null >"$answer_file" 2>/dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((tenths >= DIAGNOSTIC_TENTHS)); then
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      ASK_WHY="no answer in time"
+      return 0
+    fi
+    sleep 0.1
+    tenths=$((tenths + 1))
+  done
+  if ! wait "$pid" 2>/dev/null; then
+    ASK_WHY="freesided refused"
+    return 0
+  fi
+  answer=$(head -c 256 "$answer_file" | tr -d '\0')
+  if ! [[ "$answer" =~ $re ]]; then
+    ASK_WHY="unexpected answer"
+    return 0
+  fi
+  EXECUTION=${BASH_REMATCH[1]} REVIEW=${BASH_REMATCH[2]}
+}
+
+read_beat() {
+  local beat
+  beat=$(head -c 64 "$1" 2>/dev/null | tr -d '\0') || beat=''
+  [[ "$beat" =~ ^$BEAT_PATTERN$ ]] || beat=''
+  printf '%s' "$beat"
+}
+
+write_beat() {
+  printf '%s-%s-%s\n' "$(date +%s)" "$$" "$RANDOM" | replace_file "$HEARTBEAT"
+}
+
 # send <message> <priority>: posts one notice; succeeds only when ntfy
 # answers 2xx. The URL and token reach curl on standard input.
 send() {
@@ -306,7 +510,17 @@ send() {
   fi
 }
 
-# notice <name>: sends the named notice and flips its alarm flag on delivery.
+condition_notice() {
+  local name=$1 fault=$2 cleared=$3
+  if [[ "$name" == *_cleared ]]; then
+    send "Freeside $TIER $cleared" default || return 1
+    printf -v "S_${name%_cleared}_down" '%s' 0
+  else
+    send "Freeside $TIER $fault" high || return 1
+    printf -v "S_${name}_down" '%s' 1
+  fi
+}
+
 notice() {
   case $1 in
   unreachable)
@@ -321,31 +535,83 @@ notice() {
     send "Freeside $TIER daemon crash-looping" high || return 1
     S_crash_loop=1 S_crash_loop_owed=0
     ;;
+  execution*) condition_notice "$1" "execution unavailable" "execution available again" || return 1 ;;
+  startup*) condition_notice "$1" "startup stuck" "startup finished" || return 1 ;;
+  update*) condition_notice "$1" "update stuck" "update finished" || return 1 ;;
+  review*) condition_notice "$1" "required review blocked" "required review can start again" || return 1 ;;
+  coverage*) condition_notice "$1" "execution checks incomplete" "execution checks complete again" || return 1 ;;
+  peer*) condition_notice "$1" "liveness $PEER not reporting" "liveness $PEER reporting again" || return 1 ;;
   esac
   log "sent $1 notice"
 }
 
-cmd_check() {
-  local body_file name failed=0 now
-  load_config
-  load_state
-  body_file=$(mktemp "$PROBE_DIR/body.XXXXXX")
-  poll "$body_file"
-  rm -f "$body_file"
-  ((POLL_OK)) || log "poll failed: $POLL_WHY"
-  now=$(date +%s)
-  advance "$now" "$POLL_OK" "$POLL_STARTED_AT"
+open_state() {
+  if (load_state); then
+    load_state
+    if save_state; then return 0; fi
+  fi
+  log "cannot keep the alarm state"
+  if (($(date +%s) % 3600 < 2 * INTERVAL)); then
+    send "Freeside $TIER liveness $JOB cannot keep its state" high || true
+  fi
+  exit 2
+}
+
+deliver_due() {
+  local name failed=0
+  save_state || return 1
   for name in $DUE; do
-    notice "$name" || failed=1
+    if ! notice "$name" || ! save_state; then failed=1; fi
   done
-  save_state
+  return "$failed"
+}
+
+cmd_check() {
+  use_job probe
+  load_config
+  INTERVAL=${INTERVAL:-$C_poll_interval}
+  open_state
+  DUE=''
+  SCRATCH=$(mktemp "$JOB_DIR/body.XXXXXX")
+  trap 'rm -f -- "$SCRATCH"' EXIT
+  poll "$SCRATCH"
+  if ((POLL_OK)) && checks_execution; then
+    ask_execution "$SCRATCH"
+    [[ -z "$ASK_WHY" ]] || log "execution check failed: $ASK_WHY"
+    [[ "$EXECUTION" == available && ("$REVIEW" == available || "$REVIEW" == not_checked) ]] ||
+      log "execution $EXECUTION, review $REVIEW"
+    advance_execution "$EXECUTION" "$REVIEW"
+  fi
+  ((POLL_OK)) || log "poll failed: $POLL_WHY"
+  advance "$(date +%s)" "$POLL_OK" "$POLL_STARTED_AT"
+  ((SCHEDULED == 0)) || advance_peer "$(read_beat "$PEER_HEARTBEAT")"
+  deliver_due || return 1
+  ((SCHEDULED == 0)) || write_beat
+}
+
+cmd_observe() {
+  local failed=0
+  ((SCHEDULED)) || usage
+  use_job observer
+  read_config
+  open_state
+  DUE=''
+  advance_peer "$(read_beat "$PEER_HEARTBEAT")"
+  deliver_due || failed=1
+  write_beat
   return "$failed"
 }
 
 cmd_notify_test() {
+  use_job probe
   load_config
   send "Freeside $TIER liveness probe test notice" default || return 1
   echo "sent a test notice"
+  use_job observer
+  [[ -e "$CONFIG" || -L "$CONFIG" ]] || return 0
+  read_config
+  send "Freeside $TIER liveness observer test notice" default || return 1
+  echo "sent a test notice through the observer's config"
 }
 
 xml_escape() {
@@ -356,20 +622,24 @@ xml_escape() {
   printf '%s' "$s"
 }
 
-cmd_install() {
-  local installed="$PROBE_DIR/$PROG.sh" plist_dir="$HOME/Library/LaunchAgents"
-  local plist tmp uid attempt
-  load_config
-  command -v launchctl >/dev/null || die "launchctl not found; install is for macOS"
-  plist="$plist_dir/$LABEL.plist"
-  uid=$(id -u)
-  tmp=$(mktemp "$PROBE_DIR/install.XXXXXX")
-  cp -- "$0" "$tmp"
-  chmod 700 "$tmp"
-  mv -f "$tmp" "$installed"
-  mkdir -p "$plist_dir"
-  tmp=$(mktemp "$plist_dir/.$LABEL.XXXXXX")
-  cat >"$tmp" <<EOF
+prepare_observer_config() {
+  local url=$C_ntfy_url token=$C_ntfy_token
+  use_job observer
+  if [[ -e "$CONFIG" || -L "$CONFIG" ]]; then
+    read_config
+    [[ "$C_ntfy_url" == "$url" && "$C_ntfy_token" == "$token" ]] ||
+      echo "kept the observer's own ntfy settings, which differ from the probe's: $CONFIG"
+    return 0
+  fi
+  mkdir -p "$JOB_DIR"
+  {
+    printf 'ntfy_url=%s\n' "$url"
+    [[ -z "$token" ]] || printf 'ntfy_token=%s\n' "$token"
+  } | replace_file "$CONFIG"
+}
+
+job_plist() {
+  cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -379,13 +649,15 @@ cmd_install() {
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>$(xml_escape "$installed")</string>
-		<string>check</string>
+		<string>$(xml_escape "$INSTALLED")</string>
+		<string>$JOB_COMMAND</string>
 		<string>--tier</string>
 		<string>$TIER</string>
+		<string>--interval</string>
+		<string>$INTERVAL</string>
 	</array>
 	<key>StartInterval</key>
-	<integer>$C_poll_interval</integer>
+	<integer>$INTERVAL</integer>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardOutPath</key>
@@ -395,39 +667,115 @@ cmd_install() {
 </dict>
 </plist>
 EOF
-  chmod 644 "$tmp"
-  mv -f "$tmp" "$plist"
-  # A reinstall replaces the loaded job; bootout fails when none is loaded.
-  launchctl bootout "gui/$uid/$LABEL" >/dev/null 2>&1 || true
-  # launchd can refuse the bootstrap (error 5) while the old job is still
-  # being torn down, so a reinstall retries briefly.
-  for attempt in 1 2 3; do
-    launchctl bootstrap "gui/$uid" "$plist" && break
-    if ((attempt == 3)); then
-      echo "$PROG: launchctl bootstrap failed for $LABEL" >&2
-      return 1
-    fi
-    sleep 1
-  done
-  echo "installed $LABEL, polling every ${C_poll_interval}s; log: $LOG"
 }
 
-cmd_uninstall() {
-  local plist="$HOME/Library/LaunchAgents/$LABEL.plist" uid
-  command -v launchctl >/dev/null || die "launchctl not found; uninstall is for macOS"
+place_file() {
+  local tmp=$1 mode=$2 path=$3
+  if chmod "$mode" "$tmp" && mv -f "$tmp" "$path"; then return 0; fi
+  rm -f -- "$tmp"
+  return 1
+}
+
+write_job_files() {
+  local tmp
+  tmp=$(mktemp "$JOB_DIR/install.XXXXXX") || return 1
+  cp -- "$0" "$tmp" || { rm -f -- "$tmp"; return 1; }
+  place_file "$tmp" 700 "$INSTALLED" || return 1
+  mkdir -p "$PLIST_DIR" || return 1
+  tmp=$(mktemp "$PLIST_DIR/.$LABEL.XXXXXX") || return 1
+  job_plist >"$tmp" || { rm -f -- "$tmp"; return 1; }
+  place_file "$tmp" 644 "$PLIST"
+}
+
+restart_peer_count() {
+  if (load_state) >/dev/null 2>&1; then
+    load_state
+    forget_fault peer
+    save_state
+    return
+  fi
+  rm -f -- "$STATE" && echo "removed the unreadable alarm state of $LABEL"
+}
+
+job_loaded() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
+
+reload_job() {
+  local uid attempt
   uid=$(id -u)
-  # bootout also fails when no job is loaded, so a failure counts only while
-  # print still finds the job. Its files are then kept, so launchd never
-  # runs a missing script.
-  if ! launchctl bootout "gui/$uid/$LABEL" >/dev/null 2>&1; then
-    if launchctl print "gui/$uid/$LABEL" >/dev/null 2>&1; then
-      echo "$PROG: launchctl bootout failed for $LABEL; kept its files" >&2
+  launchctl bootout "gui/$uid/$LABEL" >/dev/null 2>&1 || true
+  restart_peer_count || echo "$PROG: could not reset the alarm state of $LABEL" >&2
+  for attempt in 1 2 3; do
+    if launchctl bootstrap "gui/$uid" "$PLIST" && job_loaded; then return 0; fi
+    ((attempt == 3)) || sleep 1
+  done
+  echo "$PROG: launchctl bootstrap failed for $LABEL" >&2
+  return 1
+}
+
+install_job() {
+  if ! write_job_files; then
+    echo "$PROG: could not write the files of $LABEL" >&2
+    return 1
+  fi
+  reload_job || return 1
+  echo "installed $LABEL, polling every ${INTERVAL}s; log: $LOG"
+}
+
+report_jobs() {
+  local job
+  for job in probe observer; do
+    use_job "$job"
+    if job_loaded; then echo "$LABEL is loaded"; else echo "$LABEL is NOT loaded"; fi
+  done
+}
+
+cmd_install() {
+  local job failed=0
+  use_job probe
+  load_config
+  command -v launchctl >/dev/null || die "launchctl not found; install is for macOS"
+  INTERVAL=$C_poll_interval
+  prepare_observer_config
+  for job in probe observer; do
+    use_job "$job"
+    install_job || failed=1
+  done
+  if checks_execution; then
+    echo "$TIER watches liveness, execution, and required review"
+  else
+    echo "$TIER watches liveness only"
+  fi
+  ((failed == 0)) && return 0
+  echo "$PROG: the install is incomplete; fix the cause and rerun it" >&2
+  report_jobs >&2
+  return 1
+}
+
+unload_job() {
+  if ! launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+    if job_loaded; then
+      echo "$PROG: launchctl bootout failed for $LABEL; kept all files" >&2
       return 1
     fi
     echo "$LABEL was not loaded"
   fi
-  rm -f -- "$plist" "$PROBE_DIR/$PROG.sh" "$STATE"
-  echo "uninstalled $LABEL; kept $CONFIG"
+}
+
+cmd_uninstall() {
+  local job
+  command -v launchctl >/dev/null || die "launchctl not found; uninstall is for macOS"
+  for job in observer probe; do
+    use_job "$job"
+    unload_job || {
+      report_jobs >&2
+      return 1
+    }
+  done
+  for job in observer probe; do
+    use_job "$job"
+    rm -f -- "$PLIST" "$INSTALLED" "$STATE" "$HEARTBEAT"
+    echo "uninstalled $LABEL; kept $CONFIG"
+  done
 }
 
 # --- main --------------------------------------------------------------------
@@ -436,11 +784,17 @@ cmd_uninstall() {
 COMMAND=$1
 shift
 TIER=prod
+INTERVAL='' SCHEDULED=0
 while (($# > 0)); do
   case $1 in
   --tier)
     (($# >= 2)) || usage
     TIER=$2
+    shift 2
+    ;;
+  --interval)
+    if (($# < 2)) || ! positive_int "$2"; then usage; fi
+    INTERVAL=$2 SCHEDULED=1
     shift 2
     ;;
   *) usage ;;
@@ -449,16 +803,43 @@ done
 [[ "$TIER" == prod || "$TIER" == dev ]] || usage
 [[ -n "${HOME:-}" ]] || die "HOME is not set"
 
-PROBE_DIR="$HOME/Library/Application Support/Freeside Liveness Probe/$TIER"
-CONFIG="$PROBE_DIR/config"
-STATE="$PROBE_DIR/state"
-LOG="$PROBE_DIR/probe.log"
-LABEL=ai.freeside.liveness-probe
-[[ "$TIER" == prod ]] || LABEL=$LABEL.dev
+PLIST_DIR="$HOME/Library/LaunchAgents"
+PEER_KEYS='peer_beat peer_count peer_down'
+
+job_dir() { printf '%s' "$HOME/Library/Application Support/Freeside Liveness $1/$TIER"; }
+
+use_job() {
+  JOB=$1
+  case $1 in
+  probe)
+    JOB_DIR=$(job_dir Probe)
+    JOB_COMMAND=check PEER=observer PEER_HEARTBEAT="$(job_dir Observer)/heartbeat"
+    STATE_KEYS="failures unreachable started_at changes crash_loop crash_loop_owed"
+    STATE_KEYS="$STATE_KEYS execution_count execution_down startup_count startup_down"
+    STATE_KEYS="$STATE_KEYS update_count update_down"
+    STATE_KEYS="$STATE_KEYS review_count review_down coverage_count coverage_down $PEER_KEYS"
+    ;;
+  observer)
+    JOB_DIR=$(job_dir Observer)
+    JOB_COMMAND=observe PEER=probe PEER_HEARTBEAT="$(job_dir Probe)/heartbeat"
+    STATE_KEYS=$PEER_KEYS
+    ;;
+  esac
+  LABEL=ai.freeside.liveness-$1
+  [[ "$TIER" == prod ]] || LABEL=$LABEL.dev
+  LOG="$JOB_DIR/$1.log"
+  CONFIG="$JOB_DIR/config"
+  STATE="$JOB_DIR/state"
+  HEARTBEAT="$JOB_DIR/heartbeat"
+  INSTALLED="$JOB_DIR/$PROG.sh"
+  PLIST="$PLIST_DIR/$LABEL.plist"
+}
+
 umask 077
 
 case $COMMAND in
 check) cmd_check ;;
+observe) cmd_observe ;;
 install) cmd_install ;;
 uninstall) cmd_uninstall ;;
 notify-test) cmd_notify_test ;;

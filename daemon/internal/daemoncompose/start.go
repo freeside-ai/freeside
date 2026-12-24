@@ -90,8 +90,9 @@ type ControlSocket interface {
 }
 
 type StartRouteInputs struct {
-	Attention      *signet.Service
-	ExecutionPause *ExecutionPauseControl
+	Attention        *signet.Service
+	ExecutionPause   *ExecutionPauseControl
+	ExecutionMonitor *ExecutionMonitor
 }
 
 type ControlRouteInputs struct {
@@ -110,6 +111,7 @@ type ControlRouteInputs struct {
 	Running                   *engine.RunningWork
 	Execution                 ExecutionState
 	ExecutionPause            *ExecutionPauseControl
+	ExecutionMonitor          *ExecutionMonitor
 	RepositoryIDs             []int64
 	ProjectReadinessGate      engine.ProjectReadinessGate
 	SubmissionCheck           signet.SubmissionCheck
@@ -459,12 +461,17 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 			started: started, cordon: late.composedCordon,
 		}
 	}
+	executionMonitor := &ExecutionMonitor{
+		store: st, now: nowOrWallClock(cfg.Now), bindings: late, hostProof: late.checkDaemonHostProof,
+	}
 	composesDriver := cfg.FakeDriverEnabled || cfg.Claude != nil || cfg.Scenario != nil
 	if err := late.checks.begin(parent, st, composesDriver, nowOrWallClock(cfg.Now)()); err != nil {
 		return nil, err
 	}
 	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
-	pairing.RegisterStartRoutes(StartRouteInputs{Attention: attention, ExecutionPause: executionPause})
+	pairing.RegisterStartRoutes(StartRouteInputs{
+		Attention: attention, ExecutionPause: executionPause, ExecutionMonitor: executionMonitor,
+	})
 	if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
 		return nil, err
 	}
@@ -607,6 +614,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
 		SubmissionCheck: late.submissionCheck(st),
 		Onboard:         onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(), ExecutionPause: executionPause,
+		ExecutionMonitor: executionMonitor,
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()

@@ -372,7 +372,8 @@ unchanged.
 
 The socket answers as soon as the daemon serves, which is before its start-up
 checks finish (What Runs While The Start-Up Checks Run). Until they do,
-`execution status`, `drain -status`, and the update readiness read answer;
+`execution status`, `execution monitor`, `drain -status`, and the update
+readiness read answer;
 every other command is told that the checks are still running, and changes
 nothing.
 
@@ -7637,6 +7638,116 @@ A lease manifest left under `~/.freeside/rig-locks` blocks nothing.
 App-authority writer lock, `prod` raises an advisory `execution_pause_unused`
 card naming `freesided execution resume`. It concludes when another process
 takes the writer lock or the pause clears.
+
+### Watch Prod From Outside The Daemon
+
+`scripts/daemon-liveness-probe.sh` tells the operator over ntfy when `prod`
+can't execute work, can't start its required review, or stops answering, and
+when the monitor itself stops. It needs no Freeside app, paired device, or
+Freeside notification setting. Its header holds the setup, the config keys,
+the alarm rules, and the limits.
+
+It installs two LaunchAgents, each with its own script copy, config, state,
+and log:
+
+| Job | Label | Watches |
+| --- | --- | --- |
+| Probe | `ai.freeside.liveness-probe` | the daemon, and the observer's heartbeat |
+| Observer | `ai.freeside.liveness-observer` | the probe's heartbeat |
+
+**What the probe asks.** Each minute it reads `/health`, then runs the
+installed app's monitor command:
+
+```sh
+freesided execution monitor -db "$DB"
+```
+
+The command asks the running `prod` over its control socket (`GET
+/execution-monitor`). It takes no lock, never opens the database, starts no
+proof, and changes nothing. It prints one line, or nothing and a nonzero
+status when it has no current answer:
+
+```text
+freeside-execution-monitor-v1 <execution> <review>
+```
+
+| Execution | Meaning | Alarm |
+| --- | --- | --- |
+| `available` | a driver runs, and no global hold or writer credential refuses new work | none |
+| `stopped` | an execution pause or an operator stop is in force | none |
+| `starting` | the start-up checks still run | "startup stuck" after 10 minutes |
+| `updating` | an update drain or a CLI adoption holds new work while running attempts finish | "update stuck" after 2 hours |
+| `unavailable` | no driver, a closed unattended gate, a crash-loop hold, or a writer role whose agent, credential, sign-in, launch, or adapter proof is refused | after 3 polls |
+| `unknown` | the daemon couldn't read its own state, or a routing order mixes refused and usable subscriptions | "checks incomplete" after 3 polls |
+
+| Review | Meaning | Alarm |
+| --- | --- | --- |
+| `available` | the configured primary reviewer has a launch, an admissible agent, a usable sign-in, and a current passing proof of its own review adapter, and the daemon host's last cordon proof passed | none |
+| `blocked` | one of those is missing, failed, superseded, or incomplete | after 3 polls |
+| `not_checked` | no driver runs, its checks still run, or `prod` is attended | none |
+| `unknown` | the daemon couldn't read its own state, or the reviewer's routing order mixes refused and usable subscriptions | "checks incomplete" after 3 polls |
+
+`available` isn't a prediction: a review can still fail, wait for quota, or
+be refused for a reason of its own task. An idle queue, a pool or quota wait,
+and an optional reviewer's failure never change the answer. A failed cordon
+proof of the daemon host shows only as a blocked review, because a writer may
+still run on a named host; the monitor doesn't report a named host's proof.
+
+With a routing policy, the monitor checks every subscription in a role's
+order that the router could pick, or the lineup's own when it could pick none.
+The router doesn't skip a refused one, so when only some are refused, whether
+a task can start depends on its route, and the answer is `unknown`. Repair the
+refused subscription or take it out of the order. The monitor doesn't open a
+credential file or read a project's settings, so it can't see an unreadable
+sign-in file or a project that hasn't moved to cordoned mode.
+
+**Pause before a deputy run.** A `prod` that a deputy's lock keeps from
+executing reports `unavailable` unless an execution pause is in force
+([Pause Execution For A Deputy Run](#pause-execution-for-a-deputy-run)). So
+does a `prod` with no enabled project or no execution settings: pause it, or
+uninstall the monitor, while it's meant to do nothing.
+
+**Find the cause.** A notice names only the tier and the alarm. Read
+`freesided execution status -db "$DB"` and the open cards (`freesided
+inspect`) for the reason. For "checks incomplete", run the monitor command
+by hand; an app older than the command refuses it, and `unknown` may mean a
+refused subscription in a routing order. "Cannot keep its state" means that a
+job can't read or save its alarm state, often on a full disk. It repeats
+hourly until a poll can save again, and that job raises no other alarm
+meanwhile.
+
+**Inspect both jobs.** Each must be listed, and each heartbeat must be under
+a few minutes old:
+
+```sh
+support="$HOME/Library/Application Support"
+launchctl print "gui/$(id -u)/ai.freeside.liveness-probe" | grep -E 'state|last exit'
+launchctl print "gui/$(id -u)/ai.freeside.liveness-observer" | grep -E 'state|last exit'
+ls -l "$support/Freeside Liveness Probe/prod/heartbeat" \
+  "$support/Freeside Liveness Observer/prod/heartbeat"
+tail "$support/Freeside Liveness Probe/prod/probe.log" \
+  "$support/Freeside Liveness Observer/prod/observer.log"
+```
+
+**Repair either job** by running the install again from an updated checkout.
+It replaces both scripts and plists, keeps both configs and any raised alarm,
+removes an unreadable alarm state, and says which job runs when one fails. A
+refused config stops it before it touches either job:
+
+```sh
+bash scripts/daemon-liveness-probe.sh install
+bash scripts/daemon-liveness-probe.sh notify-test
+```
+
+`notify-test` sends one real notice through each job's config. The install is
+verified only once both have arrived on the operator's own ntfy client.
+Nothing else tests the observer's topic and token: the observer sends only
+when the probe stops, so a bad copy shows no fault until then.
+
+**What it can't report.** Both jobs run on `prod`'s host in the login
+session. A dead host, a logged-out session, a failed network or ntfy service,
+or the removal of both jobs is silent. A notice that can't be delivered waits
+for the next poll that gets through, and is dropped if its fault ends first.
 
 ### A Run's Base
 

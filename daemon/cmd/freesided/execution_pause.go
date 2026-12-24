@@ -51,6 +51,10 @@ type executionPauseCommandConfig struct {
 }
 
 func runExecutionMain(args []string) {
+	if len(args) != 0 && args[0] == executionMonitorAction {
+		runExecutionMonitorMain(args[1:])
+		return
+	}
 	cfg, err := parseExecutionCommand(args, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "freesided execution:", err)
@@ -66,11 +70,11 @@ func runExecutionMain(args []string) {
 
 func parseExecutionCommand(args []string, stderr io.Writer) (executionPauseCommandConfig, error) {
 	if len(args) == 0 {
-		return executionPauseCommandConfig{}, errors.New("want pause, resume, or status")
+		return executionPauseCommandConfig{}, errors.New("want pause, resume, status, or monitor")
 	}
 	action := executionPauseAction(args[0])
 	if !action.valid() {
-		return executionPauseCommandConfig{}, fmt.Errorf("unknown subcommand %q; want pause, resume, or status", args[0])
+		return executionPauseCommandConfig{}, fmt.Errorf("unknown subcommand %q; want pause, resume, status, or monitor", args[0])
 	}
 	flags := flag.NewFlagSet("freesided execution "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
