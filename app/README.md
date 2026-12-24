@@ -103,7 +103,7 @@ The daemon README lists [the production identifiers and persistent stores](../da
 
 The `prod` target replaces the operator's real client and daemon, so without a terminal on stdin (a script or an agent) it refuses unless `--prod` confirms it. The installed LaunchAgent passes `-environment <tier>` to `freesided`, which requires a daemon built with the `-environment` flag.
 
-The LaunchAgent runs the daemon at launchd's `Standard` scheduling class (`ProcessType`), because at `Background` heavy foreground load starved it until it answered no request and acted on no signal (#3336). Its exit timeout is unlimited (`ExitTimeOut` 0), because plan §5.2 rules out any grace period that could kill it mid credential-lease teardown. A LaunchAgent plist change counts as a changed daemon (see the byte-identical rule below), so re-running the installer for a tier re-registers its agent with the new keys.
+The LaunchAgent runs the daemon at launchd's `Standard` scheduling class (`ProcessType`), because at `Background` heavy foreground load starved it until it answered no request and acted on no signal (#3336). Its exit timeout is 60 seconds (`ExitTimeOut` 60), the longest launchd allows: macOS 27.2 cuts a higher value to 60, and treats 0 as an immediate `SIGKILL`, not as no limit. A stop that needs longer is still killed. A LaunchAgent plist change counts as a changed daemon (see the byte-identical rule below), so re-running the installer for a tier re-registers its agent with the new keys.
 
 Re-run it after a source change and it updates the installed app in place. The installer builds `freesided` from its own checkout with `go build -trimpath -buildvcs=false -ldflags "-X main.version=<name> -X main.launcherBuild=<hash>"` (computing `<hash>` with `go run ./cmd/freeside-launcher-build`), so the same sources give the same bytes from any checkout path, and needs Go for it; `--daemon-path /absolute/path/to/freesided` supplies a binary instead. The stamped build name (`main.version`) stays the name the daemon reports: the last commit that changed `daemon/`, with `-dirty` for uncommitted changes under `daemon/`, so it changes exactly when the daemon's sources do. The stamped launcher build (`main.launcherBuild`) is what an execution host's launcher compares (`other_build`). It records the checkout's commit (`FreesideBuildCommit`, with `-dirty` for any uncommitted change), the build name (`FreesideDaemonBuild`, only when the installer built the daemon), the launcher build hash (`FreesideLauncherBuild`, only when the installer built the daemon), and the sha256 of the unsigned daemon (`FreesideDaemonDigest`) in the app's `Info.plist`. The daemon is copied into `Contents/Resources` before the bundle is sealed; the app re-registers that bundled helper once after each install. Xcode automatically provisions the private Keychain access group, and the installer preserves those entitlements while sealing the modified outer bundle. Before replacement it verifies the signature, the exact signing certificate against the embedded profile, native macOS `com.apple.application-identifier`, Team ID, and access group; profile values may authorize the exact identifier through a trailing wildcard, while the signed values must remain exact. The stable credential identity is the profile's application-identifier prefix plus the tier's bundle ID (the Keychain access group is `$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)`, so a `dev` install pairs as its own client); that prefix normally equals the Team ID, but older accounts can retain a distinct bundle-seed prefix, which the installer verifies separately from the signing team. Rebuilds and updates under the same prefix and bundle ID retain the pairing. A build under another application-identifier prefix or bundle ID has a different Keychain identity and appears unpaired; pair it as a new client and revoke the old device if that identity change was intentional.
 
@@ -1172,7 +1172,7 @@ operator-disabled and registration-current preferences as the menu:
 ```sh
 "$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac" daemon status
 "$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac" daemon stop
-"$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac" daemon start --timeout 30
+"$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac" daemon start --timeout 90
 ```
 
 These commands are the operator's. Since #2080 a real-work run leaves `prod`
@@ -1204,8 +1204,9 @@ errors print only `error` and diagnostic fields. Exit codes are:
 | 64 | Invalid arguments. Use `daemon start`, `stop`, or `status`, optionally followed by `--timeout SECONDS`. |
 | 78 | Invalid environment configuration, or an ephemeral app refusing lifecycle control. |
 
-The default deadline is 30 seconds for each command, including status; the
-timeout accepts integers from 1 through 3600. Start waits for registration and
+The default deadline is 90 seconds for each command, including status, which
+outlasts the 60 seconds launchd gives a stop; the timeout accepts integers
+from 1 through 3600. Start waits for registration and
 health; stop waits for unregistration and failed health. A timed-out operation
 may still have changed registration: read status before retrying.
 

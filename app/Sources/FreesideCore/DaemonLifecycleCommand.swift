@@ -30,7 +30,7 @@
             guard arguments.count == 2 || arguments.count == 4,
                 arguments[0] == "daemon", let action = Action(rawValue: arguments[1])
             else { return nil }
-            var timeout = 30
+            var timeout = 90
             if arguments.count == 4 {
                 guard arguments[2] == "--timeout", let value = Int(arguments[3]),
                     (1...3600).contains(value)

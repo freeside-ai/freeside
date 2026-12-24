@@ -684,7 +684,7 @@ cat >"$STUB_AGENT_TEMPLATE" <<'PLIST'
 	<key>KeepAlive</key>
 	<true/>
 	<key>ExitTimeOut</key>
-	<integer>0</integer>
+	<integer>60</integer>
 	<key>StandardErrorPath</key>
 	<string>__FREESIDE_STDERR_PATH__</string>
 	<key>ProcessType</key>
@@ -1800,15 +1800,15 @@ assert_file_contains \
 assert_file_contains \
     "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/ai.freeside.daemon.plist" \
     "__FREESIDE_ENVIRONMENT__"
-# Background let foreground load starve the daemon past every timeout
-# (#3336), and plan §5.2 requires the unlimited exit timeout launchd reads
-# from 0.
 assert_plist_value \
     "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/ai.freeside.daemon.plist" \
     ProcessType "<string>Standard</string>"
-assert_plist_value \
-    "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/ai.freeside.daemon.plist" \
-    ExitTimeOut "<integer>0</integer>"
+longest_exit_timeout_launchd_honors="<integer>60</integer>"
+for agent_plist in ai.freeside.daemon.plist release/ai.freeside.daemon.plist; do
+    assert_plist_value \
+        "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/$agent_plist" \
+        ExitTimeOut "$longest_exit_timeout_launchd_honors"
+done
 assert_file_omits \
     "$CASE_DIR/defaults-calls" \
     "before-build delete ai.freeside.app.macos FreesideLaunchAgentRegistrationCurrent"

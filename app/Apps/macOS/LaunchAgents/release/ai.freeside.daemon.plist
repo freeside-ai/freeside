@@ -20,7 +20,7 @@
 	<key>KeepAlive</key>
 	<true/>
 	<key>ExitTimeOut</key>
-	<integer>0</integer>
+	<integer>60</integer>
 	<key>ProcessType</key>
 	<string>Standard</string>
 </dict>

@@ -7,7 +7,7 @@
     @Suite @MainActor struct DaemonLifecycleCommandTests {
         @Test func parsesOnlyDocumentedCommands() {
             for action in ["start", "stop", "status"] {
-                #expect(DaemonLifecycleCommand(arguments: ["daemon", action])?.timeoutSeconds == 30)
+                #expect(DaemonLifecycleCommand(arguments: ["daemon", action])?.timeoutSeconds == 90)
                 #expect(DaemonLifecycleCommand(arguments: ["daemon", action, "--timeout", "7"])?.timeoutSeconds == 7)
             }
             for arguments in [
