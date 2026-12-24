@@ -105,7 +105,7 @@ func requireLaunchBlocks(t *testing.T, st *store.Store, now time.Time, id domain
 	var report store.RestartReadinessReport
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
-		report, err = tx.RestartReadinessReport(t.Context(), now, nil, false)
+		report, err = tx.RestartReadinessReport(t.Context(), now, nil, domain.KeepCordonedNone)
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -29,20 +29,23 @@ type RestartReadinessReport struct {
 func (tx *ReadTx) RestartReadiness(
 	ctx context.Context, now time.Time, running []RestartBlockerDetail,
 ) (domain.RestartReadiness, error) {
-	report, err := tx.RestartReadinessReport(ctx, now, running, false)
+	report, err := tx.RestartReadinessReport(ctx, now, running, domain.KeepCordonedNone)
 	return report.Readiness, err
 }
 
 func (tx *ReadTx) UpdateRestartReadiness(
 	ctx context.Context, now time.Time, running []RestartBlockerDetail,
 ) (domain.RestartReadiness, int, error) {
-	report, err := tx.RestartReadinessReport(ctx, now, running, true)
+	report, err := tx.RestartReadinessReport(ctx, now, running, domain.KeepCordonedAllHosts)
 	return report.Readiness, report.CordonedLaunchesKept, err
 }
 
 func (tx *ReadTx) RestartReadinessReport(
-	ctx context.Context, now time.Time, running []RestartBlockerDetail, keepRunningCordoned bool,
+	ctx context.Context, now time.Time, running []RestartBlockerDetail, keep domain.KeepCordonedLaunches,
 ) (RestartReadinessReport, error) {
+	if !keep.Valid() {
+		return RestartReadinessReport{}, fmt.Errorf("restart readiness: invalid keep cordoned launches %q", keep)
+	}
 	drain, err := tx.UpdateDrainInForce(ctx)
 	if err != nil {
 		return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
@@ -60,12 +63,12 @@ func (tx *ReadTx) RestartReadinessReport(
 	kept := 0
 	for _, id := range executions {
 		counted[id] = true
-		if keepRunningCordoned {
-			keep, err := tx.runningCordonedLaunch(ctx, id)
+		if keep != domain.KeepCordonedNone {
+			keepLaunch, err := tx.runningCordonedLaunch(ctx, id, keep)
 			if err != nil {
 				return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
 			}
-			if keep {
+			if keepLaunch {
 				kept++
 				continue
 			}
@@ -106,12 +109,26 @@ func (tx *ReadTx) RestartReadinessReport(
 	return RestartReadinessReport{Readiness: readiness, Details: details, CordonedLaunchesKept: kept}, nil
 }
 
-func (tx *ReadTx) runningCordonedLaunch(ctx context.Context, id domain.InvocationID) (bool, error) {
+func (tx *ReadTx) runningCordonedLaunch(
+	ctx context.Context, id domain.InvocationID, keep domain.KeepCordonedLaunches,
+) (bool, error) {
 	admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
 	if err != nil {
 		return false, err
 	}
 	if domain.RunnerBackendClass(admission.Backend) != domain.BackendCordonedHostProcess {
+		return false, nil
+	}
+	switch keep {
+	case domain.KeepCordonedNone:
+		return false, nil
+	case domain.KeepCordonedDaemonHost:
+		if admission.Host() != domain.DaemonHostID {
+			return false, nil
+		}
+	case domain.KeepCordonedAllHosts:
+	}
+	if !keep.Valid() {
 		return false, nil
 	}
 	terminal, err := tx.executionTerminal(ctx, id)

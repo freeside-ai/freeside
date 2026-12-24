@@ -223,14 +223,18 @@ func (p *pairingControl) registerUpdateReadinessRoutes(
 		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, false)
+		return drainStatusInDaemon(ctx, attention, domain.KeepCordonedNone)
 	})
 	p.handle(mux, updateDrainStatusV2Route, func(ctx context.Context, body json.RawMessage) (any, error) {
 		target, err := decodeControlPayload[updateStamps](body)
 		if err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, running.collectableBy(target))
+		keep := domain.KeepCordonedNone
+		if running.collectableBy(target) {
+			keep = domain.KeepCordonedAllHosts
+		}
+		return drainStatusInDaemon(ctx, attention, keep)
 	})
 }
 

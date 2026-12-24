@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -239,9 +240,9 @@ func openDrainControl(dbPath string) (storeAccess, error) {
 }
 
 func drainStatusInDaemon(
-	ctx context.Context, attention *signet.Service, keepRunningCordoned bool,
+	ctx context.Context, attention *signet.Service, keep domain.KeepCordonedLaunches,
 ) (drainStatusResponse, error) {
-	readiness, details, kept, err := attention.RestartReadinessReport(ctx, keepRunningCordoned)
+	readiness, details, kept, err := attention.RestartReadinessReport(ctx, keep)
 	return drainStatusResponse{
 		updateReadinessResponse: updateReadinessResponse{RestartReadinessResponse: readiness, CordonedLaunchesKept: kept},
 		BlockerDetails:          details,

@@ -62,7 +62,7 @@ func warnOfUnusableSetupTokens(
 }
 
 func noWardWorkLeft(ctx context.Context, tx *store.ReadTx, now time.Time) error {
-	report, err := tx.RestartReadinessReport(ctx, now.UTC(), nil, false)
+	report, err := tx.RestartReadinessReport(ctx, now.UTC(), nil, domain.KeepCordonedNone)
 	if err != nil {
 		return err
 	}

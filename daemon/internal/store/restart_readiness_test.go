@@ -12,18 +12,18 @@ import (
 
 func readRestartReadiness(t *testing.T, s *store.Store, now time.Time) domain.RestartReadiness {
 	t.Helper()
-	return readRestartReport(t, s, now, nil, false).Readiness
+	return readRestartReport(t, s, now, nil, domain.KeepCordonedNone).Readiness
 }
 
 func readRestartReport(
-	t *testing.T, s *store.Store, now time.Time, running []store.RestartBlockerDetail, keepRunningCordoned bool,
+	t *testing.T, s *store.Store, now time.Time, running []store.RestartBlockerDetail, keep domain.KeepCordonedLaunches,
 ) store.RestartReadinessReport {
 	t.Helper()
 	ctx := context.Background()
 	var report store.RestartReadinessReport
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		report, err = tx.RestartReadinessReport(ctx, now, running, keepRunningCordoned)
+		report, err = tx.RestartReadinessReport(ctx, now, running, keep)
 		return err
 	}); err != nil {
 		t.Fatalf("RestartReadinessReport: %v", err)
@@ -97,7 +97,7 @@ func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 		if err := acquireLease(t, s, f.admission.InvocationID, admissionEpoch, expires); err != nil {
 			t.Fatal(err)
 		}
-		got := readRestartReport(t, s, now, nil, false)
+		got := readRestartReport(t, s, now, nil, domain.KeepCordonedNone)
 		want := []store.RestartBlockerDetail{
 			store.InvocationBlocker(domain.RestartBlockerExecutionLaunch, f.admission.InvocationID),
 		}
@@ -114,7 +114,7 @@ func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 		if err := acquireLease(t, s, "enrollment-refresh", admissionEpoch, expires); err != nil {
 			t.Fatal(err)
 		}
-		got := readRestartReport(t, s, now, nil, false)
+		got := readRestartReport(t, s, now, nil, domain.KeepCordonedNone)
 		want := []store.RestartBlockerDetail{
 			store.InvocationBlocker(domain.RestartBlockerCredentialLease, "enrollment-refresh"),
 		}
@@ -182,7 +182,7 @@ func TestRestartReadinessAddsRunningWork(t *testing.T) {
 		{Kind: domain.RestartBlockerPublication, ID: "run:run-a"},
 		{Kind: domain.RestartBlockerVerificationJob, ID: "invocation:verify-a"},
 	}
-	report := readRestartReport(t, s, now, running, false)
+	report := readRestartReport(t, s, now, running, domain.KeepCordonedNone)
 	want := []domain.RestartBlocker{
 		{Kind: domain.RestartBlockerVerificationJob, Count: 2},
 		{Kind: domain.RestartBlockerPublication, Count: 1},
@@ -197,7 +197,7 @@ func TestRestartReadinessAddsRunningWork(t *testing.T) {
 		every = append(every, store.RestartBlockerDetail{Kind: kind, ID: "operation:1"},
 			store.RestartBlockerDetail{Kind: kind, ID: "operation:2"})
 	}
-	if got := readRestartReport(t, s, now, every, false); len(got.Readiness.Blockers) != len(domain.AllRestartBlockerKinds) {
+	if got := readRestartReport(t, s, now, every, domain.KeepCordonedNone); len(got.Readiness.Blockers) != len(domain.AllRestartBlockerKinds) {
 		t.Fatalf("readiness with two of every kind = %+v, want every kind counted", got)
 	}
 	var readiness domain.RestartReadiness
@@ -229,12 +229,13 @@ func TestUpdateRestartReadinessKeepsRunningCordonedLaunches(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		mutate    func(*domain.ExecutionAdmissionInput)
-		handedOff bool
-		wantKept  bool
+		mutate         func(*domain.ExecutionAdmissionInput)
+		handedOff      bool
+		wantKeptAll    bool
+		wantKeptDaemon bool
 	}{
-		"cordoned on the daemon's host":  {mutate: onHost(domain.BackendCordonedHostProcess, ""), wantKept: true},
-		"cordoned on an execution host":  {mutate: onHost(domain.BackendCordonedHostProcess, "a-studio"), wantKept: true},
+		"cordoned on the daemon's host":  {mutate: onHost(domain.BackendCordonedHostProcess, ""), wantKeptAll: true, wantKeptDaemon: true},
+		"cordoned on an execution host":  {mutate: onHost(domain.BackendCordonedHostProcess, "a-studio"), wantKeptAll: true, wantKeptDaemon: false},
 		"ward":                           {},
 		"uncordoned":                     {mutate: onHost(domain.BackendUncordonedSimulatorHostProcess, "a-studio")},
 		"cordoned with its handoff open": {mutate: onHost(domain.BackendCordonedHostProcess, ""), handedOff: true},
@@ -278,18 +279,26 @@ func TestUpdateRestartReadinessKeepsRunningCordonedLaunches(t *testing.T) {
 				recordAdmissionExport(t, s, f.admission)
 			}
 
-			if plain := readRestartReport(t, s, now, nil, false); plain.Readiness.Ready || !reflect.DeepEqual(plain.Details, held) {
+			if plain := readRestartReport(t, s, now, nil, domain.KeepCordonedNone); plain.Readiness.Ready || !reflect.DeepEqual(plain.Details, held) {
 				t.Fatalf("plain readiness = %+v, want not ready with blockers %+v", plain, held)
 			}
-			got := readRestartReport(t, s, now, nil, true)
-			if tc.wantKept {
-				if !got.Readiness.Ready || len(got.Details) != 0 || got.CordonedLaunchesKept != 1 {
-					t.Fatalf("update readiness = %+v; want ready with the launch kept", got)
+			for _, check := range []struct {
+				keep domain.KeepCordonedLaunches
+				want bool
+			}{
+				{domain.KeepCordonedDaemonHost, tc.wantKeptDaemon},
+				{domain.KeepCordonedAllHosts, tc.wantKeptAll},
+			} {
+				got := readRestartReport(t, s, now, nil, check.keep)
+				if check.want {
+					if !got.Readiness.Ready || len(got.Details) != 0 || got.CordonedLaunchesKept != 1 {
+						t.Fatalf("readiness(%q) = %+v; want ready with the launch kept", check.keep, got)
+					}
+					continue
 				}
-				return
-			}
-			if got.Readiness.Ready || !reflect.DeepEqual(got.Details, held) || got.CordonedLaunchesKept != 0 {
-				t.Fatalf("update readiness = %+v; want not ready with blockers %+v", got, held)
+				if got.Readiness.Ready || !reflect.DeepEqual(got.Details, held) || got.CordonedLaunchesKept != 0 {
+					t.Fatalf("readiness(%q) = %+v; want not ready with blockers %+v", check.keep, got, held)
+				}
 			}
 		})
 	}
