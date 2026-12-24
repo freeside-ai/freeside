@@ -343,13 +343,41 @@ daemon_checking() {
         <<<"$status" 2>/dev/null)" == true ]]
 }
 
+readonly poll_fast_window=5
+readonly poll_fast_interval=0.5
+readonly poll_slow_interval=5
+
+sleep_poll_interval() {
+    local started_at=$1 now=$2 deadline=${3:-} elapsed remaining interval
+    elapsed=$((now - started_at))
+    ((elapsed >= 0)) || elapsed=0
+    if [[ -n "$deadline" ]]; then
+        remaining=$((deadline - now))
+        ((remaining > 0)) || return 1
+        if ((elapsed < poll_fast_window)); then
+            interval=$poll_fast_interval
+        elif ((remaining < poll_slow_interval)); then
+            interval=$remaining
+        else
+            interval=$poll_slow_interval
+        fi
+    elif ((elapsed < poll_fast_window)); then
+        interval=$poll_fast_interval
+    else
+        interval=$poll_slow_interval
+    fi
+    sleep "$interval"
+}
+
 wait_for_reopen() {
-    local daemon_bin=$1 polls=$(((reopen_timeout + 4) / 5)) poll
-    for ((poll = 0; poll <= polls; poll++)); do
+    local daemon_bin=$1 started_at deadline now
+    started_at=$(date +%s)
+    deadline=$((started_at + reopen_timeout))
+    while true; do
         new_daemon_reopened "$daemon_bin" && ! daemon_checking "$daemon_bin" && return 0
-        ((poll == polls)) || sleep 5
+        now=$(date +%s)
+        sleep_poll_interval "$started_at" "$now" "$deadline" || return 1
     done
-    return 1
 }
 
 readonly drain_lifted_log_text='msg="lifted the update drain a previous build requested"'
@@ -368,44 +396,65 @@ daemon_pids() {
 
 readonly update_serving=0 update_failed=1 update_still_checking=2
 watch_update() {
-    local daemon_bin=$1 polls=$((($2 + 4) / 5)) poll
-    local steady_polls=12 extra_polls=24 allowed_replacements=1
-    local lifted_before answered pids tracked_pid="" steady=0 replacements=0
+    local daemon_bin=$1 timeout=$2
+    local steady_seconds=60 extra_seconds=120 allowed_replacements=1
+    local started_at main_deadline outer_deadline now next_deadline
+    local lifted_before answered pids tracked_pid="" stable_since="" replacements=0 extended=false
     update_lift_seen=false
-    for ((poll = 0; poll <= polls + extra_polls; poll++)); do
-        ((poll == 0)) || sleep 5
+    started_at=$(date +%s)
+    main_deadline=$((started_at + timeout))
+    outer_deadline=$((main_deadline + extra_seconds))
+    while true; do
         answered=false
         if new_daemon_reopened "$daemon_bin"; then
             daemon_checking "$daemon_bin" || return "$update_serving"
             answered=true
         fi
 
+        now=$(date +%s)
         lifted_before=$update_lift_seen
         if [[ "$update_lift_seen" == false ]] && { [[ "$answered" == true ]] || update_drain_lifted; }; then
             update_lift_seen=true
-            steady=0
+            stable_since=""
         fi
         pids=$(daemon_pids)
         if [[ -n "$tracked_pid" && $'\n'"$pids"$'\n' == *$'\n'"$tracked_pid"$'\n'* ]]; then
-            steady=$((steady + 1))
+            if [[ "$update_lift_seen" == true ]]; then
+                if [[ -z "$stable_since" ]] || ((now < stable_since)); then
+                    stable_since=$now
+                fi
+            fi
         elif [[ "$pids" =~ ^[0-9]+$ ]]; then
             if [[ -n "$tracked_pid" && "$lifted_before" == true ]]; then
                 replacements=$((replacements + 1))
             fi
             tracked_pid=$pids
-            steady=1
+            if [[ "$update_lift_seen" == true ]]; then
+                stable_since=$now
+            else
+                stable_since=""
+            fi
         else
-            steady=0
+            stable_since=""
         fi
 
-        ((poll >= polls)) || continue
-        [[ "$update_lift_seen" == true ]] || return "$update_failed"
-        ((replacements <= allowed_replacements)) || return "$update_failed"
-        ((steady < steady_polls)) || return "$update_still_checking"
-        ((poll != polls)) ||
-            echo "$transaction_name: the new freesided lifted the drain but hasn't finished its start checks; checking for up to $((extra_polls * 5))s more that it keeps running"
+        if ((now >= main_deadline)); then
+            [[ "$update_lift_seen" == true ]] || return "$update_failed"
+            ((replacements <= allowed_replacements)) || return "$update_failed"
+            if [[ -n "$stable_since" ]] && ((now - stable_since >= steady_seconds)); then
+                return "$update_still_checking"
+            fi
+            ((now < outer_deadline)) || return "$update_failed"
+            if [[ "$extended" == false ]]; then
+                echo "$transaction_name: the new freesided lifted the drain but hasn't finished its start checks; checking for up to ${extra_seconds}s more that it keeps running"
+                extended=true
+            fi
+            next_deadline=$outer_deadline
+        else
+            next_deadline=$main_deadline
+        fi
+        sleep_poll_interval "$started_at" "$now" "$next_deadline" || return "$update_failed"
     done
-    return "$update_failed"
 }
 
 daemon_executes() {
@@ -746,7 +795,7 @@ warn_drain_stuck() {
 }
 
 wait_for_drain() {
-    local readiness ready blockers kept lines identities now since
+    local readiness ready blockers kept lines identities now since started_at=""
     local waiting_on="" seen=false warned=false warned_on="" tracked="" keeping=0
     while true; do
         if ! readiness=$("$bundled_daemon" drain -db "$db_path" -status -update-target 2>"$drain_error"); then
@@ -768,6 +817,7 @@ wait_for_drain() {
             die "unreadable restart readiness: $readiness"
         lines=$(drain_blocker_lines "$readiness") || die "unreadable restart readiness: $readiness"
         now=$(date +%s)
+        [[ -n "$started_at" ]] || started_at=$now
         tracked=$(awk -v now="$now" -F '\t' '
             FILENAME == ARGV[1] { first[substr($0, index($0, "\t") + 1)] = $1; next }
             { print (($0 in first) ? first[$0] : now) "\t" $0 }
@@ -785,7 +835,7 @@ wait_for_drain() {
             warned_on=$lines
         fi
         drain_wait_tick "$readiness" "$warned"
-        sleep 5
+        sleep_poll_interval "$started_at" "$now"
     done
 }
 
