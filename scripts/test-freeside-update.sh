@@ -100,8 +100,12 @@ stub lsof <<'STUB'
 [[ -e "$CASE_DIR/serving" ]] && echo 4242
 STUB
 stub sleep <<'STUB'
+printf '%s\n' "$1" >>"$CASE_DIR/sleep-args"
 count=$(($(cat "$CASE_DIR/sleeps" 2>/dev/null || echo 0) + 1))
 echo "$count" >"$CASE_DIR/sleeps"
+clock_ms=$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null || echo 1000000)
+delta_ms=$(awk -v s="${1:-0}" 'BEGIN { printf "%.0f\n", s * 1000 }')
+echo $((clock_ms + delta_ms)) >"$CASE_DIR/sim-clock-ms"
 if [[ -f "$CASE_DIR/on-sleep-$count" ]]; then
     source "$CASE_DIR/on-sleep-$count"
 fi
@@ -111,7 +115,15 @@ STUB
 REAL_DATE=$(command -v date)
 export REAL_DATE
 stub date <<'STUB'
-if [[ "$*" == +%s && -e "$CASE_DIR/clock" ]]; then cat "$CASE_DIR/clock"; else exec "$REAL_DATE" "$@"; fi
+if [[ "$*" != +%s ]]; then
+    exec "$REAL_DATE" "$@"
+fi
+if [[ -e "$CASE_DIR/clock" ]]; then
+    cat "$CASE_DIR/clock"
+else
+    clock_ms=$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null || echo 1000000)
+    echo $((clock_ms / 1000))
+fi
 STUB
 stub curl <<'STUB'
 [[ "${!#}" == http://127.0.0.1:7331/health ]] || exit 7
@@ -768,9 +780,71 @@ case_a_daemon_answering_as_another_build_is_not_ready() {
     is outcome "$(status .outcome)" unconfirmed
     is ready "$(status .ready)" false
     is app "$(label)" new
+    is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,5,5,5,5,5,5,5,5,5,5,5,"
     rm "$CASE_DIR/answers-as"
     run_update resume
     is ready "$(status .ready)" true
+}
+
+case_confirm_target_serves_detects_a_delayed_health_match_quickly() {
+    begin_case 'confirm_target_serves detects a delayed health match quickly'
+    hex c 40 >"$CASE_DIR/answers-as"
+    echo "rm '$CASE_DIR/answers-as'" >"$CASE_DIR/on-sleep-1"
+    run_update
+    is rc "$RC" 0
+    is outcome "$(status .outcome)" ready
+    is ready "$(status .ready)" true
+    is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,"
+}
+
+case_confirm_target_serves_backs_off_after_five_seconds() {
+    begin_case 'confirm_target_serves backs off after five seconds'
+    hex c 40 >"$CASE_DIR/answers-as"
+    echo "rm '$CASE_DIR/answers-as'" >"$CASE_DIR/on-sleep-11"
+    run_update
+    is rc "$RC" 0
+    is outcome "$(status .outcome)" ready
+    is ready "$(status .ready)" true
+    is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,5,"
+}
+
+case_a_quick_drain_clears_on_first_sub_second_retry() {
+    begin_case 'a quick drain clears on first sub-second retry'
+    touch "$CASE_DIR/blocked"
+    echo "rm '$CASE_DIR/blocked'" >"$CASE_DIR/on-sleep-1"
+    run_update
+    is rc "$RC" 0
+    is outcome "$(status .outcome)" ready
+    is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,"
+}
+
+case_cancel_drain_with_retries_fast_then_backs_off_on_resume() {
+    begin_case 'cancel_drain_with retries fast then backs off on resume'
+    touch "$CASE_DIR/blocked" "$CASE_DIR/cancel-fails"
+    echo "touch '$OP/cancel'" >"$CASE_DIR/on-sleep-1"
+    run_update
+    is rc "$RC" 1
+    is pending "$(status .recovery_pending)" true
+    rm -f "$CASE_DIR/sleeps" "$CASE_DIR/sleep-args" "$CASE_DIR/sim-clock-ms" "$CASE_DIR/on-sleep-1"
+    echo "rm '$CASE_DIR/cancel-fails'" >"$CASE_DIR/on-sleep-1"
+    run_update resume
+    is rc "$RC" 0
+    is pending "$(status .recovery_pending)" false
+    is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,"
+    unchanged
+}
+
+case_cancel_drain_with_honors_the_one_minute_budget() {
+    begin_case 'cancel_drain_with honors the one-minute budget'
+    touch "$CASE_DIR/blocked" "$CASE_DIR/cancel-fails"
+    echo "touch '$OP/cancel'" >"$CASE_DIR/on-sleep-1"
+    run_update
+    is rc "$RC" 1
+    rm -f "$CASE_DIR/sleeps" "$CASE_DIR/sleep-args" "$CASE_DIR/sim-clock-ms" "$CASE_DIR/on-sleep-1"
+    run_update resume
+    is rc "$RC" 1
+    is pending "$(status .recovery_pending)" true
+    is sleeps "$(tr '\n' ',' <"$CASE_DIR/sleep-args")" "0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,5,5,5,5,5,5,5,5,5,5,5,"
 }
 
 case_start_checks_that_outlast_the_wait_are_not_ready() {

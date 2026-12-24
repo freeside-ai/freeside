@@ -240,16 +240,20 @@ target_is_installed() {
 
 confirm_target_serves() {
     local expected answered="" daemon="$destination/Contents/Resources/freesided"
+    local started_at deadline now
     expected=$(requested daemon_build)
     if operator_stopped_daemon; then
         note_outcome installed_stopped
         return 0
     fi
-    for _ in $(seq 12); do
+    started_at=$(date +%s)
+    deadline=$((started_at + 60))
+    while true; do
         answered=$(curl --silent --fail --noproxy '*' --max-time 5 http://127.0.0.1:7331/health |
             jq -r '.version // empty' 2>/dev/null) || answered=""
         [[ "$answered" != "$expected" ]] || break
-        sleep 5
+        now=$(date +%s)
+        sleep_poll_interval "$started_at" "$now" "$deadline" || break
     done
     if [[ "$answered" != "$expected" ]]; then
         note_outcome unconfirmed
@@ -285,11 +289,14 @@ forget_drain() {
 }
 
 cancel_drain_with() {
-    for _ in $(seq 12); do
+    local started_at deadline now
+    started_at=$(date +%s)
+    deadline=$((started_at + 60))
+    while true; do
         "$1" drain -db "$db_path" -cancel >/dev/null 2>&1 && return 0
-        sleep 5
+        now=$(date +%s)
+        sleep_poll_interval "$started_at" "$now" "$deadline" || return 1
     done
-    return 1
 }
 
 refuse_foreign_drain() {

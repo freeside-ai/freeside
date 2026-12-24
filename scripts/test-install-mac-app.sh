@@ -424,6 +424,12 @@ STUB
 # and STUB_TERM_ON_SLEEP_NUMBER at that numbered sleep.
 cat >"$STUB_BIN/sleep" <<'STUB'
 #!/usr/bin/env bash
+printf '%s\n' "$1" >>"$STUB_CASE_DIR/sleep-args"
+clock_ms_file=$STUB_CASE_DIR/sim-clock-ms
+clock_ms=1000000
+[[ ! -f "$clock_ms_file" ]] || read -r clock_ms <"$clock_ms_file"
+delta_ms=$(awk -v s="${1:-0}" 'BEGIN { printf "%.0f\n", s * 1000 }')
+printf '%s\n' "$((clock_ms + delta_ms))" >"$clock_ms_file"
 [[ -z "${STUB_TERM_ON_SLEEP:-}" ]] || kill -TERM "$PPID"
 if [[ -n "${STUB_TERM_ON_SLEEP_NUMBER:-}" ]]; then
     count_file=$STUB_CASE_DIR/sleep-count
@@ -436,23 +442,27 @@ fi
 exit 0
 STUB
 
-# The drain wait reads elapsed seconds with `date +%s`. With
-# $STUB_CASE_DIR/clock present, each such read answers with its next line,
-# repeating the last; every other date call runs the real date.
 cat >"$STUB_BIN/date" <<'STUB'
 #!/usr/bin/env bash
-clock=$STUB_CASE_DIR/clock
-if [[ "$*" != +%s || ! -f "$clock" ]]; then
+if [[ "$*" != +%s ]]; then
     exec "$STUB_REAL_DATE" "$@"
 fi
-count_file=$STUB_CASE_DIR/clock-count
-count=0
-[[ ! -f "$count_file" ]] || read -r count <"$count_file"
-count=$((count + 1))
-printf '%s\n' "$count" >"$count_file"
-total=$(wc -l <"$clock")
-((count <= total)) || count=$total
-sed -n "${count}p" "$clock"
+clock=$STUB_CASE_DIR/clock
+if [[ -f "$clock" ]]; then
+    count_file=$STUB_CASE_DIR/clock-count
+    count=0
+    [[ ! -f "$count_file" ]] || read -r count <"$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$count_file"
+    total=$(wc -l <"$clock")
+    ((count <= total)) || count=$total
+    sed -n "${count}p" "$clock"
+    exit 0
+fi
+clock_ms_file=$STUB_CASE_DIR/sim-clock-ms
+clock_ms=1000000
+[[ ! -f "$clock_ms_file" ]] || read -r clock_ms <"$clock_ms_file"
+printf '%s\n' "$((clock_ms / 1000))"
 STUB
 
 cat >"$STUB_BIN/log-drain-lift" <<'STUB'
@@ -470,6 +480,21 @@ STUB
 cat >"$STUB_BIN/lsof" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_CASE_DIR/lsof-calls"
+if [[ -f "$STUB_CASE_DIR/daemon-pids-at" ]]; then
+    clock_ms=1000000
+    [[ ! -f "$STUB_CASE_DIR/sim-clock-ms" ]] || read -r clock_ms <"$STUB_CASE_DIR/sim-clock-ms"
+    elapsed=$((clock_ms / 1000 - 1000))
+    pids=""
+    while read -r threshold rest; do
+        [[ -n "$threshold" ]] || continue
+        if ((elapsed >= threshold)); then
+            pids=$rest
+        fi
+    done <"$STUB_CASE_DIR/daemon-pids-at"
+    [[ -n "$pids" ]] || exit 1
+    printf '%s\n' $pids
+    exit 0
+fi
 [[ -f "$STUB_CASE_DIR/daemon-pids" ]] || exit 1
 calls=$(wc -l <"$STUB_CASE_DIR/lsof-calls")
 total=$(wc -l <"$STUB_CASE_DIR/daemon-pids")
@@ -683,6 +708,8 @@ cat >"$STUB_AGENT_TEMPLATE" <<'PLIST'
 	</dict>
 	<key>KeepAlive</key>
 	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
 	<key>ExitTimeOut</key>
 	<integer>60</integer>
 	<key>StandardErrorPath</key>
@@ -781,6 +808,17 @@ drain)
     absent)
         if [[ "$action" == status && -f "$STUB_CASE_DIR/new-daemon-started" &&
             -z "${STUB_NEW_DAEMON_EXITS:-}" ]]; then
+            if [[ -n "${STUB_REOPEN_AFTER_POLLS:-}" ]]; then
+                count_file=$STUB_CASE_DIR/reopen-status-count
+                count=0
+                [[ ! -f "$count_file" ]] || read -r count <"$count_file"
+                count=$((count + 1))
+                printf '%s\n' "$count" >"$count_file"
+                if ((count <= STUB_REOPEN_AFTER_POLLS)); then
+                    echo "freesided: drain: $3.daemon.lock is held, but its daemon has published no control address yet" >&2
+                    exit 1
+                fi
+            fi
             printf '{"ready":true,"drain":null,"blockers":[]}\n'
             exit 0
         fi
@@ -817,6 +855,16 @@ drain)
         printf '%s\n' "$count" >"$count_file"
         total=$(wc -l <"$STUB_CASE_DIR/drain-statuses")
         ((count <= total)) || count=$total
+        if [[ -f "$STUB_CASE_DIR/lift-at-seconds" && ! -f "$STUB_CASE_DIR/lift-logged" ]]; then
+            clock_ms=1000000
+            [[ ! -f "$STUB_CASE_DIR/sim-clock-ms" ]] || read -r clock_ms <"$STUB_CASE_DIR/sim-clock-ms"
+            elapsed=$((clock_ms / 1000 - 1000))
+            read -r lift_at <"$STUB_CASE_DIR/lift-at-seconds"
+            if ((elapsed >= lift_at)); then
+                : >"$STUB_CASE_DIR/lift-logged"
+                log-drain-lift
+            fi
+        fi
         answer=$(sed -n "${count}p" "$STUB_CASE_DIR/drain-statuses")
         [[ "$answer" != unanswered-after-lift ]] || log-drain-lift
         if [[ "$answer" == unanswered* ]]; then
@@ -930,6 +978,7 @@ begin_case() {
     unset STUB_UNDO_RC
     unset STUB_APP_START_RC
     unset STUB_NEW_DAEMON_EXITS
+    unset STUB_REOPEN_AFTER_POLLS
     unset STUB_EXECUTION
     unset STUB_LIFTS_ON_OPEN
     unset FREESIDE_MAC_REOPEN_TIMEOUT
@@ -1800,14 +1849,13 @@ assert_file_contains \
 assert_file_contains \
     "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/ai.freeside.daemon.plist" \
     "__FREESIDE_ENVIRONMENT__"
-assert_plist_value \
-    "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/ai.freeside.daemon.plist" \
-    ProcessType "<string>Standard</string>"
 longest_exit_timeout_launchd_honors="<integer>60</integer>"
 for agent_plist in ai.freeside.daemon.plist release/ai.freeside.daemon.plist; do
-    assert_plist_value \
-        "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/$agent_plist" \
-        ExitTimeOut "$longest_exit_timeout_launchd_honors"
+    bundled_agent="$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/$agent_plist"
+    assert_plist_value "$bundled_agent" KeepAlive "<true/>"
+    assert_plist_value "$bundled_agent" AbandonProcessGroup "<true/>"
+    assert_plist_value "$bundled_agent" ProcessType "<string>Standard</string>"
+    assert_plist_value "$bundled_agent" ExitTimeOut "$longest_exit_timeout_launchd_honors"
 done
 assert_file_omits \
     "$CASE_DIR/defaults-calls" \
@@ -1874,7 +1922,10 @@ reset_case_records() {
         "$CASE_DIR/xcodebuild-called" \
         "$CASE_DIR/codesign-verify-count" "$CASE_DIR/drain-calls" \
         "$CASE_DIR/drain-status-count" "$CASE_DIR/undo-calls" \
-        "$CASE_DIR/new-daemon-started" "$CASE_DIR/lsof-calls"
+        "$CASE_DIR/new-daemon-started" "$CASE_DIR/lsof-calls" \
+        "$CASE_DIR/sleep-args" "$CASE_DIR/sleep-count" \
+        "$CASE_DIR/sim-clock-ms" "$CASE_DIR/lift-logged" \
+        "$CASE_DIR/reopen-status-count"
 }
 
 # Install once with the case's daemon, then mark the installed helper as a
@@ -2082,6 +2133,45 @@ if cmp -s "$CASE_DIR/freesided" "$destination/Contents/Resources/freesided"; the
 else
     report_failure "the drained install did not ship the new freesided"
 fi
+
+assert_sleep_args() {
+    local expected actual
+    expected=$(printf '%s\n' "$@")
+    actual=$(cat "$CASE_DIR/sleep-args" 2>/dev/null || true)
+    if [[ "$actual" == "$expected" ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "sleep args:"$'\n'"$actual"$'\n'"want:"$'\n'"$expected"
+    fi
+}
+
+begin_case "a quick drain clears on the first retry well under five seconds" drain-fast-initial
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+drain_statuses "$(not_ready 1 execution_launch)" "$READY" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_steps 'go build' 'drain request' 'drain status' 'drain status' 'defaults read' \
+    'defaults delete' pgrep snapshot 'defaults delete' "open $destination" 'drain status'
+assert_sleep_args 0.5
+
+begin_case "a slow drain polls every 0.5s for five seconds then backs off to five seconds" drain-backoff
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+not_ready_one=$(not_ready 1 execution_launch)
+drain_statuses \
+    "$not_ready_one" "$not_ready_one" "$not_ready_one" "$not_ready_one" "$not_ready_one" \
+    "$not_ready_one" "$not_ready_one" "$not_ready_one" "$not_ready_one" "$not_ready_one" \
+    "$not_ready_one" "$not_ready_one" "$READY" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_sleep_args 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 5 5
 
 # Readiness that names its blockers: not_ready's arguments, then
 # blocker_details from kind and id pairs in $DETAILS.
@@ -2303,7 +2393,30 @@ assert_contains "the new freesided did not serve within 1 seconds"
 assert_contains "freesided: listen tcp 100.64.0.1:7331: bind: address already in use"
 assert_omits "stale error from an earlier run"
 assert_steps 'go build' 'drain request' pgrep 'defaults read' 'defaults delete' \
-    'new app daemon start' 'drain status' 'drain status'
+    'new app daemon start' 'drain status' 'drain status' 'drain status'
+assert_sleep_args 0.5 0.5
+
+begin_case "wait_for_reopen catches a quick start on the first retry" reopen-fast-initial
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_REOPEN_AFTER_POLLS=1
+run_built_installer
+assert_rc 0
+assert_contains "the new freesided is serving"
+assert_sleep_args 0.5
+
+begin_case "wait_for_reopen backs off after five seconds and clamps the final sleep to the timeout" \
+    reopen-backoff-clamped
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_NEW_DAEMON_EXITS=true
+export FREESIDE_MAC_REOPEN_TIMEOUT=7
+run_built_installer
+assert_rc 1
+assert_contains "the new freesided did not serve within 7 seconds"
+assert_sleep_args 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 2
 
 # A daemon start that hits the command's own deadline (exit 4, e.g. waiting out
 # Tailscale) continues to the serve wait, and --launch opens only once it serves.
@@ -2582,8 +2695,10 @@ run_built_installer
 assert_rc 1
 assert_steps 'go build' 'drain request' 'drain status' 'defaults read' 'defaults delete' \
     pgrep snapshot 'defaults delete' "open $destination" 'drain status' 'drain status' \
-    'drain status' pgrep 'new app daemon stop' undo-update undo-update \
-    'old app daemon start' 'drain cancel'
+    'drain status' 'drain status' 'drain status' 'drain status' 'drain status' 'drain status' \
+    'drain status' 'drain status' 'drain status' 'drain status' pgrep 'new app daemon stop' \
+    undo-update undo-update 'old app daemon start' 'drain cancel'
+assert_sleep_args 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 5 5
 assert_contains "undid the update: the new freesided did not start and lift the drain within 10 seconds"
 assert_file_contains "$CASE_DIR/undo-calls" \
     "undo-update -db $prod_db -checkpoint $checkpoint_dir/freeside.db -sha256 $checkpoint_sha"
@@ -2655,8 +2770,13 @@ assert_lifted_update_failed() {
     assert_absent "$checkpoint_dir"
 }
 
-waited_a_minute=(unanswered unanswered unanswered unanswered unanswered unanswered
-    unanswered unanswered unanswered unanswered unanswered unanswered)
+daemon_pids_at() {
+    printf '%s\n' "$@" >"$CASE_DIR/daemon-pids-at"
+}
+
+lift_at() {
+    printf '%s\n' "$1" >"$CASE_DIR/lift-at-seconds"
+}
 
 begin_update_case "a new daemon that lifts the drain and exits fails the install" checking-exited
 export FREESIDE_MAC_REOPEN_TIMEOUT=60
@@ -2664,7 +2784,7 @@ export STUB_LIFTS_ON_OPEN=true
 export STUB_UNDO_RC=3
 export STUB_APP_START_RC=4
 drain_statuses "$READY" unanswered
-daemon_pids_seen "${waited_a_minute[@]//unanswered/4101}" ""
+daemon_pids_at "0 4101" "60 "
 run_built_installer
 assert_lifted_update_failed
 assert_contains "The new daemon did not start; start it from the Freeside menu."
@@ -2685,12 +2805,108 @@ begin_update_case "time a daemon ran before it lifted the drain doesn't count as
     checking-late-lift-crash-loop
 export FREESIDE_MAC_REOPEN_TIMEOUT=60
 export STUB_UNDO_RC=3
-drain_statuses "$READY" "${waited_a_minute[@]}" unanswered-after-lift unanswered
-daemon_pids_seen "${waited_a_minute[@]//unanswered/4101}" 4101 4102 4103
+drain_statuses "$READY" unanswered
+lift_at 60
+daemon_pids_at "0 4101" "65 4102" "70 4103"
 run_built_installer
 assert_lifted_update_failed
 assert_contains "the new freesided did not keep running, but"
 assert_omits "did not start and lift the drain"
+
+begin_update_case "fast initial samples alone never establish 60s stability" checking-fast-samples-not-steady
+export FREESIDE_MAC_REOPEN_TIMEOUT=10
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+export STUB_APP_START_RC=4
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101" "15 "
+run_built_installer
+assert_lifted_update_failed
+assert_contains "checking for up to 120s more that it keeps running"
+
+begin_update_case "a daemon steady for 59s at the main deadline extends instead of passing early" \
+    checking-steady-59-extends
+export FREESIDE_MAC_REOPEN_TIMEOUT=59
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+export STUB_APP_START_RC=4
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101" "60 "
+run_built_installer
+assert_lifted_update_failed
+assert_contains "checking for up to 120s more that it keeps running"
+
+begin_update_case "a daemon steady for 60s at the main deadline finishes without extending" \
+    checking-steady-60-no-extend
+export FREESIDE_MAC_REOPEN_TIMEOUT=60
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101"
+run_built_installer
+assert_update_left_checking
+assert_omits "checking for up to 120s more that it keeps running"
+
+begin_update_case "a daemon steady for less than 60s at the 120s extension boundary fails" \
+    checking-extension-boundary-59
+export FREESIDE_MAC_REOPEN_TIMEOUT=10
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101" "55 " "71 4102"
+run_built_installer
+assert_lifted_update_failed
+if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "expected the extension message once"
+fi
+if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1130000 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "expected watch_update to stop at outer deadline 1130000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
+fi
+
+begin_update_case "a daemon steady for 60s at the 120s extension boundary succeeds" \
+    checking-extension-boundary-60
+export FREESIDE_MAC_REOPEN_TIMEOUT=10
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101" "55 " "70 4102"
+run_built_installer
+assert_update_left_checking
+if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "expected the extension message once"
+fi
+if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1130000 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "expected watch_update to succeed at outer deadline 1130000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
+fi
+
+begin_update_case "a PID gap resets stability so the same PID must hold for 60 continuous seconds" \
+    checking-pid-gap-resets
+export FREESIDE_MAC_REOPEN_TIMEOUT=60
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+export STUB_APP_START_RC=4
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101" "50 " "55 4101" "100 "
+run_built_installer
+assert_lifted_update_failed
+
+begin_update_case "a PID that recovers after a gap and holds for 60 continuous seconds succeeds" \
+    checking-pid-gap-recovers
+export FREESIDE_MAC_REOPEN_TIMEOUT=60
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_at "0 4101" "50 " "55 4101"
+run_built_installer
+assert_update_left_checking
 
 begin_update_case "the old daemon's exit doesn't count as a replacement after the lift" \
     checking-late-lift-steady
@@ -2848,6 +3064,7 @@ run_built_installer
 assert_rc 1
 assert_steps 'drain status' pgrep 'new app daemon stop' undo-update 'old app daemon start' \
     'drain cancel'
+assert_absent "$CASE_DIR/sleep-args"
 assert_contains "undid the update: a previous install stopped before the new freesided reopened"
 assert_app_is old
 assert_absent "$checkpoint_dir"
