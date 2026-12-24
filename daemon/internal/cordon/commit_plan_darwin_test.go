@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/commitplancheck"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
@@ -165,6 +167,71 @@ func TestHostLaunchFindsCommitPlanValidatorOnPath(t *testing.T) {
 		if rep.OK || rep.BaseSHA != baseSHA || len(rep.Problems) != 1 ||
 			rep.Problems[0].Code != importer.PlanProblemMessageCloseDirective || rep.Problems[0].Group != 1 {
 			t.Fatalf("report = %+v, want github_close_directive on group 1", rep)
+		}
+	})
+
+	t.Run("survives bundle binary replacement", func(t *testing.T) {
+		var baseSHA string
+		bundleBin := filepath.Join(t.TempDir(), "freesided")
+		if err := stageProbe(b.daemonPath, b.daemonDigest, bundleBin); err != nil {
+			t.Fatal(err)
+		}
+		swapped := f.backend(t)
+		swapped.daemonPath = bundleBin
+		swapped.launcher = bundleBin
+		l := layoutFor(f.cfg.RunsRoot, "plan-swapped")
+		readyFile := filepath.Join(l.worktree, ".ready")
+		goFile := filepath.Join(l.worktree, ".go")
+		req := hostRequest("plan-swapped", "", "exec", "sh", "-c",
+			`touch "$1"; while [ ! -f "$2" ]; do sleep 0.02; done; rm -f "$1" "$2"; exec freeside-commit-plan validate`,
+			"sh", readyFile, goFile)
+		req.Seeder = gitCommitPlanSeeder{
+			t:       t,
+			plan:    `{"version":"freeside.commit-plan/v1","groups":[{"name":"all","message":"Update a","remainder":true}]}`,
+			baseSHA: &baseSHA,
+		}
+		type result struct {
+			got LaunchResult
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			got, err := swapped.Launch(t.Context(), req)
+			done <- result{got, err}
+		}()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			if _, err := os.Stat(readyFile); err == nil {
+				break
+			}
+			select {
+			case res := <-done:
+				t.Fatalf("Launch exited before creating ready file: got=%+v err=%v", res.got, res.err)
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for cordoned launch to start")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err := os.Remove(bundleBin); err != nil {
+			t.Fatalf("remove bundle binary: %v", err)
+		}
+		execfixture.Write(t, bundleBin, []byte("#!/bin/sh\necho replaced >&2\nexit 99\n"), 0o700)
+		if err := os.WriteFile(goFile, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := <-done
+		if res.err != nil {
+			t.Fatalf("Launch: %v", res.err)
+		}
+		stdout, err := os.ReadFile(res.got.TranscriptPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep commitplancheck.Report
+		if err := json.Unmarshal(stdout, &rep); err != nil || !rep.OK || rep.BaseSHA != baseSHA {
+			t.Fatalf("Launch ended %s exit %d: %v: %s", res.got.EndedBy, res.got.ExitCode, err, stdout)
 		}
 	})
 }

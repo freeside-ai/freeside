@@ -10,7 +10,7 @@ var testVerbs = map[string]func(args []string) int{}
 
 func RegisterTestVerb(name string, verb func(args []string) int) { testVerbs[name] = verb }
 
-const FixtureToken = fixtureToken
+var FixtureToken = fixtureToken
 
 func PinnedConfig(t *testing.T) Config {
 	t.Helper()

@@ -366,13 +366,18 @@ func (b *Backend) claimLaunchUnder(runID string, rules func(layout) []byte) (lay
 	return l, b.prepare(l, rules(l))
 }
 
-func (b *Backend) prepare(l layout, rules []byte) error {
+func (b *Backend) prepare(l layout, rules []byte) (err error) {
 	if err := os.MkdirAll(b.cfg.RunsRoot, 0o700); err != nil {
 		return fmt.Errorf("cordon: create runs root: %w", err)
 	}
-	if err := os.Mkdir(filepath.Dir(l.runRoot), 0o700); err != nil {
+	if err := os.Mkdir(l.dir, 0o700); err != nil {
 		return fmt.Errorf("cordon: claim launch directory: %w", err)
 	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(l.dir)
+		}
+	}()
 	for _, dir := range []string{l.runRoot, l.config, l.tmp, l.miseState, l.tools, l.ctl, l.given, l.inputs} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return fmt.Errorf("cordon: create %s: %w", dir, err)
@@ -450,12 +455,9 @@ func writeExclusive(path string, body []byte) error {
 }
 
 func (b *Backend) writeCommitPlanTool(l layout) error {
-	program := b.daemonPath
-	if b.held != nil {
-		program = filepath.Join(l.tools, "freesided")
-		if err := stageProbe(b.daemonPath, b.daemonDigest, program); err != nil {
-			return fmt.Errorf("cordon: copy the commit-plan command: %w", err)
-		}
+	program := filepath.Join(l.tools, "freesided")
+	if err := stageProbe(b.daemonPath, b.daemonDigest, program); err != nil {
+		return fmt.Errorf("cordon: copy the commit-plan command: %w", err)
 	}
 	return writeCommitPlanShim(l.tools, program)
 }
