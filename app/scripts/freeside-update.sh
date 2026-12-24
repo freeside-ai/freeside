@@ -259,10 +259,17 @@ confirm_target_serves() {
         note_outcome unconfirmed
         die "The release is installed, but the daemon at 127.0.0.1:7331 answers as '${answered:-nothing}', not build $expected."
     fi
-    if daemon_checking "$daemon"; then
+    case "$(daemon_execution_state "$daemon")" in
+    checking)
         note_outcome still_checking
         return 0
-    fi
+        ;;
+    ready | not_executing) ;;
+    *)
+        note_outcome unconfirmed
+        die "The release is installed and its daemon answers, but its execution status could not be read."
+        ;;
+    esac
     new_daemon_reopened "$daemon" || {
         note_outcome unconfirmed
         die "The release is installed and its daemon answers, but it still holds new work for an update."

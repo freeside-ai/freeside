@@ -45,15 +45,27 @@
 #     new bundle's freesided sends every drain request. A failure or interrupt
 #     before the new app verifies cancels only this run's drain and puts back
 #     the registration marker it deleted.
-#   - The checkpoint is taken as late as possible, because an undo discards what
-#     the drained daemon accepts after it. <checkpoint>/swapped is written just
-#     before the old app moves aside and deleted first, so a leftover checkpoint
-#     without it is discarded, never resumed. <checkpoint>/freeside.db goes once
-#     undo-update has put it back. The directory holds credentials.
-#   - Only a successful `freesided undo-update` permits putting the previous app
-#     back after the swap. It refuses (exit 3) once the new build lifted the
-#     drain, and then the new build stays. An unread log counts as no lift, and
-#     undo-update decides.
+#   - The checkpoint is taken as late as possible before the swap, and records
+#     CHECKPOINT_VERSION=2, NEW_DAEMON_BUILD (the signed replacement binary's
+#     sha256), REQUIRE_EXECUTION, and DATABASE_PATH so the replacement and
+#     interrupted recovery agree. Under its exclusive database lock before any
+#     migration or mutation, the replacement seals a final old-schema copy
+#     (<checkpoint>/final.db + final.env) covering every late write the old
+#     daemon acknowledged after the initial snapshot. <checkpoint>/swapped is
+#     written just before the old app moves aside and deleted first, so a
+#     leftover checkpoint without it is discarded, never resumed.
+#     <checkpoint>/freeside.db goes once undo-update has restored or preserved
+#     the database. The directory holds credentials.
+#   - For a v2 checkpointed update, the replacement delays serving, pairing,
+#     background work, and lifting the drain until its startup checks pass and
+#     (when REQUIRE_EXECUTION=true) an executing driver is composed. Pending or
+#     unreadable status never establishes success, and logs or process IDs
+#     never authorize or skip undo. Only a successful `freesided undo-update`
+#     permits putting the previous app back after the swap: it restores the
+#     sealed pre-migration copy (carrying over unresolved janitor mint holds)
+#     or preserves an untouched live database, and refuses (exit 3) once the
+#     new build lifted the drain, in which case the new build stays. Legacy v1
+#     checkpoints without CHECKPOINT_VERSION keep their existing resume rules.
 #   - A destination is removed only when its inode is the staged bundle's. The
 #     checkpoint records the previous app's inode, because two releases can
 #     carry daemons with the same FreesideDaemonDigest.
@@ -95,6 +107,8 @@ configure_update_transaction() {
     review_approval_checked=false
     daemon_unchanged=false
     update_lift_seen=false
+    checkpoint_format=""
+    checkpoint_require_execution=false
     bundled_daemon=""
     new_daemon_digest=""
 
@@ -276,6 +290,69 @@ checkpoint_value() {
     sed -n "s/^$1=//p" "$checkpoint_dir/update.env" 2>/dev/null || true
 }
 
+checkpoint_has_key() {
+    grep -q "^$1=" "$checkpoint_dir/update.env" 2>/dev/null
+}
+
+is_hex_sha256() {
+    [[ "$1" =~ ^[0-9a-fA-F]{64}$ ]]
+}
+
+load_checkpoint_metadata() {
+    local reason=$1 version sha digest build req_exec recorded_db
+    checkpoint_format=""
+    checkpoint_require_execution=false
+    [[ -f "$checkpoint_dir/update.env" && ! -L "$checkpoint_dir/update.env" ]] ||
+        die "$reason, but the update checkpoint at $checkpoint_dir is incomplete (missing update.env),
+  so nothing was undone. Inspect it before retrying."
+    awk '
+        { sub(/\r$/, "") }
+        /^$/ { next }
+        !/^[A-Z0-9_]+=/ { exit 1 }
+        {
+            key = substr($0, 1, index($0, "=") - 1)
+            if (seen[key]++) exit 1
+        }
+    ' "$checkpoint_dir/update.env" ||
+        die "$reason, but the update checkpoint at $checkpoint_dir has malformed update.env,
+  so nothing was undone. Inspect it before retrying."
+    sha=$(checkpoint_value CHECKPOINT_SHA256)
+    digest=$(checkpoint_value NEW_DAEMON_DIGEST)
+    is_hex_sha256 "$sha" ||
+        die "$reason, but the update checkpoint at $checkpoint_dir has an invalid CHECKPOINT_SHA256,
+  so nothing was undone. Inspect it before retrying."
+    is_hex_sha256 "$digest" ||
+        die "$reason, but the update checkpoint at $checkpoint_dir has an invalid NEW_DAEMON_DIGEST,
+  so nothing was undone. Inspect it before retrying."
+    if ! checkpoint_has_key CHECKPOINT_VERSION &&
+        ! checkpoint_has_key NEW_DAEMON_BUILD &&
+        ! checkpoint_has_key REQUIRE_EXECUTION &&
+        ! checkpoint_has_key DATABASE_PATH; then
+        checkpoint_format=legacy
+        checkpoint_require_execution=false
+        return 0
+    fi
+    version=$(checkpoint_value CHECKPOINT_VERSION)
+    build=$(checkpoint_value NEW_DAEMON_BUILD)
+    req_exec=$(checkpoint_value REQUIRE_EXECUTION)
+    recorded_db=$(checkpoint_value DATABASE_PATH)
+    [[ "$version" == 2 ]] ||
+        die "$reason, but the update checkpoint at $checkpoint_dir has unsupported CHECKPOINT_VERSION '${version:-empty}',
+  so nothing was undone. Inspect it before retrying."
+    if ! [[ "$build" == sha256:* ]] || ! is_hex_sha256 "${build#sha256:}"; then
+        die "$reason, but the update checkpoint at $checkpoint_dir has an invalid NEW_DAEMON_BUILD,
+  so nothing was undone. Inspect it before retrying."
+    fi
+    [[ "$req_exec" == true || "$req_exec" == false ]] ||
+        die "$reason, but the update checkpoint at $checkpoint_dir has an invalid REQUIRE_EXECUTION '${req_exec:-empty}',
+  so nothing was undone. Inspect it before retrying."
+    [[ -n "$recorded_db" && "$recorded_db" == "$db_path" ]] ||
+        die "$reason, but the update checkpoint at $checkpoint_dir targets '${recorded_db:-empty}' instead of $db_path,
+  so nothing was undone. Inspect it before retrying."
+    checkpoint_format=v2
+    checkpoint_require_execution=$req_exec
+}
+
 daemon_log_size() {
     if [[ -e "$stderr_path" ]]; then
         wc -c <"$stderr_path" | tr -d '[:space:]'
@@ -290,10 +367,13 @@ discard_checkpoint() {
 }
 
 take_update_checkpoint() {
-    local sha log_size previous_inode
+    local sha new_build log_size previous_inode
     log_size=$(daemon_log_size 2>/dev/null) || log_size=unreadable
     [[ ! -e "$db_path.update-failed" && ! -L "$db_path.update-failed" ]] ||
         die "an earlier undo left $db_path.update-failed. It holds credentials;
+  inspect it and remove it before updating."
+    [[ ! -e "$db_path.update-restore" && ! -L "$db_path.update-restore" ]] ||
+        die "an earlier undo left $db_path.update-restore. It holds credentials;
   inspect it and remove it before updating."
     rm -rf "$checkpoint_dir"
     mkdir -m 700 "$checkpoint_dir" || die "could not create $checkpoint_dir"
@@ -301,10 +381,13 @@ take_update_checkpoint() {
         ! chmod 600 "$checkpoint_dir/freeside.db" ||
         ! sha=$(shasum -a 256 "$checkpoint_dir/freeside.db" | awk '{ print $1 }') ||
         ! cp "$bundled_daemon" "$checkpoint_dir/freesided" ||
+        ! new_build=$(shasum -a 256 "$checkpoint_dir/freesided" | awk '{ print "sha256:" $1 }') ||
         ! previous_inode=$(stat -f %i "$destination") ||
-        ! printf 'CHECKPOINT_SHA256=%s\nNEW_DAEMON_DIGEST=%s\nCHECKPOINT_TAKEN_AT=%s\nLOG_SIZE=%s\nPREVIOUS_APP_INODE=%s\n' \
-            "$sha" "$new_daemon_digest" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$log_size" "$previous_inode" \
-            >"$checkpoint_dir/update.env"; then
+        ! printf 'CHECKPOINT_VERSION=2\nCHECKPOINT_SHA256=%s\nNEW_DAEMON_DIGEST=%s\nNEW_DAEMON_BUILD=%s\nREQUIRE_EXECUTION=%s\nCHECKPOINT_TAKEN_AT=%s\nLOG_SIZE=%s\nPREVIOUS_APP_INODE=%s\nDATABASE_PATH=%s\n' \
+            "$sha" "$new_daemon_digest" "$new_build" "$old_daemon_executes" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$log_size" "$previous_inode" "$db_path" \
+            >"$checkpoint_dir/update.env.tmp" ||
+        ! chmod 600 "$checkpoint_dir/update.env.tmp" ||
+        ! mv "$checkpoint_dir/update.env.tmp" "$checkpoint_dir/update.env"; then
         rm -rf "$checkpoint_dir"
         die "could not checkpoint the $target database, so nothing was replaced"
     fi
@@ -339,8 +422,21 @@ new_daemon_reopened() {
 daemon_checking() {
     local daemon_bin=$1 status
     status=$("$daemon_bin" execution status -db "$db_path" 2>/dev/null) || return 1
-    [[ "$(jq -r 'if type == "object" then .checking == true else false end' \
-        <<<"$status" 2>/dev/null)" == true ]]
+    [[ "$(jq -r 'if type == "object" and has("checking") and (.checking | type == "boolean") then .checking else true end' \
+        <<<"$status" 2>/dev/null)" != false ]]
+}
+
+daemon_execution_state() {
+    local daemon_bin=$1 status
+    status=$("$daemon_bin" execution status -db "$db_path" 2>/dev/null) || {
+        echo unreadable
+        return 0
+    }
+    jq -r 'if type != "object" or (has("checking") | not) or (.checking | type != "boolean") then "unreadable"
+        elif .checking == true then "checking"
+        elif .executes == true then "ready"
+        elif .executes == false then "not_executing"
+        else "unreadable" end' <<<"$status" 2>/dev/null || echo unreadable
 }
 
 readonly poll_fast_window=5
@@ -394,8 +490,31 @@ daemon_pids() {
     lsof -t -- "$db_path.daemon.lock" 2>/dev/null || true
 }
 
-readonly update_serving=0 update_failed=1 update_still_checking=2
-watch_update() {
+readonly update_serving=0 update_failed=1 update_still_checking=2 update_not_executing=3
+watch_update_v2() {
+    local daemon_bin=$1 timeout=$2 require_exec=$3 started_at deadline now
+    update_lift_seen=false
+    started_at=$(date +%s)
+    deadline=$((started_at + timeout))
+    while true; do
+        if new_daemon_reopened "$daemon_bin"; then
+            if [[ "$require_exec" == true ]]; then
+                case "$(daemon_execution_state "$daemon_bin")" in
+                ready) return "$update_serving" ;;
+                not_executing) return "$update_not_executing" ;;
+                esac
+            else
+                if ! daemon_checking "$daemon_bin"; then
+                    return "$update_serving"
+                fi
+            fi
+        fi
+        now=$(date +%s)
+        sleep_poll_interval "$started_at" "$now" "$deadline" || return "$update_failed"
+    done
+}
+
+watch_update_legacy() {
     local daemon_bin=$1 timeout=$2
     local steady_seconds=60 extra_seconds=120 allowed_replacements=1
     local started_at main_deadline outer_deadline now next_deadline
@@ -455,6 +574,15 @@ watch_update() {
         fi
         sleep_poll_interval "$started_at" "$now" "$next_deadline" || return "$update_failed"
     done
+}
+
+watch_update() {
+    local daemon_bin=$1 timeout=$2
+    if [[ "$checkpoint_format" == legacy ]]; then
+        watch_update_legacy "$daemon_bin" "$timeout"
+    else
+        watch_update_v2 "$daemon_bin" "$timeout" "$checkpoint_require_execution"
+    fi
 }
 
 daemon_executes() {
@@ -555,11 +683,12 @@ restore_checkpoint() {
         discard_checkpoint
         note_outcome new_build_kept
         die "$reason, but the new build had already lifted the update drain, so
-  nothing was restored: the new build may have launched work, and the old
-  database would discard it. $daemon_state
+  nothing was restored: the new build may have recorded work, and restoring the
+  old database would discard it. $daemon_state
   The new build either failed after it lifted the drain or lifted it just as
-  the undo began. If it doesn't come to serve, read $stderr_path
-  and install a fix."
+  the undo began. Check its blocking attention item in the app, run
+  \"$destination/Contents/Resources/freesided\" execution status -db \"$db_path\"
+  and read $stderr_path, then fix the cause or install a fix."
         ;;
     *)
         cat "$error_file" >&2
@@ -629,6 +758,7 @@ cancel_restored_drain() {
 
 undo_failed_update() {
     local reason=$1 sha new_digest taken_at
+    load_checkpoint_metadata "$reason"
     sha=$(checkpoint_value CHECKPOINT_SHA256)
     new_digest=$(checkpoint_value NEW_DAEMON_DIGEST)
     taken_at=$(checkpoint_value CHECKPOINT_TAKEN_AT)
@@ -639,7 +769,7 @@ undo_failed_update() {
     note_phase restoring
     echo "$transaction_name: $reason; undoing the update" >&2
     quit_running_app
-    if [[ -e "$checkpoint_dir/freeside.db" ]]; then
+    if [[ -e "$checkpoint_dir/freeside.db" || -e "$db_path.update-failed" || -e "$db_path.update-restore" ]]; then
         app_daemon stop ||
             echo "$transaction_name: the app did not confirm the daemon stopped; trying the undo anyway" >&2
         restore_checkpoint "$reason" "$sha"
@@ -662,6 +792,10 @@ undo_failed_update() {
     discard_checkpoint
     trap - INT TERM
     note_outcome undone
+    if [[ "$checkpoint_format" == v2 ]]; then
+        die "undid the update: $reason. The previous app and daemon serve again
+  with the pre-migration database and any unresolved mint holds preserved."
+    fi
     die "undid the update: $reason. The previous app and daemon serve again,
   with the database as checkpointed at ${taken_at:-an unrecorded time}; changes
   made after then were discarded."
@@ -675,7 +809,8 @@ resolve_pending_update() {
         echo "$transaction_name: removed an update checkpoint a run left before its swap"
         return 0
     fi
-    if [[ -e "$checkpoint_dir/freeside.db" && ! -e "$db_path.update-failed" ]]; then
+    load_checkpoint_metadata "a previous install stopped before the new freesided reopened"
+    if [[ -e "$checkpoint_dir/freeside.db" && ! -e "$db_path.update-failed" && ! -e "$db_path.update-restore" ]]; then
         update_result=0
         watch_update "$checkpoint_dir/freesided" 0 || update_result=$?
     fi
@@ -692,6 +827,9 @@ resolve_pending_update() {
         die "the previous update is installed, and its freesided is still running its
   start checks. Leave it running. This run installed nothing; $retry_action
   once they finish."
+        ;;
+    "$update_not_executing")
+        undo_failed_update "the previous update's new freesided serves without executing, and the daemon it replaced executed"
         ;;
     *) undo_failed_update "a previous install stopped before the new freesided reopened" ;;
     esac
@@ -1036,12 +1174,14 @@ finish_update() {
     fi
     [[ "$checkpoint_taken" == true ]] || return 0
 
+    load_checkpoint_metadata "the new freesided did not start and lift the drain within $reopen_timeout seconds"
     echo "$transaction_name: waiting up to ${reopen_timeout}s for the new freesided to start and lift the drain"
     watch_update "$checkpoint_dir/freesided" "$reopen_timeout" || update_result=$?
     case "$update_result" in
     "$update_serving")
         trap - INT TERM
-        if [[ "$old_daemon_executes" == true ]] && ! daemon_executes "$checkpoint_dir/freesided"; then
+        if [[ "$checkpoint_format" != v2 && "$old_daemon_executes" == true ]] &&
+            ! daemon_executes "$checkpoint_dir/freesided"; then
             new_daemon_executes=false
         fi
         rm -rf "$superseded"
@@ -1069,9 +1209,12 @@ finish_update() {
   hasn't confirmed that it executes; once they finish, check with
   \"$destination/Contents/Resources/freesided\" execution status -db \"$db_path\""
         ;;
+    "$update_not_executing")
+        undo_failed_update "the new freesided serves without executing, and the daemon it replaced executed"
+        ;;
     *)
         failure="the new freesided did not start and lift the drain within $reopen_timeout seconds"
-        if [[ "$update_lift_seen" == true ]] || update_drain_lifted; then
+        if [[ "$checkpoint_format" == legacy ]] && { [[ "$update_lift_seen" == true ]] || update_drain_lifted; }; then
             failure="the new freesided did not keep running"
         fi
         undo_failed_update "$failure"

@@ -96,38 +96,35 @@
 # `freesided drain -cancel -db <tier database>`.
 #
 # A changed daemon that drained is also checkpointed before the swap
-# (issue #3108): a `freesided snapshot` of the tier's database, the new
-# daemon, and their digests go into <state dir>/update-checkpoint, an
-# owner-only directory, and the replaced app is kept beside the new one.
+# (issues #3108, #5017): a `freesided snapshot` of the tier's database, the
+# new daemon, and v2 metadata (CHECKPOINT_VERSION=2, NEW_DAEMON_BUILD,
+# REQUIRE_EXECUTION, DATABASE_PATH) go into <state dir>/update-checkpoint, an
+# owner-only directory, and the replaced app is kept beside the new one. Under
+# its exclusive database lock before any migration or mutation, the
+# replacement seals a final old-schema copy (final.db + final.env) covering
+# late acknowledged writes from the old daemon.
 # After opening the new app the installer waits up to
 # FREESIDE_MAC_REOPEN_TIMEOUT seconds (default 300) for the new daemon to
-# serve with the drain lifted. The wait ends one of three ways:
+# finish its start checks, compose an executing driver when REQUIRE_EXECUTION
+# is true, lift the drain, and serve. The wait ends one of two ways:
 #
-# - It serves and its start checks end. The checkpoint and the replaced app
-#   are deleted. When the replaced daemon reported that it executes
-#   (`freesided execution status`), the new one must report the same, or the
-#   installer keeps the new build, restores nothing (the drain has lifted),
-#   and exits nonzero (#3999).
-# - It is still checking (#4724). A new build lifts the drain when it begins
-#   serving, before its start checks, so the installer waits until
-#   `execution status` stops reporting "checking". At the limit, when the
-#   daemon's answer or freesided.log shows the lift and one process has since
-#   held freeside.db.daemon.lock for about a minute, the installer leaves the
-#   daemon running, deletes the checkpoint and the replaced app, says that it
-#   hasn't confirmed that the daemon executes, and exits 0. It allows one
-#   replaced process after it sees the lift, and checks for up to two minutes
-#   past the limit.
-# - It failed. The installer stops the daemon, runs `freesided undo-update` to
-#   put the checkpointed database back, restores the replaced app, starts it,
-#   cancels the drain, and exits nonzero naming the step that failed. A log
-#   the installer can't read counts as a drain that never lifted, and
-#   undo-update decides: it refuses once the new build lifted the drain, so a
-#   build that reopened is never downgraded; the installer then starts the
-#   new daemon again and says so.
+# - It serves with the drain lifted and its start checks passed (and executes
+#   when the replaced daemon executed). The checkpoint and the replaced app
+#   are deleted, and the installer exits 0.
+# - It fails, times out, reports pending or unreadable status, or serves
+#   without executing when execution was required. The installer stops the
+#   daemon and runs locked `freesided undo-update`:
+#   - Before lift (exit 0): restores the sealed pre-migration copy with any
+#     unresolved janitor mint holds carried over (or preserves the untouched
+#     live database if the replacement never got that far), puts the replaced
+#     app back, starts it, cancels only this drain, and exits nonzero.
+#   - After lift (exit 3): keeps the new build, restarts it, deletes the
+#     checkpoint and replaced app, and exits nonzero with recovery guidance.
+#   - Any other failure: keeps the checkpoint and replaced app as evidence.
 #
 # A run killed after the swap leaves the checkpoint, and the next run finishes
-# the check or the undo before anything else. When that check finds the daemon
-# still checking, the run installs nothing and exits nonzero.
+# the check or the undo before anything else, honoring REQUIRE_EXECUTION from
+# update.env (and preserving legacy v1 checkpoints without CHECKPOINT_VERSION).
 #
 # No checkpoint is taken for a first install, an unchanged daemon, or a tier
 # with no running daemon. On the two paths that change the daemon without a
