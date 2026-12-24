@@ -1790,6 +1790,7 @@ func (d *Driver) reconcileIntent(ctx context.Context, in intent) error {
 		d.mu.Lock()
 		delete(d.recovering, in.InvocationID)
 		d.mu.Unlock()
+		d.releaseTerminalHandoff(in.InvocationID)
 	}()
 
 	if err := d.recoverIntent(ctx, in); err != nil {
