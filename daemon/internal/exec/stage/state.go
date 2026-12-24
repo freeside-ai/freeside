@@ -674,24 +674,45 @@ func (d *Driver) regateWithCurrentPolicy(
 	if err := i.validateACPPairing(); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnsupportedStart, err)
 	}
-	promptInputs := providerPromptInputsFrom(i.Inputs, i.Instructions, i.Spec)
-	promptInputs.Delivery = i.PromptDelivery
-	wantPrompt, promptErr := provider.RenderPrompt(promptInputs)
-	if promptErr != nil {
-		if i.Phase != phaseCommitted || i.Result == nil ||
-			i.Result.Status != exec.StatusFailed || i.Prompt != "" ||
-			i.Result.Summary != truncateFailureSummary(promptErr.Error()) {
-			return fmt.Errorf("%w: intent %s does not carry the authenticated refusal",
+	promptBound := false
+	if i.Phase != phaseSeeding {
+		binding, found, err := d.launchPrompts.LookupLaunchPromptBinding(ctx, i.InvocationID)
+		if err != nil {
+			return fmt.Errorf("%w: lookup launch prompt binding %s: %w",
+				ErrRecoveryRetryable, i.InvocationID, err)
+		}
+		if found {
+			if err := binding.Validate(); err != nil || binding.InvocationID != i.InvocationID {
+				return fmt.Errorf("%w: launch prompt binding %s is invalid",
+					ErrUnsupportedStart, i.InvocationID)
+			}
+			if promptDigest(i.Prompt) != binding.PromptDigest {
+				return fmt.Errorf("%w: intent %s prompt disagrees with launch prompt binding",
+					ErrUnsupportedStart, i.InvocationID)
+			}
+			promptBound = true
+		}
+	}
+	if !promptBound {
+		promptInputs := providerPromptInputsFrom(i.Inputs, i.Instructions, i.Spec)
+		promptInputs.Delivery = i.PromptDelivery
+		wantPrompt, promptErr := provider.RenderPrompt(promptInputs)
+		if promptErr != nil {
+			if i.Phase != phaseCommitted || i.Result == nil ||
+				i.Result.Status != exec.StatusFailed || i.Prompt != "" ||
+				i.Result.Summary != truncateFailureSummary(promptErr.Error()) {
+				return fmt.Errorf("%w: intent %s does not carry the authenticated refusal",
+					ErrUnsupportedStart, i.InvocationID)
+			}
+			if forceCurrent {
+				return nil
+			}
+			return d.authenticateOutcome(ctx, i, *i.Result)
+		}
+		if i.Prompt != wantPrompt {
+			return fmt.Errorf("%w: intent %s prompt disagrees with admitted inputs",
 				ErrUnsupportedStart, i.InvocationID)
 		}
-		if forceCurrent {
-			return nil
-		}
-		return d.authenticateOutcome(ctx, i, *i.Result)
-	}
-	if i.Prompt != wantPrompt {
-		return fmt.Errorf("%w: intent %s prompt disagrees with admitted inputs",
-			ErrUnsupportedStart, i.InvocationID)
 	}
 	requireCurrent := forceCurrent && applyCurrentPolicy
 	switch i.Phase {

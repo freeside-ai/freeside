@@ -3,11 +3,13 @@ package stage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
@@ -104,6 +106,38 @@ func settingsArg(arg string) bool {
 	return arg == "--settings" || strings.HasPrefix(arg, "--settings=")
 }
 
+func promptDigest(prompt string) domain.Digest {
+	sum := sha256.Sum256([]byte(prompt))
+	return domain.Digest(contentaddr.Format(sum[:]))
+}
+
+func (d *Driver) bindLaunchPrompt(ctx context.Context, port CordonGate, in intent) error {
+	binding := domain.LaunchPromptBinding{
+		InvocationID: in.InvocationID,
+		PromptDigest: promptDigest(in.Prompt),
+		BoundAt:      d.now().UTC(),
+	}
+	err := d.launchPrompts.RecordLaunchPromptBinding(ctx, binding)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, domain.ErrImmutableTransition) {
+		return fmt.Errorf("%w: record launch prompt binding: %w", ErrRecoveryRetryable, err)
+	}
+	started, startedErr := port.Started(ctx, in.RunID)
+	if startedErr != nil {
+		return fmt.Errorf("%w: check cordon start before replacing prompt binding: %w", ErrRecoveryRetryable, startedErr)
+	}
+	if started {
+		return handoffSpecRefusal{fmt.Errorf("%w: cannot replace launch prompt binding for started run %s",
+			ErrUnsupportedStart, in.RunID)}
+	}
+	if err := d.launchPrompts.ReplaceLaunchPromptBinding(ctx, binding); err != nil {
+		return fmt.Errorf("%w: replace launch prompt binding: %w", ErrRecoveryRetryable, err)
+	}
+	return nil
+}
+
 func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult, error) {
 	launch, req, err := d.cordonLaunch(ctx, in)
 	if err != nil {
@@ -115,6 +149,9 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 	port, err := d.cordonGate(in.Spec)
 	if err != nil {
 		return exec.StageResult{}, handoffSpecRefusal{err}
+	}
+	if err := d.bindLaunchPrompt(ctx, port, in); err != nil {
+		return exec.StageResult{}, err
 	}
 	handedOver := in.HandedOver
 	in.HandedOver = true
