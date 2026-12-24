@@ -409,6 +409,160 @@ func TestSettingsSetAndShowUseTheRunningDaemonStore(t *testing.T) {
 	}
 }
 
+func bindImportedRecipe(t *testing.T, dbPath string, recipe domain.Digest) *domain.RecipeBinding {
+	t.Helper()
+	binding := &domain.RecipeBinding{
+		Repository: "acme/widgets", RepositoryID: 42, CommitSHA: strings.Repeat("c", 40), RecipeDigest: recipe,
+	}
+	value, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-project", "project-widgets",
+		"-section", "recipe_binding", "-value", string(value)); err != nil {
+		t.Fatal(err)
+	}
+	return binding
+}
+
+func importedProjectRecord(t *testing.T, dbPath string) domain.ProjectSettingsRecord {
+	t.Helper()
+	out, err := runSettings(t, t.Context(), "show", "-db", dbPath, "-project", "project-widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record domain.ProjectSettingsRecord
+	if err := json.Unmarshal([]byte(out), &record); err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func TestSettingsImportStoresNoAgentImage(t *testing.T) {
+	t.Parallel()
+	for name, agent := range map[string]any{
+		"absent": nil,
+		"pinned": "registry.local/agent@sha256:" + strings.Repeat("a", 64),
+		"empty":  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dbPath := filepath.Join(t.TempDir(), "freeside.db")
+			seedTemplateStore(t, dbPath)
+			file := deputySettingsFixture(t)
+			if agent != nil {
+				file["images"].(map[string]any)["agent"] = agent
+			}
+			settingsPath, _ := writeDeputySettings(t, file, 0o600)
+			out, err := runSettings(t, t.Context(), "import", "-db", dbPath, "-settings", settingsPath,
+				"-container-bin", settingsTestContainer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result settingsImportResult
+			if err := json.Unmarshal([]byte(out), &result); err != nil {
+				t.Fatal(err)
+			}
+			if listed := slices.Contains(result.NotImported, "images.agent"); listed != (agent != nil) {
+				t.Fatalf("not_imported = %v, with images.agent = %v in the file", result.NotImported, agent)
+			}
+			if image, stored, err := importedProjectRecord(t, dbPath).AgentImage(); err != nil || stored {
+				t.Fatalf("stored agent_image = %q, %t, %v; want none", image, stored, err)
+			}
+		})
+	}
+}
+
+func TestDaemonDoesNotLoadAnImportedProjectWithNoRecipeSource(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
+	if _, err := runSettings(t, t.Context(), "import", "-db", dbPath, "-settings", settingsPath,
+		"-container-bin", settingsTestContainer); err != nil {
+		t.Fatal(err)
+	}
+	st := storetest.Open(t, dbPath, store.Options{})
+	if _, err := daemoncompose.LoadRunSettings(t.Context(), st, "project-widgets"); !errors.Is(err, domain.ErrSettingsSectionMissing) {
+		t.Fatalf("load of a project with no recipe source: error %v, want %v", err, domain.ErrSettingsSectionMissing)
+	}
+}
+
+func TestSettingsImportUpdateKeepsTheRecipeBindingOrWritesNothing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		edit func(map[string]any)
+		want string
+	}{
+		"agreeing file": {func(s map[string]any) {
+			s["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
+		}, ""},
+		"file that still has an image": {func(s map[string]any) {
+			s["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
+			s["images"].(map[string]any)["agent"] = "registry.local/agent@sha256:" + strings.Repeat("a", 64)
+		}, ""},
+		"different repository": {func(s map[string]any) {
+			s["repository"].(map[string]any)["repo"] = "acme/gadgets"
+		}, "recipe_binding names repository acme/widgets (42)"},
+		"different recipe": {func(s map[string]any) {
+			s["approved_recipe"] = "sha256:" + strings.Repeat("e", 64)
+		}, "recipe_binding binds recipe"},
+		"ward mode": {func(s map[string]any) {
+			s["repository"].(map[string]any)["execution_mode"] = "ward"
+		}, domain.ErrWardModeWithoutProjectImage.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dbPath := filepath.Join(t.TempDir(), "freeside.db")
+			seedTemplateStore(t, dbPath)
+			first := deputySettingsFixture(t)
+			settingsPath, _ := writeDeputySettings(t, first, 0o600)
+			if _, err := runSettings(t, t.Context(), "import", "-db", dbPath, "-settings", settingsPath,
+				"-container-bin", settingsTestContainer); err != nil {
+				t.Fatal(err)
+			}
+			binding := bindImportedRecipe(t, dbPath, domain.Digest(first["approved_recipe"].(string)))
+			before := importedProjectRecord(t, dbPath)
+			instanceBefore, err := runSettings(t, t.Context(), "show", "-db", dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			second := deputySettingsFixture(t)
+			second["agent_tree"].(map[string]any)["commit"] = strings.Repeat("e", 40)
+			tc.edit(second)
+			updatePath, _ := writeDeputySettings(t, second, 0o600)
+			_, err = runSettings(t, t.Context(), "import", "-update", "-db", dbPath, "-settings", updatePath,
+				"-container-bin", settingsTestContainer)
+			after := importedProjectRecord(t, dbPath)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("update error %v, want one containing %q", err, tc.want)
+				}
+				instanceAfter, showErr := runSettings(t, t.Context(), "show", "-db", dbPath)
+				if showErr != nil {
+					t.Fatal(showErr)
+				}
+				if !reflect.DeepEqual(after, before) || instanceAfter != instanceBefore {
+					t.Fatalf("a refused update changed the store:\n%+v\n%+v", before, after)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := after.RecipeBinding()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(stored, binding) || after.Revision != before.Revision+1 {
+				t.Fatalf("after the update: binding %+v at revision %d, want %+v at %d",
+					stored, after.Revision, binding, before.Revision+1)
+			}
+		})
+	}
+}
+
 func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 	t.Parallel()
 	for name, fixture := range map[string]func(*testing.T) map[string]any{
@@ -443,13 +597,14 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := loaded.runSettings(settingsTestContainer)
+			want.Project.RecipeBinding = bindImportedRecipe(t, dbPath, loaded.ApprovedRecipe)
 			st := storetest.Open(t, dbPath, store.Options{})
 			got, err := daemoncompose.LoadRunSettings(t.Context(), st, "project-widgets")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.InstanceRevision != result.InstanceRevision || got.ProjectRevision != result.ProjectRevision {
-				t.Fatalf("loaded revisions %d and %d, import wrote %d and %d",
+			if got.InstanceRevision != result.InstanceRevision || got.ProjectRevision != result.ProjectRevision+1 {
+				t.Fatalf("loaded revisions %d and %d, import wrote %d and %d before the binding",
 					got.InstanceRevision, got.ProjectRevision, result.InstanceRevision, result.ProjectRevision)
 			}
 			if got.Instance.Execution != nil || got.Project.Enabled != nil ||
@@ -554,6 +709,7 @@ func TestSettingsImportAcceptsAStoreOnlyEverPausedCappedOrSwitched(t *testing.T)
 	if result.InstanceRevision <= 5 || result.ProjectRevision <= 1 {
 		t.Fatalf("import result %+v, want revisions after the five instance and one project revision", result)
 	}
+	bindImportedRecipe(t, dbPath, domain.Digest("sha256:"+strings.Repeat("b", 64)))
 	st = storetest.Open(t, dbPath, store.Options{})
 	loaded, err := daemoncompose.LoadRunSettings(t.Context(), st, "project-widgets")
 	if err != nil {
@@ -617,6 +773,7 @@ func TestSettingsImportThroughTheRunningDaemon(t *testing.T) {
 	if _, err := runSettings(t, ctx, "import", "-db", dbPath, "-settings", settingsPath); err != nil {
 		t.Fatal(err)
 	}
+	bindImportedRecipe(t, dbPath, domain.Digest("sha256:"+strings.Repeat("b", 64)))
 	settings, err := daemoncompose.LoadRunSettings(t.Context(), h.Store, "project-widgets")
 	if err != nil {
 		t.Fatal(err)
@@ -889,6 +1046,7 @@ func TestSettingsImportUpdateAppendsOnlyChangedSectionsAndPreservesSwitches(t *t
 			second.InstanceRevision, second.ProjectRevision, noop.InstanceRevision+1, noop.ProjectRevision+1)
 	}
 
+	bindImportedRecipe(t, dbPath, domain.Digest("sha256:"+strings.Repeat("c", 64)))
 	st := storetest.Open(t, dbPath, store.Options{})
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		inst, err := tx.InstanceSettingsRecord(ctx)

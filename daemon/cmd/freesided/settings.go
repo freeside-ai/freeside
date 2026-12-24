@@ -368,9 +368,6 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 	if err := daemoncompose.CheckInstanceSettings(run.Instance); err != nil {
 		return fmt.Errorf("instance settings: %w", err)
 	}
-	if err := daemoncompose.CheckProjectSettings(run.Project); err != nil {
-		return fmt.Errorf("project %q settings: %w", run.ProjectID, err)
-	}
 	setBy, err := settingsSetBy()
 	if err != nil {
 		return err
@@ -554,7 +551,36 @@ func importRunSettings(
 		projectRevision = revision.Revision
 		changed.Project = append(changed.Project, section)
 	}
+	if err := checkImportedRecipeSource(ctx, tx, run.ProjectID); err != nil {
+		return 0, 0, changed, err
+	}
 	return instanceRevision, projectRevision, changed, nil
+}
+
+func checkImportedRecipeSource(ctx context.Context, tx *store.WriteTx, project domain.ProjectID) error {
+	record, err := tx.ProjectSettingsRecord(ctx, project)
+	if err != nil {
+		return err
+	}
+	binding, err := record.RecipeBinding()
+	if err != nil {
+		return err
+	}
+	_, hasImage, err := record.AgentImage()
+	if err != nil {
+		return err
+	}
+	if binding == nil && !hasImage {
+		return nil
+	}
+	settings, err := record.Settings()
+	if err != nil {
+		return err
+	}
+	if err := daemoncompose.CheckProjectSettings(settings); err != nil {
+		return fmt.Errorf("project %q settings: %w", project, err)
+	}
+	return nil
 }
 
 const cordonRefreshRoute = "/settings/refresh-cordon"

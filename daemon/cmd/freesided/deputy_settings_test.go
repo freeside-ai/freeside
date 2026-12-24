@@ -27,7 +27,7 @@ func deputySettingsFixture(t *testing.T) map[string]any {
 		"listen":    "127.0.0.1:7340",
 		"seed_root": "/rig/seed",
 		"images": map[string]any{
-			"agent": image("agent"), "exporter": image("exporter"), "review": image("review"),
+			"exporter": image("exporter"), "review": image("review"),
 		},
 		"approved_recipe": "sha256:" + strings.Repeat("b", 64),
 		"repository": map[string]any{
@@ -522,7 +522,7 @@ func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
 	settings["execution_host_launcher"] = map[string]any{"socket": "/var/run/freeside/launcher.sock"}
 	settings["images"].(map[string]any)["agent_base"] = deputyAgentBaseFixture
 	settings["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
-	settings["repository"].(map[string]any)["execution_mode"] = "ward"
+	settings["repository"].(map[string]any)["execution_mode"] = "cordoned"
 	return settings
 }
 
