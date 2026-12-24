@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
@@ -68,7 +69,7 @@ func TestHandoverFormatsMatchWrittenRecordVersions(t *testing.T) {
 
 func readHandoverFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("testdata", "handover", name))
+	body, err := os.ReadFile(filepath.Join("testdata", "handover", name)) //nolint:gosec // G304: test-owned fixture path under testdata/handover
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,11 +245,11 @@ func TestHandoverRefusesTamperedRunIDInvalidEndAndMixedV1Fields(t *testing.T) {
 	reqUnknown := string(readHandoverFixture(t, "request-v5-unknown.json"))
 
 	for name, endBody := range map[string]string{
-		"v1 end with other run id":   strings.Replace(endV1, runID, "other-run", 1),
-		"v1 end with invalid ended":  strings.Replace(endV1, `"exited"`, `"vanished"`, 1),
-		"v1 end carrying v2 kind":    strings.Replace(endV1, `"repository"`, `"kind":"writer","repository"`, 1),
-		"v2 end with invalid kind":   strings.Replace(endV2, `"writer"`, `"bogus"`, 1),
-		"v2 end with missing kind":   strings.Replace(endV2, `"kind":"writer",`, "", 1),
+		"v1 end with other run id":    strings.Replace(endV1, runID, "other-run", 1),
+		"v1 end with invalid ended":   strings.Replace(endV1, `"exited"`, `"vanished"`, 1),
+		"v1 end carrying v2 kind":     strings.Replace(endV1, `"repository"`, `"kind":"writer","repository"`, 1),
+		"v2 end with invalid kind":    strings.Replace(endV2, `"writer"`, `"bogus"`, 1),
+		"v2 end with missing kind":    strings.Replace(endV2, `"kind":"writer",`, "", 1),
 		"v2 end with unknown version": strings.Replace(endV2, "/v2", "/v3", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -276,3 +277,106 @@ func TestHandoverRefusesTamperedRunIDInvalidEndAndMixedV1Fields(t *testing.T) {
 	}
 }
 
+func TestDaemonToSupervisorMarkersMatchGoldenBytes(t *testing.T) {
+	t.Parallel()
+	const runID = "run-handover"
+	wantCancel := readHandoverFixture(t, "cancel-v1.json")
+	wantMessage := readHandoverFixture(t, "message-v1.json")
+
+	supervisorFormats := map[string]bool{}
+	for _, f := range HandoverFormats() {
+		if f.Direction == HandoverDaemonToSupervisor {
+			supervisorFormats[f.Name] = true
+		}
+	}
+	if len(supervisorFormats) != 2 || !supervisorFormats[cancelFormatName] || !supervisorFormats[messageFormatName] {
+		t.Fatalf("daemon-to-supervisor formats = %v, want cancel and message", supervisorFormats)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig(t)
+		l := seedHandoverRun(t, cfg.RunsRoot, runID, readHandoverFixture(t, "request-v5.json"), nil)
+		if err := os.MkdirAll(l.messages, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+		sent := make(chan error, 1)
+		go func() {
+			sent <- b.SendMessage(t.Context(), runID, 1, "cmd-1", "steer the writer")
+		}()
+		synctest.Wait()
+		f := filesFor(l, 1)
+		gotMessage, err := os.ReadFile(f.waiting)
+		if err != nil {
+			t.Fatalf("read waiting message: %v", err)
+		}
+		if !bytes.Equal(gotMessage, wantMessage) {
+			t.Fatalf("SendMessage wrote %s, want golden %s", gotMessage, wantMessage)
+		}
+		texts, err := takeWaiting(l, runID)
+		if err != nil || len(texts) != 1 || texts[0] != "steer the writer" {
+			t.Fatalf("takeWaiting = %q, %v; want golden message accepted", texts, err)
+		}
+		if err := <-sent; err != nil {
+			t.Fatalf("SendMessage: %v", err)
+		}
+		if err := b.RequestCancellation(t.Context(), runID); err != nil {
+			t.Fatalf("RequestCancellation: %v", err)
+		}
+		gotCancel, err := os.ReadFile(l.cancel)
+		if err != nil {
+			t.Fatalf("read cancel marker: %v", err)
+		}
+		if !bytes.Equal(gotCancel, wantCancel) {
+			t.Fatalf("RequestCancellation wrote %s, want golden %s", gotCancel, wantCancel)
+		}
+		canceled, err := cancellationRequested(l, runID)
+		if err != nil || !canceled {
+			t.Fatalf("cancellationRequested = %v, %v; want true", canceled, err)
+		}
+	})
+}
+
+func TestEndLostPreservesRequestKindWhenPromotingV1HeldEndRecord(t *testing.T) {
+	t.Parallel()
+	const runID = "run-handover"
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig(t)
+		l := seedHandoverRun(t, cfg.RunsRoot, runID, readHandoverFixture(t, "request-v5.json"), nil)
+		if err := os.MkdirAll(l.simulator, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{l.tag, l.control} {
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writeRecord(l.claim, supervisorClaim{
+			Version: claimVersion, RunID: runID, Supervisor: &claimedProcess{PID: 9999, Start: 7},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeRecordUpTo(l.baseline, simBaseline{
+			Version: baselineVersion, RunID: runID,
+			Devices: []baselineDevice{}, Simulators: []baselineSimulator{}, Helpers: []claimedProcess{},
+		}, maxSimulatorRecordBytes); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(l.held, readHandoverFixture(t, "end-v1.json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+		b.newSimulator = func([]string) simulatorHost { return &fakeSimulator{} }
+		got, err := b.Recover(t.Context(), RecoverRequest{RunID: runID, Export: exportRequest(runID)})
+		if err != nil {
+			t.Fatalf("Recover(v1 held.json): %v", err)
+		}
+		if got.Outcome != RecoveryExported || got.EndedBy != EndedByExited || got.ExitCode != 0 {
+			t.Fatalf("Recover = %+v, want RecoveryExported", got)
+		}
+		end, err := readRecordedEnd(l, runID)
+		if err != nil || end.Version != endRecordVersion || end.Kind != kindWriter {
+			t.Fatalf("promoted end = %+v, %v; want v2 writer end", end, err)
+		}
+	})
+}
