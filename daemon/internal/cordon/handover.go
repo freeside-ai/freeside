@@ -53,7 +53,7 @@ const (
 
 var handoverFormats = []HandoverFormat{
 	{Name: superviseFormatName, Write: 5, ReadMin: 5, ReadMax: 5, Direction: HandoverRunToDaemon},
-	{Name: endFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
+	{Name: endFormatName, Write: 2, ReadMin: 1, ReadMax: 2, Direction: HandoverRunToDaemon},
 	{Name: claimFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},
 	{Name: cancelFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverDaemonToSupervisor},
 	{Name: exportFormatName, Write: 1, ReadMin: 1, ReadMax: 1, Direction: HandoverRunToDaemon},

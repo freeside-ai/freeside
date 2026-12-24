@@ -110,17 +110,20 @@ func (b *Backend) RecoverCheck(ctx context.Context, req CheckRecoverRequest) (Ch
 	if err != nil {
 		return CheckResult{}, err
 	}
-	kind, err := readRequestKind(l, req.RunID)
+	meta, err := readLaunchMeta(l, req.RunID)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return CheckResult{}, err
-	case kind != kindCheck:
-		return CheckResult{}, fmt.Errorf("cordon: %s is a %s launch, not a check", req.RunID, kind)
+	case meta.Kind != kindCheck:
+		return CheckResult{}, fmt.Errorf("cordon: %s is a %s launch, not a check", req.RunID, meta.Kind)
 	}
 	end, reason, err := b.awaitEnd(ctx, l, req.RunID)
 	if err != nil {
 		return CheckResult{}, err
+	}
+	if meta.Kind == "" && end.Kind != "" && end.Kind != kindCheck {
+		return CheckResult{}, fmt.Errorf("cordon: %s is a %s launch, not a check", req.RunID, end.Kind)
 	}
 	return checkResultFor(l, end, reason, req.MaxOutputBytes)
 }

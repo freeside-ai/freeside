@@ -97,11 +97,8 @@ func (s superviseEnv) supervise(ctx context.Context, stderr io.Writer) int {
 }
 
 func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
-	var req supervisorRequest
-	if err := readRecord(s.l.request, &req); err != nil {
-		return supervisorFailed, err
-	}
-	if err := req.check(s.runID); err != nil {
+	req, err := readRequest(s.l, s.runID)
+	if err != nil {
 		return supervisorFailed, err
 	}
 	var takesInput, oneStream, promptOnStdin, promptAsArgument, relayed bool
@@ -132,7 +129,10 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		return supervisorDone, nil
 	}
 	lim := limits{stall: time.Duration(req.StallLimit), endGrace: time.Duration(req.EndGrace), endProof: time.Duration(req.EndProofTimeout)}
-	end := endRecord{RunID: s.runID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA}
+	end := endRecord{
+		RunID: s.runID, Kind: req.Kind, Configuration: req.Configuration,
+		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
+	}
 	transcript, err := os.OpenFile(s.l.transcript, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return supervisorFailed, fmt.Errorf("cordon: create transcript: %w", err)

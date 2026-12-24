@@ -163,9 +163,13 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 		{"nonzero exit", func(t *testing.T, cfg Config) *Backend {
 			return launched(t, cfg, "run", agentWriting(1, func(string) {}))
 		}, ErrNotExportable, false},
-		{"foreign request", func(t *testing.T, cfg Config) *Backend {
+		{"foreign request with v1 end", func(t *testing.T, cfg Config) *Backend {
 			b := launched(t, cfg, "run", agentWriting(0, func(string) {}))
 			l := layoutFor(cfg.RunsRoot, "run")
+			v1End := `{"version":"freeside.cordon.end/v1","run_id":"run","repository":"owner/repo","base_ref":"main","base_sha":"` + request("run").BaseSHA + `","ended_by":"exited","exit_code":0}`
+			if err := os.WriteFile(l.ended, []byte(v1End), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			body, err := os.ReadFile(l.request)
 			if err != nil {
 				t.Fatal(err)
@@ -173,6 +177,20 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 			old := strings.Replace(string(body), requestVersion, "freeside.cordon.supervise/v1", 1)
 			//nolint:gosec // G703: the test run's own request file under its temporary runs root.
 			if err := os.WriteFile(l.request, []byte(old), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}, ErrNotExportable, false},
+		{"non-writer v2 end", func(t *testing.T, cfg Config) *Backend {
+			b := launched(t, cfg, "run", agentWriting(0, func(string) {}))
+			l := layoutFor(cfg.RunsRoot, "run")
+			body, err := os.ReadFile(l.ended)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := strings.Replace(string(body), `"kind":"writer"`, `"kind":"check"`, 1)
+			//nolint:gosec // G703: the test run's own end record under its temporary runs root.
+			if err := os.WriteFile(l.ended, []byte(changed), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return b
@@ -197,12 +215,16 @@ func TestExportRefusesALaunchWithoutACleanProvenEnd(t *testing.T) {
 			})
 		})
 	}
-	t.Run("unreadable request", func(t *testing.T) {
+	t.Run("unreadable request with v1 end", func(t *testing.T) {
 		t.Parallel()
 		cfg := testConfig(t)
 		synctest.Test(t, func(t *testing.T) {
 			b := launched(t, cfg, "run", agentWriting(0, func(string) {}))
 			l := layoutFor(cfg.RunsRoot, "run")
+			v1End := `{"version":"freeside.cordon.end/v1","run_id":"run","repository":"owner/repo","base_ref":"main","base_sha":"` + request("run").BaseSHA + `","ended_by":"exited","exit_code":0}`
+			if err := os.WriteFile(l.ended, []byte(v1End), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			body, err := os.ReadFile(l.request)
 			if err != nil {
 				t.Fatal(err)
@@ -565,7 +587,12 @@ func TestExportRefusesForGoodARunWhoseRequestIsGone(t *testing.T) {
 	cfg := testConfig(t)
 	synctest.Test(t, func(t *testing.T) {
 		b := launched(t, cfg, "run-gone", agentWriting(0, func(string) {}))
-		if err := os.Remove(layoutFor(cfg.RunsRoot, "run-gone").request); err != nil {
+		l := layoutFor(cfg.RunsRoot, "run-gone")
+		v1End := `{"version":"freeside.cordon.end/v1","run_id":"run-gone","repository":"owner/repo","base_ref":"main","base_sha":"` + request("run-gone").BaseSHA + `","ended_by":"exited","exit_code":0}`
+		if err := os.WriteFile(l.ended, []byte(v1End), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(l.request); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := b.Export(t.Context(), exportRequest("run-gone")); !errors.Is(err, ErrNotExportable) {

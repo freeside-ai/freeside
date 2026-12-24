@@ -117,9 +117,11 @@ func TestReadClaimRefusesAClaimNamingNoRealSupervisor(t *testing.T) {
 func TestReadEndRecordRefusesAnotherRunsRecord(t *testing.T) {
 	t.Parallel()
 	for name, rec := range map[string]endRecord{
-		"another run":      {RunID: "another-run", EndedBy: EndedByExited},
-		"an invalid end":   {RunID: "run-end", EndedBy: "vanished"},
-		"no ending at all": {RunID: "run-end"},
+		"another run":       {RunID: "another-run", Kind: kindWriter, EndedBy: EndedByExited},
+		"an invalid end":    {RunID: "run-end", Kind: kindWriter, EndedBy: "vanished"},
+		"no ending at all":  {RunID: "run-end", Kind: kindWriter},
+		"an invalid kind":   {RunID: "run-end", Kind: "daemon", EndedBy: EndedByExited},
+		"no kind on exited": {RunID: "run-end", EndedBy: EndedByExited},
 	} {
 		l := recordLayout(t, "run-end")
 		if err := writeEndRecord(l, rec); err != nil {
@@ -137,7 +139,7 @@ func TestReadEndRecordRefusesAnotherRunsRecord(t *testing.T) {
 func TestCancellationOutranksOnlyTheReadEnd(t *testing.T) {
 	t.Parallel()
 	l := recordLayout(t, "run-end")
-	if err := writeEndRecord(l, endRecord{RunID: "run-end", EndedBy: EndedByExited}); err != nil {
+	if err := writeEndRecord(l, endRecord{RunID: "run-end", Kind: kindWriter, EndedBy: EndedByExited}); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeRecord(l.cancel, cancelMarker{Version: cancelVersion, RunID: "run-end"}); err != nil {

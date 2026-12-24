@@ -24,16 +24,18 @@ var ErrNoEndRecord = errors.New("cordon: the launch has no end record")
 
 const maxRecordBytes = 64 << 10
 
-const endRecordVersion = "freeside.cordon.end/v1"
+const endRecordVersion = "freeside.cordon.end/v2"
 
 type endRecord struct {
-	Version    string  `json:"version"`
-	RunID      string  `json:"run_id"`
-	Repository string  `json:"repository"`
-	BaseRef    string  `json:"base_ref"`
-	BaseSHA    string  `json:"base_sha"`
-	EndedBy    EndedBy `json:"ended_by"`
-	ExitCode   int     `json:"exit_code"`
+	Version       string        `json:"version"`
+	RunID         string        `json:"run_id"`
+	Kind          launchKind    `json:"kind,omitempty"`
+	Configuration domain.Digest `json:"configuration,omitempty"`
+	Repository    string        `json:"repository"`
+	BaseRef       string        `json:"base_ref"`
+	BaseSHA       string        `json:"base_sha"`
+	EndedBy       EndedBy       `json:"ended_by"`
+	ExitCode      int           `json:"exit_code"`
 }
 
 func writeEndRecord(l layout, rec endRecord) error {
@@ -61,6 +63,20 @@ func readEndRecord(l layout, runID string) (endRecord, error) {
 	return rec, nil
 }
 
+func validateEndRecord(rec endRecord, runID string) bool {
+	v, ok := acceptsRecordVersion(endFormatName, rec.Version)
+	if !ok || rec.RunID != runID || !rec.EndedBy.valid() {
+		return false
+	}
+	if v == 1 {
+		return rec.Kind == "" && rec.Configuration == ""
+	}
+	if rec.Kind == "" {
+		return rec.EndedBy == EndedByLost && rec.Configuration == ""
+	}
+	return rec.Kind.valid()
+}
+
 func readRecordedEnd(l layout, runID string) (endRecord, error) {
 	var rec endRecord
 	if err := readRecord(l.ended, &rec); err != nil {
@@ -69,7 +85,7 @@ func readRecordedEnd(l layout, runID string) (endRecord, error) {
 		}
 		return endRecord{}, err
 	}
-	if _, ok := acceptsRecordVersion(endFormatName, rec.Version); !ok || rec.RunID != runID || !rec.EndedBy.valid() {
+	if !validateEndRecord(rec, runID) {
 		return endRecord{}, fmt.Errorf("cordon: end record for %s is not this run's", runID)
 	}
 	return rec, nil
@@ -180,9 +196,50 @@ func readRequest(l layout, runID string) (supervisorRequest, error) {
 	return req, nil
 }
 
+type requestHeader struct {
+	Version       string        `json:"version"`
+	RunID         string        `json:"run_id"`
+	Kind          launchKind    `json:"kind"`
+	Configuration domain.Digest `json:"configuration,omitempty"`
+}
+
+func readRequestHeader(l layout, runID string) (requestHeader, error) {
+	var hdr requestHeader
+	if err := readRecordAllowingUnknownFields(l.request, &hdr); err != nil {
+		return requestHeader{}, err
+	}
+	if _, ok := acceptsRecordVersion(superviseFormatName, hdr.Version); !ok || hdr.RunID != runID {
+		return requestHeader{}, fmt.Errorf("%w: cordon: the supervisor request is not %s's", errMalformedRecord, runID)
+	}
+	if !hdr.Kind.valid() {
+		return requestHeader{}, fmt.Errorf("%w: cordon: the supervisor request names an invalid kind %q", errMalformedRecord, hdr.Kind)
+	}
+	return hdr, nil
+}
+
+type launchMeta struct {
+	Kind          launchKind
+	Configuration domain.Digest
+}
+
+func readLaunchMeta(l layout, runID string) (launchMeta, error) {
+	end, err := readRecordedEnd(l, runID)
+	if err == nil && end.Kind != "" {
+		return launchMeta{Kind: end.Kind, Configuration: end.Configuration}, nil
+	}
+	if err != nil && !errors.Is(err, ErrNoEndRecord) {
+		return launchMeta{}, err
+	}
+	hdr, err := readRequestHeader(l, runID)
+	if err != nil {
+		return launchMeta{}, err
+	}
+	return launchMeta{Kind: hdr.Kind, Configuration: hdr.Configuration}, nil
+}
+
 func readRequestKind(l layout, runID string) (launchKind, error) {
-	req, err := readRequest(l, runID)
-	return req.Kind, err
+	hdr, err := readRequestHeader(l, runID)
+	return hdr.Kind, err
 }
 
 const claimVersion = "freeside.cordon.claim/v1"
@@ -417,7 +474,15 @@ var errMalformedRecord = errors.New("cordon: malformed record")
 
 func readRecord(path string, rec any) error { return readRecordUpTo(path, rec, maxRecordBytes) }
 
+func readRecordAllowingUnknownFields(path string, rec any) error {
+	return readRecordDecoded(path, rec, maxRecordBytes, true)
+}
+
 func readRecordUpTo(path string, rec any, limit int) error {
+	return readRecordDecoded(path, rec, limit, false)
+}
+
+func readRecordDecoded(path string, rec any, limit int, allowUnknown bool) error {
 	f, err := os.Open(path) //nolint:gosec // G304: a path in the launch's own control directory
 	if err != nil {
 		return err
@@ -430,7 +495,11 @@ func readRecordUpTo(path string, rec any, limit int) error {
 	if len(body) > limit {
 		return fmt.Errorf("%w: %s exceeds %d bytes", errMalformedRecord, path, limit)
 	}
-	if err := strictjson.Decode(body, rec, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
+	decode := strictjson.Decode
+	if allowUnknown {
+		decode = strictjson.DecodeAllowingUnknownFields
+	}
+	if err := decode(body, rec, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
 		return fmt.Errorf("%w: decode %s: %w", errMalformedRecord, path, err)
 	}
 	return nil

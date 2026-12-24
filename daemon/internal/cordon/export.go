@@ -72,12 +72,16 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 	if err != nil {
 		return ExportResult{}, err
 	}
-	kind, err := readRequestKind(l, req.RunID)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errMalformedRecord) {
-		return ExportResult{}, fmt.Errorf("%w: %s: %w", ErrNotExportable, req.RunID, err)
-	}
-	if err != nil {
-		return ExportResult{}, err
+	kind := end.Kind
+	if kind == "" {
+		hdr, err := readRequestHeader(l, req.RunID)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errMalformedRecord) {
+			return ExportResult{}, fmt.Errorf("%w: %s: %w", ErrNotExportable, req.RunID, err)
+		}
+		if err != nil {
+			return ExportResult{}, err
+		}
+		kind = hdr.Kind
 	}
 	if !kind.exportsFor(req.Writer) {
 		return ExportResult{}, fmt.Errorf("%w: %s is a %s launch, not the writer's this export is for", ErrNotExportable, req.RunID, kind)

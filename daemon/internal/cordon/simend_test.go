@@ -483,7 +483,7 @@ func TestRecoverEndsASimulatorRun(t *testing.T) {
 	}, {
 		name: "in the hold",
 		leave: func(t *testing.T, l layout) {
-			if err := writeHeld(l, endRecord{RunID: id, EndedBy: EndedByExited, BaseSHA: request(id).BaseSHA, Repository: request(id).Repository, BaseRef: request(id).BaseRef}); err != nil {
+			if err := writeHeld(l, endRecord{RunID: id, Kind: kindWriter, EndedBy: EndedByExited, BaseSHA: request(id).BaseSHA, Repository: request(id).Repository, BaseRef: request(id).BaseRef}); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -491,7 +491,7 @@ func TestRecoverEndsASimulatorRun(t *testing.T) {
 	}, {
 		name: "in a canceled run's hold",
 		leave: func(t *testing.T, l layout) {
-			if err := writeHeld(l, endRecord{RunID: id, EndedBy: EndedByCanceled, ExitCode: -1}); err != nil {
+			if err := writeHeld(l, endRecord{RunID: id, Kind: kindWriter, EndedBy: EndedByCanceled, ExitCode: -1}); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -499,7 +499,7 @@ func TestRecoverEndsASimulatorRun(t *testing.T) {
 	}, {
 		name: "after the device record",
 		leave: func(t *testing.T, l layout) {
-			if err := writeHeld(l, endRecord{RunID: id, EndedBy: EndedByExited, BaseSHA: request(id).BaseSHA, Repository: request(id).Repository, BaseRef: request(id).BaseRef}); err != nil {
+			if err := writeHeld(l, endRecord{RunID: id, Kind: kindWriter, EndedBy: EndedByExited, BaseSHA: request(id).BaseSHA, Repository: request(id).Repository, BaseRef: request(id).BaseRef}); err != nil {
 				t.Fatal(err)
 			}
 			if err := writeRecord(l.simulatorEnd, simulatorEnd{Version: simulatorEndVersion, RunID: id, Deleted: []string{}, Left: []string{}}); err != nil {
@@ -691,7 +691,7 @@ func TestDeviceHoldIsNothingForAnUnknownRunOrARecordedEnd(t *testing.T) {
 	if err := replaceRecord(l.deviceHold, holdRecord{Version: holdVersion, RunID: id, Reason: HoldRunningDevice, Devices: []string{madeOne}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeEndRecord(l, endRecord{RunID: id, EndedBy: EndedByExited}); err != nil {
+	if err := writeEndRecord(l, endRecord{RunID: id, Kind: kindWriter, EndedBy: EndedByExited}); err != nil {
 		t.Fatal(err)
 	}
 	if hold, err := b.DeviceHold(t.Context(), id); hold != nil || err != nil {

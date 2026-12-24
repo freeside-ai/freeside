@@ -403,7 +403,7 @@ func readHeld(l layout, runID string) (*endRecord, error) {
 		}
 		return nil, err
 	}
-	if _, ok := acceptsRecordVersion(endFormatName, rec.Version); !ok || rec.RunID != runID || !rec.EndedBy.valid() {
+	if !validateEndRecord(rec, runID) {
 		return nil, fmt.Errorf("cordon: the held end is not %s's", runID)
 	}
 	return &rec, nil
