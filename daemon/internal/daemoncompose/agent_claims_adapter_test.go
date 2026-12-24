@@ -1,9 +1,12 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -217,5 +220,68 @@ func TestRecordClaimsIsAtomicAndConverges(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("artifact %q missing after re-run: %v", claim.Artifact, err)
 		}
+	}
+}
+
+func TestArtifactStorePutBlobBatchPersistsSkipsExistingAndRejectsMismatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	blobDir := root + "/blobs"
+	blobs, err := signet.NewBlobStore(blobDir)
+	if err != nil {
+		t.Fatalf("open blob store: %v", err)
+	}
+	adapter := artifactStore{blobs: blobs}
+
+	first := []byte("first batch blob")
+	second := []byte("second batch blob")
+	firstDigest := domain.Digest(contentaddr.Sum(first))
+	secondDigest := domain.Digest(contentaddr.Sum(second))
+
+	if err := adapter.PutBlobBatch(ctx, func(put func(domain.Digest, io.Reader) error) error {
+		if err := put(firstDigest, bytes.NewReader(first)); err != nil {
+			return err
+		}
+		return put(secondDigest, bytes.NewReader(second))
+	}); err != nil {
+		t.Fatalf("PutBlobBatch new blobs: %v", err)
+	}
+
+	for digest, want := range map[domain.Digest][]byte{firstDigest: first, secondDigest: second} {
+		rc, openErr := blobs.OpenContext(ctx, digest)
+		if openErr != nil {
+			t.Fatalf("OpenContext %s: %v", digest, openErr)
+		}
+		got, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr != nil || !bytes.Equal(got, want) {
+			t.Fatalf("blob %s = %q, %v; want %q", digest, got, readErr, want)
+		}
+	}
+
+	if err := os.Chmod(blobDir, 0o500); err != nil { //nolint:gosec // G302: the test must not be able to write temp files into the blob directory
+		t.Fatalf("chmod read-only: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blobDir, 0o700) }) //nolint:gosec // G302: restores the directory so test cleanup can remove it
+
+	if err := adapter.PutBlobBatch(ctx, func(put func(domain.Digest, io.Reader) error) error {
+		return put(firstDigest, bytes.NewReader(first))
+	}); err != nil {
+		t.Fatalf("PutBlobBatch already-present blob on read-only dir: %v", err)
+	}
+
+	if err := adapter.PutBlobBatch(ctx, func(put func(domain.Digest, io.Reader) error) error {
+		return put(firstDigest, bytes.NewReader([]byte("mismatched body")))
+	}); !errors.Is(err, signet.ErrDigestMismatch) {
+		t.Fatalf("PutBlobBatch mismatch = %v, want ErrDigestMismatch", err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := adapter.PutBlobBatch(canceled, func(put func(domain.Digest, io.Reader) error) error {
+		return put(firstDigest, bytes.NewReader(first))
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PutBlobBatch canceled = %v, want context.Canceled", err)
 	}
 }

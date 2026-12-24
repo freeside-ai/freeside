@@ -1232,3 +1232,156 @@ func TestSeedBaseClearsAPartialCheckoutBeforeFetching(t *testing.T) {
 		t.Fatalf("seedBase over a partial checkout = %v, want a fresh fetch", err)
 	}
 }
+
+func TestPersistRepositoryBlobsDeduplicatesAndVerifiesDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	writeRepoBlob := func(t *testing.T, dir string, body []byte) (export.Digest, string) {
+		t.Helper()
+		sum := sha256.Sum256(body)
+		hexDigits := hex.EncodeToString(sum[:])
+		blobDir := filepath.Join(dir, "blobs", "sha256")
+		if err := os.MkdirAll(blobDir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(blobDir, hexDigits)
+		if err := os.WriteFile(p, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return export.Digest("sha256:" + hexDigits), p
+	}
+
+	t.Run("deduplicates matching digests into one batch", func(t *testing.T) {
+		t.Parallel()
+		artifacts := newStubArtifacts()
+		d := newTestDriver(t, &stubGate{}, newStubExports())
+		d.artifacts = artifacts
+		dir := t.TempDir()
+		sharedBody := []byte("shared content\n")
+		otherBody := []byte("distinct content\n")
+		sharedDigest, _ := writeRepoBlob(t, dir, sharedBody)
+		otherDigest, _ := writeRepoBlob(t, dir, otherBody)
+		mode := "100644"
+		sharedSize := int64(len(sharedBody))
+		otherSize := int64(len(otherBody))
+		out := exportOutcome{
+			dir: dir,
+			manifest: export.Manifest{
+				Version: export.ManifestVersion,
+				Entries: []export.Entry{
+					{Path: "a.txt", Kind: export.EntryRegular, Mode: &mode, Size: &sharedSize, Digest: &sharedDigest},
+					{Path: "b.txt", Kind: export.EntryRegular, Mode: &mode, Size: &sharedSize, Digest: &sharedDigest},
+					{Path: "c.txt", Kind: export.EntryRegular, Mode: &mode, Size: &otherSize, Digest: &otherDigest},
+				},
+			},
+		}
+		if err := d.persistRepositoryBlobs(ctx, out); err != nil {
+			t.Fatalf("persistRepositoryBlobs: %v", err)
+		}
+		if artifacts.batchCalls != 1 {
+			t.Fatalf("batchCalls = %d, want 1", artifacts.batchCalls)
+		}
+		if artifacts.batchPuts != 2 {
+			t.Fatalf("batchPuts = %d, want 2 unique digests", artifacts.batchPuts)
+		}
+		if got := artifacts.blobs[domain.Digest(sharedDigest)]; !bytes.Equal(got, sharedBody) {
+			t.Fatalf("stored shared blob = %q, want %q", got, sharedBody)
+		}
+		if got := artifacts.blobs[domain.Digest(otherDigest)]; !bytes.Equal(got, otherBody) {
+			t.Fatalf("stored other blob = %q, want %q", got, otherBody)
+		}
+	})
+
+	t.Run("refuses mismatched export bytes even when digest is already stored", func(t *testing.T) {
+		t.Parallel()
+		for _, skipRead := range []bool{false, true} {
+			t.Run(fmt.Sprintf("skipRead=%t", skipRead), func(t *testing.T) {
+				t.Parallel()
+				artifacts := newStubArtifacts()
+				artifacts.skipRead = skipRead
+				d := newTestDriver(t, &stubGate{}, newStubExports())
+				d.artifacts = artifacts
+				dir := t.TempDir()
+				validBody := []byte("valid stored blob\n")
+				digest, blobPath := writeRepoBlob(t, dir, validBody)
+				artifacts.blobs[domain.Digest(digest)] = validBody
+				if err := os.WriteFile(blobPath, []byte("corrupted export blob\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				mode := "100644"
+				size := int64(len(validBody))
+				out := exportOutcome{
+					dir: dir,
+					manifest: export.Manifest{
+						Version: export.ManifestVersion,
+						Entries: []export.Entry{{
+							Path: "README.md", Kind: export.EntryRegular,
+							Mode: &mode, Size: &size, Digest: &digest,
+						}},
+					},
+				}
+				if err := d.persistRepositoryBlobs(ctx, out); err == nil {
+					t.Fatal("persistRepositoryBlobs accepted corrupted bytes for an already-stored digest")
+				}
+			})
+		}
+	})
+
+	t.Run("preserves errReleasedContentMissing when export blob file is absent", func(t *testing.T) {
+		t.Parallel()
+		artifacts := newStubArtifacts()
+		d := newTestDriver(t, &stubGate{}, newStubExports())
+		d.artifacts = artifacts
+		dir := t.TempDir()
+		missing := export.Digest("sha256:" + strings.Repeat("cd", 32))
+		mode := "100644"
+		size := int64(10)
+		out := exportOutcome{
+			dir: dir,
+			manifest: export.Manifest{
+				Version: export.ManifestVersion,
+				Entries: []export.Entry{{
+					Path: "missing.txt", Kind: export.EntryRegular,
+					Mode: &mode, Size: &size, Digest: &missing,
+				}},
+			},
+		}
+		if err := d.persistRepositoryBlobs(ctx, out); !errors.Is(err, errReleasedContentMissing) {
+			t.Fatalf("persistRepositoryBlobs on missing file = %v, want errReleasedContentMissing", err)
+		}
+	})
+}
+
+func TestFinishDoesNotRecordExecutionReplayWhenPutBlobBatchFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, base := emptyBaseRepo(t)
+	released := timestampTestExport(t, base)
+	artifacts := newStubArtifacts()
+	batchErr := errors.New("injected trailing directory sync failure")
+	artifacts.batchErr = batchErr
+	exports := newStubExports()
+	d := newTestDriver(t, &stubGate{}, exports)
+	d.artifacts = artifacts
+	d.seeder = recoveryGitSeeder{repo: repo}
+	spec := testStartSpec()
+	spec.Base.BaseSHA = base
+	orphanWithSpec(t, d, phaseExported, released, spec)
+	in, err := d.loadIntent(ctx, testInvoke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.finish(ctx, in, in.Export.outcome(), d.authority.ImportOptionsRecord, nil, nil); !errors.Is(err, batchErr) {
+		t.Fatalf("finish = %v, want %v", err, batchErr)
+	}
+	after, err := d.loadIntent(ctx, testInvoke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Export == nil || after.Export.Replay != nil {
+		t.Fatalf("intent Replay = %+v after failed PutBlobBatch, want nil", after.Export)
+	}
+	if len(exports.records) != 0 {
+		t.Fatalf("execution export recorded despite failed PutBlobBatch: %+v", exports.records)
+	}
+}

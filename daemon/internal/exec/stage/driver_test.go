@@ -904,11 +904,15 @@ func TestOverCapPromptRefusalKeepsItsCauseAndRefusesTheHeadOnlyForm(t *testing.T
 var errStubClaimConflict = errors.New("stub artifacts: claim set already recorded with different content")
 
 type stubArtifacts struct {
-	mu     sync.Mutex
-	blobs  map[domain.Digest][]byte
-	claims map[domain.InvocationID][]domain.AgentClaim
-	bodies map[domain.InvocationID][]byte
-	err    error
+	mu         sync.Mutex
+	blobs      map[domain.Digest][]byte
+	claims     map[domain.InvocationID][]domain.AgentClaim
+	bodies     map[domain.InvocationID][]byte
+	err        error
+	batchErr   error
+	skipRead   bool
+	batchCalls int
+	batchPuts  int
 }
 
 func newStubArtifacts() *stubArtifacts {
@@ -927,6 +931,48 @@ func (a *stubArtifacts) PutBlob(_ context.Context, digest domain.Digest, body []
 	}
 	a.blobs[digest] = body
 	return nil
+}
+
+func (a *stubArtifacts) PutBlobBatch(
+	_ context.Context,
+	visit func(put func(domain.Digest, io.Reader) error) error,
+) error {
+	a.mu.Lock()
+	a.batchCalls++
+	err := a.err
+	a.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := visit(func(digest domain.Digest, r io.Reader) error {
+		a.mu.Lock()
+		skipRead := a.skipRead
+		a.mu.Unlock()
+		var body []byte
+		if !skipRead {
+			var readErr error
+			body, readErr = io.ReadAll(r)
+			if readErr != nil {
+				return readErr
+			}
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.batchPuts++
+		if a.err != nil {
+			return a.err
+		}
+		if !skipRead {
+			a.blobs[digest] = body
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	batchErr := a.batchErr
+	a.mu.Unlock()
+	return batchErr
 }
 
 func (a *stubArtifacts) RecordClaims(
