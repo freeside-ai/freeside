@@ -646,10 +646,12 @@ case_a_cancel_that_meets_a_finished_drain_still_cancels() {
 case_stopping_the_helper_cancels_the_drain() {
     begin_case 'stopping the helper cancels the drain'
     touch "$CASE_DIR/blocked"
-    echo "kill -TERM \$(ps -o ppid= -p \$PPID)" >"$CASE_DIR/on-sleep-1"
+    echo "kill -TERM \$(cat '$CASE_DIR/helper-pid')" >"$CASE_DIR/on-sleep-1"
     for poll in $(seq 2 40); do echo '/bin/sleep 0.1' >"$CASE_DIR/on-sleep-$poll"; done
     echo "rm '$CASE_DIR/blocked'" >"$CASE_DIR/on-sleep-41"
-    run_update
+    RC=0
+    bash -c 'echo $$ >"$1"; exec "$2" start "$3"' _ "$CASE_DIR/helper-pid" "$OP/freeside-update" "$OP" \
+        >"$CASE_DIR/out" 2>&1 || RC=$?
     is rc "$RC" 130
     is phase "$(status .phase)" finished
     is pending "$(status .recovery_pending)" false
