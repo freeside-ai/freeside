@@ -41,6 +41,7 @@ func (o Outcome) Valid() bool {
 
 const (
 	DetailPromptError    = "the agent answered the prompt with an error"
+	DetailSignedOut      = "the agent answered the prompt as signed out"
 	DetailStopReason     = "the turn stopped before it finished"
 	DetailUnaskedCancel  = "the agent reported a cancellation nobody asked for"
 	DetailRefusedCallRan = "a call the relay refused reported completion"
@@ -62,6 +63,7 @@ var (
 
 const (
 	protocolVersion = 1
+	promptMethod    = "session/prompt"
 	MaxTurns        = 64
 	MaxPromptBytes  = 512 << 10
 )
@@ -106,7 +108,7 @@ type Config struct {
 	Workspace  string
 	Model      string
 	Transcript io.Writer
-	Policy     *ReadOnlyPolicy
+	Policy     Policy
 }
 
 type turn struct {
@@ -120,7 +122,7 @@ type turn struct {
 type Relay struct {
 	wire   *wire
 	lines  *lineReader
-	policy *ReadOnlyPolicy
+	policy Policy
 
 	mu      sync.Mutex
 	nextID  int64
@@ -129,7 +131,7 @@ type Relay struct {
 	turns   []*turn
 	asked   map[string]bool
 	refused map[string]bool
-	allowed map[string]bool
+	allowed map[string]*ToolCall
 	calls   map[string]*ToolCall
 	judged  map[string]bool
 	failure error
@@ -146,7 +148,7 @@ func Start(ctx context.Context, conn Conn, cfg Config) (*Relay, error) {
 		wire:  &wire{agent: conn.ToAgent, transcript: cfg.Transcript},
 		lines: newLineReader(conn.FromAgent), policy: cfg.Policy,
 		pending: map[int64]func(inbound){}, asked: map[string]bool{}, refused: map[string]bool{},
-		allowed: map[string]bool{}, calls: map[string]*ToolCall{}, judged: map[string]bool{},
+		allowed: map[string]*ToolCall{}, calls: map[string]*ToolCall{}, judged: map[string]bool{},
 		done: make(chan struct{}), idle: make(chan struct{}, 1),
 	}
 	go r.read()
@@ -332,7 +334,7 @@ func (r *Relay) Prompt(text string) error {
 	session := r.session
 	r.mu.Unlock()
 	params := map[string]any{"sessionId": session, "prompt": []map[string]string{{"type": "text", "text": text}}}
-	if err := r.wire.send(request{JSONRPC: jsonRPCVersion, ID: id, Method: "session/prompt", Params: params}, ""); err != nil {
+	if err := r.wire.send(request{JSONRPC: jsonRPCVersion, ID: id, Method: promptMethod, Params: params}, ""); err != nil {
 		return r.fail(err)
 	}
 	return nil
@@ -494,8 +496,8 @@ func (r *Relay) answerPermission(in inbound) error {
 		id := req.ToolCall.ToolCallID
 		r.asked[id] = true
 		if answer.Allowed {
-			r.allowed[id] = true
-			asked := req.ToolCall
+			asked, approved := req.ToolCall, req.ToolCall
+			r.allowed[id] = &approved
 			if seen := r.calls[id]; seen != nil {
 				asked.Locations = append(slices.Clone(seen.Locations), asked.Locations...)
 			}
@@ -534,6 +536,7 @@ func (r *Relay) observe(params json.RawMessage) error {
 			Locations     []Location      `json:"locations"`
 			RawInput      json.RawMessage `json:"rawInput"`
 			Args          json.RawMessage `json:"args"`
+			Content       json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
 	if decodeLoose(params, &note) != nil || note.Update.SessionUpdate == "" {
@@ -550,6 +553,10 @@ func (r *Relay) observe(params json.RawMessage) error {
 	}
 	if !plainID(u.ToolCallID) {
 		return protocolError("a tool call update has no id")
+	}
+	var content []ToolContent
+	if len(u.Content) > 0 && decodeLoose(u.Content, &content) != nil {
+		return protocolError("a tool call update's content is malformed")
 	}
 	call := r.calls[u.ToolCallID]
 	if call == nil {
@@ -572,6 +579,9 @@ func (r *Relay) observe(params json.RawMessage) error {
 	if len(u.Args) > 0 {
 		call.Args = u.Args
 	}
+	if content != nil {
+		call.Content = content
+	}
 	if !unaskedKinds[call.Kind] {
 		r.judged[u.ToolCallID] = true
 	}
@@ -583,7 +593,7 @@ func (r *Relay) observe(params json.RawMessage) error {
 	case r.refused[u.ToolCallID]:
 		violation = DetailRefusedCallRan
 	case !r.judged[u.ToolCallID]:
-	case !r.policy.Decide(*call).Allow:
+	case !r.policy.AcceptsCompleted(*call, r.allowed[u.ToolCallID]):
 		violation = DetailUnapprovedCall
 	}
 	if violation == "" {
@@ -611,6 +621,17 @@ func recordedStopReason(reason string) string {
 	return otherStopReason
 }
 
+type promptAnswer struct {
+	StopReason string `json:"stopReason"`
+	Usage      *Usage `json:"usage"`
+}
+
+func decodePromptAnswer(f frame) (promptAnswer, bool) {
+	var answer promptAnswer
+	err := decodeLoose(f.Result, &answer)
+	return answer, err == nil && (answer.Usage == nil || answer.Usage.valid())
+}
+
 func (r *Relay) finishTurn(t *turn, in inbound) {
 	r.mu.Lock()
 	defer func() {
@@ -624,14 +645,15 @@ func (r *Relay) finishTurn(t *turn, in inbound) {
 		return
 	}
 	if in.frame.Error != nil {
-		t.finish(OutcomeFailed, DetailPromptError)
+		detail := DetailPromptError
+		if in.frame.Error.Code == codeUnauthenticated {
+			detail = DetailSignedOut
+		}
+		t.finish(OutcomeFailed, detail)
 		return
 	}
-	var answer struct {
-		StopReason string `json:"stopReason"`
-		Usage      *Usage `json:"usage"`
-	}
-	if decodeLoose(in.frame.Result, &answer) != nil || (answer.Usage != nil && !answer.Usage.valid()) {
+	answer, ok := decodePromptAnswer(in.frame)
+	if !ok {
 		t.finish(OutcomeFailed, DetailPromptError)
 		return
 	}

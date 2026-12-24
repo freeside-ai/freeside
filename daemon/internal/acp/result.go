@@ -12,7 +12,7 @@ const MaxFailureBytes = 4 << 10
 var ErrMalformedResult = errors.New("acp: malformed result")
 
 var turnDetails = []string{
-	DetailPromptError, DetailStopReason, DetailUnaskedCancel, DetailRefusedCallRan, DetailUnapprovedCall,
+	DetailPromptError, DetailSignedOut, DetailStopReason, DetailUnaskedCancel, DetailRefusedCallRan, DetailUnapprovedCall,
 	DetailSlashCommand, DetailUnsendableText, DetailRelayFailed, DetailAgentEnded,
 }
 
@@ -63,4 +63,9 @@ func (r Result) Succeeded() bool {
 		}
 	}
 	return r.Turns[last].Outcome == OutcomeCompleted
+}
+
+func (r Result) SignedOut() bool {
+	return r.Failure == ErrSignedOut.Error() ||
+		slices.ContainsFunc(r.Turns, func(t TurnResult) bool { return t.Detail == DetailSignedOut })
 }

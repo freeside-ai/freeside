@@ -32,23 +32,32 @@
 // # Permission
 //
 // Each session/request_permission is answered once, with the offered
-// allow_once or reject_once option, never a standing one. ReadOnlyPolicy, the
-// only policy, allows a call only when its kind is "read", its name is
-// "read_file", it carries no diff or terminal content, every path it names (in
-// locations and in the string fields of rawInput and args whose names say
-// path, file, or dir) is the same file inside the workspace, every other field
-// of rawInput and args holds a number, boolean, or null, its title is
-// empty, its name, or its name with that path in parentheses, and every
+// allow_once or reject_once option, never a standing one, as the session's
+// Policy decides. ReadOnlyPolicy allows a call only when its kind is "read",
+// its name is "read_file", it carries no diff or terminal content, every path
+// it names (in locations and in the string fields of rawInput and args whose
+// names say path, file, or dir) is the same file inside the workspace, every
+// other field of rawInput and args holds a number, boolean, or null, its title
+// is empty, its name, or its name with that path in parentheses, and every
 // component of that path, looked up through an os.Root on the workspace, is a
 // real directory or, last, a regular file. A path that starts with "~" or
 // holds "$" is rejected, since the agent might expand it to another file.
-// Everything else is rejected. A
-// request that doesn't decode, names no plain tool call id, or offers no
-// single once-only option of the kind wanted is answered "cancelled"; one that
-// names another session also fails the relay. A tool call id asked about
-// before is rejected, so no answer is replayed. The real agent's tool names
-// and title format beyond read_file were not measured, so other reads are
-// refused.
+//
+// EditPolicy, a writer's, allows those reads and one kind of edit: kind "edit",
+// name "write_file", exactly one diff and no other content, the whole new text
+// in "content", and the path rules above, the diff's path included, except that
+// the file and its last directories may not exist yet. Replacing the diff's old
+// text once in the file on disk must give exactly that new text, and the
+// caller's own refusal (the cordon's, for configuration and protected paths)
+// must pass. Everything the agent may do to a file is one of these edits, so a
+// delete, a move, and a command are rejected.
+//
+// Everything else is rejected. A request that doesn't decode, names no plain
+// tool call id, or offers no single once-only option of the kind wanted is
+// answered "cancelled"; one that names another session also fails the relay. A
+// tool call id asked about before is rejected, so no answer is replayed. The
+// real agent's tool names and title format beyond read_file and write_file
+// were not measured, so other reads and edits are refused.
 //
 // # Turns
 //
@@ -67,12 +76,15 @@
 //   - cancelled: stopReason cancelled after Cancel sent session/cancel.
 //   - failed: an error reply, another stop reason, a cancellation nobody
 //     asked for, a refused call later reported completed, or a call reported
-//     completed that ReadOnlyPolicy, judging the asked call merged with its
-//     later updates, would not allow, unless nobody was asked about it and
-//     every update named it a search or think call. A call reported completed
-//     outside any turn fails the relay. A prompt the relay won't send is
-//     recorded as a failed turn of its own and leaves the running turn
-//     running.
+//     completed that the Policy, judging the asked call merged with its later
+//     updates, would not accept, unless nobody was asked about it and every
+//     update named it a search or think call. A completed edit is accepted
+//     only when the relay allowed that call and it still names the approved
+//     file and text. A call reported completed outside any turn fails the
+//     relay. A prompt the relay won't send is recorded as a failed turn of its
+//     own and leaves the running turn running. Error -32000 on a prompt has a
+//     detail of its own, and Result.SignedOut reads it as it reads
+//     ErrSignedOut.
 //   - lost: the agent's output ended first; failed instead when the relay
 //     failed first.
 //
@@ -93,4 +105,9 @@
 // as a relay writes them. Succeeded is
 // the one rule for a whole conversation that did its work: no Failure, a
 // completed last turn, and before it only completed or superseded turns.
+//
+// TranscriptUsage (transcript.go) reads the usage each prompt's own answer
+// reported from a kept transcript, once per prompt, under the prompt's ordinal.
+// A line that isn't a record, or an answer to a prompt with no usable result,
+// refuses the whole transcript.
 package acp

@@ -244,6 +244,11 @@ func startSession(t *testing.T) (*session, <-chan error) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = policy.Close() })
+	return startSessionUnder(t, dir, policy)
+}
+
+func startSessionUnder(t *testing.T, dir string, policy Policy) (*session, <-chan error) {
+	t.Helper()
 	p := newPeer(t, dir)
 	p.listen()
 	s := &session{peer: p, transcript: &syncBuffer{}, workspace: dir}
