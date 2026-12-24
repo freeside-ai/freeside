@@ -453,10 +453,14 @@ model_counts = dict(inputTokens=13, outputTokens=6, cacheCreationInputTokens=10,
 summary = dict(type="result", usage=parent, modelUsage={"model": model_counts},
                model_usage_since_last_result={"model": model_counts.copy()})
 observation.update(mode="claude_stream", events=[turn, turn, nested, summary])
+low_output = dict(model_counts, outputTokens=1)
 stage = m.benchmark_task(stream)["stages"][0]
 expect("nested Claude usage and repeated message", (stage["turns"], stage["total"]), (2, 69))
 for corrupt in ([turn, summary], [turn, nested, summary, summary],
-                [turn, nested, dict(summary, model_usage_since_last_result={})]):
+                [turn, nested, dict(summary, model_usage_since_last_result={})],
+                [turn, nested, dict(summary, usage=dict(parent, output_tokens=1))],
+                [turn, nested, dict(summary, modelUsage={"model": low_output},
+                                    model_usage_since_last_result={"model": low_output})]):
     observation["events"] = corrupt
     try:
         m.benchmark_task(stream)
