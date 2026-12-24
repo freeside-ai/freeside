@@ -6,8 +6,7 @@ This runbook covers the deputy, the attended run of an unreleased build that
 exit runs use. `freesided deputy -root <root> -listen <host:port> -prod-daemon <path>`
 is one process that composes its driver from the root's stored instance and
 project settings and serves the run's daemon under `prod`'s App-authority
-writer lock until you stop it (taking no rig lease and reading no
-`settings.json` at start). Its flags, stored-settings preparation, start-up
+writer lock until you stop it (reading no `settings.json` at start). Its flags, stored-settings preparation, start-up
 order, and what it writes are in the daemon guide,
 [Run An Unreleased Build With The Deputy](../daemon/README.md#run-an-unreleased-build-with-the-deputy).
 This runbook covers operating one: pausing `prod`, starting the deputy,
@@ -32,26 +31,25 @@ section it links.
 
 1. Prepare with nobody booked (the exit-run skill, Prepare Without The
    Owner), on the build the real run will use and before `prod` pauses.
-   Its center rehearses the real configuration on an `ephemeral` root of
-   its own: `bash scripts/exit-root.sh --rehearse --pass
-   <label> --template <dir> --build <sha> <name>` builds the real project's
-   image, runs its recipe proof, and probes the real lineup on that image
-   ([Rehearse Before The Real Run](#rehearse-before-the-real-run), **The
-   real configuration**). It needs no App authority, so `prod` needs no
-   pause, but its build and probe VMs run outside `prod`'s memory budget:
-   the **Headroom** check there comes before each rehearsal.
+   It rehearses the real configuration on an `ephemeral` root of its own
+   with `bash scripts/exit-root.sh --rehearse --pass <label> --template
+   <dir> --build <sha> <name>`, then runs the project's recipe commands on
+   the host ([Rehearse Before The Real Run](#rehearse-before-the-real-run),
+   **The real configuration** and **The recipe commands**). It needs no App
+   authority, so `prod` needs no pause, but the recipe commands run outside
+   `prod`'s memory budget: the **Headroom** check there comes first.
 2. Pause `prod` when it executes, before any command that takes the App
-   authority: the pre-spend checks, the first `exit-root.sh` pass after
-   the rehearsal, or the deputy
+   authority: the first `exit-root.sh` pass after the rehearsal, or the
+   deputy
    ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
 3. Write the real run's settings and inputs
    ([The Inputs And What Refuses Them](#the-inputs-and-what-refuses-them)),
    with the writer lineup chosen under
-   [Choose The Real Run's Writers](#choose-the-real-runs-writers), then run
-   the pre-spend checks on its root ([Start And Verify](#start-and-verify)).
+   [Choose The Real Run's Writers](#choose-the-real-runs-writers).
    Preparation has already written them as a template, and the run uses
    those files unchanged: stand the root up with
-   `bash scripts/exit-root.sh --template <dir>` from it
+   `bash scripts/exit-root.sh --template <dir>` from it, until it exits 0
+   and prints `submit=` and `ready:`
    ([Rehearse Before The Real Run](#rehearse-before-the-real-run)). That
    template leaves `repository.base_sha` out, so every run renders the tip
    of `main` it fetches.
@@ -93,9 +91,9 @@ section it links.
 
 Write `<root>/daemon/settings.json`, mode `0600`, with every key the daemon
 guide's `freeside-deputy-settings-v1` settings table lists (used as input to
-`freesided auth prepare`, `freesided settings import`, and `freesided
-prelaunch`; `freesided deputy` itself composes from the stored settings in
-`<root>/daemon/freeside.db`). Every path in it is absolute and clean, and JSON
+`freesided auth prepare` and `freesided settings import`; `freesided deputy`
+itself composes from the stored settings in `<root>/daemon/freeside.db`).
+`scripts/exit-root.sh` renders it from the machine file and the template. Every path in it is absolute and clean, and JSON
 expands neither `~` nor `$HOME`, so write each one out in full. The three trusted prompt
 packages ship in the repository, so no operator authors one: in a checkout of
 the approved default-branch commit, set `prompts.prompt_package` to
@@ -124,8 +122,7 @@ installed build fails the check. A stopped `prod` passes it, so confirm `prod`
 is running before the start:
 `"$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac" daemon status`
 must exit 0 and print `health=reachable` (app/README.md, Control The
-Supervised Daemon From A Command). While the deputy holds the writer lock (or
-while a production rig lease manifest from `prelaunch` exists, live or stale),
+Supervised Daemon From A Command). While the deputy holds the writer lock,
 `freesided -environment prod` runs without a driver. Choosing **Stop** or
 **Start** mid-run changes nothing for the run, and the deputy never stops or
 restarts `prod`.
@@ -135,7 +132,7 @@ lives ([plan §10](plan.md#environments-prod-dev-and-ephemeral)). `freesided
 deputy` derives `prod`'s App state and credentials directories from the
 `prod` state root (`<home>/Library/Application Support/Freeside/daemon` and
 `<home>/Library/Application Support/Freeside/credentials`); in
-`settings.json` for `prelaunch` and `settings import`, set `prod.app_state_dir`
+`settings.json` for `settings import`, set `prod.app_state_dir`
 and `prod.app_credentials_dir` to those exact paths with `<home>` written out.
 While holding the writer lock, the deputy asks the installed `freesided`
 (`-prod-daemon`, normally
@@ -153,8 +150,8 @@ bash scripts/move-app-authority-to-prod.sh <old-app-state-dir> <old-app-credenti
 ```
 
 The script moves both or neither, and stops without
-changing anything when `prod` already holds App state or credentials, when a
-rig lease exists, when `prod` is running, or when a source holds a file it
+changing anything when `prod` already holds App state or credentials, when
+`prod` is running, or when a source holds a file it
 doesn't recognize or no App registration. It never
 merges two authorities: resolve such a stop by hand. It keeps each source,
 renamed to `<dir>.moved-to-prod-<timestamp>`, so a stale setting fails loudly.
@@ -168,32 +165,18 @@ commit as its version. In `daemon/`:
 go build -ldflags "-X main.version=<sha>" -o <dir>/freesided ./cmd/freesided
 ```
 
-`<sha>` is the checkout's commit (`git rev-parse HEAD`). The composition
-preflight's `daemon_build` check refuses a build whose version is empty,
-`devel`, `(devel)`, or ends in `-dirty`, and a plain `go build` reports
-`(devel)`.
+`<sha>` is the checkout's commit (`git rev-parse HEAD`). A plain `go build`
+reports `(devel)`, which names no commit in the run's evidence.
+`scripts/exit-root.sh` builds and stamps the same way from `git archive`.
 
-Before the start, run every pre-spend check in one command, with the files
-the run will submit:
-
-```sh
-freesided prelaunch -root <root> -task /absolute/spec.md -policy /absolute/policy.json \
-  -publication /absolute/publication.json -work-unit /absolute/work-unit.json
-```
-
-It exits 0 only when no check failed, and writes the JSON it prints to
-`<root>/daemon/prelaunch.json`. A failed check carries its `fix`, and
-`first_missing` names the first onboarding step the root lacks; on a fresh
-root that is the agent tree ([The First Start](#the-first-start)). It takes
-and releases the rig lease, so run it before the deputy starts. Its lineup
-probe spends one minimal call per lineup launch; `-no-live` skips it
-([Run The Pre-Spend Checks Before A Launch](../daemon/README.md#run-the-pre-spend-checks-before-a-launch)).
-With live on it also reads the task's issue through the App's grant, so an
-issue the App can't read, or one already closed, fails here and not in the
-run; `-no-live` skips that read too.
-A failed `images` check names the pinned reference the local container store
-no longer holds; [Reseed A Pinned Image That Stopped Resolving](#reseed-a-pinned-image-that-stopped-resolving)
-restores it.
+No separate command checks the root before the start. `exit-root.sh` exits 0
+only once the enrollments, tree, stored settings, and onboarding are in place
+and `freesided check-submission` accepts the submit inputs. The deputy's own
+start then checks the host and the composition, and it serves without a
+driver under a blocking card when one fails
+([Run An Unreleased Build With The Deputy](../daemon/README.md#run-an-unreleased-build-with-the-deputy),
+Start-up order). Nothing before the start calls the lineup's models, so a
+wrong model name shows only there or at the role's first launch.
 
 Then start the deputy and keep its shell open (using the exact `ready:` line
 `exit-root.sh` printed):
@@ -236,8 +219,8 @@ reads the current revision at a task's first admission, so a task
 submitted first runs on the lineup and keeps no routing proof (#2386). On
 a fresh root this is the earliest the policy can be set: `routing set`
 refuses an enrollment the store lacks, and `auth prepare` adopts the
-enrollments before the start. On a retained root `prelaunch.json`'s `routing_policy`
-already shows what is set; setting the same orders again records nothing.
+enrollments before the start. On a retained root `routing show` already
+prints what is set; setting the same orders again records nothing.
 With the deputy running, both commands go through it
 ([Set The Routing Policy](../daemon/README.md#set-the-routing-policy)):
 
@@ -441,25 +424,24 @@ One table per mode. Each row names the input, where it lives, and the check
 that refuses it, so a missing input fails at a known point instead of during
 the run. The daemon guide's settings table
 ([Run An Unreleased Build With The Deputy](../daemon/README.md#run-an-unreleased-build-with-the-deputy))
-is the authority for the settings, and it changes. The pre-spend record's
-`inputs` checks apply `submit`'s refusals to the files
-([Run The Pre-Spend Checks Before A Launch](../daemon/README.md#run-the-pre-spend-checks-before-a-launch)),
-and a real-configuration rehearsal runs the `inputs` `submission` check on
-the real template's files with `freesided check-submission`
+is the authority for the settings, and it changes. `freesided
+check-submission` applies `submit`'s refusals to the files without
+submitting: `scripts/exit-root.sh` runs it on every root it readies, and a
+real-configuration rehearsal runs it on the real template's files
 ([Rehearse Before The Real Run](#rehearse-before-the-real-run)).
 
 **CLI mode.**
 
 | Input | Where it lives | What refuses it |
 | --- | --- | --- |
-| Settings, every key | `<root>/daemon/settings.json`, mode `0600`: prompt packages from the approved default-branch commit, the approved recipe digest | `freesided settings import`, `freesided auth prepare`, and `freesided prelaunch`: a missing, unknown, or repeated key (`requireEveryKey`, `daemon/cmd/freesided/deputy_settings.go`), a relative path, an invalid prompt package. A stale package passes every check; only the person preparing the run catches it (run-70 lost its publication to one). |
-| Execution mode backend | The settings' `repository.execution_mode`, `cordon`, and `execution_host_launcher` | `freesided prelaunch`'s `settings` check and `freesided settings import` / stored-execution host checks when the mode is unset or `cordoned` and neither `cordon` nor `execution_host_launcher` is set. Set `execution_mode` to `ward` or configure a backend; a configured backend's conformance proof is still checked at start. |
-| Project | `submit -project`: the settings' `repository.project`, the managed repository's name with no run suffix | `freesided submit`, which requires it; composition preflight refuses a project the launch does not admit |
+| Settings, every key | `<root>/daemon/settings.json`, mode `0600`: prompt packages from the approved default-branch commit, the approved recipe digest | `freesided settings import` and `freesided auth prepare`: a missing, unknown, or repeated key (`requireEveryKey`, `daemon/cmd/freesided/deputy_settings.go`), a relative path, an invalid prompt package. A stale package passes every check; only the person preparing the run catches it (run-70 lost its publication to one). |
+| Execution mode | The settings' `repository.execution_mode`, which is `cordoned`, and the `cordon` section | `scripts/exit-root.sh`, for another mode, no `cordon` section, or a Codex reviewer with no `cordon.codex_cli`. On a root made by hand nothing refuses it before the run: a writer with no conformant cordon holds under `backend_not_conformant`. |
+| Project | `submit -project`: the settings' `repository.project`, the managed repository's name with no run suffix | `freesided submit`, which requires it, and the project's readiness gate, for a project the daemon doesn't run |
 | Specification | `submit -task`: a file holding exactly the target's bare canonical issue URL, or a specification file | `freesided submit`, which requires it |
 | Policy | `submit -policy`: the base policy keys, including `paths`, `research.allowlist`, and `gates.spec_approval` (the Workflow pane's six keys resolve from the store's layers) | `freesided submit`, which validates the keys and the specification policy (`specify.ParsePolicy`, `daemon/internal/specify/policy.go`) |
-| Publication | `submit -publication`: for a bare-URL target, the client record with `source_issue` set to that same URL ([The Publication File And Work-Unit Declaration](#the-publication-file-and-work-unit-declaration)) | Composition preflight and `freesided submit` (`submittedSourceReference`, `daemon/cmd/freesided/submit.go`) |
-| Work-unit declaration | `submit -work-unit`: at least `{"completion_criterion": "bound_pr_merged"}` | Composition preflight and `freesided submit` (`errWorkUnitRequired`, same file). A task accepted without one never records completion (#1931). |
-| Writer lineup | The settings' `writers.*` and `judgment.*` keys, chosen under [Choose The Real Run's Writers](#choose-the-real-runs-writers) | The lineup probe, for a model the pinned CLIs don't serve, except the escalated specifier's (#3037). Nothing refuses a weak choice. |
+| Publication | `submit -publication`: for a bare-URL target, the client record with `source_issue` set to that same URL ([The Publication File And Work-Unit Declaration](#the-publication-file-and-work-unit-declaration)) | `freesided check-submission` and `freesided submit` (`submittedSourceReference`, `daemon/cmd/freesided/submit.go`) |
+| Work-unit declaration | `submit -work-unit`: at least `{"completion_criterion": "bound_pr_merged"}` | `freesided check-submission` and `freesided submit` (`errWorkUnitRequired`, same file). A task accepted without one never records completion (#1931). |
+| Writer lineup | The settings' `writers.*` and `judgment.*` keys, chosen under [Choose The Real Run's Writers](#choose-the-real-runs-writers) | Nothing before the deputy's start. A model the pinned CLIs don't serve fails there or at the role's first launch. Nothing refuses a weak choice. |
 
 A target in the managed repository becomes the pull request's closing
 reference; one in another repository is linked and stays open.
@@ -514,11 +496,13 @@ default and reviewer `devlog/2026-11-16-1500-real-run-lineup-high.md`.
   was written by Haiku at `low` without anyone choosing it (#3024). The
   fixture table in [Rehearse Before The Real Run](#rehearse-before-the-real-run)
   never applies to the real run.
-- **What checks it.** The lineup probe
-  ([Probe The Lineup Before A Run](../daemon/README.md#probe-the-lineup-before-a-run))
-  refuses a model the pinned CLIs don't serve, except the escalated
-  specifier's, which it doesn't launch yet (#3037). Nothing refuses a weak
-  choice; the go-ahead is where the owner sees it.
+- **What checks it.** No command calls the real models before the start.
+  Compare each writer role's model and effort with its enrollment's
+  `model_catalog` in `freesided auth list`
+  ([Enroll An Agent Credential](../daemon/README.md#enroll-an-agent-credential));
+  a Codex enrollment has none until a daemon with a Codex reviewer has
+  started on the root. Nothing refuses a weak choice; the go-ahead is where
+  the owner sees it.
 - **A new lineup is a new tree.** The emitted agent tree depends on each
   writer role's model and effort, and on judgment's when the run has
   subscription judgments on, so a lineup that differs from the one the
@@ -527,242 +511,135 @@ default and reviewer `devlog/2026-11-16-1500-real-run-lineup-high.md`.
 
 ## Rehearse Before The Real Run
 
-An exit run starts with a real-configuration rehearsal and a fixture pass.
+An exit run starts with a real-configuration rehearsal, the project's recipe
+commands, and a fixture pass.
 In the fixture pass, the real run's daemon runs the whole
 pipeline once, unattended, on Freeside's fixture repository and its
 canonical issue, so a launch, input, publication, completion, or alert
 problem shows up before the operator is involved. The pass proves the
-build's workflow, not the real project's settings, models, images, or trust
-profile; preflight checks those against the real project (#2222, #2208).
+build's workflow, not the real project's settings, models, or trust
+profile; the exit-run skill's Preflight checks what it can of those against
+the real project (#2222, #2208).
 The exit-run skill (`.claude/skills/exit-run/SKILL.md`, Rehearse Before The
 Operator) says when a pass counts; this section is the procedure. Decision
 record: `devlog/2026-10-23-1321-fixture-pass.md`.
 
-**The real configuration.** The fixture pass uses other models, images,
-and trust settings by design, so a defect in the real run's own
-configuration reaches the operator unless something rehearses it first:
-on the #2382 rerun and the 2026-11-26 #3208 attempt, root-only and
-`HOME`-dependent tests in the verification recipe (#3543, #3546, #3576)
-and the `auth add` probe stall (#3718) could all have been found without
-the operator. Before the operator is booked, run
+**The real configuration.** The fixture pass uses other models and trust
+settings by design, so a defect in the real run's own configuration reaches
+the operator unless something rehearses it first: the 2026-11-26 #3208
+attempt's policy file, which `submit` refused after the operator's
+checkpoint, could have been found without them. Before the operator is
+booked, run
 
 ```sh
 bash scripts/exit-root.sh --rehearse --pass <label> --template <real-run template> --build <sha> <name>
 ```
 
 on the SHA the fixture pass and the real run use, with the real run's
-template. On a new root it fetches the template's `repository.base_ref`,
-builds `freesided` and `freeside-project-image` at `<sha>`, checks the
-submit inputs (below), checks the reviewer's credential (below), reads
-`.freeside/verify.json` at the fetched tip, and builds the project image
-with the same builder `freesided onboard -approve` runs, which runs the
-recipe's `project_image` commands that don't ask for history in the image
-as root. It then renders the root's settings
-with that image as `images.agent` and runs `freesided probe-lineup` with
-the real writer, reviewer, and judgment lineup and no rig token. A writer
-call copies the setup token into a probe container and exports it. The
-rehearsal's root is new and has no host token entry, so the token comes from
-the writer's credential volume; a writer enrolled only on the host
-(`auth add -client claude_code`) has no volume, and the probe refuses it.
-Stdout carries `root=`, `image=`,
-`image_source=reused` or `image_source=built` (see **Image reuse**),
-`probe=` (the path of `lineup-probe.json`), and `rehearsal=passed` last;
-it exits 0 only when the build and the probe both pass, and 1 when either
-fails, with the failure's log tail.
+template. It applies every refusal a real pass makes of the template and the
+machine file, fetches the template's `repository.base_ref`, builds
+`freesided` at `<sha>` on a new root, renders the settings and submit
+inputs, checks those inputs (below), and checks that the reviewer's store
+exists (below). It prints `root=`, then `rehearsal=passed` and exits 0 only
+when all of that passes.
 
 **The submit inputs.** The rehearsal renders the template's `task.md`,
 `policy.json`, `publication.json` (with the machine file's
 `exit_root.commit_author`), and `work-unit.json` under `<root>/inputs`, the
-files the installed-prod proof submits, and checks them first with
-`freesided check-submission` (#4004). The installed-prod proof submits with
-no prelaunch, so without this check `submit` first sees the real template
+files the installed-prod proof submits, and checks them with `freesided
+check-submission`
+([Check Submit Inputs Without A Daemon](../daemon/README.md#check-submit-inputs-without-a-daemon),
+#4004). Without this check `submit` first sees the real template
 after the operator's checkpoint, as the #3208 attempt's policy, which
 lacked `specification.max_iterations` and `budgets.stage_active_time`,
-showed. The check is prelaunch's `inputs` `submission` check alone: what
-`submit` refuses of a new submission before it saves anything, and also the
-policy's `paths` against the rendered settings'
+showed. The check is what `submit` refuses of a new submission before it
+saves anything, and also the policy's `paths` against the rendered settings'
 `repository.allowed_paths`, which `submit` leaves to admission. A refusal
 exits 2 with the check's evidence and fix in
-`<root>/logs/check-submission.err`, before the reviewer check, the image
-build, and the probe, so it spends no attempt: correct the template or the
+`<root>/logs/check-submission.err`: correct the template or the
 machine file, then rehearse again on a new root. A build whose source has
-no `check-submission` verb can't be rehearsed and exits 1 before the check.
+no `check-submission` verb can't be rehearsed and exits 1.
 
-**The reviewer's credential.** A Codex reviewer's checks run before the
-image build, so neither stop spends the attempt the build costs (#3967).
-A reviewer whose `review.auth_snapshot` doesn't exist stops with
-`approval=codex_enrollment` and exit 3, as the other passes do. A reviewer
-whose access token has less than an hour left, checked by `freesided
-probe-lineup -review-credential-only`, stops with `approval=codex_renewal`
-and exit 3. Its `renew-codex` command leaves `<root>` and
-`<approved_recipe>` to fill in, because the rehearsal root never enrolled
-the reviewer: they are the root whose database did (an earlier rehearsal
-root, when the reviewer was enrolled from a rehearsal's
-`approval=codex_enrollment` stop) and that root's `approved_recipe`. Any
-other failure of the check, such as an input root that isn't private,
-exits 1 before the build with its log tail. Renew as
-[Recover Expired Reviewer Credentials](#recover-expired-reviewer-credentials)
-says, then rehearse again on a new root. An hour covers a long build and
-the probe's own ten-minute floor, which still refuses a token that aged
-during the build.
+**The reviewer's credential.** A Codex reviewer whose
+`review.auth_snapshot` doesn't exist stops with `approval=codex_enrollment`
+and exit 3, as the other passes do. Run its command, then rehearse again on
+a new root. The rehearsal checks only that the store exists: a store whose
+token has expired shows first in the fixture pass's review
+([Recover Expired Reviewer Credentials](#recover-expired-reviewer-credentials)).
 
-- **The machine key.** The build pushes into its own loopback registry,
-  `exit_root.rehearsal.local_registry_port` in the machine file, so it
-  never pushes into the registry the real roots' images come from. The
-  script refuses (exit 2) a machine file without it, or with it equal to a
-  `-local-registry-port` in `onboard_args`. The builder gets only the image
-  flags from `onboard_args` (`-base-image`, `-base-build-ref`, `-dns`,
-  `-build-proxy`, `-image-name`, `-go-module-dir`, `-swift-package-dir`,
-  `-ref-tag`, `-git`, `-container`, `-temp-dir`); no App flag and no
-  `-registry` reaches it.
-- **What it never touches.** It runs no `onboard`, `prelaunch`, `deputy`,
-  `submit`, `routing`, `set-pool-limit`, or `auth add`, holds no new setup
-  token, and reads and writes nothing under the `prod` root. It uses the
-  writer volume and review snapshot the machine file already names for
-  fixture passes; the probe reads the token inside its container. Its root
-  is single-use: a rerun names a new root, and no deputy pass resumes it.
-- **Image reuse.** A full image build and its offline proof take about 27
-  minutes, so a retry reuses an image an earlier rehearsal on this host
-  built when it still serves the tip, and still probes the lineup on it.
-  Rehearsal images are recorded in a catalog beside the roots,
-  `<roots_dir>/.rehearsal-images/<fingerprint>/freeside.db`, never in
-  `prod`'s database or onboarding's registry. The fingerprint hashes the
-  tree at `<sha>` of the builder and proof sources
-  (`daemon/internal/projectimage/`, `daemon/cmd/freeside-project-image/`,
-  `daemon/internal/verify/`, `daemon/internal/ward/verification_room.go`,
-  `daemon/internal/domain/project_image.go`, and `images/`) and the
-  database's migrations (`daemon/migrations/`), so a build whose builder
-  or migration history differs starts an empty catalog and builds fresh.
-  The
-  newest recorded image is reused only when, as onboarding reuses an
-  admitted image, it was built for the same repository, recipe, base
-  image, toolchain directories, and registry destination by this
-  builder's toolchain and preparation sources; the tip's dependency
-  manifests and `.freeside/verify.json` match what it baked; and the local
-  container store still holds it at its recorded digest. Otherwise
-  `freeside-project-image` logs why to `logs/project-image.err`, tries the
-  next older image, and builds when none serves. `--rebuild-image` skips
-  reuse and always builds, recording the result in the same catalog.
-  Rehearsals with the same builder sources share the catalog's database
-  even when they run at once; SQLite orders their writes and the builder
-  turn their builds, though two that create a new catalog at the same
-  moment can race, and the one that fails is rerun. A reused image's
-  recipe proof ran at the commit it was built at, not at the tip, so
-  `image_source=reused` means the tip's recipe wasn't proven again; use
-  `--rebuild-image` when that proof is the point. The root name
-  `.rehearsal-images` is refused, and nothing prunes old catalogs or
-  registry images.
-- **Its limits.** The builder has no token source, so it clones the
-  repository anonymously and a private repository's build fails; that
-  project's recipe is proven at onboarding as before. It screens the SHA
-  before booking and isn't a proof at the run's tip: when `main` moves
-  before the real root onboards, onboarding's recipe proof checks the new
-  tip at preflight.
+- **What it never touches.** It runs no `auth`, `settings`, `onboard`,
+  `deputy`, `submit`, `routing`, or `set-pool-limit` command, reads no token,
+  calls no provider, and reads and writes nothing under the `prod` root. Its
+  root is single-use: a rerun names a new root, and no deputy pass resumes it.
+- **Its limits.** It enrolls nothing and calls no model, so a wrong model
+  name or a rejected token passes it: `auth add` probes each token as it
+  stores it, and a wrong model name shows at the deputy's start or the
+  role's first launch. It runs none of the project's recipe (below). It
+  screens the SHA before booking and isn't a proof at the run's tip: when
+  `main` moves before the real root onboards, onboarding binds the recipe at
+  the new tip.
 
-The rehearsal's evidence outlives a moved `main` by surface: the image and
-its recipe proof, the lineup probe, and each `macos_host` command each lapse
-on their own. `bash scripts/runtime-diff.sh --surfaces <record sha> <run
-sha>` reports which surfaces a change reaches, without building anything:
-`image: changed` with each builder, recipe, or manifest path it touched, and
-a `macos: rerun` line for each `macos_host` command whose selector a changed
-path matches. A `daemon/` change outside the image's sources and the files
-the `app` commands select leaves the image alone and reruns only
-`convergence run`. The exit-run skill (Prepare Without The Owner, When it
-lapses) owns the rules.
+The evidence outlives a moved `main` by surface: the rehearsal and each
+recipe command lapse on their own. For this repository, `bash
+scripts/runtime-diff.sh --surfaces <record sha> <run sha>` reports a `macos:
+rerun` line for each `macos_host` command whose selector a changed path
+matches, without building anything. The exit-run skill (Prepare Without The
+Owner, When it lapses) owns the rules.
 
 The exit-run skill (Prepare Without The Owner) says who runs it for a
 proof, an owner-run proof such as #3208 included, how many attempts it may
 take, what a failure stops, and how it is recorded.
 
-**Headroom.** The rehearsal's VMs run outside `prod`'s memory budget, so
-check the host right before each rehearsal. Run it only when the `memory`
-section of `python3 -I scripts/read-host.py` shows both:
-
-- `pressure_level` is exactly 1 (normal), the test the daemon's own
-  pressure hold makes (`daemon/internal/cordon/memory_pressure_darwin.go`).
-- `physical_bytes` × `free_percent` / 100 is at least **5888 MiB
-  (6,174,015,488 bytes)**.
-
-The figure is the most the rehearsal's VMs can hold at once:
-
-| VM | MiB, with 256 MiB overhead | Source |
-| --- | --- | --- |
-| Image builder | 2048 + 256 | `BuilderSize`, `daemon/internal/projectimage/builder_vm.go:24` (a stand-in; below) |
-| Loopback registry | 1024 + 256 | `RegistrySize`, `daemon/internal/projectimage/builder_vm.go:29` |
-| One proof container | 2048 + 256 | `proofSize`, `daemon/internal/projectimage/apple.go:461` |
-
-Proofs run one at a time (`proveOffline` and `proveRecipe`,
-`daemon/internal/projectimage/builder.go`), and the lineup probe's
-containers run one at a time after the build, at `DefaultLaunchSize` for a
-review, 1024 MiB (`daemon/internal/ward/lineup_probe.go:459`), which is
-less than a proof's. The overhead is the value recorded for Apple
-`container` 1.1.0 (`vmOverheadMiB`, `daemon/internal/runnerio/sizes.go`);
-with another version, use its own entry there, and with no entry the figure
-isn't known and the check fails.
-
-It is an upper bound on one assumption: `freeside-project-image` doesn't
-set `ManageBuilder`
-(`daemon/internal/projectimage/builder.go:168`), so `container build`
-starts the builder VM at the runtime's own default, which no source line
-names. `BuilderSize` stands in for it. When `container builder status`
-shows a builder running with more memory than that, add the difference. A
-builder or registry already running has some of its memory out of the free
-figure already, which only makes the check stricter. The check is a
-reading at one moment and reserves nothing: an executing `prod` can still
+**Headroom.** The recipe commands run outside `prod`'s memory budget, so
+check the host right before each rehearsal and before those commands. Go on
+only when the `memory` section of `python3 -I scripts/read-host.py` shows a
+`pressure_level` of exactly 1 (normal), the test the daemon's own pressure
+hold makes (`daemon/internal/cordon/memory_pressure_darwin.go`). The check is
+a reading at one moment and reserves nothing: an executing `prod` can still
 start a launch after it.
-The commands below run on the host, in no VM, and aren't in the figure.
 
-**The commands the image leaves out.** The image build runs no
-`macos_host` command and no command with `"history": true`. List them from
-the recipe the rehearsal read:
+**The recipe commands.** Neither the rehearsal nor onboarding runs the
+project's recipe: the run's own verification is the first to, on the
+candidate. Run it on the host first, at the tip the rehearsal fetched, which
+is `repository.base_sha` in `<root>/daemon/settings.json`. List the commands,
+where `<checkout>` is the repository checkout the machine file names:
 
 ```sh
-jq -r '.commands[] | objects | select(.room == "macos_host" or .history) | (if .history then "history: " else "" end) + (.argv | @sh)' <root>/rehearsal/verify.json
+git -C <checkout> show <tip>:.freeside/verify.json |
+  jq -r '.commands[] | (if type == "array" then {argv: .} else . end) | (if .history then "history: " else "" end) + (.argv | @sh)'
 ```
 
-Each line is one command, quoted for the shell. A history command has no
-candidate to read before the run. Run each of the others on the host, its
-line pasted as `<argv>`, from a fresh archive of the tip the rehearsal fetched
-(`building the project image at <tip>` in its output), where `<checkout>`
-is the repository checkout the machine file names. The archive goes in a
+Each line is one command, quoted for the shell. One that starts with
+`history: ` asks for a candidate's history, which a cordoned verification
+refuses, so it is a finding and isn't run. Run each of the others, its line
+pasted as `<argv>`, from a fresh archive of the tip. The archive goes in a
 directory named `workspace` inside a new directory, because a command can
 write beside its workspace (`APP_MACVERIFY=1` makes `scripts/check.sh` use
 `../derived-data` and `../source-packages`):
 
 ```sh
-job=$(mktemp -d) && mkdir "$job/workspace" "$job/home" "$job/tmp" &&
+job=$(mktemp -d) && mkdir "$job/workspace" "$job/tmp" "$job/mise-state" &&
   git -C <checkout> archive -o "$job/tip.tar" <tip> &&
   tar -xf "$job/tip.tar" -C "$job/workspace" &&
-  (cd "$job/workspace" && env -i HOME="$job/home" TMPDIR="$job/tmp" LC_ALL=C \
-    PATH="$(go env GOROOT)/bin:/usr/bin:/bin:/usr/sbin:/sbin" <argv>)
+  (cd "$job/workspace" && env -i HOME="$HOME" PATH="$PATH" TMPDIR="$job/tmp" \
+    MISE_STATE_DIR="$job/mise-state" <argv>)
 ```
 
-The environment is the slot's (`commandEnv`,
-`daemon/internal/macverify/room.go`) as far as a host without the slot has
-it, so the command inherits none of the session's variables. A slot also
-sets `FREESIDE_VERIFY_PORTS` and the Go cache's variables, and seeds
-`../source-packages`. Go is online here and offline in a slot, so a pass
-doesn't show that the slot's Go cache holds what the command needs. Use a new
-directory for each command, and never a candidate or a pull request head: the
-command runs as the session's own account, outside the executor's slot, with
-that account's files and network. When the proof's
-settings carry `macos_verification`, also check the install, read-only and
-from the pinned build, with the flags the settings give (`-slots` is a
-count, and `-slot-prefix` is the slot names without their number) and any
-other flag the install was made with, since the check otherwise compares
-with the defaults:
-
-```sh
-<root>/builds/<sha>/freesided macverify check -root <root setting> -slots <count> -slot-prefix <prefix> -port-base <port_base>
-```
+The environment is close to a cordoned launch's (`launchEnv`,
+`daemon/internal/cordon/launch.go`): the host's own home and `PATH`, with a
+temporary directory of the command's own. The cordon's limits on files and
+network don't apply, so a pass here doesn't show that the command passes
+under them, and the command runs with this account's files and network. Use
+a new directory for each command, and never a candidate or a pull request
+head.
 
 **Root and build.** Use a fresh root and a `freesided` built from a clean
 checkout of the SHA the real run will use, with the version flag in
-[Start And Verify](#start-and-verify): a plain `go build` fails preflight's
-`daemon_build` check. A real run may start from a newer tip than its pass
+[Start And Verify](#start-and-verify), as `scripts/exit-root.sh` builds it. A
+real run may start from a newer tip than its pass
 only when `bash scripts/runtime-diff.sh <pass-sha> <run-sha>` exits 0 (both
-SHAs build the same `freesided`, and the diff touches no image, `prompts/`,
-or `policy/` source) and the run record names both SHAs and the verdict;
+SHAs build the same `freesided`, and the diff touches no `prompts/`,
+`policy/`, or `daemon/cmd/freeside-commit-plan/` path) and the run record names both SHAs and the verdict;
 otherwise the pass runs again on the new tip. This rule governs the fixture
 pass only; the ready record lapses by surface, as **The real configuration**
 says.
@@ -808,11 +685,11 @@ change to one changes both:
 | `repository.repo` | `freeasinbird/freeside-review-challenge` |
 | `repository.repository_id` | `1363494422` |
 | `repository.base_ref` | `main` |
-| `repository.base_sha` | The `fixture-baseline` commit (`git ls-remote origin fixture-baseline`), as the base the pass requires: the script fetches `main` into the fixture clone and refuses (exit 2) when its tip isn't that commit, which means the fixture wasn't reset. The rendered settings carry the fetched tip (step 3 below) |
+| `repository.base_sha` | The `fixture-baseline` commit (`git ls-remote origin fixture-baseline`), as the base the pass requires: the script fetches `main` into the fixture clone and refuses (exit 2) when its tip isn't that commit, which means the fixture wasn't reset. The rendered settings carry the fetched tip (step 4 below) |
 | `repository.allowed_paths` | `src/**`, `test/**`, `README.md` |
 | `repository.checkout` | A clone of the fixture of its own |
 | `repository.project` | `fixture` |
-| `repository.execution_mode` | `ward`: the fixture's root configures no cordon, and a writer in the default cordoned mode would hold under `backend_not_conformant` after specification; ward mode runs the implementer and remediator in the fixture's project image (`images.agent`), where the specifier already runs |
+| `repository.execution_mode` | `cordoned`, on the machine file's `settings.cordon`; the script refuses `ward` |
 | `listen`, `seed_root` | Of its own |
 | `manual_submission_config` | `""` |
 | `writers.specifier`, `writers.implementer`, `writers.remediator` | `claude-haiku-5-5` at `low` |
@@ -821,18 +698,18 @@ change to one changes both:
 | `review.auth_mode` | `subscription` |
 | `agent_tree.review_harness` | `codex_cli`, or absent |
 | `judgment.model`, `judgment.effort` | `claude-haiku-5-5` at `low`, with the pinned `claude_bin` and `claude_sha256` |
-| `images.agent`, `approved_recipe` | From the fixture's onboarding on this root (below) |
+| `approved_recipe` | The digest of `.freeside/verify.json` at the fetched tip, then the one onboarding binds (below) |
 | `agent_tree.commit` | The fixture tree's commit (below) |
 
-These are the cheapest models expected to complete the workflow; onboarding
-step 6 below checks that the pinned CLIs serve them. `gpt-6-luna` is the
-affordable listed model in the pinned Codex CLI's bundled catalog
-(`codex debug models --bundled` in the review image). A role that is
+These are the cheapest models expected to complete the workflow.
+`gpt-6-luna` is the affordable listed model in the pinned Codex CLI's bundled
+catalog (`codex debug models --bundled`, with the `settings.cordon.codex_cli`
+binary). A role that is
 refused, or can't complete the fixture's issue at these values, is a pass
 finding: move it up one tier and change this table and the settings file
 with the pass. Every other key is machine-bound (paths, identities, cost
-owners, dated inputs, `prod.*`, the build's `images.exporter` and
-`images.review`) and comes from [Start And Verify](#start-and-verify), as for
+owners, dated inputs, `cordon`, `prod.*`, and the `images.agent_base`,
+`images.exporter`, and `images.review` pins) and comes from [Start And Verify](#start-and-verify), as for
 any root; the command reads them from the operator's machine file
 (`scripts/exit-root/machine.example.json` shows its shape) and refuses a key
 that file and the pass both set. Keep
@@ -863,7 +740,15 @@ and runs the onboarding review, stopping with exit 3 and an `approval=` line
 at each step only the operator can take. Rerun the same command after each
 one; it resumes where it stopped. In order:
 
-1. **Reviewer enrollment, when the review store doesn't exist.** Before
+1. **The Claude enrollments.** A fresh root's token store is empty, so the
+   run stops with one `approval=claude_enrollment:` line for the writer, one
+   for a second writer when the pass uses it, and one for a Claude reviewer
+   on its own identity. Each line is a `freesided auth add` command that
+   prompts for a token from `claude setup-token`; run them yourself, then
+   rerun. The command probes the token before it stores it
+   ([Enroll An Agent Credential](../daemon/README.md#enroll-an-agent-credential)).
+   Never put a token on a command line or in a file.
+2. **Reviewer enrollment, when the review store doesn't exist.** Before
    the first start, a Codex reviewer whose `review.auth_snapshot` doesn't
    exist stops the run with `approval=codex_enrollment:` and the commands
    [Enroll The Reviewer Before The First Start](#enroll-the-reviewer-before-the-first-start)
@@ -873,7 +758,7 @@ one; it resumes where it stopped. In order:
    once per machine: later roots use the same store and don't stop here.
    Don't enroll it again from another root, which replaces the store every
    root on the machine reads.
-2. **Installation, until the fixture is trusted in `prod`'s App authority.**
+3. **Installation, until the fixture is trusted in `prod`'s App authority.**
    The review opens an installation intent and prints its URL; complete the
    installation and rerun. The script passes `-resume` on every later
    onboarding call. An intent expires (the daemon guide's `freesided
@@ -883,19 +768,19 @@ one; it resumes where it stopped. In order:
    new intent with a new approval digest; complete the installation and
    rerun as usual. The intent belongs to the App, so finish one root's installation before another root's onboarding starts:
    a new root's first call doesn't pass `-resume`.
-3. **The onboarding approval.** The `approval=` line is the full `freesided
-   onboard ... -approve <approval_digest>` command, after a fetch of
-   `repository.base_ref` into the repository checkout. Read the review in
+4. **The onboarding approval.** The `approval=` line is the full `freesided
+   onboard ... -approve <approval_digest>` command. Read the review in
    `<root>/daemon/onboard-review.json`, then run that command yourself; it
-   writes `<root>/daemon/onboard-approved.json`. The approval stays the
+   writes `<root>/daemon/onboard-approved.json` and binds the tip's recipe to
+   the project (`recipe_binding`). The approval stays the
    operator's: the script never passes `-approve`. A re-review that changes
    nothing the active approval trusts, such as one after a source-only
    merge moved the base, completes without the approval command:
    `freesided onboard` carries the approval forward, and the script writes
    its output to `onboard-approved.json` and goes on. When the approval
    command fails, rerun the script: it sees the incomplete
-   `onboard-approved.json` and reviews again, because a build that failed
-   after the approval promoted the installation leaves a new approval
+   `onboard-approved.json` and reviews again, because an approval that
+   failed after it promoted the installation leaves a new approval
    digest to review.
 
    Every run first fetches `repository.base_ref` from the repository
@@ -903,34 +788,20 @@ one; it resumes where it stopped. In order:
    repository) and renders the tip it fetched as `repository.base_sha`, so
    the deputy follows `main` with no fetch or re-pin by hand. A failed
    fetch stops the run with git's error (exit 1) before anything is
-   created. Every review runs at the base ref's tip, because `freesided
-   onboard` refuses a `-commit` that isn't the live tip, so the script
-   fetches again just before it runs the review, with no deputy start in
-   between, and renders that tip. `main` moving on its own asks for no
-   review and starts no deputy; a change to the review configuration
-   digest or the template's `repository.base_sha` asks for a new review,
-   which runs before any deputy start. If a merge lands in the seconds
-   between the fetch and the review, the review is refused, the root keeps
-   its completed approval, and a rerun reviews the new tip at once. The
+   created. The review reads the base ref's live tip on GitHub itself, so
+   it never answers for an older commit. `main` moving on its own asks for
+   no review and starts no deputy; a change to the review configuration
+   digest or to the project's repository, base ref, allowed paths, or name
+   asks for a new review, which runs before any deputy start. The
    approval needn't race `main`: when the tip moved while you read the
    review, the approval applies at the new tip if nothing it covers (the
    workflows, the recipe, the installation, the flags) changed there. If
    something did change, the approval command fails, prints what changed,
    and a rerun of the script reviews the new tip.
-4. **Ready.** The next rerun takes `images.agent` and `approved_recipe` from
-   the approving run, keeps a replaced recipe in `retained_recipes` so the
-   root's earlier evidence still reads, applies the pass's routing and pool
-   limits, runs
-   `freesided probe-lineup -root <root>`
-   ([Probe The Lineup Before A Run](../daemon/README.md#probe-the-lineup-before-a-run))
-   so a model the pinned CLIs refuse fails for the cost of one short call
-   per role, not partway through the pass, and requires `freesided
-   prelaunch -no-live` to pass. Before the routing and the probe, while
-   prelaunch says no recorded image serves the rendered tip, it stops with
-   exit 1 and no `submit=` line, because a submit would hold under
-   `image_upkeep_pending`: start the deputy (`freesided deputy -root <root>
-   -listen <host:port> -prod-daemon <path> -memory-budget-mib <MiB>`), let its image upkeep record
-   the tip's image, stop it, and rerun. Otherwise it exits 0 and prints
+5. **Ready.** The next rerun turns on the root's `execution` switch and the
+   project's `enabled` switch, applies the pass's routing and pool limits,
+   and checks the submit inputs with `freesided check-submission`, exiting 2
+   when `submit` would refuse them. Otherwise it exits 0 and prints
    `root=`, `api_url=`, `client=`, `submit=` (the exact `freesided submit`
    command for the pass's inputs), and `ready:` (the exact `freesided deputy`
    command). Start the deputy,
@@ -944,24 +815,22 @@ one; it resumes where it stopped. In order:
 identities, adopts the agent tree, and emits the `review_configuration_digest`
 that onboarding takes, and `freesided settings import -update` plus
 `settings set` for `execution` and `enabled` populates the root's stored
-settings without starting a deputy; until
-onboarding completes, settings carry the machine file's placeholder image and
-recipe.
+settings without starting a deputy; until onboarding completes,
+`approved_recipe` is the digest of the tip's recipe and no recipe is bound.
 A rerun with a new `--build` rebuilds, re-adopts, and updates stored settings
 on the same root, database, and port, which suits iterating on a build, but a
 pass counts only on a fresh root: give each counted pass a new `<name>`.
 Reruns also keep the root current on their own: one after an enrollment (such
 as `freesided enroll-codex`) reruns `auth prepare` to re-adopt the tree, one
-after the review configuration digest or the template's `repository.base_sha`
-moves runs the onboarding review again at the base ref's tip and stops for its
-approval unless that review carried the approval forward, and one after a newer
-approval pins that approval's image and recipe and updates stored settings.
+after the review configuration digest or the project's repository settings
+change runs the onboarding review again at the base ref's tip and stops for its
+approval unless that review carried the approval forward. Once a recipe is
+bound, every rerun keeps the stored binding's digest as `approved_recipe`.
 One after `main` moved renders the new tip with no review and no deputy start.
-A root onboarded before the script recorded what its review bound reviews
-again once. Exit 2 is a refusal (a supervised path, a root another pass made,
+A root an older version of the script made is refused; use a new name. Exit 2 is a refusal (a supervised path, a root another pass made,
 a setting both files set, a fetched tip other than the template's required
-`repository.base_sha`) and exit 1 any other failure, including a failed fetch
-and a tip no recorded image serves yet; the script's header lists every step
+`repository.base_sha`, submit inputs that `submit` would refuse) and exit 1
+any other failure, including a failed fetch; the script's header lists every step
 and refusal.
 
 **Inputs.** The task file holds the canonical issue's bare URL, and the
@@ -1066,7 +935,7 @@ proof session runs the ones the delegation covers
   ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
   Confirm it runs with the app's
   `daemon status` command in [Start And Verify](#start-and-verify): a
-  stopped `prod` passes preflight's `prod_execution` check, so only that
+  stopped `prod` passes the deputy's own check of it, so only that
   read catches it. Leave it running; the deputy never stops or restarts it.
   On failure, run the app's `daemon start` (app/README.md, Control The
   Supervised Daemon From A Command), or install the current app when the
@@ -1082,8 +951,8 @@ proof session runs the ones the delegation covers
   iPhone off (#1930): turn it off, or confirm the tailnet route. Pairing comes
   after the start, against the deputy's `api_url`, so a fresh root has no
   paired endpoint to check yet.
-- **Credentials need nothing from the operator** once preflight passes
-  `claude_credentials` and `codex_credentials`. A Codex reviewer's first
+- **Credentials need nothing from the operator** once `exit-root.sh` has
+  passed its enrollment stops. A Codex reviewer's first
   store comes from enrollment before the first start
   ([Enroll The Reviewer Before The First Start](#enroll-the-reviewer-before-the-first-start)),
   which leaves no hold. A Codex chain that renewal
@@ -1189,8 +1058,7 @@ so no paired client is needed. Remove the login root then; its refresh token
 is spent.
 
 `freesided auth prepare` then records the reviewer identity and adopts the
-store, so stored-settings composition passes `agent_selection` and `prelaunch`'s
-`codex_credentials` finds no hold. `bash scripts/exit-root.sh` stops before
+store, so stored-settings composition passes `agent_selection`. `bash scripts/exit-root.sh` stops before
 `auth prepare` with these commands filled in ([Rehearse Before The Real
 Run](#rehearse-before-the-real-run)).
 
@@ -1285,74 +1153,28 @@ database and the adoption files written by `auth prepare` remain.
 
 ## Recover An Interrupted Deputy
 
-A deputy takes no Ward rig lease, so a crash, SIGKILL, or reboot releases the
-App-authority writer lock automatically when the process dies. The next
+A crash, SIGKILL, or reboot releases the App-authority writer lock
+automatically when the deputy's process dies. The next
 `freesided deputy -root <root> -listen <host:port> -prod-daemon <path>` on the
 same root runs the same startup recovery `prod` uses (recovering daemon
 reservations, scratch directories, adapter conformance, driver reconciliation,
 unnamed exports, and review recovery); the root's tasks resume or fail on
 their own records.
 
-`freesided prelaunch` still takes a Ward rig lease until `#4630` prunes it. A
-stale rig lease left by an interrupted `prelaunch` (or an older deputy build)
-keeps `prod` from executing under the blocking `rig_lease_present` card.
-Recover a stale rig lease with:
-
-```sh
-freesided rig recover -state-root <that-root>/daemon -confirm
-```
-
-After `rig recover`, and once no deputy runs, `freesided execution resume -db
-<prod-db>` restarts `prod` on its settings
+Once no deputy runs, `freesided execution resume -db <prod-db>` restarts
+`prod` on its settings
 ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
-`rig recover` rejects a live holder, a locked database, a live listener,
-or resources that cannot be cleaned, and it never kills a stored PID.
-Never delete a rig manifest by hand or clear the gate while the daemon
-or recorded resources remain live.
-
-Recovery first removes exactly the manifest-recorded containers. It then
-deletes each recorded lineup probe network a killed model discovery or
-lineup probe left: no journal owns one, so the network must show the run
-and ownership labels that bind it to its recorded name, or recovery refuses
-and deletes none (#3447). Last, it recovers review-owned volumes and
-networks through their existing journal.
-The full review namespace must belong to the stale manifest; journal
-ownership, fingerprints, and lease checks still govern persistent resource
-removal. A lost review receives its normal interrupted outcome, without
-running a provider or advancing the workflow. Unknown persistent resources
-keep the rig gate closed, and the refusal names the `container` command that
-deletes each one, for a person who has checked nothing still uses it.
-Recovery never creates a database, and by default it reads the review
-journal only at this build's schema.
-
-A lease left by an older build, whose database is at an older schema, makes
-recovery refuse when the manifest records review volumes or networks. The
-refusal names the database's schema, this build's schema, and the newest
-migration file at the database's schema. It may come after the recorded
-containers are removed; the gate stays closed. There are two ways out:
-
-- Rerun with `-migrate` to migrate the database to this build's schema
-  before the journal teardown, as the daemon's next start on that root
-  would. Migrating is one-way: a build at the older schema can no longer
-  open that database.
-- Recover with a build at the database's schema, identified by that
-  migration file.
-
-```sh
-freesided rig recover -state-root <that-root>/daemon -confirm -migrate
-```
-
-The deputy migrates its own root's database when it recovers its own stale
-lease, because its start migrates that database anyway. A stale lease for
-another root still refuses the start and names `rig recover`.
+A lease manifest an older build left under `~/.freeside/rig-locks` blocks
+nothing.
 
 ## Recover Expired Reviewer Credentials
 
-If composition preflight fails `codex_credentials`, use the matching
-remediation. Preflight still enforces its lifetime floor, identity binding,
-and re-enrollment hold. Recovery creates no task and starts no agent
-execution. Both procedures below need the database free, so end the deputy
-first, and use the build it ran so the database stays at its schema.
+When a review can't run because the reviewer's store has expired or its
+chain was revoked, use the matching remediation. Every review launch enforces
+the lifetime floor, the identity binding, and the re-enrollment hold.
+Recovery creates no task and starts no agent execution. Both procedures
+below need the database free, so end the deputy first, and use the build it
+ran so the database stays at its schema.
 
 ### Renew An Existing Store
 
@@ -1367,9 +1189,8 @@ freesided renew-codex \
 
 Pass every approved recipe when the store uses more than one: repeat
 `-approved-recipe` for each `retained_recipes` digest. Success reports
-only readiness coordinates and creates no hold. Start the deputy again; its
-composition preflight must now pass `codex_credentials`. If renewal was
-interrupted, rerun it first to recover any pending rotation.
+only readiness coordinates and creates no hold. Start the deputy again. If
+renewal was interrupted, rerun it first to recover any pending rotation.
 
 ### Replace A Revoked Chain And Resolve Its Hold
 
@@ -1394,8 +1215,8 @@ freesided -environment ephemeral -driver disabled \
 `<listen>` and `<approved_recipe>` are the settings file's values. Repeat
 `-approved-recipe` for each `retained_recipes` digest, and for any other
 recipe the database holds evidence under, so paired-client sync can
-reconstruct it. The daemon runs no agent, opens no App authority, and takes
-no rig lease, so it needs none of the deputy's other settings.
+reconstruct it. The daemon runs no agent and opens no App authority, so it
+needs none of the deputy's other settings.
 
 Its readiness line gives the endpoint and a pairing code; a client already
 paired with the deputy at the same listener reconnects, and
@@ -1407,69 +1228,6 @@ Stop it with Ctrl-C when done, then start the deputy again.
 Recovery leaves the task count unchanged; for an exercise requiring its first
 task from the client composer, keep the database at zero tasks and use the
 client-submission path below.
-
-## Reseed A Pinned Image That Stopped Resolving
-
-A pinned image reference (`images.exporter`, `images.agent`, or
-`images.review`) can stop resolving between runs: the local container store
-loses its entry under the digest. The cause is not known (#2309). The digest
-is unchanged, so a reseed from a registry that still holds it restores the
-entry without a rebuild.
-
-**The symptom.** `freesided prelaunch` fails an `images` check, `freesided auth
-prepare` fails `exporter_image`, or `prelaunch`'s composition group reports that
-an image is not in the local container store; each names the reference. A
-container create that fails on it names the image too, in `auth-adopt.log`
-or the deputy log. To confirm, `container image inspect <ref>` reports
-`image not found`.
-
-**When the port's registry is running.** Pull the digest reference from it
-over HTTP:
-
-```sh
-container image pull --scheme http <ref>
-```
-
-A plain `container image pull <ref>` tries HTTPS and fails with
-`bad protocol version` against a local registry.
-
-**When it is a project image and its registry is stopped.** `freesided
-onboard -local-registry-port <port>` keeps its registry container but no
-local tag. Find the container by its label, start it, and pull as above:
-
-```sh
-container list --all --format json   # the entry labelled ai.freeside.project-image.registry-port=<port>
-container start <id>
-container image pull --scheme http <ref>
-```
-
-**When it is a script-built image and no registry runs on that port.** The
-`scripts/build-*-image.sh` scripts remove their temporary registry but keep
-the image's tag, which `container image list` still shows under
-`127.0.0.1:<port>/<name>`. Start the same pinned registry helper on the
-reference's port, push that tag to it, pull the digest reference, and remove
-the registry. `<port>`, `<name>`, and `<tag>` are the reference's port, image
-name, and that tag:
-
-```sh
-container run --detach --name freeside-reseed-registry \
-  --publish 127.0.0.1:<port>:5000 \
-  docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
-until curl --silent --fail http://127.0.0.1:<port>/v2/ >/dev/null; do sleep 1; done
-container image push --scheme http 127.0.0.1:<port>/<name>:<tag>
-container image pull --scheme http <ref>
-container delete --force freeside-reseed-registry
-```
-
-The push sends the cached image, so the pull by digest gets the same bytes
-and the pinned reference does not change. Settings stay as they are.
-
-**When neither works.** If no registry holds the digest and no cached tag
-does either, so the pull by digest fails, rebuild the image and re-pin its
-new digest in the settings.
-
-**To confirm.** `container image inspect <ref>` now succeeds, and
-`freesided prelaunch` passes its `images` checks.
 
 ## Submit A New Task From A Client
 
@@ -1499,7 +1257,7 @@ issue in its publication file, with the record a client-composed task saves:
  "commit_author": {"app_slug": "canonical-app-slug", "bot_user_id": 123}}
 ```
 
-Composition preflight refuses a publication file that omits `source_issue` for
+`freesided check-submission` refuses a publication file that omits `source_issue` for
 such a task or names anything but the task's issue. What the pull request then
 carries depends on where the issue lives:
 
@@ -1538,7 +1296,7 @@ request merges:
 {"completion_criterion": "bound_pr_merged"}
 ```
 
-Composition preflight and `freesided submit` each refuse a new submission
+`freesided check-submission` and `freesided submit` each refuse a new submission
 without it, because the daemon records completion against the declaration: a
 task accepted without one never finishes when its pull request merges, and it
 keeps its work-in-progress slot. A task the daemon accepted before this rule
@@ -1615,7 +1373,7 @@ with the settings file naming the manual-submission file and `prod` left
 running:
 
 ```sh
-freesided prelaunch -root <root> -task /absolute/seed-spec.md -policy /absolute/policy.json \
+freesided check-submission -root <root> -task /absolute/seed-spec.md -policy /absolute/policy.json \
   -publication /absolute/publication.json -work-unit /absolute/work-unit.json
 freesided deputy -root <root> -listen <host:port> -prod-daemon <installed-prod-freesided>
 # in a second terminal, the visibility seed for a fresh root (it waits while

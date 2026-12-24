@@ -2379,8 +2379,7 @@ by `item_id` and `error` alone; in this read that item is a refused row.
 `freesided inspect images` prints what the root still holds from each
 project's retired project image (The Retired Ward), and its recipes,
 `freeside-project-images-v1`. Nothing records a new image, pointer, or
-refusal. Exit-run preparation reads it through `scripts/read-prod.py`. It is
-read in one transaction at `as_of_revision`.
+refusal. It is read in one transaction at `as_of_revision`.
 
 | Field | Holds |
 | --- | --- |
@@ -4029,9 +4028,9 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   `hand_back_label`, `execution_mode`, `simulator`, `desktop_control`,
   `slot_verification`, and `enabled`. A value
   takes the fields its `settings.json` key
-  has, less the launch-only ones `import` lists below; `agent_image` is
-  the file's `images.agent`, and `host_tools.container` is new, because
-  `settings.json` doesn't hold it.
+  has, less the ones `import` lists below. No key of the file sets
+  `agent_image`, since the import ignores `images.agent`, or
+  `host_tools.container`, which `settings.json` doesn't hold.
 - **A project binds its recipe with a recipe binding.** `recipe_binding`
   (`repository`, `repository_id`, `commit_sha`, `recipe_digest`) names the
   recipe read from GitHub at the audited live tip on first approval, bound by
@@ -4064,16 +4063,15 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   sections are written one at a time. Clearing the section, or dropping
   a digest from it, stops approving that recipe, and evidence that names
   it fails to read again; drop one only once no stored card names it. `settings import`
-  doesn't carry `retained_recipes` over; write it with `settings set` (as
-  `scripts/exit-root.sh` does for a deputy root). A build
+  doesn't carry `retained_recipes` over; write it with `settings set`. A build
   from before the section can't read a store that has a revision of it,
   set or cleared, as with any section added later than the build;
   `undo-update` is unaffected, since it restores the database from
   before the update.
 - **`images.agent_base` names the image a project's admissions record.** The
   `images` section takes an optional `agent_base` beside `exporter` and
-  `review`: the digest-pinned Freeside Claude agent base
-  (`images/agent-claude/`). A composition with a recipe binding names it as
+  `review`: the digest-pinned Freeside Claude agent base, which this
+  repository no longer builds. A composition with a recipe binding names it as
   its image (#3705), though no run starts it. A composition with a recipe
   binding and no `images.agent_base` fails at startup and names the setting.
   The image doesn't have to exist locally. It is not the instance's retired
@@ -4336,19 +4334,14 @@ carries, such as `macos_verification`, still applies until `settings set
 -clear` clears it. It prints both head revisions, the project, `changed`
 (which sections appended a revision), `takes_effect` (the instance sections',
 and each project section's as a `set` of it reports), and `not_imported`: the
-file's keys a run takes from its launch instead of the records, and
-`repository.base_sha`, whose format is checked and which nothing reads
-(`version`, `listen`, `repository.base_sha`, `repository.checkout`, the
-`agent_tree` adoption inputs, `writers`, the review and judgment models and
-efforts, `prod`, and `memory_budget_mib`).
+file's keys a run takes from its launch instead of the records,
+`repository.base_sha`, whose format is checked and which nothing reads, and
+`images.agent`, the retired project image, which may be left out
+(`version`, `listen`, `repository.base_sha`, `repository.checkout`,
+`images.agent`, the `agent_tree` adoption inputs, `writers`, the review and
+judgment models and efforts, `prod`, and `memory_budget_mib`).
 
 ### Run The Installed Daemon From Its Settings
-
-**The script can't finish an onboarding until #4632.** It still passes
-`onboard` the project-image flags that no longer exist and writes the
-project's `agent_image`. Until then, run the same steps by hand: `freesided
-onboard ... -no-image` (Onboard Freeside) and `freesided settings set`. The
-rest of this section describes the script as it stands.
 
 Real work runs here, on the installed `prod` daemon. The deputy is for an
 attended run of an unreleased build, which exit runs use (Run An Unreleased
@@ -4368,73 +4361,74 @@ build commit, and rerun it until it exits 0. Each run does every step that
 remains and stops at the first one only you can take: it prints one
 `approval=<command>` line and exits 3. Run that command, then the script
 again. It never stops, starts, pauses, or resumes `prod`; it prints those
-commands. The directory holds `prod`'s `settings.json`, seed root, and
-prompt packages for as long as `prod` runs, so it must be durable: a
+commands. The installed `prod` must be a build at or after #4632's, because an
+older import requires `images.agent`. A project that still has an
+`agent_image` is refused: move it to a recipe binding first (Cut Freeside Over
+To No Project Image). The directory holds `prod`'s `settings.json`, seed root,
+and prompt packages for as long as `prod` runs, so it must be durable: a
 temporary directory is refused. The script's header lists every step, and
 the decision record is `devlog/2026-11-28-1037-prod-onboard-command.md`.
 
 | Stop | When | What you need |
 | --- | --- | --- |
 | `FreesideMac daemon stop` | A daemon holds the database and `auth prepare` or the onboarding review remains (`scripts/prod-onboard.sh` does not use the running-daemon path; `freesided onboard` itself needs the stop only in the refused cases under Onboard A Second Project) | Nothing |
+| `claude_enrollment`: a `freesided auth add` command for each login | The host token store has no matching token for the writer, the second writer, or a Claude reviewer on its own identity | A token from `claude setup-token` for each, which the command prompts for |
 | A Codex login and `freesided enroll-codex` | A Codex reviewer has no store at `review.auth_snapshot` | The reviewer's Codex login (Enroll A Codex Subscription Identity) |
 | The GitHub App installation | `onboard` returned `installation_pending` | The installation URL it prints |
-| The owner's `freesided onboard ... -approve` | The onboarding review needs approval | `<dir>/onboard-review.json`; the command writes `<dir>/onboard-approved.json` |
+| The owner's `freesided onboard ... -approve` | The onboarding review needs approval | `<dir>/onboard-review.json`; the command writes `<dir>/onboard-approved.json` and the project's `recipe_binding` |
 | `FreesideMac daemon start --timeout 30`, or `freesided execution resume -db "$DB"` when `prod` runs | The settings and switches are stored | Nothing |
-
-**The script can't finish on this build until #4632.** Until the settings are
-imported, each run first checks the writer's Claude credential with `freesided
-auth check-volume`, which this build no longer has, so it exits 1 there.
-`freesided auth host-tokens` checks each enrolled token in the host store
-(Enroll An Agent Credential).
 
 The config is `scripts/prod-onboard/config.example.json` filled in:
 
 - **`settings`** is a deputy settings file (the Settings table under Run An
   Unreleased Build With The Deputy) less the keys the script computes:
-  `seed_root`, the three prompt packages, `repository.base_sha`,
-  `agent_tree.commit`, `images.agent`, `approved_recipe`,
-  `build.base_build_ref`, and `build.dns`. A config that sets one is
-  refused. Editing it before the import is safe: settings that differ from
-  the ones `auth prepare` read are prepared and reviewed again, since the
-  approval binds their digest.
-- **`settings.repository.execution_mode`** may be left out. It may be
-  `ward`, or `cordoned`
-  when `prod_onboard.instance_sections.cordon` is set; any other value is
-  refused before the script changes anything.
-- **`prod_onboard.container_bin`**, optional, is the container CLI's
-  absolute path when `container` isn't on `PATH`. `settings import` stores
-  it, and `auth prepare` runs with its directory first on `PATH`.
+  `version`, `seed_root`, the three prompt packages, `repository.base_sha`,
+  `agent_tree.commit`, `approved_recipe`, `build.base_build_ref`, and
+  `build.dns`. A config that sets one is refused. `approved_recipe` is the
+  digest of `.freeside/verify.json` at the tip of `repository.base_ref`.
+  Editing the config before the approval is safe: settings that differ from
+  the ones `auth prepare` read are prepared, imported, and reviewed again,
+  since the approval binds their digest.
+- **`settings.images.agent_base`** is required, because a project with a
+  recipe binding records it at every admission.
+- **`settings.repository.execution_mode`** is left out or `cordoned`. The
+  script runs every project cordoned and refuses any other value.
 - **`prod_onboard.app`** is the installed `Freeside.app`. The prompt packages
   are copied from `prompts/phase-1a` at its `FreesideBuildCommit`; a `-dirty`
   build needs `prompt_commit` instead.
-- **`prod_onboard.placeholder`** is any digest-pinned image and recipe; the
-  onboarding approval's image and recipe replace them before the import.
-- **`prod_onboard.base_build_ref`, `dns`, and `onboard_args`** are the
-  `onboard` flags (Onboard Freeside for this repository). The script passes
-  the first two to `onboard` and writes the same values into `build`.
+- **`prod_onboard.onboard_args`** are the `onboard` flags the settings don't
+  supply (Onboard Freeside for this repository).
 - **`prod_onboard.instance_sections`** are the instance sections the
-  script sets after the import (Store Instance And Project Settings):
-  `image_builds`, `agent_base`, `cordon`, and `execution_host_launcher`,
-  each optional and each an object. `cordon` and `execution_host_launcher` go here rather
-  than in `settings`, which refuses them: a set reaches a directory
-  already imported and leaves its prepared fingerprint alone. The retired
-  `cordoned_launches` is refused before the script changes anything.
+  script renders into `settings.json` (Store Instance And Project Settings).
+  `cordon` is required, with `agent_cli`, `agent_cli_sha256`, and
+  `projects`, and with `codex_cli` and `codex_cli_sha256` when the reviewer
+  runs on Codex; `execution_host_launcher` is optional, and no other section is
+  allowed. A config that names either under `settings` is refused. A Codex
+  reviewer's configuration digest covers the cordon's `codex_cli_sha256`, so
+  a section edited before the approval is prepared, imported, and reviewed
+  again like any other setting.
 
-**Without a mode in the config, the script sets the project's
-`execution_mode` to `ward`**, once for each directory, after the import and
-before the switches. The installed daemon composes a cordon only from the
-stored `cordon` section, and without one a writer in the default mode,
-`cordoned`, would wait under `backend_not_conformant`
-(Cordoned Launches). The ward is retired, so a project left in that mode
-launches nothing (The Retired Ward): store the `cordon` section, then set
-`execution_mode` to `cordoned`, before its first task. A directory that finished before the script did this
-gets the mode on its next run, with no new approval, import, or restart;
-one that set it while the section was named `writer_class` isn't set again.
-A later `settings set` of yours stands. A mode
-`settings.repository.execution_mode` names is
-imported, or, for a directory imported before the config named it, set
-once on the next run, so a later `settings set` of yours stands until the
-config names another mode.
+**Keys that retired with project images are refused by name** before the
+script changes anything: `prod_onboard.placeholder`, `base_build_ref`, `dns`,
+and `container_bin`; `image_builds`, `agent_base`, and `cordoned_launches`
+under `instance_sections`; `settings.images.agent`; and the project-image
+flags in `onboard_args`. Remove them.
+
+**The import comes before onboarding**, because `onboard -no-image` reads the
+project's repository and approved recipe from the store. The switches come
+last. The import stores the project's `execution_mode` as `cordoned`.
+
+**A config changed before the approval is imported again** with `-update`,
+which replaces a stored section that differs from the file. It clears none, so
+clear a section you removed from the config with `settings set -clear`.
+
+**A directory an earlier version of the script imported** is refused unless
+that version finished it and stored its `cordon`, because importing its
+settings again would undo what you changed since, such as the prompts or the
+agent tree. Finish it by hand with the steps below; the script goes on
+refusing it, so step 5 confirms it. A finished one left in another mode is set
+to `cordoned` once, on its next run, so a later `settings set` of yours
+stands.
 
 The script commits the agent tree `auth prepare` emits (Enroll An Agent
 Credential) on branch `prod-onboard/<project>` of `agent_tree.checkout`
@@ -4447,33 +4441,34 @@ run `freesided execution resume`, and rerun the script.
 
 By hand, the same steps are:
 
-1. **Enroll credentials with `prod` stopped, then onboard.** Run `FreesideMac
+1. **Enroll credentials with `prod` stopped.** Run `FreesideMac
    daemon stop`, then `freesided auth add -db "$DB" ...` for each identity a
    run uses, or `freesided auth prepare` over the volumes a deputy settings
    file names (Enroll An Agent Credential). Both `auth` commands refuse a
-   database a daemon holds. Run `freesided onboard -db "$DB" ...` for the
-   project (Onboard Freeside for this repository), then `FreesideMac daemon
-   start --timeout 30`. Once `prod` executes, onboarding a new repository also
-   runs directly against the running daemon over its control socket (Onboard A
-   Second Project). An identity whose volume already exists goes through
-   `freesided auth adopt` instead, which works on the running daemon while it
-   runs no driver (Select Agents Through The Lineup).
-2. **Store the settings.** Run `freesided settings import -db "$DB"
-   -settings <absolute settings.json>` once, from a deputy settings file, or
-   `freesided settings set` for each section (Store Instance And Project
-   Settings). Both work on the running daemon.
-3. **Set the execution mode or the cordon, then turn the switches on** (Store
-   Instance And Project Settings). An import sets no mode unless the
-   settings file names one, and the installed daemon composes a cordon only
-   from the stored `cordon` section, so without it a writer in the default
-   mode waits under `backend_not_conformant`. Set `ward`, as below, or set
-   the `cordon` section to run cordoned writers. A project with no project
-   image refuses the `ward` set: its writers run only on the cordon, so set
-   `cordon` for it.
+   database a daemon holds. An identity whose volume already exists goes
+   through `freesided auth adopt` instead, which works on the running daemon
+   while it runs no driver (Select Agents Through The Lineup).
+2. **Store the settings and the cordon.** Run `freesided settings import -db
+   "$DB" -settings <absolute settings.json>` once, from a deputy settings
+   file, or `freesided settings set` for each section (Store Instance And
+   Project Settings). Put the `cordon` in the file before `auth prepare`
+   reads it: with a Codex reviewer the review configuration digest it prints
+   covers the cordon's `codex_cli_sha256`, and `prod` refuses to execute on
+   an approval of another digest. Without a stored `cordon` section a writer
+   waits under `backend_not_conformant`.
+   `approved_recipe` must be the digest of `.freeside/verify.json` at the base
+   ref's tip, or the onboarding approval refuses it. These commands also work
+   on the running daemon.
+3. **Onboard the project, then turn the switches on.** Run `freesided onboard
+   -db "$DB" ... -no-image` (Onboard Freeside for this repository), which
+   writes the project's `recipe_binding` when you approve it, then
+   `FreesideMac daemon start --timeout 30`. Once `prod` executes, onboarding a
+   new repository also runs directly against the running daemon over its
+   control socket (Onboard A Second Project). An import sets no
+   `execution_mode` unless the settings file names one; unset, it is
+   `cordoned`.
 
    ```sh
-   freesided settings set -db "$DB" -project <project> -section execution_mode \
-     -value '"ward"'
    freesided settings set -db "$DB" -section execution -value '{"enabled":true}'
    freesided settings set -db "$DB" -project <project> -section enabled -value '{"enabled":true}'
    ```
@@ -5194,11 +5189,11 @@ and log, and, once the tree matches, `review_configuration_digest`, the
 digest stored-execution startup requires for those settings. On a mismatch,
 commit the patch, set `agent_tree.commit` to the new commit, and rerun. A
 rerun on a prepared store records nothing. It creates no volume, reads no
-credential, refuses a database a daemon holds, and uses `container` from
-`PATH`. A Claude reviewer on its own identity is enrolled by adoption and
-isn't listed. The digest is for the settings file as given; `settings import`
-(or `settings import -update`) stores the settings in the database. Both
-`scripts/prod-onboard.sh` and `scripts/exit-root.sh` run it.
+credential, and refuses a database a daemon holds. A Claude reviewer on its
+own identity is enrolled with `auth add` before it and isn't listed. The
+digest is for the settings file as given, its `cordon` included;
+`settings import` (or `settings import -update`) stores the settings in the
+database. Both `scripts/prod-onboard.sh` and `scripts/exit-root.sh` run it.
 
 **A second writer subscription.** Enroll it with `auth add -client
 claude_code` under its own identity, `-account`, and `-auth-volume`, in each
@@ -6931,8 +6926,8 @@ approval covers.
   a README-only or workflow change (A command can name the paths that
   make it run, above). The `daemon` selector names the
   files outside `daemon/` that daemon tests read: `api/openapi.yaml`,
-  `prompts/`, and the `check-agent-image.sh`, `check-commit-messages.sh`,
-  and `check-migration-history.sh` scripts. `run_all_on` holds the recipe itself,
+  `prompts/`, and the `check-commit-messages.sh` and
+  `check-migration-history.sh` scripts. `run_all_on` holds the recipe itself,
   `scripts/check.sh`, `mise.toml` and `mise.lock` (Pinned Check Tools),
   `.github/workflows/`, and the Go and Swift dependency manifests
   (`daemon/go.mod`, `scripts/trackercollect/go.mod`, and both
@@ -7042,20 +7037,10 @@ approval covers.
   `api/openapi.yaml` if it commits the regenerated client: it runs
   `bash scripts/check.sh app generate`, which exits 1 until the
   `api digest` steps fail a change that skips it.
-- **Image changes:** a task may edit `images/`, and no task builds or
-  adopts an image (plan §11). The recipe checks an image
-  change only through `TestHarnessBuildsMatchTheImagePins` and
-  `TestClaudeImageDisablesEveryBuiltinPlugin` in `scripts/check.sh
-  daemon`, which read the agent bases' CLI pins and the Claude base's
-  managed settings. An image reaches use only when the operator
-  runs the matching `scripts/build-*-image.sh`, checks an agent base with
-  `scripts/check-agent-image.sh`, and re-pins it in the settings:
-  the exporter in `images.exporter`, the Claude base in
-  `images.agent_base`, and the reviewer's base in
-  `images.review` (the Codex base unless `agent_tree.review_harness` is
-  `claude_code`). Preflight refuses an agent image whose CLI disagrees with the
-  daemon's pin. No scheduled task bumps the Claude CLI pin any more; a bump
-  also needs the new bundle's built-in plugins measured from the binary.
+- **CLI pins:** this repository builds no images. The daemon's CLI pins are
+  the harness builds in `internal/agentbaseline/fragments.go`. No scheduled
+  task bumps the Claude CLI pin any more; a bump also needs the new bundle's
+  built-in plugins measured from the binary.
 
 ### Cut Freeside Over To No Project Image
 
@@ -7202,13 +7187,6 @@ stored-execution composition `prod` uses, and serves an `ephemeral` daemon
 that uses `prod`'s App authority while it holds the App-authority writer lock
 (#1583, #4618). It never reads `<state-root>/daemon/settings.json` at start.
 
-**Exit runs pause until #4632.** `settings import` stores the file's
-`images.agent` as the project's `agent_image`, so a root prepared from a
-settings file, as `scripts/exit-root.sh` prepares one, holds a project that no
-daemon serves (Projects Left Out And The Seed Root). The deputy can serve it
-after you clear the section and onboard it with `-no-image`. `exit-root.sh`
-and `scripts/prod-onboard.sh` also call commands this build no longer has.
-
 A deputy and `freesided onboard` each take the App authority writer lock,
 which an executing `prod` holds, so each refuses while `prod` executes and
 names `freesided execution pause`. Pause `prod` before the first of them and
@@ -7236,8 +7214,8 @@ import` (or `settings import -update`), and `freesided settings set` for the
 stays the input to `settings import`, `auth prepare`, `check-submission`, and
 `scripts/prod-onboard.sh`: mode `0600` and owned by the running user, version
 `freeside-deputy-settings-v1`. Every key but `agent_tree.review_harness`,
-`agent_tree.second_writer`, `writers.specifier_escalated`, and
-`macos_verification` is required (an unused one is `""`), an unknown or
+`agent_tree.second_writer`, `writers.specifier_escalated`,
+`macos_verification`, and the keys the table marks optional is required (an unused one is `""`), an unknown or
 repeated key is refused, and each refusal is one line naming the field. The
 SHA-256 of the file bytes is the settings revision.
 
@@ -7296,7 +7274,7 @@ of the host token entry or container volume, not a host path.
 | Group | Keys |
 | --- | --- |
 | top level | `listen`, `seed_root`, `approved_recipe`, the optional `retained_recipes`, `manual_submission_config`, `memory_budget_mib` (positive; The Container Memory Budget) |
-| `images` | `agent`, `exporter`, `review`, and the optional `agent_base` (a no-image project's specifier image; Store Instance And Project Settings): digest-pinned references |
+| `images` | `exporter`, `review`, and `agent_base` (optional in the file, but a project with a recipe binding needs it; Store Instance And Project Settings): digest-pinned references. The optional `agent` named the retired project image, and the import ignores it |
 | `repository` | `repo`, `repository_id`, `base_ref`, `base_sha`, `allowed_paths`, `checkout`, `project`, and the optional `hand_back_label` and `execution_mode` |
 | `prompts` | `prompt_package`, `specification_prompt_package`, `remediation_prompt_package`, `vendor_instructions` |
 | `agent_tree` | `checkout` and `commit` (the policy tree adoption must reproduce), and the `auth adopt` inputs: `auth_identity`, `review_auth_identity`, `cost_owner`, `review_cost_owner`, `claude_account`, `terms_basis_date`, `pricing_revision`, `offer_not_after`, `auth_volume`, and the optional `review_harness` and `second_writer`. `pricing_revision` and `offer_not_after` are still required but ignored, because the tree carries no offers (#2599) |
@@ -7311,19 +7289,11 @@ of the host token entry or container volume, not a host path.
 
 `retained_recipes` lists the recipes the root approved before
 `approved_recipe` replaced them, as sha256 digests, none repeated and none
-equal to `approved_recipe` (#3556). The deputy's store approves them with
-`approved_recipe`, so evidence stored under an earlier recipe still reads,
-syncs, and backs up; without them a root whose onboarding approved a new
-image refuses its own history and the deputy exits at start. They stay
-approved as prod's repeated `-approved-recipe` is: a new image binding still
-needs `approved_recipe`, the recipe the agent image must carry, but a task
-already bound to an image under a retained recipe still verifies under it.
-Remove a recipe from the list only once no stored evidence or open task names
-it. The exit run's script adds the replaced recipe when an approval names a
-new one and renders the list from `retained_recipes` in `<root>/exit-root.json`
-on every run, so on an exit root edit the list there, not in the settings
-file. A root the script re-pinned before it kept the list needs the replaced
-recipe added there by hand.
+equal to `approved_recipe` (#3556). `auth prepare` approves them with
+`approved_recipe` when it opens the root's store, so evidence stored under an
+earlier recipe still reads. `settings import` doesn't carry the list over;
+the deputy reads the stored `retained_recipes` section (Store Instance And
+Project Settings). `scripts/exit-root.sh` refuses the key.
 
 `repository.project` is the project ID that `submit -project` and the
 manual-submission file repeat. Use the managed repository's name (`gh-imgup`
@@ -7338,10 +7308,11 @@ the `fixture` its settings table fixes
 `repository.execution_mode` is the mode the project's tasks run in, as the
 stored `execution_mode` section holds it (Store Instance And Project
 Settings): `cordoned`, the default when it is absent, or `ward`. `settings
-import` refuses any other value and stores the mode. A deputy composes a
+import` refuses any other value and stores the mode. The ward is retired, so a
+project left in `ward` launches nothing (The Retired Ward). A deputy composes a
 cordon from its stored `cordon` section (imported from the file's `cordon`
-key), so for a run with writers either set `cordon` or set the mode to `ward`;
-otherwise a writer in the default mode waits under `backend_not_conformant`.
+key), so a run with writers needs `cordon` set; without it a writer waits
+under `backend_not_conformant`.
 
 `cordon` and `execution_host_launcher` are optional and take the values
 the instance sections of the same names hold (Store Instance And Project
@@ -9196,8 +9167,8 @@ attempts. It needs what `TestLiveApprovalReach` does, except Chrome and
 Automation: the approved launcher proves before each attempt that the stand-in
 can be reached.
 
-1. Name the CLI pinned in `images/agent-claude/` (the darwin-arm64 build of the
-   same version), and put a copy of it at another path. A copy must be a second
+1. Name the CLI pinned by `ClaudeCodeHarnessBuild` in
+   `internal/agentbaseline/fragments.go` (its darwin-arm64 build), and put a copy of it at another path. A copy must be a second
    file, not a link. The test gives the CLI no credential, and it makes no model
    call.
 2. Run the test and watch its Terminal. It prints DO THIS before each group of
@@ -9225,9 +9196,9 @@ with `launchctl bootout gui/$(id -u)/<label>`.
 question every cordoned launch asks (Cordoned Runs), outside a launch and in a
 probe launch, and passes where none holds an approval. It puts no prompt up
 and needs no one at the console. The CLI's answer depends on its SessionStart
-hook running before it finds it has no login, so run it with the CLI pinned in
-`images/agent-claude/` (the darwin-arm64 build of the same version) on every
-CLI version bump. If the CLI stops running the hook, every cordoned launch is
+hook running before it finds it has no login, so run it with the CLI pinned by
+`ClaudeCodeHarnessBuild` in `internal/agentbaseline/fragments.go` (its
+darwin-arm64 build) on every CLI version bump. If the CLI stops running the hook, every cordoned launch is
 refused. With `FREESIDE_CORDON_LIVE_CODEX_CLI` set, it asks the pinned
 Codex CLI too, through `codex sandbox`; run it that way on every Codex pin
 change. Run it with a bare `go test`, since its launch skips under
@@ -9268,8 +9239,8 @@ the CLI authenticates and a tool it runs finds the token in no
 environment of its own process chain or of any same-user process, on none of
 fds 3 to 9, and in nothing under the launch's directory, with the owner's
 Claude config denied. Once opted in, a missing input fails. Run it with the
-CLI pinned in `images/agent-claude/` (the darwin-arm64 build of the same
-version) on every CLI version bump: it re-proves the pinned-CLI behaviors the
+CLI pinned by `ClaudeCodeHarnessBuild` in `internal/agentbaseline/fragments.go`
+(its darwin-arm64 build) on every CLI version bump: it re-proves the pinned-CLI behaviors the
 token handoff relies on, which the decision note lists. Don't run it while
 that identity is being enrolled or renewed: the read takes no lease. Like the
 other launch tests, it skips under `scripts/check.sh`'s macOS sandbox, so run

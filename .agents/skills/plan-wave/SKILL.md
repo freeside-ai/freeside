@@ -311,8 +311,8 @@ return contract is one line per surface: the surface, exists or not, and
   wave milestone, the flat Units list, Scope "none", and the exit proof's
   own `starts-after` lines, with the proof, tracker, and, once chosen, the
   target and template named. Its Acceptance is the ready record, and lists
-  its host needs in `scripts/read-host.py`'s terms: the `container` CLI and
-  the exit-root machine file. Its Acceptance also has the `Budget:` line, a
+  its host needs in `scripts/read-host.py`'s terms: an installed `prod`
+  and the exit-root machine file. Its Acceptance also has the `Budget:` line, a
   count of rehearsal attempts: ask the owner for it, and never pick it. Name
   the unit in the exit proof's Preparation section, outside Dependencies. A
   mid-wave exit rehearsal is a third unit, `starts-after` the first front's

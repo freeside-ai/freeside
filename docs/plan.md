@@ -4170,10 +4170,12 @@ in this safety order:
 4. Dead Ward, image, and memory-budget tables are dropped only after the
    Ward-free build has soaked cleanly on `prod` (#4633).
 
-**While Ward-era code still exists.** Any Ward, project-image, build-cache,
-or `macverify` code not yet deleted stays under the plan as of revision
-162 (`092614618`, the last revision before this retirement) until its
-removal unit lands, and gains no new feature or commitment.
+**While Ward-era code still exists.** What's left is the stored settings and
+tables and the Claude launch code that still names Ward. Any Ward,
+project-image, build-cache, or `macverify` code not yet deleted stays under
+the plan as of revision 162 (`092614618`, the last revision before this
+retirement) until its removal unit lands, and gains no new feature or
+commitment.
 
 ### 5.8 Control-Plane Trust
 

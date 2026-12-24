@@ -49,9 +49,8 @@ state and backups. Your inbox will be empty until you give Freeside real work.
 For your first run, pick a small repository and a task you feel comfortable
 reviewing yourself. The [getting started guide](docs/getting-started.md)
 walks you through the setup, from installing the app and daemon to
-configuring a GitHub App for publishing, setting up agent credentials and
-container images, and connecting your repository. It tells you what to
-expect at each step.
+configuring a GitHub App for publishing, setting up agent credentials, and
+connecting your repository. It tells you what to expect at each step.
 
 | I want to… | Read |
 | --- | --- |
@@ -67,8 +66,7 @@ expect at each step.
   [wave-tracker rule](docs/plan.md#implementation-coordination-building-freeside-with-agents)
   explains how to find the current wave's tracker.
 - The component guides cover the [app](app/README.md),
-  [daemon](daemon/README.md), [API](api/README.md), and
-  [images](images/README.md).
+  [daemon](daemon/README.md), and [API](api/README.md).
 - To contribute, start with the [contributing guide](CONTRIBUTING.md) and
   [repository conventions](AGENTS.md). Run `bash scripts/check.sh --list` to
   see the available checks, then `bash scripts/check.sh <component>` to check

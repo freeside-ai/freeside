@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # runtime-diff.sh: say whether an exit run's rehearsal pass carries to a
-# newer tip, or which of a ready record's surfaces a newer tip reaches.
+# newer tip, or which of a ready record's checks a newer tip reaches.
 #
 # Usage: bash scripts/runtime-diff.sh <pass-sha> <run-sha>
 #        bash scripts/runtime-diff.sh --surfaces <record-sha> <run-sha>
@@ -29,16 +29,12 @@
 #     that stops holding (cgo, a replace, a Go release), the digests differ
 #     and the verdict is "changed": a lost pass, never a wrong carry. A
 #     changed go.mod toolchain line changes the binary the same way.
-#   - The diff touches no image source (images/, scripts/build-*-image.sh,
-#     daemon/cmd/freeside-export/, daemon/cmd/freeside-commit-plan/), no
-#     prompts/ path, and no policy/ path.
-#     The settings pin the images, the role prompts are Go constants in the
-#     daemon (nothing reads prompts/ yet), and the agent tree lives in its
-#     own repository, so this is a conservative flag, not a proof about
-#     those artifacts. The comparison covers the host's freesided only: the
-#     linker drops code it doesn't reach, and the exporter builds for linux,
-#     so an exporter-only change can leave freesided identical. The pinned
-#     exporter image is what keeps that from mattering.
+#   - The diff touches no prompts/ path, no policy/ path, and no
+#     daemon/cmd/freeside-commit-plan/ path. The settings name the prompt
+#     packages, the agent tree lives in its own repository, and
+#     freeside-commit-plan is a binary of its own that a cordoned agent
+#     runs, so this is a conservative flag, not a proof about those
+#     artifacts: the build comparison covers freesided only.
 #
 # The output is the name-status diff, both build digests, and one verdict
 # line: "runtime-diff: carries" or "runtime-diff: changed: <reasons>". Both
@@ -54,25 +50,12 @@
 #   3  git could not read a SHA or a build failed
 #
 # --surfaces mode builds nothing and needs no go. It reads the diff between
-# the two commits and reports the two ready-record surfaces a move from
-# <record-sha> to <run-sha> reaches (.claude/skills/exit-run/SKILL.md,
-# Prepare Without The Owner, When it lapses). The fixture pass never
-# carries by this mode; it carries only by the default mode above.
+# the two commits and reports the macos_host commands of a ready record
+# that a move from <record-sha> to <run-sha> reaches
+# (.claude/skills/exit-run/SKILL.md, Prepare Without The Owner, When it
+# lapses). The fixture pass never carries by this mode; it carries only by
+# the default mode above.
 #
-#   - image: "changed", naming each path, when the diff touches the
-#     project-image builder, proof, provenance, or room-contract sources
-#     (daemon/internal/projectimage/, daemon/cmd/freeside-project-image/,
-#     daemon/internal/verify/, daemon/internal/ward/verification_room.go,
-#     daemon/internal/domain/project_image.go, images/), the recipe
-#     (.freeside/verify.json), or a dependency manifest (any path whose
-#     file name is go.mod, go.sum, Package.swift, Package.resolved,
-#     package.json, or package-lock.json). The list is curated, not a build
-#     comparison: freeside-project-image links the store, whose embedded
-#     migrations would make a binary comparison report a change on most
-#     daemon commits. A change in another package the builder links can
-#     change the image without flagging it; onboarding builds and proves
-#     the run's image again at preflight, so that costs an owner turn, never
-#     a wrong run.
 #   - macos: one "rerun <argv>" line, the argv quoted for the shell, for
 #     each macos_host command in <run-sha>'s .freeside/verify.json that
 #     doesn't ask for history and whose selector a changed path reaches.
@@ -91,15 +74,14 @@
 #     command has no candidate before the run, so no ready record runs it
 #     and it is never listed.
 #
-# The output is the name-status diff, then "runtime-diff: image: unchanged"
-# or "runtime-diff: image: changed: path <p>; path <q>", then each
-# "runtime-diff: macos: rerun <argv>" line or "runtime-diff: macos: none".
-# The same commit twice, or two commits with the same tree, reach neither
-# surface, and the same commit is reported without reading the recipe.
+# The output is the name-status diff, then each "runtime-diff: macos: rerun
+# <argv>" line or "runtime-diff: macos: none". The same commit twice, or two
+# commits with the same tree, reach no command, and the same commit is
+# reported without reading the recipe.
 #
 # --surfaces exit codes:
-#   0  the image is unchanged and no macos_host command reruns
-#   1  either surface changed
+#   0  no macos_host command reruns
+#   1  at least one reruns
 #   2  usage or environment error (no jq on PATH, not inside a git worktree)
 #   3  git could not read a SHA, or the recipe at <run-sha> can't be read
 set -euo pipefail
@@ -147,13 +129,12 @@ resolve_commit() { # <ref> <role>; prints the resolved commit SHA
 
 # surfaces: the --surfaces mode, from <record-sha> to <run-sha>. Exits.
 surfaces() {
-  local record_sha run_sha path base image='' changed=false
+  local record_sha run_sha changed=false
   record_sha=$(resolve_commit "$1" record)
   run_sha=$(resolve_commit "$2" run)
   echo "record: $record_sha"
   echo "run:    $run_sha"
   if [ "$record_sha" = "$run_sha" ]; then
-    echo "$PROG: image: unchanged (same commit)"
     echo "$PROG: macos: none (same commit)"
     exit 0
   fi
@@ -172,28 +153,6 @@ surfaces() {
     || fail_git ".freeside/verify.json at $run_sha is not a recipe with a commands array"
   echo "changed paths:"
   sed 's/^/  /' "$TMP/name-status"
-
-  while IFS= read -r -d '' path; do
-    base=${path##*/}
-    case $path in
-      daemon/internal/projectimage/* | daemon/cmd/freeside-project-image/* | daemon/internal/verify/* | images/* \
-        | daemon/internal/ward/verification_room.go | daemon/internal/domain/project_image.go | .freeside/verify.json)
-        image=${image:+$image; }"path $path"
-        continue
-        ;;
-    esac
-    case $base in
-      go.mod | go.sum | Package.swift | Package.resolved | package.json | package-lock.json)
-        image=${image:+$image; }"path $path"
-        ;;
-    esac
-  done <"$TMP/names"
-  if [ -n "$image" ]; then
-    echo "$PROG: image: changed: $image"
-    changed=true
-  else
-    echo "$PROG: image: unchanged"
-  fi
 
   # An empty change set (two commits with one tree) reaches no command,
   # where the daemon runs every command on one: it has nothing to read,
@@ -255,7 +214,7 @@ sed 's/^/  /' "$TMP/name-status"
 reasons=()
 while IFS= read -r -d '' path; do
   case $path in
-    images/* | prompts/* | policy/* | daemon/cmd/freeside-export/* | daemon/cmd/freeside-commit-plan/* | scripts/build-*-image.sh)
+    prompts/* | policy/* | daemon/cmd/freeside-commit-plan/*)
       reasons+=("path $path")
       ;;
   esac

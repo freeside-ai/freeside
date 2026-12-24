@@ -743,7 +743,7 @@ own additions to that format.
     build those units produce, and its Scope is "none". Its Objective names
     the exit-run skill, so a session that reads only the issue runs that
     and opens no pull request. Its Acceptance is the ready record, and
-    lists the host needs (the `container` CLI and the exit-root machine
+    lists the host needs (an installed `prod` and the exit-root machine
     file).
   - It names its proof, its tracker, the target once chosen, and the
     template's location once one exists. The template holds the target's

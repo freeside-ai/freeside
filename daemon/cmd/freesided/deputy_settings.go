@@ -32,7 +32,7 @@ type deputySettings struct {
 	Listen   string `json:"listen"`
 	SeedRoot string `json:"seed_root"`
 	Images   struct {
-		Agent     string  `json:"agent"`
+		Agent     *string `json:"agent,omitempty"`
 		Exporter  string  `json:"exporter"`
 		Review    string  `json:"review"`
 		AgentBase *string `json:"agent_base,omitempty"`
@@ -239,7 +239,7 @@ func (s *loadedDeputySettings) validate() error {
 		return errors.New("memory_budget_mib must be positive")
 	}
 	for _, image := range []struct{ name, ref string }{
-		{"images.agent", s.Images.Agent}, {"images.exporter", s.Images.Exporter}, {"images.review", s.Images.Review},
+		{"images.exporter", s.Images.Exporter}, {"images.review", s.Images.Review},
 	} {
 		if domain.ImageRef(image.ref).Validate() != nil || imageDigestFromRef(image.ref) == "" {
 			return fmt.Errorf("%s is not a digest-pinned image reference", image.name)
@@ -462,7 +462,6 @@ func (s *loadedDeputySettings) runSettings(containerBin string) daemoncompose.Ru
 		},
 		AllowedPaths:   slices.Clone(s.Repository.AllowedPaths),
 		ApprovedRecipe: s.ApprovedRecipe,
-		AgentImage:     new(domain.ImageRef(s.Images.Agent)),
 	}
 	if s.Repository.HandBackLabel != "" {
 		project.HandBackLabel = new(s.Repository.HandBackLabel)
@@ -490,6 +489,9 @@ func (s *loadedDeputySettings) keysNotImported() []string {
 		"agent_tree.auth_identity", "agent_tree.review_auth_identity", "agent_tree.cost_owner",
 		"agent_tree.review_cost_owner", "agent_tree.claude_account", "agent_tree.terms_basis_date",
 		"agent_tree.pricing_revision", "agent_tree.offer_not_after", "agent_tree.auth_volume",
+	}
+	if s.Images.Agent != nil {
+		keys = append(keys, "images.agent")
 	}
 	if s.AgentTree.ReviewHarness != "" {
 		keys = append(keys, "agent_tree.review_harness")

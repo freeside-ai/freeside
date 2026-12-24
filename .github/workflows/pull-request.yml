@@ -105,8 +105,7 @@ jobs:
 
           select_component daemon daemon/ scripts/check.sh \
             scripts/daemon-test-shards.py scripts/daemon-test-shards.json \
-            images/agent-claude/ images/agent-codex/ api/openapi.yaml prompts/ \
-            scripts/check-agent-image.sh scripts/check-commit-messages.sh \
+            api/openapi.yaml prompts/ scripts/check-commit-messages.sh \
             scripts/check-migration-history.sh '!daemon/README.md' \
             .github/workflows/daemon-ci.yml
           select_component app app/ api/openapi.yaml scripts/check.sh \
@@ -126,8 +125,7 @@ jobs:
             .github/workflows/
           select_component convergence app/ daemon/ api/openapi.yaml \
             scripts/run-convergence.sh scripts/run-ephemeral-client.sh \
-            scripts/check.sh images/agent-claude/ images/agent-codex/ \
-            scripts/swift-build-warm.sh scripts/swift-build-times.py \
+            scripts/check.sh scripts/swift-build-warm.sh scripts/swift-build-times.py \
             scripts/swift-fixed-env.sh '!daemon/README.md' '!app/README.md' \
             '!app/Sources/README.md' '!app/Tests/README.md' \
             '!app/CommentTools/README.md' .github/workflows/convergence-ci.yml

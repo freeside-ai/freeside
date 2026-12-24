@@ -61,7 +61,7 @@ output.>
   "<date> (<operator or delegated>)", the `execution resume` result, and
   the status after it: `"pause":null` and `"executes":<value>`, which must
   be `true` when `prod` executed before the run; or "did not complete
-  (<date>)", what each command printed, a rig-lease warning included, or
+  (<date>)", what each command printed, or
   that none ran, and what is left to do; or "none" when the handover
   stopped and the status showed no pause in force>
 
@@ -69,7 +69,7 @@ output.>
 
 | Step | Result |
 | --- | --- |
-| Configuration rehearsal | <link to the Ready For Owner Record this run started from (SKILL.md, Prepare Without The Owner); its build SHA and the base ref's tip it built; when the run's build SHA differs from a surface's, that SHA and the `image` and `macos` lines of `scripts/runtime-diff.sh --surfaces` from the surface's SHA> |
+| Configuration rehearsal | <link to the Ready For Owner Record this run started from (SKILL.md, Prepare Without The Owner); its build SHA and the base ref's tip it fetched; when the run's build SHA differs from a surface's, that SHA and the `macos` lines of `scripts/runtime-diff.sh --surfaces` from the surface's SHA> |
 | Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, clean shutdown: passed or the finding> |
 | Seeded pass, <gate> | <the mechanism and its command; build SHA; root and each difference from the rehearsal, or the scenario's name; task and run ids; the record fields that show the response; `billable_cost`> |
 | State root | <fresh or retained; onboarding profile; anything the current daemon refused; if retained, the system-health items resolved at the pairing checkpoint (id and action) and any advisory ones left open, with why> |
@@ -226,18 +226,11 @@ again in the run's checkout for the comparison:
 shasum -a 256 <machine file>
 ```
 
-The image-input digest covers only what the image builder reads from the
-template and machine file: each template's `repository` without
-`base_sha` (the base pass's too, when there is one), and the machine file's
-`settings.repository` without `base_sha`, its `exit_root.onboard_args`,
-`exit_root.repositories`, and `exit_root.rehearsal` (`builder_flags` and the
-`sources.json` render in `scripts/exit-root.sh`). A credential or lineup
-change leaves it alone, so it lapses only the lineup probe (SKILL.md, When
-it lapses). Record the three hexadecimal digests, or two with no base pass:
+The recipe digest is of `.freeside/verify.json` at the project tip the
+recipe commands ran from:
 
 ```sh
-jq -cS '.repository // {} | del(.base_sha)' <template dir>/settings.json | shasum -a 256
-jq -cS '[(.settings.repository // {} | del(.base_sha)), .exit_root.onboard_args, .exit_root.repositories, .exit_root.rehearsal]' <machine file> | shasum -a 256
+git -C <checkout> show <tip>:.freeside/verify.json | shasum -a 256
 ```
 
 ```markdown
@@ -253,8 +246,9 @@ Passed lines for each.>
 
 This record is current for a run while each surface below is (SKILL.md,
 Prepare Without The Owner, When it lapses): each lapses on its own, judged
-by `bash scripts/runtime-diff.sh --surfaces <its sha> <run sha>` from the SHA
-its row names, and by the digests and lineup below.
+by the digests below and, for a `macos_host` command of
+`freeside-ai/freeside`, by `bash scripts/runtime-diff.sh --surfaces <its sha>
+<run sha>` from the SHA its row names.
 
 ### What Was Rehearsed
 
@@ -264,7 +258,7 @@ its row names, and by the digests and lineup below.
 | Project tip | `<owner/repo>` `<base ref>` at `<sha>` |
 | Template | <location, relative to the home directory or the repository>; sha256 `<digest>`; base `<name>` sha256 `<digest>`, or no base; with several targets, one digest for each, naming the one rehearsed |
 | Machine file | sha256 `<digest>` |
-| Image inputs | template sha256 `<digest>`; base sha256 `<digest>`, or no base; machine file sha256 `<digest>` |
+| Recipe | `.freeside/verify.json` at the project tip: sha256 `<digest>` |
 | Lineup | <each writer role's model and effort; judgment's; review's> |
 | Root | `<root name>` |
 | Attempts | <used, across reopenings> of <budget> |
@@ -273,33 +267,28 @@ its row names, and by the digests and lineup below.
 
 | Surface | Proven on | Evidence |
 | --- | --- | --- |
-| Image and recipe proof | build `<sha>` | <this record's root, or a link to the record that carried it> |
-| Lineup probe | build `<sha>` | <this record's root, or a link to the record that carried it> |
+| Rehearsal | build `<sha>` | <this record's root, or a link to the record that carried it> |
 | `<each macos_host argv>` | project tip `<sha>` | <this record, or a link to the record that ran it>; <none in the recipe> |
-| `freesided macverify check` | build `<sha>` | <this record, or a link>; <or the settings name no executor> |
-| `prod`'s image serves the tip | build `<sha>` | project tip `<sha>`; tip recipe digest `<digest>`; `prod` build commit `<sha>`; verdict `<serves or blocked: reason>`; <or not a proof on the installed `prod`> |
+| `<every other recipe argv>` | project tip `<sha>`; recipe sha256 `<digest>` | <this record, or a link to the record that ran it> |
 
 ### What Passed
 
-- Host: <OS and CPU; `container` version; each `not read:` section, with whether the proof needs it>.
-- Headroom: pressure level <n>; <free> of <needed> MiB, read at <UTC time>.
-- Rehearsal: image `<image ref>`; recipe commands run in the image: <n>; lineup probe: <result per role>.
-- `macos_host` commands, each run outside the executor slot from a `git archive` of the project tip: <each argv: exit code; both results when it ran twice>, or none in the recipe.
-- `freesided macverify check`: <exit code>, or the settings name no executor.
-- `prod`'s image: <`serves`, with the admitted image's ref and recipe digest; or `blocked`, with its reason>, or not a proof on the installed `prod`.
+- Host: <OS and CPU; each `not read:` section, with whether the proof needs it>.
+- Headroom: pressure level <n>, read at <UTC time>.
+- Rehearsal: `rehearsal=passed`, root `<root name>`.
+- Recipe commands, each run on the host outside the cordon from a `git archive` of the project tip: <each argv: exit code; both results when it ran twice>.
 
 ### Blockers
 
-- <Each blocker: what blocks the run, and the owner action that clears it, from `prod-serves-tip.py`'s `owner_action`.> <Or: None.>
+- <Each blocker: what blocks the run, and the owner action that clears it.> <Or: None.>
 
 ### Not Covered
 
+- The Claude enrollments, `auth prepare`, and the settings import.
 - Onboarding's review and approval.
-- `prelaunch`.
+- The lineup's model names and efforts: first checked at the deputy's start.
 - The submit.
-- A private repository's image: <not this project; or the image, its recipe commands, and the lineup probe, first run at onboarding>.
-- <each history command's argv>: no candidate exists before the run.
-- <each `macos_host` command that failed only because it ran outside the slot: the line that shows it, quoted>.
+- The recipe commands under the cordon's own rules: first run by the run's verification.
 
 ### Findings First Seen In Preparation
 
@@ -342,10 +331,9 @@ operator took part.
 | --- | --- |
 | Clause check | <its `summary:` line; its `refused:` lines; or no proof unit> |
 | Host | <as the ready record's Host line> |
-| Headroom | <pressure level; free and needed MiB; time; "no attempt spent" when it failed> |
-| Rehearsal | <passed; or the step it reached and the refusal or error, verbatim; whether it reached the image build> |
-| `macos_host` commands | <each argv: exit code; or not reached> |
-| `macverify check` | <exit code; not reached; or no executor> |
+| Headroom | <pressure level; time; "no attempt spent" when it failed> |
+| Rehearsal | <passed; or the step it reached and the refusal or error, verbatim> |
+| Recipe commands | <each argv: exit code; or not reached> |
 
 **Handover:** <"not reached" from a preparation session; otherwise as the
 exit-run comment's Handover entry, with its Under the pause and Hand-back
@@ -383,7 +371,7 @@ command was the operator's">.
 the pause and Hand-back lines>
 
 No production run, submission, specification approval, or target PR was
-created. <Anything that was created or spent: onboarding, images, a filed
+created. <Anything that was created or spent: onboarding, a filed
 issue.> The tracker stays open.
 
 Resume after <condition>, using <the documented path>.

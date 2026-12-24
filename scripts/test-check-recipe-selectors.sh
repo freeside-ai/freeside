@@ -39,7 +39,7 @@ begin_case() {
             local component=$1 selected=false
           }
           select_component daemon daemon/ scripts/check.sh \
-            images/agent-claude/ '!daemon/README.md'
+            prompts/ '!daemon/README.md'
           select_component app app/ api/openapi.yaml '!app/README.md'
           select_component scripts scripts/ .githooks/
           select_component vocabulary daemon/ app/ scripts/
@@ -58,7 +58,7 @@ agreeing() {
   "commands": [
     ["bash", "scripts/check.sh", "scripts", "tier-a-paths", "recipe-selectors", "test-guards"],
     {"argv": ["bash", "scripts/check.sh", "daemon", "build"],
-     "paths": ["images/agent-claude/", "daemon/", "scripts/check.sh"]},
+     "paths": ["prompts/", "daemon/", "scripts/check.sh"]},
     {"argv": ["env", "X=1", "bash", "scripts/check.sh", "app", "test"], "room": "macos_host",
      "paths": ["app/", "api/openapi.yaml"]},
     {"argv": ["bash", "scripts/check.sh", "scripts", "syntax", "suites"],
@@ -122,7 +122,7 @@ assert_contains 'recipe paths agree with 4 CI selectors'
 
 begin_case "a path the selector has and the command lacks fails"
 agreeing
-edit_recipe 'r["commands"][1]["paths"].remove("images/agent-claude/")'
+edit_recipe 'r["commands"][1]["paths"].remove("prompts/")'
 run_check
 assert_rc 1
 assert_contains "differ from selector 'daemon'"

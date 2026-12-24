@@ -220,10 +220,6 @@ app_exited() {
 if [[ -n "$attach_root" ]]; then
   root_physical="$(cd -P "$attach_root" && pwd -P)"
   app_exec="$(build_app)"
-  # A deputy serves only after its checks and ward conformance, which can
-  # take minutes, so the wait has no deadline; Ctrl-C ends it. A stopped
-  # daemon leaves its readiness file behind, so the file's URL must also
-  # answer: the app reads the file once, and a dead daemon's code is useless.
   readiness="$root_physical/daemon/readiness.json"
   waited=0
   while :; do

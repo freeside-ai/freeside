@@ -252,12 +252,11 @@ Look for each of these before and during the run; most have bitten twice.
   born-closed item. Since #2217 merged, both stay open after completion
   (run 132's fixture pass), but delivery still needs a paired device, and
   since #2931 one whose notifications switch is on.
-- **The image's agent CLI must serve the lineup's models.** A built image
-  can carry an older CLI than its pin (#2209). Before the real run, run
-  `freesided probe-lineup` on the real run's root (daemon/README.md, Probe
-  The Lineup Before A Run, #2208); the fixture pass runs the fixture's
-  models, not the real lineup. Run 125 lost two rehearsal builds to this
-  (#2195).
+- **The agent CLI must serve the lineup's models.** Run 125 lost two
+  rehearsal builds to a CLI older than its pin (#2209, #2195). The
+  fixture pass runs the fixture's models, not the real lineup, so compare
+  the real lineup with each enrollment's `model_catalog` before the real
+  run (SKILL.md, Preflight).
 - **Recheck the Codex reviewer's tools after a CLI upgrade.** Under ward's
   review flags, Codex 0.146 and 0.162 still exposed the ChatGPT account's
   connected apps and the provider web tool, which run outside the sandbox
@@ -281,19 +280,9 @@ Look for each of these before and during the run; most have bitten twice.
   by default, #2205). Once it has, a call without `-resume` silently opens a
   new intent and changes the approval digest, so the reviewed digest is
   refused (#2203). Pass `-install-wait 1h` so an operator round trip fits.
-- **A lease left by an older-schema build recovers with `rig recover
-  -migrate`.** When the lease records review volumes or networks, the
-  current build refuses the older database and names its schema, this
-  build's schema, and the newest migration file at the older schema.
-  Rerun `freesided rig recover -state-root <root>/daemon -confirm
-  -migrate` to migrate the database forward first; that is one-way,
-  since a build at the older schema can no longer open it (a build at
-  that schema is the other way out). A lease with only containers
-  recovers across schemas. `freesided deputy` no longer takes or recovers
-  a rig lease (#4618; only `freesided prelaunch` still takes one until
-  #4630 prunes it), so a stale lease for any root blocks `prelaunch` and
-  `prod` until `freesided rig recover -state-root <root>/daemon -confirm`
-  clears it (#2201).
+- **A rig lease blocks nothing now.** Runs before #4618 and #4630 could
+  leave one that blocked the next pass (#2201). A manifest left under
+  `~/.freeside/rig-locks` needs no recovery.
 - **Check the specification's criteria against the stage.** The specifier
   can write a criterion the implementer can't meet, such as opening a
   follow-up issue with no forge access. Read the criteria before approving
@@ -314,7 +303,7 @@ Look for each of these before and during the run; most have bitten twice.
   specification, so settle the first with `freesided abandon`, which
   closes it without cancelling (#2315, run 132).
 - **The fixture pass doesn't test the real lineup's output format.**
-  `probe-lineup` checks that each model is served, not that the stage's
+  A catalog shows that a model is served, not that the stage's
   output decodes. On run 132 the Fable specifier wrote prose before its
   JSON while Opus returned bare JSON on the same prompt (#2314). Until that
   is fixed, expect the real specifier's first invocation to be the first
@@ -360,15 +349,10 @@ Look for each of these before and during the run; most have bitten twice.
   instance on the run's build and read the hold while the task is parked:
   the Go test alone isn't the run's evidence, and after the resume the
   record no longer names the quota cause (#2947).
-- **Another session's `container` build holds the rig gate.** The lease
-  release refuses while any `container` process runs on the machine, so a
-  project-image build in another session can leave this root's prelaunch
-  lease stale. `rig recover` clears it once that build ends. It is an
-  environment collision, not a defect.
 - **Record a rehearsal attempt when it stops.** An attempt that ends
   before a pass completes still gets its Exit Preparation comment then
   (SKILL.md, A Mid-Wave Rehearsal).
-- **A first deputy start can fail checks prelaunch just passed.** #2396's
+- **A first deputy start can fail checks that just passed.** #2396's
   fourth attempt failed `repository_base` and `publication_authority` with
   generic evidence a minute after prelaunch passed both, and a restart
   passed them with nothing changed. One occurrence with no cause in the

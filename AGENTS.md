@@ -312,7 +312,7 @@ when the lander hands it back (`needs-rework`) or the owner asks
 
 Operator
 tools that are not checks live with their component: installers in
-app/README.md, image builds in images/README.md, the real unattended run in
+app/README.md, the real unattended run in
 daemon/README.md (Run The Installed Daemon From Its Settings), the attended
 run of an unreleased build in daemon/README.md (Run An Unreleased Build
 With The Deputy), and the API linter pin in api/README.md. `prompts/` and
@@ -511,7 +511,7 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
 
 - **Tier A, authority and untrusted input.** Credential storage and
   injection, GitHub publish, approvals and decision binding, import and
-  handoff, verification verdicts and recipe approval, ward egress and
+  handoff, verification verdicts and recipe approval, cordon egress and
   runner capabilities, destructive cleanup, and migrations that rewrite
   data. Keeps the full bar: refute-first, a fresh-context review, a
   mandatory note, a re-check of stored authority against current policy on
@@ -751,7 +751,7 @@ heading keeps its exact spelling; title case applies only to the words
 around it (`## exporter/`, `` ## Hand Over From `prod` ``). A component
 README's H1 may be its directory name, which is such an identifier
 (`# daemon`), or a title-cased word for its subject, which reads as prose
-rather than an identifier (`# Images`); neither form is converted to the
+rather than an identifier (`# Prompts`); neither form is converted to the
 other.
 
 Keep machine-read record headings exact, including

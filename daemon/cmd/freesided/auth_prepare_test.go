@@ -176,6 +176,7 @@ func TestAuthPrepareDigestIsTheOneProdsStartRequires(t *testing.T) {
 	}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("settings import: %v", err)
 	}
+	bindImportedRecipe(t, f.db, domain.Digest(f.settings["approved_recipe"].(string)))
 
 	ctx := t.Context()
 	var digest domain.Digest

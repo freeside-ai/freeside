@@ -89,7 +89,7 @@ cue for the crash kill; it runs the kill itself (SKILL.md, Timed Asks):
 **Timed: kill `prod` now.** The kill must land while the first implementation invocation runs, so the restart has a running invocation to recover.
 
 - Run: `pgrep -P 1 -f '^freesided -environment prod '`, and when it prints exactly one PID, run `pkill -KILL -P 1 -f '^freesided -environment prod '`. Otherwise, tell me what it printed.
-- Window opened: 18:01:29 UTC, when the first implementation invocation admitted warded.
+- Window opened: 18:01:29 UTC, when the first implementation invocation admitted cordoned.
 - Elapsed: 12 min as of 18:13:30 UTC.
 - Window closes: when that invocation ends. At risk after 18:31:29 UTC.
 - Reply `ack` when you see this, and `done` with the UTC time once it has run.
@@ -143,7 +143,7 @@ The tracker comment repeats this table with a Result column.
 
 ## Hand Over From `prod` (Before Preflight)
 
-Sent before Preflight's first `prelaunch` (SKILL.md, Hand Over From
+Sent before Preflight's first `exit-root.sh` pass (SKILL.md, Hand Over From
 `prod`). `<prod-db>` is
 `"$HOME/Library/Application Support/Freeside/daemon/freeside.db"`,
 `<freesided>` is the installed one,
@@ -155,8 +155,8 @@ Sent before Preflight's first `prelaunch` (SKILL.md, Hand Over From
 taking the backup before row 2 when row 2 is needed, and send only row 4.
 
 ```markdown
-**Hand the App authority over from `prod`.** The run's first check takes
-the App authority, which an executing `prod` holds. Please do each and
+**Hand the App authority over from `prod`.** Setting up the run's
+roots takes the App authority, which an executing `prod` holds. Please do each and
 reply with the output per line.
 
 | # | Device | Action | Report back |
@@ -354,8 +354,7 @@ when the run paused `prod` or found it paused (SKILL.md, Close Out).
 
 **Delegated:** rows 1 and 2, when the run's own pause is what they lift.
 Under a delegation you run them yourself, with the same checks, and send
-only row 3; a pause the run found goes to the operator as this list, and a
-`freesided rig recover` the checks call for stays the operator's.
+only row 3; a pause the run found goes to the operator as this list.
 
 ```markdown
 **Hand the App authority back to `prod`.** The run's last deputy has
