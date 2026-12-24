@@ -670,7 +670,7 @@ def expected_skip_proofs(recipe: dict, changed_paths: list[str]) -> dict[int, di
 
 def inventory_errors(report: dict, recipe: dict, fixture: str, changed_paths: list[str]) -> list[str]:
     required = {
-        0: ["scripts", "tier-a-paths", "credential-literals", "recipe-selectors"],
+        0: ["scripts", "tier-a-paths", "credential-literals", "recipe-selectors", "test-guards"],
         3: ["daemon", "vet", "lint", "build", "test"],
         4: ["scripts", "vocabulary"],
         11: ["convergence", "run"],

@@ -7387,9 +7387,9 @@ approval covers.
 
 - **Recipe:** `.freeside/verify.json`, read from GitHub. It runs
   up to twelve commands. Seven name the `project_image` room: first
-  `check.sh scripts tier-a-paths credential-literals recipe-selectors`,
-  then `docs`, `api lint digest policy`, `daemon vet lint build test`,
-  `scripts vocabulary`, `scripts syntax shellcheck
+  `check.sh scripts tier-a-paths credential-literals recipe-selectors
+  test-guards`, then `docs`, `api lint digest policy`,
+  `daemon vet lint build test`, `scripts vocabulary`, `scripts syntax shellcheck
   suites skill-mirrors trackercollect`, then `app generate`, run as
   `env APP_MACVERIFY=1 bash scripts/check.sh app generate`. The recipe has
   no history command (`"history": true`, A command can ask for the
