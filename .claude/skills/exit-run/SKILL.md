@@ -74,8 +74,9 @@ isn't a preparation unit's is a missing target, as above.
 Every run has two passes on the same `freesided` build SHA, or on a
 newer one `scripts/runtime-diff.sh` carries the pass to: a fixture pass on
 Freeside's fixture repository (Rehearse Before The Operator), then the real
-run. Before either, preparation checks the host, the real run's own image,
-recipe, and lineup, and leaves a ready record (Prepare Without The Owner);
+run. Before either, preparation checks the host, the real run's own
+configuration, and its recipe commands, and leaves a ready record (Prepare
+Without The Owner);
 the go-ahead message below waits for that record. A contract with a
 seeded-condition row can add a pass for it (A Seeded Pass). Derive the
 exit contract (below) first: it needs nobody. Once the ready record is
@@ -107,10 +108,8 @@ Before that message, fetch
 `origin/main` and run `python3 -I scripts/read-prod.py`, the read-only
 report on the installed `prod` (Hand Over From `prod`), and put its
 findings in the message: how far the installed build is behind `main`
-and how old it is, whether `prod` serves and executes, which
-identities and enrollments its store records, and, for a proof on the
-installed `prod`, the ready record's verdict that `prod`'s image serves
-the run's tip (Prepare Without The Owner, step 5). A stale build or an empty
+and how old it is, whether `prod` serves and executes, and which
+identities and enrollments its store records. A stale build or an empty
 store shapes the plan here, not at the keyboard. Ask in the same message
 whether the owner delegates `prod`'s lifecycle and run-setup commands for
 this run (Lifecycle Delegation). Then wait for the user's go-ahead, which
@@ -418,9 +417,9 @@ Environments, Rules; revisions 139, 147, and 156).
   daemon checks none. Rows 1 and 5 carry a path, so tell the owner, when
   you ask about the grant, that a rule for them must still refuse any
   extra flag, such as the installer's `--listen` or `--server-url`. Rows
-  7 and 11 carry free-form values, so tell the owner too that a rule for
-  row 7 should pin `-section` to the sections the proof's contract
-  names, and one for row 11 must refuse any added flag, `-replace`,
+  6 and 10 carry free-form values, so tell the owner too that a rule for
+  row 6 should pin `-section` to the sections the proof's contract
+  names, and one for row 10 must refuse any added flag, `-replace`,
   `-retry-submission-id`, `-task-line`, and `-attach` among them. When
   the harness refuses a covered command, send that row to the operator
   as the checkpoint list does; never reach the same effect another way.
@@ -443,27 +442,26 @@ each exactly as written:
 | 4 | `<freesided> execution pause -db <prod-db>` | Yes |
 | 4 | `<freesided> execution resume -db <prod-db>` | Yes |
 | 5 | `<freesided> snapshot -db <prod-db> <backup-path>` | No: it is the backup |
-| 6 | `container system stop`, then `container system start` | Yes |
-| 7 | `<freesided> settings show -db <prod-db>` | No |
-| 7 | `<freesided> settings show -db <prod-db> -project <project-id>` | No |
-| 7 | `<freesided> settings set -db <prod-db> -section <section> -value '<json>'` | Yes |
-| 7 | `<freesided> settings set -db <prod-db> -project <project-id> -section <section> -value '<json>'` | Yes |
-| 7 | `<freesided> settings set -db <prod-db> -section <section> -clear` | Yes |
-| 7 | `<freesided> settings set -db <prod-db> -project <project-id> -section <section> -clear` | Yes |
-| 8 | `<freesided> execution-host list -db <prod-db>` | No |
-| 8 | `<freesided> execution-host-count set -db <prod-db> -host <host-id> -count <n>` | Yes |
-| 8 | `<freesided> execution-host-count clear -db <prod-db> -host <host-id>` | Yes |
-| 9 | `<freesided> auth list -db <prod-db>` | No |
-| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <launches>` | Yes |
-| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-calls-per-site <n>` | Yes |
-| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <launches> -max-calls-per-site <n>` | Yes |
-| 11 | `<freesided> submit -db <prod-db> -project <project-id> -task <task-file> -policy <policy-file> -publication <publication-file> -work-unit <work-unit-file>` | Yes |
-| 12 | `<freesided> inspect -db <prod-db>` | No |
-| 12 | `<freesided> inspect task -db <prod-db> -task <task-id>` | No |
-| 12 | `<freesided> inspect conversations -db <prod-db> -task <task-id>` | No |
-| 12 | `<freesided> inspect item -db <prod-db> -item <item-id>` | No |
-| 12 | `<freesided> inspect health -db <prod-db>` | No |
-| 12 | `<freesided> inspect proposals -db <prod-db>` | No |
+| 6 | `<freesided> settings show -db <prod-db>` | No |
+| 6 | `<freesided> settings show -db <prod-db> -project <project-id>` | No |
+| 6 | `<freesided> settings set -db <prod-db> -section <section> -value '<json>'` | Yes |
+| 6 | `<freesided> settings set -db <prod-db> -project <project-id> -section <section> -value '<json>'` | Yes |
+| 6 | `<freesided> settings set -db <prod-db> -section <section> -clear` | Yes |
+| 6 | `<freesided> settings set -db <prod-db> -project <project-id> -section <section> -clear` | Yes |
+| 7 | `<freesided> execution-host list -db <prod-db>` | No |
+| 7 | `<freesided> execution-host-count set -db <prod-db> -host <host-id> -count <n>` | Yes |
+| 7 | `<freesided> execution-host-count clear -db <prod-db> -host <host-id>` | Yes |
+| 8 | `<freesided> auth list -db <prod-db>` | No |
+| 9 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <launches>` | Yes |
+| 9 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-calls-per-site <n>` | Yes |
+| 9 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <launches> -max-calls-per-site <n>` | Yes |
+| 10 | `<freesided> submit -db <prod-db> -project <project-id> -task <task-file> -policy <policy-file> -publication <publication-file> -work-unit <work-unit-file>` | Yes |
+| 11 | `<freesided> inspect -db <prod-db>` | No |
+| 11 | `<freesided> inspect task -db <prod-db> -task <task-id>` | No |
+| 11 | `<freesided> inspect conversations -db <prod-db> -task <task-id>` | No |
+| 11 | `<freesided> inspect item -db <prod-db> -item <item-id>` | No |
+| 11 | `<freesided> inspect health -db <prod-db>` | No |
+| 11 | `<freesided> inspect proposals -db <prod-db>` | No |
 
 - **The installer (row 1)** builds whatever checkout runs it, and a
   permission rule matches only the command's text, so the default-branch
@@ -487,13 +485,9 @@ each exactly as written:
   from any other moment, so check the contract before you run it. The
   same single-PID guard and `daemon status` check apply, and you record
   the UTC time the kill ran.
-- **The `container` restart (row 6)** stops every container on the host,
-  including other sessions' runs and any deputy's rooms. Run it only
-  between deputy passes, and tell the owner in a message before you run
-  it.
 - **A start that needs Login Items approval** (`daemon start` exit 3)
   needs a person in System Settings: that is the operator's.
-- **Settings (row 7)** only for a section the proof's contract names, in
+- **Settings (row 6)** only for a section the proof's contract names, in
   the scope it names (instance, or `-project`), and never a project's
   `approved_recipe` or `recipe_binding`: setting either approves a
   recipe, which is the onboarding approval and the owner's, whatever the
@@ -501,12 +495,12 @@ each exactly as written:
   the JSON, so check both against the contract before you run it. The
   command prints `takes_effect`: a section that applies "at the daemon's
   next start" needs a restart (row 2 or 3) before the run relies on it.
-- **Host counts and pool limits (rows 8 and 10)** name the host as
+- **Host counts and pool limits (rows 7 and 9)** name the host as
   `execution-host list` prints its `id`, and the pool as `auth list`
   prints its `usage_pool`. Use a positive integer or `unlimited` for
   `<launches>` and a positive integer for calls. Change only the hosts and pools the contract
   names.
-- **Submit (row 11)** only after the owner's go-ahead, and only the issues
+- **Submit (row 10)** only after the owner's go-ahead, and only the issues
   the owner or the proof's contract names: read the task file's issue
   before you run it. Add no flag to the row: `-replace` abandons another
   task; `-retry-submission-id` replays a saved submission's inputs,
@@ -529,10 +523,10 @@ dispositions, the go-ahead to change `prod` or to submit, and the choice
 of which issues to submit. Because the list is closed, so does
 everything else: a kill by process ID (`kill -9 <pid>`), a `KILL` for
 anything but a crash step the contract names, any other command against
-`<prod-db>` (`freesided onboard`, `rig recover`, `renew-codex`, every
+`<prod-db>` (`freesided onboard`, `renew-codex`, every
 `auth` command but `auth list`, `settings set` of `approved_recipe` or
 `recipe_binding`, `settings import`, `execution-host add` and `remove`,
-`submit` with any flag row 11 doesn't name, `follow`), `execution-host
+`submit` with any flag row 10 doesn't name, `follow`), `execution-host
 public-key`, `launchctl` on `ai.freeside.daemon`, the `FreesideMacProd`
 scheme, editing or deleting anything under `prod`'s state root, the
 `dev` tier, and anything on a physical device, including the iPhone
@@ -592,9 +586,8 @@ before anything else goes out whenever the run's build SHA, template,
 machine file, or lineup has changed since the last check. The last check is
 the one before the first submit on the real run's root (Run the Deputy, step
 1): after it the run's inputs are fixed and money and a pull request are at
-stake, so a later change stops nothing. An in-run fix is exempt, its build
-and the image pins it changes in the machine file, as it is from a new
-fixture pass (Run the Deputy). Until the gate opens, ask the owner only for a
+stake, so a later change stops nothing. An in-run fix's build is exempt, as
+it is from a new fixture pass (Run the Deputy). Until the gate opens, ask the owner only for a
 missing tracker or target (Inputs) and what this section names: a missing
 budget, a host the unit can run on, the start of a unit, the one ask a stop
 ends with, and the owner action a ready record's listed blocker names. That
@@ -657,91 +650,49 @@ template is the one above. The lineup is the tracker's, or
 docs/production-walkthrough.md's default (Choose The Real Run's Writers).
 
 1. **The host:** `python3 -I scripts/read-host.py`. Keep its output for
-   the record. A present `rig_lease` doesn't stop a rehearsal, which takes
-   no lease, but it will stop the fixture pass before its reset (Rehearse
-   Before The Operator, item 2).
-2. **Headroom:** rehearse only when the report's `memory.pressure_level`
-   is exactly 1, the daemon's own test for normal, and free memory
-   (`physical_bytes` × `free_percent` / 100) is at least the rehearsal's
-   figure, which the walkthrough states with its source lines (Rehearse
-   Before The Real Run, **Headroom**). A `memory` section that reads `not
-   read: ...` fails the check. The rehearsal's VMs run outside `prod`'s
-   memory budget, so nothing else protects the host. Run the report again
-   right before each later attempt, not only before the first. A failed
-   check runs no rehearsal and spends no attempt. Read it again while
-   there is other work to do; when it still fails 30 minutes after the
-   first failure, the host stays short of memory, which is a stop.
-3. **The rehearsal:** take the template, machine-file, and image-input
-   digests (`references/tracker-comment.md`, Ready For Owner Record), then
+   the record.
+2. **Headroom:** run steps 3 and 4 only when the report's
+   `memory.pressure_level` is exactly 1, the daemon's own test for normal. A
+   `memory` section that reads `not read: ...` fails the check. The recipe
+   commands run outside `prod`'s memory budget, so nothing else protects the
+   host. Run the report again right before each later attempt, not only
+   before the first. A failed check runs no rehearsal and spends no attempt.
+   Read it again while there is other work to do; when it still fails 30
+   minutes after the first failure, the host stays short of memory, which is
+   a stop.
+3. **The rehearsal:** take the template and machine-file digests
+   (`references/tracker-comment.md`, Ready For Owner Record), then
    run `bash scripts/exit-root.sh --rehearse` with the proof's template
    (Rehearse The Real Configuration). The ready record carries these digests.
    Take them again before posting it: when one differs, the rehearsal
    doesn't count. The root is named
    `prep-<issue>-<k>`, where the issue is the unit (the proof or tracker
-   when there is no unit) and `<k>` numbers the runs. Each run that reaches
-   the image build is one attempt, whatever its result, and the count runs
-   across every reopening of the unit. A run reached it when its stderr
-   says `building the project image at <tip>` and its root has
-   `logs/project-image.err`. Count such a root of this unit's on this host
-   as an attempt even when no record names it, since an interrupted
-   session records nothing. The next `<k>` is one past the highest in any
-   record or root, so it numbers runs; the attempts used are counted
-   separately, since a run that stopped before the image build spent none.
-   A template whose submit inputs the check refuses stops there, before the
-   image build, so it spends no attempt: correct it and rehearse again.
-
-   A private repository's run stops at the builder's first read of it,
-   because the build has no token. Only when `logs/project-image.err`
-   says `resolve canonical repository identity: GitHub returned 404` and
-   `gh repo view <owner/repo> --json isPrivate` says true, list the image,
-   its recipe commands, and the lineup probe as not covered and go on to
-   the next step. Any other failure there is a failed rehearsal.
-4. **The recipe commands the image build leaves out.** Read the tip's
-   recipe at `<root>/rehearsal/verify.json`. The build runs only its
-   `project_image` commands that don't ask for history
-   (`daemon/internal/projectimage/builder.go`, the comment above the
-   `proveOffline` call).
-   - **A command with `"history": true`**, in either room, has no
-     candidate to read before the run. List it as not covered.
-   - **Every other `macos_host` command:** run its argv on the host from a
-     fresh `git archive` of the tip the rehearsal fetched, never from a
-     candidate or a pull request head (the walkthrough's **The commands the
-     image leaves out** has the command). Nothing runs one in an executor
-     slot outside a daemon task, so the record says each ran outside the
-     slot. A failure counts as "not covered", and isn't filed as a finding,
-     only when its output shows that the missing slot caused it: it names a
-     path or variable only the slot provides, or the slot's account or
-     network rules are what it needs. The record quotes that line. Any other
-     failure is a finding. Running one again at the same tip spends no
-     attempt, and the record keeps both results.
-   - **When the proof's settings name an executor**
-     (`macos_verification`), also run the read-only `freesided macverify
-     check` from the pinned build, with the flags the install was made
-     with. A nonzero exit is a finding.
-5. **`prod`'s image,** only for a proof on the installed `prod`: a live
-   clause whose `Host:` line names an executing `prod`. The rehearsal's
-   fresh root approves the tip's recipe at its own onboarding, so it can't
-   show that `prod` serves the tip; on #3475's run `prod`'s approved recipe
-   predated a recipe change on `main`, and every writer held after the
-   go-ahead (#4064). Run, with the project tip and the recipe step 4 read:
-
-   ```sh
-   python3 -I scripts/read-prod.py |
-     python3 -I scripts/prod-serves-tip.py --repository <owner/repo> \
-       --tip <project tip> --recipe <root>/rehearsal/verify.json
-   ```
-
-   It prints a verdict, `serves` or `blocked`, with one reason and the
-   owner action that clears it (its header lists the reasons). Keep the
-   output for the record. It reads `prod` only through `read-prod.py`,
-   spends no attempt, and can run again alone.
+   when there is no unit) and `<k>` numbers the attempts. Each run that makes
+   its root is one attempt, whatever its result, and the count runs across
+   every reopening of the unit. Count such a root of this unit's on this host
+   even when no record names it, since an interrupted session records
+   nothing. The next `<k>` is one past the highest in any record or root. A
+   run refused before it makes a root (exit 2 and no `root=` line) spends no
+   attempt: correct what it names and rehearse again.
+4. **The recipe commands.** Nothing before the run's own verification runs
+   the project's recipe, so run it here. Read it at the tip the rehearsal
+   fetched, which is `repository.base_sha` in `<root>/daemon/settings.json`.
+   - **Every command without `history`,** in either room: run its argv on
+     the host from a fresh `git archive` of that tip, never from a candidate
+     or a pull request head (the walkthrough's **The recipe commands** has
+     the command). It runs outside the cordon, so the record says so: a pass
+     doesn't show that the command passes under the cordon's rules. A
+     nonzero exit is a finding and fails this step. Running one again at the
+     same tip spends no attempt, and the record keeps both results.
+   - **A command with `"history": true`** isn't run. A cordoned verification
+     refuses it and the candidate with it, so it is a finding and fails this
+     step.
 
 **What it never touches.** Preparation takes no App lock and writes
 nothing to `prod`. It reads `prod` once per report: `read-host.py`
 includes the `scripts/read-prod.py` report, which reads the installed
 bundle's `Info.plist`, `/health`, and the control socket's execution
-report, `auth list`, and `GET /project-images`, and never opens the
-database. Step 5 reads that same report.
+report and `auth list`, and never opens the database.
 
 **The ready record.** When every step has passed, post the Ready For Owner
 Record (`references/tracker-comment.md`) as a comment on the proof issue,
@@ -749,63 +700,44 @@ or on the tracker when there is no proof issue. "Passed" allows what the
 record lists as not covered, and a finding that failed no step, which is
 filed and named in the record. A `not read:` section other than `memory`
 fails no step; the record says which the proof needs and whether the host
-has it. A `blocked` verdict from step 5 fails no step either: the record
-lists it under **Blockers** with the owner action that clears it, and the
-gate stays closed. When the owner reports that action done, run step 5
-again alone and post a new ready record that carries the other surfaces
-forward, as a lapse does (When it lapses).
+has it. When something only the owner can clear blocks the run and fails no
+step, the record lists it under **Blockers** with that owner action, and the
+gate stays closed. When the owner reports the action done, check it and post
+a new ready record that carries the surfaces forward, as a lapse does (When
+it lapses).
 
 **When it lapses.** A ready record is current for a run only while every
 one of its surfaces is. Each surface lapses on its own, by the rules
 below, and only a lapsed surface runs again. `bash scripts/runtime-diff.sh
---surfaces <sha> <run sha>` reports which surfaces a build move reaches,
-from the SHA each surface was proven on (the record's **Surfaces** table),
-never from the newest record's build:
+--surfaces <sha> <run sha>` reports which `macos_host` commands a move
+reaches, from the SHA each one was proven on (the record's **Surfaces**
+table), never from the newest record's build:
 
-- **The image and its recipe proof** lapse when that command, from the
-  build the image was proven on, prints `image: changed`, or when the
-  image-input digest differs from the record's. A lapsed image lapses the
-  lineup probe too, which ran on it.
-- **The lineup probe** lapses when the image lapses, or when the lineup,
-  the template digest (its base pass's too, when it names one; with several
-  targets, the one listed for that target), or the machine-file digest
-  differs from the record's. A lineup the owner changes in the go-ahead
-  answer lapses it, and so does a specification gate they change in CLI
-  mode, because the template's policy file carries it. A probe-only lapse
-  (the lineup, a template, or the machine file's credentials changed, and
-  the image-input digest didn't) reruns step 3 on a new root for a new
-  probe. That rerun builds the image again, and its image and recipe result
-  replace the old ones, but the record's `macos_host` rows carry forward.
+- **The rehearsal** lapses when the template digest (its base pass's too,
+  when it names one; with several targets, the one listed for that target) or
+  the machine-file digest differs from the record's. The template holds the
+  lineup and the policy file, so a lineup or, in CLI mode, a specification
+  gate the owner changes in the go-ahead answer lapses it. Step 3 runs again
+  on a new root, and the recipe rows carry forward. A build move alone
+  doesn't lapse it: the real root's own `exit-root.sh` run repeats its checks
+  on the run's build before the submit.
 - **Each `macos_host` command,** when the proof's project is this
   repository (`freeside-ai/freeside`), lapses when that command, from the
   project tip the command ran from, lists it on a `macos: rerun` line.
-  There the project tip and the build both follow `main`, so this rule,
-  not the base-ref paragraph below, governs these rows. A `daemon/` change
+  There the project tip and the build both follow `main`. A `daemon/` change
   usually lists `convergence run` and none of the `app` commands; one that
   touches a path an `app` command selects, such as its daemon golden file,
-  lists that command too. For another project a build move lapses none of
-  them: they run that project's own tree, and the paragraph below lets
-  that tree move. The script always reads Freeside's own recipe, so for
-  another project read only its `image` line, never its `macos` lines or
-  its exit code. Every command lapses when the image-input digest differs,
-  since a different repository or base ref is a different tree.
-- **`freesided macverify check`** runs again from the run's build whenever
-  the build SHA differs from the one it ran on. It is read-only and takes
-  seconds.
-- **`prod`'s image** lapses when `runtime-diff.sh --surfaces` from the build
-  its row names prints `image: changed`, when the run tip's recipe digest
-  differs from the row's, or when `read-prod.py`'s installed build commit
-  differs from the row's. Step 5 runs again alone; it spends no attempt.
-  The Environment Checkpoint's install changes that commit after the
-  hand-over, so it is exempt from the stop rule above, as an in-run fix
-  is: run step 5 again right after the install, before the submit. A
-  `serves` verdict there updates the row's build commit and the run goes
-  on; a `blocked` one stops the run as a lapse does, and its owner action
-  goes in the Hand Back To `prod` notice.
+  lists that command too. The script always reads Freeside's own recipe, so
+  for another project ignore its `macos` lines and its exit code, and use
+  the next rule for every command.
+- **Every other recipe command** lapses when the digest of
+  `.freeside/verify.json` at the project's tip differs from the record's.
+- **Every recipe command** lapses when the project's repository or base ref
+  differs from the record's, since that is a different tree.
 
-A base ref that moved in the managed project doesn't lapse the image, its
-recipe proof, or the probe: the record names the tip it built, and
-onboarding's recipe proof checks the new one.
+A base ref that moved in the managed project lapses nothing else: the record
+names the tip the commands ran from, and the run's own verification runs the
+recipe on each candidate.
 That rests on the template and machine file leaving `repository.base_sha`
 out, as a real run's do (Rehearse Before The Operator, step 1).
 The fixture pass still carries to a newer build only by `runtime-diff.sh`'s
@@ -832,12 +764,10 @@ A fix of Freeside itself is its own unit and starts by the owner's word.
 
 **Stops.** The session stops for these, because only a person can clear
 them: the budget is reached with no current ready record, an
-`approval=codex_enrollment` or `approval=codex_renewal` stop (before the
-image build, so it spends no attempt), a host that stays short of memory,
-a host without the `container` CLI or the machine file when there is no
-unit (a unit doesn't start there),
-an input only the operator can change (a machine file `exit-root.sh`
-refuses, a credential the probe finds expired), a proof whose clauses the
+`approval=codex_enrollment` stop, a host that stays short of memory,
+a host without the machine file when there is no unit (a unit doesn't
+start there), an input only the operator can change (a machine file
+`exit-root.sh` refuses), a proof whose clauses the
 clause check refuses (it spends no attempt, and filling a field in is
 planning work), or findings whose fix has to be assigned. Each ends the session
 with a Preparation Attempt comment and one ask in its last message, with no
@@ -853,10 +783,10 @@ its Units line and applies the format's refresh (`docs/tracker-format.md`,
 ## Hand Over From `prod`
 
 Every command that takes the App authority writer lock refuses while the
-installed `prod` executes: `prelaunch`, `onboard`, each `exit-root.sh` pass
-but a rehearsal, and the deputy (daemon/README.md, Run An Unreleased Build
+installed `prod` executes: `onboard`, which each `exit-root.sh` pass but a
+rehearsal runs, and the deputy (daemon/README.md, Run An Unreleased Build
 With The Deputy).
-So before Preflight's first `prelaunch`, send the operator the Hand Over
+So before Preflight's first `exit-root.sh` pass, send the operator the Hand Over
 From `prod` list in `references/checkpoints.md` as one message, with a
 blocked notice (When The Run Waits On A Person). It is the run's first
 operator checkpoint, so check the gate again before it (Prepare Without
@@ -866,7 +796,7 @@ Close Out. The read-only report the go-ahead message cites (Inputs), which
 preparation's `read-host.py` also prints, is the one `prod` read you run,
 and it isn't such a command: it reads the bundle's `Info.plist`, `/health`,
 and, while `prod` advertises a control socket, that socket's execution
-report, `auth list`, and `GET /project-images`, and never opens the
+report and `auth list`, and never opens the
 database, takes its lock, or runs `freesided`. Under a delegation, run the list's rows 1 to 3
 yourself, taking the backup before row 2 when row 2 is needed, and send
 the operator only its last row, the screenshot of anything that looks
@@ -890,7 +820,7 @@ Run) and record them in the Handover entry of the run's comment
   under a delegation your own output: an
   error that no daemon is running (ask once for the app's `daemon start`
   and a fresh status first, or under a delegation run them yourself, since
-  a stopped `prod` passes `prelaunch`'s `prod_execution` check unseen), a
+  a stopped `prod` passes the deputy's own check of it unseen), a
   pause that didn't release, or a status that still reports
   `"executes":true`.
 
@@ -900,8 +830,9 @@ you read your own output against them.
 ## Preflight (Stop on Failure)
 
 You run these checks yourself, before the fixture pass, once the handover
-above is recorded; none needs the operator. Their environment checks come
-later, as one checkpoint list (The Environment Checkpoint below).
+above is recorded; none needs the operator but the `approval=` stops the
+second one names. Their environment checks come later, as one checkpoint
+list (The Environment Checkpoint below).
 
 Check each item and record the result. A failure here is reported on the
 tracker as an "Exit Preparation" comment (template in
@@ -923,14 +854,19 @@ with a partial run.
   `summary:` line. A tracker with no proof unit skips it, and so does
   a mid-wave rehearsal. Never fill a field in yourself to pass it: the
   fields are the proof's contract, and changing them is planning work.
-- **The pre-spend checks pass, before any other host check:** with the real
-  run's settings written on its root and no daemon on that root, `prelaunch`
-  exits 0 (docs/production-walkthrough.md, Start And Verify). Record
-  `<root>/daemon/prelaunch.json`'s path and its `manifest_digest`. A failed
-  check, or a `first_missing` that isn't null, is a precondition failure, and
-  its `fix` is what unblocks the run (daemon/README.md, Run The Pre-Spend
-  Checks Before A Launch). The bullets below that name the record read it
-  rather than rerun its checks.
+- **The real run's root is ready, before any other host check:** with no
+  daemon on that root, `bash scripts/exit-root.sh --pass <label> --template
+  <dir> --build <sha> <name>` exits 0 and prints `submit=` and its `ready:`
+  line (docs/production-walkthrough.md, Rehearse Before The Real Run). It
+  stops with exit 3 at each `approval=` line. Send the operator an
+  `approval=claude_enrollment` stop, with a blocked notice: each command
+  prompts for a setup token only they can mint, and a fresh root holds none.
+  Never run it, or hold or read a token, yourself. Run the fixture pass's
+  root to the same stop first, so one ask covers both roots. The
+  installation and `approval=codex_enrollment` stops are the operator's too.
+  Record `root=` and the settings digest. Any other
+  exit is a precondition failure, and what the script printed is what
+  unblocks the run.
 - **Every unit in the exit set is resolved**, Required ones merged and
   Investigate-before-exit ones diagnosed with any resulting fix merged, and
   `main` is at the tip you will run from. Record that SHA; the run's
@@ -938,11 +874,7 @@ with a partial run.
   deployment the tracker doesn't describe.
 - **The target issue is runnable:** open, its prerequisites closed, no open
   PR already implementing it, and inside the scope the tracker's close
-  condition names. Open and readable through the App come from the record:
-  its `live` `target_issue` check passed and `issue.readable` is true. A
-  `-no-live` record, or a target outside the managed repository, leaves
-  that check `not_run`; then verify open with `gh issue view`. For the rest,
-  verify with `gh issue view <n> --repo <owner/repo>
+  condition names. Verify with `gh issue view <n> --repo <owner/repo>
   --json state,closedByPullRequestsReferences` for the issue's linked PRs,
   then read the open PR list (`gh pr list --repo <owner/repo>`) for an
   implementation that never linked the issue; not from memory. The target
@@ -951,7 +883,7 @@ with a partial run.
 - **The inputs are complete:** every input of the derived mode
   (docs/production-walkthrough.md, The Inputs And What Refuses Them), read
   against the daemon guide's settings table in this session, since the
-  table changes, and the record's `inputs` checks passed. The project ID
+  table changes, and `exit-root.sh`'s `check-submission` step passed. The project ID
   is the managed repository's name, the same on every run, with no run or
   wave suffix (the daemon guide's rule under that table). One input only
   you can judge: a stale prompt package passes every check, so confirm the
@@ -964,43 +896,48 @@ with a partial run.
   it. The fixture pass exercises the CLI-mode inputs; in client-target mode
   the real run's deputy start is the first check of the manual-submission
   file, still before the pairing checkpoint.
-- **Credentials are live:** the record's `claude_credentials` and
-  `codex_credentials` composition checks passed, and the fixture pass runs
-  them again before the real run spends anything. An expired token fails
-  there, after onboarding and image work are already spent (#1363); renew
-  it (docs/production-walkthrough.md, Recover Expired Reviewer Credentials)
-  and rerun the pass.
-- **The real lineup is served:** the record's `lineup_probe` check passed
-  (daemon/README.md, Probe The Lineup Before A Run). The fixture pass runs
-  the fixture's models, so this is the only call to the real models before
-  the real run spends a task on them. A refused model is a precondition
-  failure, reported like any other.
-- **The state root is usable:** the record's `state` checks passed, on a
-  fresh root or a retained one this build can open. Clean-break migrations
+- **Credentials are live:** on a fresh root `auth add` probed each Claude
+  token as it stored it, and `exit-root.sh` found each one matching. The
+  fixture pass runs the reviewer's store before the real run spends
+  anything. An expired reviewer credential fails there, after onboarding is
+  already spent (#1363); renew it (docs/production-walkthrough.md, Recover
+  Expired Reviewer Credentials) and rerun the pass.
+- **The real lineup is served, as far as the root can tell:** compare each
+  writer role's model and effort with its enrollment's `model_catalog` in
+  `freesided auth list -db <root>/daemon/freeside.db` (daemon/README.md,
+  Enroll An Agent Credential). A model or effort a catalog lacks is a
+  precondition failure, reported like any other. A `null` catalog, as a
+  Codex enrollment has before the first deputy start, proves nothing: record
+  it as not checked. The fixture pass runs the fixture's models, so a wrong
+  name no catalog showed fails at the deputy's start checks or first launch.
+- **The state root is usable:** `exit-root.sh` opened it with this build, on
+  a fresh root or a retained one. Clean-break migrations
   retire old roots at startup; don't spend a run discovering that. A
-  retained root keeps every system-health item its earlier runs left open,
-  and the record's `health_items` lists the ones that hold admission.
-  Record each one's `id` and `requested_decision`, and the record's
-  `operator_stop`. An item with `closes_on_deputy_start: true` (any
-  execution-configuration card, a legacy failed deputy preflight card, or a
-  writer role's agent selection) closes on the next deputy start whose stored
+  retained root keeps every system-health item its earlier runs left open:
+  `freesided inspect health -db <root>/daemon/freeside.db` lists them, with
+  `admission` `holds` on the ones that hold admission. Record each of those
+  items' `id` and `requested_decision`, and the read's `operator_stop`. Any
+  execution-configuration card, a legacy failed deputy preflight card, and a
+  writer role's agent selection close on the next deputy start whose stored
   composition passes, never from a client. Plan to resolve every other item at
   the pairing checkpoint (Run
   the Deputy, step 2) or record why it stays open. With no daemon running
-  the record can't waive a superseded item; the served read at the
+  the read can't waive a superseded item; the served read at the
   checkpoint decides it (daemon/README.md, Read A Task's Record).
-- **The routing policy is known:** record the record's `routing_policy`.
+- **The routing policy is known:** record what `freesided routing show -db
+  <root>/daemon/freeside.db` prints.
   With a routing gate, on a retained root compare a non-null revision's
   orders and drain-first account with the contract; on a fresh root
   `null` is expected and isn't a failure, because the policy can only be
   set once `auth prepare` has adopted the enrollments (Run the
   Deputy, step 1). With no routing gate, still record a non-null
   revision on a retained root: it will route the real task.
-- **Nothing else holds the rig** or an execution slot: no stranded
-  dispatched invocation, no orphaned cleanup reservation (#1181, #1465).
-  The record's `rig_lease` check passed; a live holder fails it, and a
-  stale lease for any root fails it with the `rig recover` command in its `fix`
-  (docs/production-walkthrough.md, Recover An Interrupted Deputy).
+- **Nothing else holds the App authority** or an execution slot: `prod`'s
+  `execution status` shows its pause released or no driver (Hand Over From
+  `prod`), no other deputy runs, and a retained root has no stranded
+  dispatched invocation and no orphaned cleanup reservation (#1181, #1465).
+  A deputy that died holds nothing (docs/production-walkthrough.md, Recover
+  An Interrupted Deputy).
 
 ### The Environment Checkpoint
 
@@ -1022,9 +959,7 @@ fix:
   again. The install changes `prod`, so take the backup first if the
   run has none yet. Report both in the list's opening line; if the install
   fails, keep row 2 in the list for the operator. The install restarts
-  `prod`, and a pause in force survives the restart. For a proof on the
-  installed `prod`, whoever ran the install, run preparation's step 5
-  again once it reports (Prepare Without The Owner, When it lapses).
+  `prod`, and a pause in force survives the restart.
 - **An iPhone that can't reach the daemon,** when the contract names it, loses
   every phone proof in the run, so fix it before launch or record each iPhone
   row of the gate table as not measurable.
@@ -1041,9 +976,10 @@ A fixture pass runs the whole pipeline once, unattended, on Freeside's
 fixture repository and its canonical issue, so the launch, inputs,
 publication, completion, and alerts fail here and not in front of the
 operator. It proves this build's workflow, not the real project's settings,
-models, images, or trust profile: preflight checks those against the real
-project (#2222, #2208). It is the first step after the go-ahead and
-preflight, and the operator is asked for nothing before a pass completes.
+models, or trust profile: preflight checks what it can of those against the
+real project (#2222, #2208). It is the first step after the go-ahead and
+preflight, and beyond the `approval=` stops of Preflight the operator is
+asked for nothing before a pass completes.
 docs/production-walkthrough.md (Rehearse Before The Real Run) holds the
 procedure, the fixture, and its settings, in paragraphs this list names in
 bold; this section says what makes a pass count. Decision record:
@@ -1058,9 +994,7 @@ bold; this section says what makes a pass count. Decision record:
    each `approval=` line it stopped at, in the run record. Every run
    fetches `main` and renders its tip as `repository.base_sha`, so a
    moved `main` needs no fetch, re-pin, or record edit by hand, and a real
-   run's `--template` leaves `repository.base_sha` out. An exit 1
-   saying no recorded image serves the tip yet means image upkeep hasn't
-   built that tip's image: let it, then rerun; it isn't a finding. When `main` advances before the real run
+   run's `--template` leaves `repository.base_sha` out. When `main` advances before the real run
    launches, the run may start from the newer tip only when `runtime-diff`
    carries the pass to it; the run record then names both SHAs and the
    script's verdict line. Any other result means a new pass on the new
@@ -1068,16 +1002,7 @@ bold; this section says what makes a pass count. Decision record:
    Owner, When it lapses), and nothing goes to the operator until the gate
    is open again.
    An in-run fix keeps its own rule (Run the Deputy).
-2. **The fixture reset** (**The fixture**) ran before onboarding. Before
-   the reset's force-push or the issue's reopen, run `python3 -I
-   scripts/read-host.py` and read its `rig_lease`. Stop without resetting
-   when it reads `not read: ...`, or when `present` is true (for any root,
-   including this pass's own, because `prelaunch` refuses a stale lease and
-   neither `exit-root` nor `freesided deputy` recovers it): the stop
-   names the holder (`owner` and `acquired_at`) and asks the operator to
-   run `freesided rig recover -state-root <state_root> -confirm`, which stays
-   theirs (Close Out). `exit-root` refuses the same rig lease before its
-   fetch, but by then the fixture would already be reset. A pass
+2. **The fixture reset** (**The fixture**) ran before onboarding. A pass
    from another base or issue is not comparable with the last one and
    doesn't count. exit-root checks the base: the fixture's
    `repository.base_sha` is the base the pass requires, and the script
@@ -1087,9 +1012,8 @@ bold; this section says what makes a pass count. Decision record:
    lists takes the value it lists, and nothing comes from the real run's
    settings. `scripts/exit-root/passes/fixture/settings.json` is the
    table's source, and the script renders it with only the machine file's
-   machine-bound keys, refusing a key both set. The tree, onboarding,
-   image, recipe, and lineup probe follow **Onboard the fixture** in its
-   order: the script runs each, and the onboarding approval stays yours to
+   machine-bound keys, refusing a key both set. The enrollments, tree, and
+   onboarding follow **Onboard the fixture** in its order: the script runs each, and the onboarding approval stays yours to
    run from its `approval=` line. A role that is refused, or can't
    complete the canonical issue at the table's model, is a pass finding:
    the table and the settings file move up one tier with the fix.
@@ -1130,45 +1054,38 @@ until a later pass completes.
 
 ### Rehearse The Real Configuration
 
-The fixture pass uses other models, images, and trust settings by design,
+The fixture pass uses other models and trust settings by design,
 so it can't find a defect in the real run's own configuration. Most of the
 #2382 rerun's findings and of the 2026-11-26 #3208 attempt's were of that
-kind (root-only and `HOME`-dependent recipe tests, the `auth add` probe
-stall), and an agent could have found them without the operator. A
-real-configuration rehearsal finds them first, as the third step of
-preparation (Prepare Without The Owner), which holds the gate, the budget,
-and the headroom check. docs/production-walkthrough.md (Rehearse Before
-The Real Run, **The real configuration**) holds the command and the
-machine key.
+kind (`HOME`-dependent recipe tests, a policy file `submit` refused), and
+an agent could have found them without the operator. Preparation finds them
+first (Prepare Without The Owner): this rehearsal is its third step and the
+recipe commands are its fourth, and it holds the gate, the budget, and the
+headroom check. docs/production-walkthrough.md (Rehearse Before The Real
+Run, **The real configuration**) holds the command.
 
 - **When:** in preparation, before the go-ahead message, on the build SHA
   the fixture pass and the real run will use, with the real run's
   `--template`. An owner-run proof such as #3208 runs the same rehearsal,
   with a template naming its project and lineup.
 - **What it covers:** `bash scripts/exit-root.sh --rehearse --pass <label>
-  --template <dir> --build <sha> <name>` first checks the template's
-  submit inputs, rendered under `<root>/inputs` with the machine file's
-  commit author, with `freesided check-submission`, the check `submit`
-  would make of a new submission (#4004). It then builds the real project's image
-  at the base ref's fetched tip, which runs its `.freeside/verify.json`'s
-  `project_image` commands, except those that ask for history, in the
-  image as root, then runs `freesided probe-lineup` on that image with
-  the real writer, reviewer, and judgment lineup. A writer call takes the
-  probe path `auth add` takes for a new token. It exits 0 and prints
-  `rehearsal=passed` only when both pass.
+  --template <dir> --build <sha> <name>` applies every refusal a real pass
+  does to the template and machine file, fetches the base ref's tip, builds
+  `freesided`, renders the settings and submit inputs, and checks those
+  inputs with `freesided check-submission`, the check `submit`
+  would make of a new submission (#4004). It then stops when a Codex
+  reviewer's store is missing. It exits 0 and prints `rehearsal=passed`
+  only when all of it passes.
 - **Where it stops short:** everything that needs the `prod` App's
-  authority stays on the real root after the hand-over: onboarding's
-  review and approval, `prelaunch`, the deputy, and the submit. It needs
-  no hand-over, since it takes no App lock and reads nothing from `prod`,
-  but its build and probe VMs run outside `prod`'s memory budget, so
-  preparation's headroom check comes first. `macos_host` commands and
-  history commands stay outside it; preparation's fourth step handles
-  them. A private repository's image can't build without the App's token,
-  so its recipe is proven at onboarding as before.
-- **Credentials:** only the machine file's existing writer volume and
-  Codex review snapshot, the ones fixture passes use. It never runs `auth
-  add`, never mints or holds a setup token, and never reads one itself:
-  the probe reads the token inside its container.
+  authority or a credential stays on the real root after the hand-over: the
+  Claude enrollments, `auth prepare`, the settings import, onboarding's
+  review and approval, the deputy, and the submit. It makes no provider
+  call, so a wrong model name passes it and shows at the deputy's start
+  checks or first launch. It needs no hand-over, since it takes no App lock
+  and reads nothing from `prod`. The recipe commands stay outside it;
+  preparation's fourth step runs them.
+- **Credentials:** none. It checks only that the reviewer's store exists,
+  enrolls nothing, and never reads or asks for a token.
 - **A failure:** Prepare Without The Owner says what to file, record, and
   ask. Each root is single-use, so each attempt keeps its own record. A
   refused input check exits 2 and names the failing rule from
@@ -1176,13 +1093,13 @@ machine key.
   wrong, and the real run's `submit` would refuse it after the operator's
   checkpoint, as #3208's did. A build with no `check-submission` verb
   exits 1 and can't be rehearsed. An
-  `approval=codex_enrollment` or `approval=codex_renewal` stop is one of
-  preparation's stops: its one ask is the enrollment or renewal command
+  `approval=codex_enrollment` stop is one of
+  preparation's stops: its one ask is the enrollment command
   the script prints.
 - **Record it** in the ready record, which the Configuration rehearsal row
   of the run record links (`references/tracker-comment.md`). It screens
   the SHA before booking; it isn't a proof at the run's tip. When `main`
-  moves before the real root onboards, onboarding's own recipe proof checks the
+  moves before the real root onboards, onboarding binds the recipe at the
   new tip.
 
 ### A Seeded Pass
@@ -1239,14 +1156,16 @@ surfaces mid-wave and not at the exit run. It starts by the owner's word.
 Run this section's fixture pass, and any seeded pass the unit's Acceptance
 names, with these differences from an exit run:
 
-- **No real target, and the operator only for `prod`.** There is no
+- **No real target, and the operator only for `prod` and the pass root's
+  `approval=` stops.** There is no
   go-ahead on real spend and no other checkpoint. It gets no preparation
   unit, since it takes the App lock, and the ready-record gate doesn't
   apply to it. Preflight's checks of the real project don't apply, and its exit
-  set can't be resolved mid-wave; run `prelaunch` on the pass's own root
-  instead, and record the `main` SHA the pass builds. That `prelaunch` and the
-  pass take the App authority writer lock too, so hand over from `prod` first
-  (Hand Over From `prod`) and hand back once the pass has ended (Close Out).
+  set can't be resolved mid-wave; bring the pass's own root to exit 0 with
+  `exit-root.sh` instead, and record the `main` SHA the pass builds. Its
+  onboarding and the pass take the App authority writer lock too, so hand
+  over from `prod` first (Hand Over From `prod`) and hand back once the pass
+  has ended (Close Out).
 - **The contract is the unit's Acceptance list.** Say which line each
   step evidences.
 - **Record every attempt when it happens**, as an Exit Preparation comment
@@ -1646,8 +1565,8 @@ note.
   so, with no hand-back. An Exit Preparation comment carries the same
   entry.
 - **Ready record:** link it from the Configuration rehearsal row, naming
-  the run's build SHA and, when it differs from a surface's, the `image`
-  and `macos` lines of `runtime-diff --surfaces` from that surface's SHA
+  the run's build SHA and, when it differs from a surface's, the
+  `macos` lines of `runtime-diff --surfaces` from that surface's SHA
   (Prepare Without The Owner, When it lapses).
 - **Run record** as a table: the fixture pass, each seeded pass, state root,
   clients and their commit or that no clause names a device, how the
@@ -1729,21 +1648,18 @@ unit stays open.
   with a blocked notice.
   Check that `execution resume` printed the status JSON with
   `"pause":null` (or, with no daemon running, `execution resume: cleared
-  the pause; ...`) and no rig-lease warning, and that the `execution
+  the pause; ...`), and that the `execution
   status` after it reports `"pause":null` and `"executes":true` when
   `prod` executed before the run. The daemon that answers right after a
   resume can be the one about to restart, which reports
   `"executes":false`; ask for the status once more a minute later before
-  you treat it as a failed hand-back. A rig-lease warning means a rig lease
-  manifest (for example from an interrupted `prelaunch`) still exists: have
-  the operator run `freesided rig recover` for a stale one, then ask for the
-  list again. When the
+  you treat it as a failed hand-back. When the
   run never paused `prod` and didn't find it paused, skip this.
 - **Under a delegation, hand back yourself.** Run the Hand Back To `prod`
   rows 1 and 2 instead of sending the list, with the same checks, when you
   ran the pause, and send the operator only the list's last row; a pause
   the run found goes to the operator as that list, since it may be the
-  operator's own. `rig recover` stays the operator's. Then confirm the
+  operator's own. Then confirm the
   daemon runs (`daemon status` exits 0 with `health=reachable`), starting
   it when a delegated stop left it down. Restore each value you recorded
   before changing it, as Lifecycle Delegation's Hand back says, and name
@@ -1798,10 +1714,11 @@ win when this skill or its references disagree with them:
 - The run's order and every operator procedure, including the fixture
   pass and recovery: docs/production-walkthrough.md, starting at An Exit
   Run In Order.
-- The deputy's settings, the pre-spend checks, the `raise-item` command,
+- The deputy's settings, the `raise-item` command,
   and the task record's fields: daemon/README.md, under Run An Unreleased
-  Build With The Deputy, Run The Pre-Spend Checks Before A Launch,
-  Operational Commands, and Read A Task's Record.
+  Build With The Deputy, Operational Commands, and Read A Task's Record.
+- What readies a root, each stop on the way, and what a rehearsal checks:
+  `scripts/exit-root.sh`'s header.
 - The handover between `prod` and the deputy, and what each command
   prints: daemon/README.md, under Pause Execution For A Deputy Run.
 - Who may run `prod`'s lifecycle and run-setup commands, and what a
@@ -1815,9 +1732,8 @@ win when this skill or its references disagree with them:
   refuses: `scripts/check-proof-clauses.py`'s header.
 - Scheduling a preparation unit, its tracker line, and its claim:
   docs/coordination.md (Tracking Issues, Claiming).
-- The rehearsal's headroom figure and how a recipe command runs outside
-  its slot: docs/production-walkthrough.md, under Rehearse Before The Real
-  Run.
+- How a recipe command runs on the host:
+  docs/production-walkthrough.md, under Rehearse Before The Real Run.
 - What the host report reads, the `memory` section included:
   `scripts/read-host.py`'s header.
 - The tracking-issue format and a finding's labels: docs/coordination.md
@@ -1827,8 +1743,6 @@ win when this skill or its references disagree with them:
   `scripts/check-checkpoint.py`'s header.
 - What the read-only `prod` report reads, and the daemon surfaces it
   relies on: `scripts/read-prod.py`'s header.
-- When `prod`'s image serves a tip, and each blocked reason:
-  `scripts/prod-serves-tip.py`'s header.
 
 `references/checkpoints.md` restates this skill's operator steps as lists;
 change both in the same edit.
