@@ -88,12 +88,12 @@ commit() { # <message>; prints the new commit SHA
 }
 
 git init -q -b main "$REPO"
-mkdir -p "$REPO/daemon/cmd/freesided" "$REPO/docs" "$REPO/images/x"
+mkdir -p "$REPO/daemon/cmd/freesided" "$REPO/docs" "$REPO/policy"
 printf 'module example.invalid/daemon\n\ngo 1.26\n' >"$REPO/daemon/go.mod"
 printf 'package main\n\nvar version string\n\nfunc main() {}\n' >"$REPO/daemon/cmd/freesided/main.go"
 printf 'package main\n' >"$REPO/daemon/cmd/freesided/main_test.go"
 printf 'Docs\n' >"$REPO/docs/a.md"
-printf 'FROM scratch\n' >"$REPO/images/x/Containerfile"
+printf 'policy\n' >"$REPO/policy/base.yaml"
 C0=$(commit base)
 printf 'More docs\n' >>"$REPO/docs/a.md"
 C1=$(commit docs)
@@ -101,14 +101,12 @@ printf '\nfunc TestNothing() {}\n' >>"$REPO/daemon/cmd/freesided/main_test.go"
 C2=$(commit test)
 printf '\nfunc helper() {}\n' >>"$REPO/daemon/cmd/freesided/main.go"
 C3=$(commit main)
-printf 'LABEL x=y\n' >>"$REPO/images/x/Containerfile"
-C4=$(commit image)
-mkdir -p "$REPO/prompts" "$REPO/policy" "$REPO/scripts" "$REPO/daemon/cmd/freeside-export" "$REPO/daemon/cmd/freeside-commit-plan"
+printf 'more\n' >>"$REPO/policy/base.yaml"
+C4=$(commit policy)
+mkdir -p "$REPO/prompts" "$REPO/scripts" "$REPO/daemon/cmd/freeside-commit-plan"
 printf 'prompt\n' >"$REPO/prompts/p.md"
 printf 'policy\n' >"$REPO/policy/p.yaml"
-printf '#!/bin/sh\n' >"$REPO/scripts/build-x-image.sh"
 printf '#!/bin/sh\n' >"$REPO/scripts/build-x.sh"
-printf 'package main\n' >"$REPO/daemon/cmd/freeside-export/main_test.go"
 printf 'package main\n' >"$REPO/daemon/cmd/freeside-commit-plan/main_test.go"
 C5=$(commit flagged)
 printf '\n// BUILD_FAILS\n' >>"$REPO/daemon/cmd/freesided/main.go"
@@ -120,7 +118,7 @@ C6=$(commit broken)
 # shape: four app stand-ins, one convergence stand-in whose selector adds
 # daemon/, a project_image command, and a macos_host history command.
 git -C "$REPO" checkout -q -b surfaces
-mkdir -p "$REPO/.freeside" "$REPO/app/Sources" "$REPO/daemon/internal/projectimage" "$REPO/tools/x"
+mkdir -p "$REPO/.freeside" "$REPO/app/Sources"
 cat >"$REPO/.freeside/verify.json" <<'JSON'
 {
   "run_all_on": [".freeside/verify.json", ".github/workflows/"],
@@ -136,8 +134,6 @@ cat >"$REPO/.freeside/verify.json" <<'JSON'
 }
 JSON
 printf 'app\n' >"$REPO/app/Sources/a.swift"
-printf 'package projectimage\n' >"$REPO/daemon/internal/projectimage/builder.go"
-printf 'sum\n' >"$REPO/tools/x/go.sum"
 S0=$(commit surfaces-base)
 printf 'More docs\n' >>"$REPO/docs/a.md"
 S1=$(commit surfaces-docs)
@@ -145,10 +141,6 @@ printf '\nfunc other() {}\n' >>"$REPO/daemon/cmd/freesided/main.go"
 S2=$(commit surfaces-daemon)
 printf 'more app\n' >>"$REPO/app/Sources/a.swift"
 S3=$(commit surfaces-app)
-printf '\n// builder\n' >>"$REPO/daemon/internal/projectimage/builder.go"
-S4=$(commit surfaces-builder)
-printf 'more sum\n' >>"$REPO/tools/x/go.sum"
-S5=$(commit surfaces-manifest)
 mkdir -p "$REPO/.github/workflows"
 printf 'on: push\n' >"$REPO/.github/workflows/ci.yml"
 S6=$(commit surfaces-run-all-on)
@@ -195,21 +187,21 @@ assert_rc 1
 assert_contains "runtime-diff: changed: freesided differs"
 assert_not_contains "path "
 
-CASE=image-only
+CASE=policy-only
 run_check "$C3" "$C4"
 assert_rc 1
-assert_contains "runtime-diff: changed: path images/x/Containerfile"
+assert_contains "runtime-diff: changed: path policy/base.yaml"
 assert_not_contains "freesided differs"
 
 CASE=both
 run_check "$C2" "$C4"
 assert_rc 1
-assert_contains "runtime-diff: changed: freesided differs; path images/x/Containerfile"
+assert_contains "runtime-diff: changed: freesided differs; path policy/base.yaml"
 
 CASE=every-flagged-path
 run_check "$C4" "$C5"
 assert_rc 1
-assert_contains "runtime-diff: changed: path daemon/cmd/freeside-commit-plan/main_test.go; path daemon/cmd/freeside-export/main_test.go; path policy/p.yaml; path prompts/p.md; path scripts/build-x-image.sh"
+assert_contains "runtime-diff: changed: path daemon/cmd/freeside-commit-plan/main_test.go; path policy/p.yaml; path prompts/p.md"
 assert_not_contains "path scripts/build-x.sh"
 assert_not_contains "freesided differs"
 
@@ -263,7 +255,6 @@ assert_never_listed() { # the project_image and history commands
 CASE=surfaces-same-sha
 run_surfaces "$S0" "$S0"
 assert_rc 0
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "runtime-diff: macos: none"
 assert_not_contains "changed paths:"
 
@@ -272,13 +263,11 @@ run_surfaces "$S0" "$S1"
 assert_rc 0
 assert_contains "record: $S0"
 assert_contains "$(printf 'M\tdocs/a.md')"
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "runtime-diff: macos: none"
 
 CASE=surfaces-daemon-only
 run_surfaces "$S1" "$S2"
 assert_rc 1
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "$CONVERGENCE"
 assert_not_contains "'app' 'format'"
 assert_not_contains "'app' 'test'"
@@ -290,7 +279,6 @@ assert_never_listed
 CASE=surfaces-app-only
 run_surfaces "$S2" "$S3"
 assert_rc 1
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "$APP_FORMAT
 $APP_TEST
 $APP_MAC
@@ -298,23 +286,9 @@ $APP_IOS
 $CONVERGENCE"
 assert_never_listed
 
-CASE=surfaces-builder-source
-run_surfaces "$S3" "$S4"
-assert_rc 1
-assert_contains "runtime-diff: image: changed: path daemon/internal/projectimage/builder.go"
-assert_contains "$CONVERGENCE"
-assert_not_contains "'app' 'format'"
-
-CASE=surfaces-nested-manifest
-run_surfaces "$S4" "$S5"
-assert_rc 1
-assert_contains "runtime-diff: image: changed: path tools/x/go.sum"
-assert_contains "runtime-diff: macos: none"
-
 CASE=surfaces-run-all-on
-run_surfaces "$S5" "$S6"
+run_surfaces "$S3" "$S6"
 assert_rc 1
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "$APP_FORMAT
 $APP_TEST
 $APP_MAC
@@ -325,13 +299,11 @@ assert_never_listed
 CASE=surfaces-same-tree
 run_surfaces "$S6" "$S7"
 assert_rc 0
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "runtime-diff: macos: none"
 
 CASE=surfaces-recipe-change
 run_surfaces "$S7" "$S8"
 assert_rc 1
-assert_contains "runtime-diff: image: changed: path .freeside/verify.json"
 assert_contains "$APP_FORMAT
 $APP_TEST
 $APP_MAC
@@ -342,7 +314,6 @@ assert_never_listed
 CASE=surfaces-non-utf8-path
 run_surfaces "$S8" "$S9"
 assert_rc 1
-assert_contains "runtime-diff: image: unchanged"
 assert_contains "$APP_FORMAT
 $APP_TEST
 $APP_MAC
@@ -351,9 +322,10 @@ $CONVERGENCE"
 assert_never_listed
 
 CASE=surfaces-span
-run_surfaces "$S1" "$S5"
+run_surfaces "$S1" "$S3"
 assert_rc 1
-assert_contains "runtime-diff: image: changed: path daemon/internal/projectimage/builder.go; path tools/x/go.sum"
+assert_contains "$APP_TEST"
+assert_contains "$CONVERGENCE"
 assert_never_listed
 
 CASE=surfaces-no-recipe
