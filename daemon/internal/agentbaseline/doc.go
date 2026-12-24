@@ -4,7 +4,10 @@
 // pinned Claude Code and Codex builds, and the baseline tree `freesided auth
 // adopt` proposes. A tree may also select a Codex implementer through
 // CodexImplementationAdapter, which shares the ChatGPT subscription route
-// with the Codex reviewer; adoption never selects one.
+// with the Codex reviewer; adoption never selects one. The same holds for the
+// Antigravity adapters: AntigravityImplementationAdapter names the edit
+// launch, apart from the read-only AntigravityReviewAdapter, so a review
+// proof never covers a writer.
 //
 // The adapters' capability sets are declarations. The Claude stage contract
 // suite in exec/claude observes the real harness before the daemon records

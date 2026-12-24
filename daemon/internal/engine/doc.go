@@ -31,6 +31,9 @@
 //   - admission.go, agent_admission.go
 //     per-stage admission environment, runner capability floor, and agent
 //     admission refusals
+//   - antigravity_writer_admission.go join an Antigravity writer must meet:
+//     the implementer role on the pinned adapter, a Google model, and a
+//     sign-in the CLI holds
 //   - codex_writer_admission.go join a Codex writer must meet: the
 //     implementer role, the pinned adapter, a ChatGPT subscription login, and
 //     the cordon
