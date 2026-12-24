@@ -1025,8 +1025,9 @@ Hosts). The implementing units set the limit and what counts as repeated.
 because credential-lease teardown is unbounded by design (decider: user; the
 stop-wait fork is decided on the unlimited side, because any finite grace period
 recreates SIGKILL mid-lease, and a bounded credential-safe teardown is deferred
-hardening, not a tunable). SIGKILL and power loss remain crash-equivalent;
-kill-recovery covers them.
+hardening, not a tunable). launchd allows at most 60 seconds, so on macOS a
+longer teardown is still killed. SIGKILL and power loss remain
+crash-equivalent; kill-recovery covers them.
 
 **Reachability.** Signet's authenticated HTTP and WebSocket API is one
 application protocol, exposed unchanged over every reachability mode: direct

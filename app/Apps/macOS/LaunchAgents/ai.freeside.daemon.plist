@@ -26,7 +26,7 @@
 	<key>KeepAlive</key>
 	<true/>
 	<key>ExitTimeOut</key>
-	<integer>0</integer>
+	<integer>60</integer>
 	<key>StandardErrorPath</key>
 	<string>__FREESIDE_STDERR_PATH__</string>
 	<key>ProcessType</key>
