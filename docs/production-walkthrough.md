@@ -1099,10 +1099,13 @@ proof session runs the ones the delegation covers
   bash scripts/daemon-liveness-probe.sh notify-test
   ```
 
-  `check` must exit 0, and the operator confirms that the test notice
-  arrived on the iPhone. On failure, run
+  `check` must exit 0, and the operator confirms that two test notices
+  arrived on the iPhone, the probe's and the observer's. On failure, run
   `bash scripts/daemon-liveness-probe.sh install` or fix the phone's
-  subscription, then repeat both.
+  subscription, then repeat both. Then confirm that both jobs run
+  ([Watch Prod From Outside The Daemon](../daemon/README.md#watch-prod-from-outside-the-daemon)).
+  Pause `prod` before the run takes the App authority, or the probe reports
+  that execution is unavailable.
 
 ## Enroll The Identities And Check The Agent Tree
 
