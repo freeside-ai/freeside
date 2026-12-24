@@ -45,18 +45,14 @@ func RecordExecutionExport(
 		return fmt.Errorf("authenticate operator-feedback export: %w", err)
 	}
 	if operatorFeedback {
-		var publishedParent bool
-		if err := st.Read(ctx, func(tx *store.ReadTx) error {
-			_, _, found, err := tx.FeedbackPublicationParent(ctx, executionExport.InvocationID)
-			publishedParent = found
-			return err
-		}); err != nil {
-			return err
-		}
-		if publishedParent && admission.OperatingMode == domain.ModeUnattended {
+		switch admission.OperatingMode {
+		case domain.ModeAttendedDev:
+			return recordExportOnly(ctx, st, executionExport, replay.Usage)
+		case domain.ModeUnattended:
 			return recordProductionExportAndReportUsage(ctx, st, executionExport, replay, usage, logger)
 		}
-		return recordExportOnly(ctx, st, executionExport, replay.Usage)
+		return fmt.Errorf("execution admission %q has invalid operating mode %q: %w",
+			admission.InvocationID, admission.OperatingMode, domain.ErrInvalidOperatingMode)
 	}
 	switch admission.OperatingMode {
 	case domain.ModeAttendedDev:
@@ -170,15 +166,16 @@ func RecordProductionExecutionExport(
 	}
 
 	var (
-		admission         domain.ExecutionAdmission
-		run               domain.Run
-		publication       ProductionPublication
-		remediation       *remediationInvocationRequest
-		transition        authenticatedRemediationTransition
-		previousTask      *productionPublicationTask
-		alreadyReplaced   bool
-		continuationFirst bool
-		successor         *domain.PublicationSuccessor
+		admission              domain.ExecutionAdmission
+		run                    domain.Run
+		publication            ProductionPublication
+		remediation            *remediationInvocationRequest
+		transition             authenticatedRemediationTransition
+		previousTask           *productionPublicationTask
+		alreadyReplaced        bool
+		continuationFirst      bool
+		prePublicationFeedback bool
+		successor              *domain.PublicationSuccessor
 	)
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -200,8 +197,21 @@ func RecordProductionExecutionExport(
 				return err
 			}
 			publication = inherited
-			successor, err = preparePublicationSuccessor(ctx, tx, executionExport.InvocationID)
-			return err
+			_, _, publishedParent, err := tx.FeedbackPublicationParent(ctx, executionExport.InvocationID)
+			if err != nil {
+				return err
+			}
+			if publishedParent {
+				successor, err = preparePublicationSuccessor(ctx, tx, executionExport.InvocationID)
+				return err
+			}
+			if err := authenticatePrePublicationFeedbackProducer(
+				ctx, tx, run.ID, executionExport.InvocationID, publication,
+			); err != nil {
+				return err
+			}
+			prePublicationFeedback = true
+			return nil
 		}
 		if round, ok := remediationRoundForInvocation(run.ID, executionExport.InvocationID); ok {
 			entry, err := tx.GetOutbox(ctx, string(executionExport.InvocationID))
@@ -267,6 +277,16 @@ func RecordProductionExecutionExport(
 					previousTask = &previous
 					return nil
 				}
+				if current.Successor == nil && domain.HasOperatorFeedbackInvocationPrefix(current.ProducingInvocationID) {
+					if err := authenticatePrePublicationFeedbackProducer(
+						ctx, tx, run.ID, current.ProducingInvocationID, current.Publication,
+					); err != nil {
+						return err
+					}
+					previous := current
+					previousTask = &previous
+					return nil
+				}
 				if priorRound, ok := remediationRoundForInvocation(run.ID, current.ProducingInvocationID); !ok || priorRound >= round {
 					return domain.ErrImmutableTransition
 				}
@@ -301,6 +321,10 @@ func RecordProductionExecutionExport(
 	} else if successor != nil {
 		if executionExport.InvocationID != successor.FeedbackInvocationID ||
 			admission.StageID != operatorFeedbackStageID(executionExport.InvocationID) {
+			return domain.ErrParentKeyMismatch
+		}
+	} else if prePublicationFeedback {
+		if admission.StageID != operatorFeedbackStageID(executionExport.InvocationID) {
 			return domain.ErrParentKeyMismatch
 		}
 	} else if admission.StageID != productionStageID(run.ID) ||

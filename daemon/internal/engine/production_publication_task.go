@@ -259,8 +259,11 @@ func (w *productionPublicationWorkflow) quarantineTaskMarkers(
 		producing := task.Successor
 		feedback := producing != nil &&
 			task.ProducingInvocationID == producing.FeedbackInvocationID
-		priorFeedback := feedback &&
-			verified.request.SuccessorPublicationID == producing.PublicationID()
+		prePublicationFeedback := producing == nil &&
+			domain.HasOperatorFeedbackInvocationPrefix(task.ProducingInvocationID)
+		priorFeedback := (feedback &&
+			verified.request.SuccessorPublicationID == producing.PublicationID()) ||
+			(prePublicationFeedback && verified.request.SuccessorPublicationID == "")
 		laterFeedback := feedback && !priorFeedback &&
 			producing.ReviewRound > verified.request.Round+1
 		if priorFeedback || laterFeedback {
@@ -365,7 +368,9 @@ func (t productionPublicationTask) validateWithPublication(validatePublication f
 		return t.validateReentry()
 	}
 	_, remediationProducer := remediationRoundForInvocation(t.RunID, t.ProducingInvocationID)
-	validProducer := t.ProducingInvocationID == productionInvocationID(t.RunID) || remediationProducer
+	validProducer := t.ProducingInvocationID == productionInvocationID(t.RunID) ||
+		domain.HasOperatorFeedbackInvocationPrefix(t.ProducingInvocationID) ||
+		remediationProducer
 	wantPublication := domain.ProductionPublicationInvocationID(t.RunID)
 	if t.Successor != nil {
 		if err := t.Successor.Validate(); err != nil || t.Successor.RunID != t.RunID {

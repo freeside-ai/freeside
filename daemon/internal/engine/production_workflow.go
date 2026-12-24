@@ -1060,10 +1060,8 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 	if !ok || attempt.StageID != stage.ID {
 		return false, fmt.Errorf("attempt binding disagrees with run: %w", domain.ErrParentKeyMismatch)
 	}
-	operatorFeedback := false
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		operatorFeedback, err = authenticateOperatorFeedbackAttempt(
+		_, err := authenticateOperatorFeedbackAttempt(
 			ctx, tx, attempt.InvocationID, run.ID, attempt.StageID,
 		)
 		return err
@@ -1148,7 +1146,7 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 		}
 	}
 
-	accepted, recordedTerminal, err := e.settleProductionAttempt(ctx, run, attempt, operatorFeedback)
+	accepted, recordedTerminal, err := e.settleProductionAttempt(ctx, run, attempt)
 	switch {
 	case MutableAdmissionPolicyRefusal(err):
 		if obsErr := e.observeRefusalHold(ctx, run.ID, attempt.InvocationID, err); obsErr != nil {
@@ -1167,7 +1165,7 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 }
 
 func (e *Engine) settleProductionAttempt(
-	ctx context.Context, run domain.Run, attempt domain.Attempt, operatorFeedback bool,
+	ctx context.Context, run domain.Run, attempt domain.Attempt,
 ) (accepted bool, recordedTerminal bool, err error) {
 	result, ready, err := e.collectTerminal(ctx, run.ID, attempt)
 	lost := false
@@ -1196,10 +1194,6 @@ func (e *Engine) settleProductionAttempt(
 		admission, err := e.productionAdmission(ctx, attempt.InvocationID)
 		if err != nil {
 			return false, false, err
-		}
-		if operatorFeedback {
-			accepted, err = e.recordProductionTerminal(ctx, run, terminal)
-			return accepted, true, err
 		}
 		switch admission.OperatingMode {
 		case domain.ModeAttendedDev:

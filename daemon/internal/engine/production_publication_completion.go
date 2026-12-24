@@ -41,21 +41,31 @@ func (w *productionPublicationWorkflow) hasQueuedCompletion(
 		return false, fmt.Errorf("queued production completion disagrees with run: %w",
 			domain.ErrParentKeyMismatch)
 	}
+	if err := w.store.Read(ctx, func(tx *store.ReadTx) error { return authenticateTaskSuccessor(ctx, tx, task) }); err != nil {
+		return false, err
+	}
 	if task.ProducingInvocationID != invocationID {
-		if err := w.store.Read(ctx, func(tx *store.ReadTx) error { return authenticateTaskSuccessor(ctx, tx, task) }); err != nil {
-			return false, err
-		}
 		currentRound, currentIsRemediation := remediationRoundForInvocation(
 			run.ID, task.ProducingInvocationID)
 		priorRound, priorIsRemediation := remediationRoundForInvocation(run.ID, invocationID)
 		priorIsInitial := invocationID == productionInvocationID(run.ID)
-		priorIsFeedback := task.Successor != nil && invocationID == task.Successor.FeedbackInvocationID
+		priorIsPrePublicationFeedback := task.Successor == nil &&
+			domain.HasOperatorFeedbackInvocationPrefix(invocationID)
+		priorIsFeedback := (task.Successor != nil && invocationID == task.Successor.FeedbackInvocationID) ||
+			priorIsPrePublicationFeedback
 		if currentIsRemediation && (priorIsInitial || priorIsFeedback || priorIsRemediation && priorRound < currentRound) {
 			var (
 				admission domain.ExecutionAdmission
 				exported  domain.ExecutionExport
 			)
 			if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
+				if priorIsPrePublicationFeedback {
+					if err := authenticatePrePublicationFeedbackProducer(
+						ctx, tx, run.ID, invocationID, task.Publication,
+					); err != nil {
+						return err
+					}
+				}
 				var err error
 				admission, err = tx.GetExecutionAdmissionRecord(ctx, invocationID)
 				if err != nil {
@@ -90,7 +100,8 @@ func (w *productionPublicationWorkflow) hasQueuedCompletion(
 		if err != nil || request.Round != round || task.HeadSHA != request.HeadSHA {
 			return false, errors.Join(err, domain.ErrParentKeyMismatch)
 		}
-		feedbackProducer := task.Successor != nil && task.ProducingInvocationID == task.Successor.FeedbackInvocationID
+		feedbackProducer := (task.Successor != nil && task.ProducingInvocationID == task.Successor.FeedbackInvocationID) ||
+			(task.Successor == nil && domain.HasOperatorFeedbackInvocationPrefix(task.ProducingInvocationID))
 		if priorRound, prior := remediationRoundForInvocation(run.ID, task.ProducingInvocationID); !feedbackProducer && task.ProducingInvocationID != productionInvocationID(run.ID) && (!prior || priorRound >= round) {
 			return false, domain.ErrImmutableTransition
 		}
@@ -186,6 +197,11 @@ func (w *productionPublicationWorkflow) authenticatesTerminal(
 	if err := validateProductionPublicationCompletion(run, task, terminal); err != nil {
 		return false, err
 	}
+	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
+		return authenticateTaskSuccessor(ctx, tx, task)
+	}); err != nil {
+		return false, err
+	}
 	stage, stageFound := productionStageForInvocation(run, task.ProducingInvocationID)
 	if admission.RunID != task.RunID || !stageFound || admission.StageID != stage.ID ||
 		executionExport.AdmissionID != admission.ID ||
@@ -262,6 +278,9 @@ func productionPublicationCompletion(ctx context.Context, tx *store.ReadTx, run 
 			ProducingInvocationID:   binding.ProducingInvocationID,
 			PublicationInvocationID: task.PublicationID,
 		}, true, nil
+	}
+	if err := authenticateTaskSuccessor(ctx, tx, task); err != nil {
+		return ProductionPublicationIdentity{}, false, err
 	}
 	terminalEntry, err := tx.GetInbox(ctx, string(task.ProducingInvocationID))
 	if errors.Is(err, store.ErrNotFound) {

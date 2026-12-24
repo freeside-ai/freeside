@@ -279,6 +279,8 @@ lists only the names resolved against it. Entries are relative to
   terminal and ready records),
   `internal/engine/production_export_record.go` (commits the trusted
   export and the task that replays it),
+  `internal/engine/publication_successor.go` (prepares and authenticates
+  publication successors and pre-PR operator-feedback producers on read),
   `internal/engine/production_publication_outcome.go` (authorizes a
   committed publication outcome),
   `internal/engine/production_verification.go` (resolves the cycle's

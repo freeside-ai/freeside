@@ -143,8 +143,53 @@ func productionTaskForBlockedItem(ctx context.Context, tx *store.ReadTx, runID d
 	}
 }
 
+func authenticatePrePublicationFeedbackProducer(
+	ctx context.Context,
+	tx *store.ReadTx,
+	runID domain.RunID,
+	producer domain.InvocationID,
+	wantPublication ProductionPublication,
+) error {
+	if !domain.HasOperatorFeedbackInvocationPrefix(producer) {
+		return domain.ErrParentKeyMismatch
+	}
+	seen := make(map[domain.InvocationID]bool)
+	current := producer
+	for domain.HasOperatorFeedbackInvocationPrefix(current) {
+		if seen[current] {
+			return domain.ErrParentKeyMismatch
+		}
+		seen[current] = true
+		entry, err := tx.GetOutbox(ctx, string(current))
+		if err != nil {
+			return err
+		}
+		request, publication, err := authenticateOperatorFeedbackTransition(
+			ctx, tx, entry, runID, operatorFeedbackStageID(current),
+		)
+		if err != nil || request.BaseSHA != "" || request.HeadSHA != "" ||
+			!reflect.DeepEqual(publication, wantPublication) {
+			return errors.Join(err, domain.ErrParentKeyMismatch)
+		}
+		current = request.SourceInvocationID
+	}
+	if current != productionInvocationID(runID) {
+		return domain.ErrParentKeyMismatch
+	}
+	_, _, found, err := tx.FeedbackPublicationParent(ctx, producer)
+	if err != nil || found {
+		return errors.Join(err, domain.ErrParentKeyMismatch)
+	}
+	return nil
+}
+
 func authenticateTaskSuccessor(ctx context.Context, tx *store.ReadTx, task productionPublicationTask) error {
 	if task.Successor == nil {
+		if domain.HasOperatorFeedbackInvocationPrefix(task.ProducingInvocationID) {
+			return authenticatePrePublicationFeedbackProducer(
+				ctx, tx, task.RunID, task.ProducingInvocationID, task.Publication,
+			)
+		}
 		return nil
 	}
 	successor, err := tx.GetPublicationSuccessor(ctx, task.RunID, task.PublicationID)
