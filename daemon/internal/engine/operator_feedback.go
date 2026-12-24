@@ -273,8 +273,17 @@ func (e *Engine) reconcileOperatorFeedbackActions(
 	ctx context.Context, actions ...domain.Action,
 ) (int, error) {
 	var selected []domain.Command
+	closedRuns := make(map[domain.RunID]struct{})
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
+		closures, err := tx.ListTaskWorkflowClosures(ctx)
+		if err != nil {
+			return err
+		}
+		for _, closure := range closures {
+			for _, runID := range closure.RunIDs {
+				closedRuns[runID] = struct{}{}
+			}
+		}
 		selected, err = tx.ListCommandsForActions(ctx, actions...)
 		return err
 	}); err != nil {
@@ -302,6 +311,9 @@ func (e *Engine) reconcileOperatorFeedbackActions(
 			continue
 		}
 		if item.Status != domain.StatusSuperseded || item.Subject.RunID == nil {
+			continue
+		}
+		if _, closed := closedRuns[*item.Subject.RunID]; closed {
 			continue
 		}
 		commands, err := e.commandsForOperatorFeedback(ctx, item)
@@ -660,6 +672,18 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return getErr
 		}
+		if !existed {
+			if err := tx.RequireRunWorkflowOpen(ctx, blockedRun.ID); err != nil {
+				return err
+			}
+			task, err := tx.GetTask(ctx, parentRun.TaskID)
+			if err != nil {
+				return err
+			}
+			if taskStartAbandoned(task) {
+				return store.ErrTaskWorkflowClosed
+			}
+		}
 		if _, err := submitSpecificationRunTx(ctx, tx, spec, request, invocation, payload, &seed); err != nil {
 			return err
 		}
@@ -669,7 +693,7 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		}
 		return nil
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, nil
 	}
 	if errors.Is(err, domain.ErrClaimTextTooLarge) {
@@ -679,6 +703,13 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		return false, err
 	}
 	return inserted, nil
+}
+
+func taskStartAbandoned(task domain.Task) bool {
+	start := task.CurrentStart()
+	return start != nil && slices.ContainsFunc(task.LifecycleFacts, func(fact domain.TaskLifecycleFact) bool {
+		return fact.Kind == domain.TaskLifecycleAbandoned && fact.SourceID == domain.AbandonSourceID(*start)
+	})
 }
 
 func (e *Engine) recordSpecificationRevisionUndeliverable(
@@ -1050,7 +1081,7 @@ func (e *Engine) recordOperatorFeedbackFailure(ctx context.Context, source domai
 		created = true
 		return nil
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, nil
 	}
 	return created, err

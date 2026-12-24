@@ -120,7 +120,7 @@ func (e *Engine) offerPublicationContinuation(ctx context.Context, recheck domai
 		item.ItemVersion++
 		return tx.PutAttentionItem(ctx, item)
 	})
-	if errors.Is(err, errPublicationContinuationOfferUnchanged) || errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
+	if errors.Is(err, errPublicationContinuationOfferUnchanged) || errors.Is(err, store.ErrTaskWorkflowClosed) || errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
 		return nil
 	}
 	return err
@@ -145,6 +145,9 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 			replayed = true
 			return nil
 		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
 			return err
 		}
 		if err := tx.RequireIncompletePublication(ctx, runID); err != nil {
@@ -182,6 +185,9 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 		}
 		return tx.AuthenticatePublicationContinuation(ctx, r)
 	})
+	if errors.Is(err, store.ErrTaskWorkflowClosed) {
+		return false, nil
+	}
 	if errors.Is(err, store.ErrPublicationCompleted) {
 		return e.recordOperatorFeedbackFailure(ctx, item, command,
 			"The accepted remediation continuation cannot start because the published work unit completed before remediation was queued.")
@@ -359,7 +365,12 @@ func (w *productionPublicationWorkflow) refusePublicationContinuation(ctx contex
 	if _, err := e.recordOperatorFeedbackFailure(ctx, item, command, reason); err != nil {
 		return productionTaskOutcome{}, err
 	}
-	err := w.store.Write(ctx, func(tx *store.WriteTx) error { return tx.MarkOutboxDispatched(ctx, task.continuation.Key()) })
+	err := w.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RequireRunWorkflowOpen(ctx, task.RunID); err != nil {
+			return err
+		}
+		return tx.MarkOutboxDispatched(ctx, task.continuation.Key())
+	})
 	return productionTaskOutcome{completed: err == nil}, err
 }
 

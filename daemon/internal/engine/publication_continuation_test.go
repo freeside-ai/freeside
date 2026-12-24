@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -500,6 +501,26 @@ func TestStoppedLegacyDisputeIsNotOfferedAgain(t *testing.T) {
 	f.assertNoRemediation(t)
 }
 
+func TestLegacyDisputeOfAClosedTaskIsNotOffered(t *testing.T) {
+	t.Parallel()
+	f := newPublicationContinuationFixture(t, true)
+	before, err := f.signet.GetAttentionItem(f.ctx, f.itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeWorkflowForTest(t, f.store, f.task.RunID, false)
+	if queued := f.reconcile(t); queued != 0 {
+		t.Fatalf("closed task's dispute queued %d continuations, want none", queued)
+	}
+	after, err := f.signet.GetAttentionItem(f.ctx, f.itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after.Item, before.Item) {
+		t.Fatalf("closed task's dispute became %#v, want %#v", after.Item, before.Item)
+	}
+}
+
 func TestCompletedPublicationRefusesItsContinuation(t *testing.T) {
 	t.Parallel()
 	t.Run("before approve", func(t *testing.T) {
@@ -547,6 +568,63 @@ func TestCompletedPublicationRefusesItsContinuation(t *testing.T) {
 			t.Fatalf("refused continuation intent = %#v, found %t, want dispatched", entry, found)
 		}
 		f.assertNoRemediation(t)
+	})
+}
+
+func TestContinuationOfAClosedTaskWritesNoRefusal(t *testing.T) {
+	t.Parallel()
+	assertNoRefusalCard := func(t *testing.T, f *publicationContinuationFixture) {
+		t.Helper()
+		if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
+			_, err := tx.GetAttentionItem(f.ctx, operatorFeedbackUndeliverableItemID(continuationAnswerCommand))
+			return err
+		}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("closed task continuation card = %v, want ErrNotFound", err)
+		}
+	}
+	t.Run("before queue", func(t *testing.T) {
+		t.Parallel()
+		f := newPublicationContinuationFixture(t, false)
+		if err := f.answer(t, domain.ActionApprove, ""); err != nil {
+			t.Fatal(err)
+		}
+		f.recordCompletion(t)
+		closeWorkflowForTest(t, f.store, f.task.RunID, true)
+		for range 2 {
+			if queued := f.reconcile(t); queued != 0 {
+				t.Fatalf("closed task queued %d continuations, want none", queued)
+			}
+		}
+		assertNoRefusalCard(t, f)
+		if entry, found := f.continuationIntent(t); found {
+			t.Fatalf("closed task queued a continuation: %#v", entry)
+		}
+	})
+	t.Run("after queue", func(t *testing.T) {
+		t.Parallel()
+		f := newPublicationContinuationFixture(t, false)
+		if err := f.answer(t, domain.ActionApprove, ""); err != nil {
+			t.Fatal(err)
+		}
+		if queued := f.reconcile(t); queued != 1 {
+			t.Fatalf("continuations queued = %d, want 1", queued)
+		}
+		entry, _ := f.continuationIntent(t)
+		task, err := f.workflow.decodePendingTask(f.ctx, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.recordCompletion(t)
+		closeWorkflowForTest(t, f.store, f.task.RunID, true)
+		if outcome, err := f.workflow.refuseCompletedPublicationContinuation(
+			f.ctx, task,
+		); !errors.Is(err, store.ErrTaskWorkflowClosed) || outcome.completed {
+			t.Fatalf("refuse closed task continuation = %#v, %v, want ErrTaskWorkflowClosed", outcome, err)
+		}
+		assertNoRefusalCard(t, f)
+		if entry, found := f.continuationIntent(t); !found || entry.Dispatched() {
+			t.Fatalf("closed task continuation intent = %#v, found %t, want pending", entry, found)
+		}
 	})
 }
 

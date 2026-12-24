@@ -76,7 +76,7 @@ func (e *Engine) offerOperatorFeedbackRetry(ctx context.Context, id domain.ItemI
 		item.ItemVersion++
 		return tx.PutAttentionItem(ctx, item)
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return nil
 	}
 	return err
@@ -110,13 +110,16 @@ func (e *Engine) enqueueOperatorFeedbackRetry(ctx context.Context, command domai
 		if err != nil {
 			return err
 		}
-		if item.Status != domain.StatusResolved || item.DecidedAt == nil ||
+		if item.Subject.RunID == nil || item.Status != domain.StatusResolved || item.DecidedAt == nil ||
 			command.ItemVersion+1 != item.ItemVersion || command.PRHeadSHA != item.PRHeadSHA ||
 			!slices.Equal(command.ArtifactDigests, item.ArtifactDigests) ||
 			command.Message != "" || len(command.Attachments) != 0 {
 			return domain.ErrParentKeyMismatch
 		}
 		sourceItem = item
+		if err := tx.RequireRunWorkflowOpen(ctx, *item.Subject.RunID); err != nil {
+			return err
+		}
 		item.Status, item.DecidedAt, item.Conclusion = domain.StatusOpen, nil, nil
 		item.ItemVersion--
 		parent, err := tx.OperatorFeedbackRetryParent(ctx, item)
@@ -145,6 +148,9 @@ func (e *Engine) enqueueOperatorFeedbackRetry(ctx context.Context, command domai
 		artifact, err = tx.GetArtifact(ctx, request.InputArtifactID)
 		return err
 	}); err != nil {
+		if errors.Is(err, store.ErrTaskWorkflowClosed) {
+			return false, nil
+		}
 		if errors.Is(err, store.ErrPublicationCompleted) {
 			return e.recordCompletedOperatorFeedbackRetry(ctx, sourceItem, command)
 		}

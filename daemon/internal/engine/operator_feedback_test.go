@@ -1169,6 +1169,46 @@ func TestOversizedOperatorFeedbackInputParksOnlyItsRun(t *testing.T) {
 	}
 }
 
+func TestOversizedFeedbackOnAClosedTaskWritesNoCard(t *testing.T) {
+	t.Parallel()
+	s := newOversizedFeedbackScenario(t)
+	closeWorkflowForTest(t, s.f.store, s.run.ID, true)
+	created, err := s.engine.persistImplementationFeedback(
+		t.Context(), s.concluded, s.command, s.run, s.root, s.sourceID,
+		strings.Repeat("1", 40), s.head, bytes.Repeat([]byte("x"), int(exec.ProductionMaxInputBytes)),
+	)
+	if err != nil || created {
+		t.Fatalf("oversized feedback on a closed task = %t, %v", created, err)
+	}
+	if err := s.f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		_, err := tx.GetAttentionItem(t.Context(), operatorFeedbackUndeliverableItemID(s.command.CommandID))
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("closed task feedback card = %v, want ErrNotFound", err)
+	}
+	if transitions, err := s.engine.productionPublication.reconcileOperatorFeedback(
+		t.Context(),
+	); err != nil || transitions != 0 {
+		t.Fatalf("closed task feedback reconciliation = %d, %v", transitions, err)
+	}
+}
+
+func TestFeedbackFailureCardOfAnotherRunStillFails(t *testing.T) {
+	t.Parallel()
+	s := newOversizedFeedbackScenario(t)
+	if created, err := s.engine.recordOperatorFeedbackDeliveryFailure(t.Context(), s.concluded, s.command); err != nil || !created {
+		t.Fatalf("recordOperatorFeedbackDeliveryFailure = %t, %v", created, err)
+	}
+	otherRun := domain.RunID("run-other-operator-feedback")
+	other := s.concluded
+	other.Subject = domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(otherRun), RunID: &otherRun}
+	if created, err := s.engine.recordOperatorFeedbackDeliveryFailure(
+		t.Context(), other, s.command,
+	); !errors.Is(err, domain.ErrParentKeyMismatch) || created {
+		t.Fatalf("feedback failure over another run's card = %t, %v, want ErrParentKeyMismatch", created, err)
+	}
+}
+
 func TestProductionPublicationContinuesAfterReturnedFeedbackFailure(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)
@@ -1582,12 +1622,17 @@ func specificationQuestionFacts(invocationID domain.InvocationID) *domain.AgentQ
 
 func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 	t.Parallel()
-	for _, stopped := range []bool{true, false} {
-		name := "without stop"
-		if stopped {
-			name = "with stop"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(*testing.T, *store.Store, domain.RunID)
+	}{
+		{name: "without stop"},
+		{name: "with stop", end: stopRunTask},
+		{name: "closed", end: func(t *testing.T, st *store.Store, runID domain.RunID) {
+			closeWorkflowForTest(t, st, runID, false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			f := newSpecificationFixture(t, false, 4)
@@ -1839,8 +1884,8 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if stopped {
-				stopRunTask(t, f.store, runID)
+			if tc.end != nil {
+				tc.end(t, f.store, runID)
 			}
 			var byType, byRun []domain.AttentionItem
 			if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1880,7 +1925,7 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 				t.Fatalf("ServerState after reconcile: %v", err)
 			}
 			got, _ := f.item(t, failureCard.ID)
-			if stopped {
+			if tc.end != nil {
 				want := []domain.Action{domain.ActionDiscuss, domain.ActionStop}
 				if !slices.Equal(got.RequestedDecision, want) || got.ItemVersion != 1 {
 					t.Fatalf("stopped feedback card = actions %v version %d, want %v version 1",

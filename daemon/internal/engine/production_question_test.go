@@ -622,6 +622,85 @@ func TestBlockedImplementationAnswerRevisesSpecification(t *testing.T) {
 	requireAttemptPurposes(t, f.store, blockedRunID, "")
 }
 
+func TestRevisionAnswerOnAnAbandonedTaskStartsNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		end  func(*testing.T, *store.Store, domain.Run)
+	}{
+		{name: "closed", end: func(t *testing.T, st *store.Store, run domain.Run) {
+			closeWorkflowForTest(t, st, run.ID, true)
+		}},
+		{name: "abandoned before its closure commits", end: func(t *testing.T, st *store.Store, run domain.Run) {
+			if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+				_, err := tx.AbandonTask(t.Context(), run.TaskID, time.Now().UTC())
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newBlockedImplementationCampaignFixture(t, domain.BlockedKindOwnerDecision, decisionsFixture()[0].Question)
+			if _, err := f.engine.Reconcile(t.Context()); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			f.assertQuestion(t)
+			snapshot, err := f.signet.GetAttentionItem(t.Context(), f.questionID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			route := domain.AnswerRouteReviseSpecification
+			const commandID = "answer-revise"
+			submitted, err := f.signet.Submit(t.Context(), signet.ClientCommand{
+				CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: snapshot.EntityVersion,
+				Payload: signet.DecisionPayload{
+					ItemID: f.questionID(), Action: domain.ActionAnswerAndRetry,
+					ItemVersion: snapshot.Item.ItemVersion, ArtifactDigests: snapshot.Item.ArtifactDigests,
+					Message: "Narrow the scope to the current adapter only.", AnswerRoute: &route,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var blocked domain.Run
+			var item domain.AttentionItem
+			if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+				var err error
+				if blocked, err = tx.GetRun(t.Context(), f.run.ID); err != nil {
+					return err
+				}
+				item, err = tx.GetAttentionItemRecord(t.Context(), f.questionID())
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			tc.end(t, f.store, blocked)
+			if created, err := f.engine.enqueueSpecificationRevisionCampaign(
+				t.Context(), blocked, item, submitted.Record,
+			); err != nil || created {
+				t.Fatalf("enqueueSpecificationRevisionCampaign = %t, %v", created, err)
+			}
+			for range 2 {
+				if created, err := f.engine.reconcileOperatorFeedback(t.Context()); err != nil || created != 0 {
+					t.Fatalf("reconcileOperatorFeedback = %d, %v", created, err)
+				}
+			}
+			revisionRunID, err := SpecificationRunIDForImplementation(derivedRevisionImplementationRunID(commandID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+				_, err := tx.GetRun(t.Context(), revisionRunID)
+				return err
+			}); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("abandoned task revision run = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
 type substitutedBlobArtifacts struct {
 	ArtifactStore
 	body []byte
