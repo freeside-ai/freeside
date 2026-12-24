@@ -2,6 +2,7 @@ package reviewjournal
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -118,5 +119,105 @@ func TestCodexReviewInstructionOpenClassification(t *testing.T) {
 				t.Fatalf("operational = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func testReviewInstructionClosure(t *testing.T) (testReviewInstructionArtifacts, exec.ReviewInstructionBinding, []byte) {
+	t.Helper()
+	host, repository := []byte("operator rules\n"), []byte("repository rules\n")
+	bundle, binding, err := exec.ComposeCodexReviewInstructions(
+		exec.ReviewHostInstructionInput{Present: true, Body: host},
+		[]exec.ReviewInstructionSourceInput{{Path: "AGENTS.md", Body: repository}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testReviewInstructionArtifacts{
+		*binding.HostDigest:                 host,
+		binding.RepositorySources[0].Digest: repository,
+		binding.ResultDigest:                bundle,
+	}, binding, bundle
+}
+
+func TestReconstructReviewInstructionsRebuildsTheClosure(t *testing.T) {
+	t.Parallel()
+	artifacts, binding, bundle := testReviewInstructionClosure(t)
+	got, class, err := ReconstructReviewInstructions(t.Context(), artifacts, binding)
+	if err != nil || class != "" || !bytes.Equal(got, bundle) || digestBody(got) != binding.ResultDigest {
+		t.Fatalf("reconstructed instructions = %q, %q, %v", got, class, err)
+	}
+
+	repository := artifacts[binding.RepositorySources[0].Digest]
+	delete(artifacts, binding.RepositorySources[0].Digest)
+	if got, class, err := ReconstructReviewInstructions(t.Context(), artifacts, binding); err == nil ||
+		got != nil || class != domain.ReviewFailureContradiction {
+		t.Fatalf("missing repository source artifact = %q, %q, %v", got, class, err)
+	}
+	artifacts[binding.RepositorySources[0].Digest] = repository
+	artifacts[binding.ResultDigest] = []byte("tampered result")
+	if got, class, err := ReconstructReviewInstructions(t.Context(), artifacts, binding); err == nil ||
+		got != nil || class != domain.ReviewFailureContradiction {
+		t.Fatalf("tampered result artifact = %q, %q, %v", got, class, err)
+	}
+}
+
+func TestReconstructReviewInstructionsKeepsReadFailuresTransient(t *testing.T) {
+	t.Parallel()
+	openIO := &os.PathError{Op: "open", Path: "artifact", Err: syscall.EIO}
+	for _, tc := range []struct {
+		name string
+		want error
+		fail func([]byte) (io.ReadCloser, error)
+	}{
+		{"open I/O", openIO, func([]byte) (io.ReadCloser, error) { return nil, openIO }},
+		{"read I/O", syscall.EIO, func([]byte) (io.ReadCloser, error) {
+			return testReviewInstructionReadCloser{Reader: &testReviewInstructionBodyErrorReader{err: syscall.EIO}}, nil
+		}},
+		{"close I/O", syscall.EIO, func(body []byte) (io.ReadCloser, error) {
+			return testReviewInstructionReadCloser{Reader: bytes.NewReader(body), closeErr: syscall.EIO}, nil
+		}},
+		{"cancellation", context.Canceled, func([]byte) (io.ReadCloser, error) { return nil, context.Canceled }},
+		{"deadline", context.DeadlineExceeded, func([]byte) (io.ReadCloser, error) { return nil, context.DeadlineExceeded }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			artifacts, binding, _ := testReviewInstructionClosure(t)
+			failing := testReviewInstructionArtifactsFunc(func(digest domain.Digest) (io.ReadCloser, error) {
+				return tc.fail(artifacts[digest])
+			})
+			got, class, err := ReconstructReviewInstructions(t.Context(), failing, binding)
+			if got != nil || class != domain.ReviewFailureTransient || !errors.Is(err, tc.want) {
+				t.Fatalf("read failure = %q, %q, %v", got, class, err)
+			}
+		})
+	}
+}
+
+func TestSameReviewInstructionBindingComparesEveryBoundField(t *testing.T) {
+	t.Parallel()
+	_, binding, _ := testReviewInstructionClosure(t)
+	host := domain.Digest("sha256:" + strings.Repeat("e", 64))
+	binding.HostDigest = &host
+	same := binding
+	sameHost := host
+	same.HostDigest = &sameHost
+	same.RepositorySources = slices.Clone(binding.RepositorySources)
+	if !SameReviewInstructionBinding(binding, same) {
+		t.Fatal("equal bindings compared unequal")
+	}
+	other := domain.Digest("sha256:" + strings.Repeat("f", 64))
+	for name, change := range map[string]func(*exec.ReviewInstructionBinding){
+		"host digest":         func(b *exec.ReviewInstructionBinding) { b.HostDigest = &other },
+		"no host digest":      func(b *exec.ReviewInstructionBinding) { b.HostDigest = nil },
+		"composition version": func(b *exec.ReviewInstructionBinding) { b.CompositionVersion += "-other" },
+		"result digest":       func(b *exec.ReviewInstructionBinding) { b.ResultDigest = other },
+		"repository sources": func(b *exec.ReviewInstructionBinding) {
+			b.RepositorySources = b.RepositorySources[:len(b.RepositorySources)-1]
+		},
+	} {
+		changed := same
+		change(&changed)
+		if SameReviewInstructionBinding(binding, changed) {
+			t.Errorf("bindings with a different %s compared equal", name)
+		}
 	}
 }

@@ -170,6 +170,35 @@ exec git "$@"
 	}
 }
 
+func TestRetainWorktreeKeepsAttributedFilesRaw(t *testing.T) {
+	t.Parallel()
+	remote := newLocalRemote(t)
+	const raw = "$Id$\nraw payload\n"
+	for name, body := range map[string]string{
+		".gitattributes": "*.txt ident eol=crlf\n",
+		"payload.txt":    raw,
+	} {
+		if err := os.WriteFile(filepath.Join(remote.work, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitOut(t, remote.work, "add", ".gitattributes", "payload.txt")
+	gitOut(t, remote.work, "commit", "-m", "attributed payload")
+	head := gitOut(t, remote.work, "rev-parse", "HEAD")
+	gitOut(t, remote.work, "push", remote.bare, "main:main")
+	co, err := remote.transport.FetchBase(t.Context(), remote.repo, "main", head, checkoutDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "retained")
+	if err := remote.transport.RetainWorktree(t.Context(), co.Dir(), dest, head); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "payload.txt")); err != nil || string(got) != raw { //nolint:gosec // test-owned checkout path
+		t.Fatalf("retained payload = %q, %v; want its raw bytes", got, err)
+	}
+}
+
 func TestRetainWorktreeRefusesWithoutSideEffects(t *testing.T) {
 	t.Parallel()
 	t.Run("oversized repository", func(t *testing.T) {
