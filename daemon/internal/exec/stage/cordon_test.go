@@ -670,6 +670,35 @@ func TestCancelAndConfirmSettlesACordonedRunItsPipelineDetachedFrom(t *testing.T
 	}
 }
 
+func TestCancelOfARunItsHostIsStillPreparingIsRetriedUntilItReachesTheRun(t *testing.T) {
+	t.Parallel()
+	preparing := true
+	cordon := &fakeCordon{
+		cancelErr: ErrCordonNoRun,
+		startedFn: func(string) (bool, error) {
+			if preparing {
+				return false, ErrCordonEndUnproven
+			}
+			return true, nil
+		},
+		recoverFn: func(CordonExportRequest) (CordonRecovery, error) {
+			return CordonRecovery{Outcome: CordonRecoveryCanceled}, nil
+		},
+	}
+	d, base := newCordonDriver(t, cordon, refusingWardGate(t), newStubExports())
+	orphanWithSpec(t, d, phaseRunning, nil, cordonSpec(base))
+	if err := d.CancelAndConfirm(t.Context(), testInvoke); !errors.Is(err, ErrRecoveryRetryable) {
+		t.Fatalf("CancelAndConfirm of a run still preparing = %v, want a retryable error", err)
+	}
+	preparing, cordon.cancelErr = false, nil
+	if err := d.CancelAndConfirm(t.Context(), testInvoke); err != nil {
+		t.Fatalf("CancelAndConfirm once it runs: %v", err)
+	}
+	if result, err := d.Collect(t.Context(), testInvoke); err != nil || result.Status != exec.StatusCanceled {
+		t.Fatalf("Collect = %+v, %v; want canceled", result, err)
+	}
+}
+
 func TestCordonedSendMessageGoesThroughThePort(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

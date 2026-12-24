@@ -379,11 +379,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	case kindExport:
 		return s.export(ctx, req.Export)
 	case kindStarted:
-		started, err := s.backend.Started(ctx, req.RunID)
-		if err != nil {
-			return refuse(err), ""
-		}
-		return &replyBody{Started: &started}, ""
+		return s.started(ctx, req.RunID), ""
 	case kindDeviceHold:
 		hold, err := s.backend.DeviceHold(ctx, req.RunID)
 		if err != nil {
@@ -693,6 +689,27 @@ func (s *Server) check(ctx context.Context, req *checkBody, staged string) *repl
 	return &replyBody{CheckEnd: checkEndOf(res)}
 }
 
+func (s *Server) isStaged(runID string) bool {
+	_, err := os.Lstat(filepath.Join(s.seedRoot, runID))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+func receivedNotStarted(runID string) error {
+	return fmt.Errorf("%w: %s was received and hasn't started", cordon.ErrRunEndUnproven, runID)
+}
+
+func (s *Server) started(ctx context.Context, runID string) *replyBody {
+	stagedBeforeAsking := cordon.ValidRunID(runID) && s.isStaged(runID)
+	started, err := s.backend.Started(ctx, runID)
+	if err == nil && !started && stagedBeforeAsking {
+		err = receivedNotStarted(runID)
+	}
+	if err != nil {
+		return refuse(err)
+	}
+	return &replyBody{Started: &started}
+}
+
 func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *replyBody {
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return refuse(err)
@@ -700,10 +717,8 @@ func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *reply
 	release := s.awake.hold()
 	defer release()
 	res, err := s.backend.RecoverCheck(ctx, cordon.CheckRecoverRequest{RunID: req.RunID, MaxOutputBytes: req.MaxOutputBytes})
-	if errors.Is(err, cordon.ErrNoRun) {
-		if _, statErr := os.Lstat(filepath.Join(s.seedRoot, req.RunID)); !errors.Is(statErr, os.ErrNotExist) {
-			err = fmt.Errorf("%w: %s was received and hasn't started", cordon.ErrRunEndUnproven, req.RunID)
-		}
+	if errors.Is(err, cordon.ErrNoRun) && s.isStaged(req.RunID) {
+		err = receivedNotStarted(req.RunID)
 	}
 	if err != nil {
 		return refuse(err)

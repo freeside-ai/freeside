@@ -1206,6 +1206,9 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 	}
 	if !live {
 		if preJournal {
+			if _, err := d.handoffStarted(ctx, in); errors.Is(err, ErrCordonEndUnproven) {
+				return fmt.Errorf("%w: invocation %s cancellation: %w", ErrRecoveryRetryable, id, err)
+			}
 			settled := &session{cancel: func() {}, done: make(chan struct{})}
 			close(settled.done)
 			return d.commitPreJournalCancellation(id, settled)

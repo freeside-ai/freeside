@@ -70,6 +70,9 @@
 //     a launch's end, an export, or a recovery against its own copy of the
 //     launch, never the reply's, and a receipt keeps that evidence so a replay
 //     with no launcher is checked the same way.
+//   - started: a run the host has received but not yet claimed answers with
+//     ErrRunEndUnproven, never "no", for every kind of launch, so nobody reads
+//     a launch still preparing as one that never ran.
 //   - Refusals: cross as codes that the client maps back to backend errors
 //     (protocol.go, tested in protocol_test.go), so the gate classifies remote
 //     refusals like local ones. Typed errors carrying fields are
