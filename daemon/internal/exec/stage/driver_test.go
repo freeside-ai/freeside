@@ -491,26 +491,30 @@ func (v *secondLookupRefusingVolumes) AuthStoreVolume(
 }
 
 type stubExports struct {
-	mu              sync.Mutex
-	records         map[domain.InvocationID]domain.ExecutionExport
-	importStarts    map[domain.InvocationID]domain.CurrentImportStart
-	replays         map[domain.InvocationID]ExecutionReplay
-	outcomes        map[domain.InvocationID]domain.ExecutionOutcome
-	rejections      map[domain.InvocationID]domain.ExportRejection
-	rejectErr       error
-	outcomeErr      error
-	lookupErr       error
-	exportLookupErr error
-	afterOutcome    func()
+	mu                   sync.Mutex
+	records              map[domain.InvocationID]domain.ExecutionExport
+	importStarts         map[domain.InvocationID]domain.CurrentImportStart
+	launchPrompts        map[domain.InvocationID]domain.LaunchPromptBinding
+	replays              map[domain.InvocationID]ExecutionReplay
+	outcomes             map[domain.InvocationID]domain.ExecutionOutcome
+	rejections           map[domain.InvocationID]domain.ExportRejection
+	rejectErr            error
+	outcomeErr           error
+	lookupErr            error
+	exportLookupErr      error
+	launchPromptErr      error
+	launchPromptLookupEr error
+	afterOutcome         func()
 }
 
 func newStubExports() *stubExports {
 	return &stubExports{
-		records:      map[domain.InvocationID]domain.ExecutionExport{},
-		importStarts: map[domain.InvocationID]domain.CurrentImportStart{},
-		replays:      map[domain.InvocationID]ExecutionReplay{},
-		outcomes:     map[domain.InvocationID]domain.ExecutionOutcome{},
-		rejections:   map[domain.InvocationID]domain.ExportRejection{},
+		records:       map[domain.InvocationID]domain.ExecutionExport{},
+		importStarts:  map[domain.InvocationID]domain.CurrentImportStart{},
+		launchPrompts: map[domain.InvocationID]domain.LaunchPromptBinding{},
+		replays:       map[domain.InvocationID]ExecutionReplay{},
+		outcomes:      map[domain.InvocationID]domain.ExecutionOutcome{},
+		rejections:    map[domain.InvocationID]domain.ExportRejection{},
 	}
 }
 
@@ -584,6 +588,48 @@ func (e *stubExports) LookupCurrentImportStart(
 	}
 	start, ok := e.importStarts[id]
 	return start, ok, nil
+}
+
+func (e *stubExports) RecordLaunchPromptBinding(
+	_ context.Context, binding domain.LaunchPromptBinding,
+) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.launchPromptErr != nil {
+		return e.launchPromptErr
+	}
+	if stored, ok := e.launchPrompts[binding.InvocationID]; ok {
+		if stored.PromptDigest == binding.PromptDigest {
+			return nil
+		}
+		return domain.ErrImmutableTransition
+	}
+	e.launchPrompts[binding.InvocationID] = binding
+	return nil
+}
+
+func (e *stubExports) ReplaceLaunchPromptBinding(
+	_ context.Context, binding domain.LaunchPromptBinding,
+) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.launchPromptErr != nil {
+		return e.launchPromptErr
+	}
+	e.launchPrompts[binding.InvocationID] = binding
+	return nil
+}
+
+func (e *stubExports) LookupLaunchPromptBinding(
+	_ context.Context, id domain.InvocationID,
+) (domain.LaunchPromptBinding, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.launchPromptLookupEr != nil {
+		return domain.LaunchPromptBinding{}, false, e.launchPromptLookupEr
+	}
+	binding, ok := e.launchPrompts[id]
+	return binding, ok, nil
 }
 
 func (e *stubExports) RecordExecutionOutcome(
@@ -1035,7 +1081,7 @@ func newTestDriver(t *testing.T, gate *stubGate, exports *stubExports) *Driver {
 		Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 		ExportRoot: filepath.Clean(os.TempDir()),
 		Gate:       gate, WardLauncher: gate, Seeder: stubSeeder{}, Exports: exports,
-		ImportStarts: exports, Outcomes: exports,
+		ImportStarts: exports, LaunchPrompts: exports, Outcomes: exports,
 		Authority: stubAuthority{},
 		Artifacts: newStubArtifacts(),
 		Now:       func() time.Time { return fixedNow },
@@ -1105,7 +1151,7 @@ func newPreparingTestDriver(t *testing.T) *Driver {
 		Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 		ExportRoot: filepath.Clean(os.TempDir()),
 		Gate:       gate, WardLauncher: gate, Seeder: stubSeeder{},
-		Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
+		Exports: newStubExports(), ImportStarts: newStubExports(), LaunchPrompts: newStubExports(), Outcomes: newStubExports(),
 		Authority:   stubAuthority{},
 		Artifacts:   newStubArtifacts(),
 		Now:         func() time.Time { return fixedNow },
@@ -1199,7 +1245,7 @@ func TestNewRejectsUnapprovedPreparation(t *testing.T) {
 			Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 			ExportRoot: filepath.Clean(os.TempDir()),
 			Gate:       &stubGate{}, Seeder: stubSeeder{},
-			Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
+			Exports: newStubExports(), ImportStarts: newStubExports(), LaunchPrompts: newStubExports(), Outcomes: newStubExports(),
 			Authority: stubAuthority{},
 			Artifacts: newStubArtifacts(),
 			Now:       func() time.Time { return fixedNow },
@@ -1242,7 +1288,7 @@ func TestNewRejectsUnapprovedCredentialMountPolicy(t *testing.T) {
 			Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 			ExportRoot: filepath.Clean(os.TempDir()),
 			Gate:       &stubGate{}, Seeder: stubSeeder{},
-			Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
+			Exports: newStubExports(), ImportStarts: newStubExports(), LaunchPrompts: newStubExports(), Outcomes: newStubExports(),
 			Authority: stubAuthority{}, Artifacts: newStubArtifacts(),
 			Now: func() time.Time { return fixedNow },
 		}
@@ -1282,7 +1328,7 @@ func TestNewRefusesAnIncompleteComposition(t *testing.T) {
 			Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 			ExportRoot: filepath.Clean(os.TempDir()),
 			Gate:       &stubGate{}, Seeder: stubSeeder{},
-			Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
+			Exports: newStubExports(), ImportStarts: newStubExports(), LaunchPrompts: newStubExports(), Outcomes: newStubExports(),
 			Authority: stubAuthority{}, Artifacts: newStubArtifacts(),
 			Now: func() time.Time { return fixedNow },
 		}
@@ -1296,6 +1342,7 @@ func TestNewRefusesAnIncompleteComposition(t *testing.T) {
 		{"nil seeder", func(c *Config) { c.Seeder = nil }},
 		{"nil export recorder", func(c *Config) { c.Exports = nil }},
 		{"nil import-start recorder", func(c *Config) { c.ImportStarts = nil }},
+		{"nil launch-prompt recorder", func(c *Config) { c.LaunchPrompts = nil }},
 		{"nil outcome recorder", func(c *Config) { c.Outcomes = nil }},
 		{"nil admission authority", func(c *Config) { c.Authority = nil }},
 		{"nil artifact store", func(c *Config) { c.Artifacts = nil }},
@@ -1350,6 +1397,7 @@ func TestNewOrdersProviderValidationWithExistingConfigChecks(t *testing.T) {
 			Seeder:              stubSeeder{},
 			Exports:             newStubExports(),
 			ImportStarts:        newStubExports(),
+			LaunchPrompts:       newStubExports(),
 			Outcomes:            newStubExports(),
 			Authority:           stubAuthority{},
 			Artifacts:           newStubArtifacts(),
@@ -1380,7 +1428,7 @@ func TestWorkspaceSeedFetchesAMaterializedWorktree(t *testing.T) {
 		Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 		ExportRoot: filepath.Clean(os.TempDir()),
 		Gate:       &stubGate{}, Seeder: seeder,
-		Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
+		Exports: newStubExports(), ImportStarts: newStubExports(), LaunchPrompts: newStubExports(), Outcomes: newStubExports(),
 		Authority: stubAuthority{},
 		Artifacts: newStubArtifacts(),
 		Now:       func() time.Time { return fixedNow },

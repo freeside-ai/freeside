@@ -41,6 +41,31 @@ func (k RestartBlockerKind) valid() bool {
 	}
 }
 
+type KeepCordonedLaunches string
+
+const (
+	KeepCordonedNone       KeepCordonedLaunches = "none"
+	KeepCordonedDaemonHost KeepCordonedLaunches = "daemon_host"
+	KeepCordonedAllHosts   KeepCordonedLaunches = "all_hosts"
+)
+
+var AllKeepCordonedLaunches = []KeepCordonedLaunches{
+	KeepCordonedNone,
+	KeepCordonedDaemonHost,
+	KeepCordonedAllHosts,
+}
+
+func (k KeepCordonedLaunches) valid() bool {
+	switch k {
+	case KeepCordonedNone, KeepCordonedDaemonHost, KeepCordonedAllHosts:
+		return true
+	default:
+		return false
+	}
+}
+
+func (k KeepCordonedLaunches) Valid() bool { return k.valid() }
+
 type RestartBlocker struct {
 	Kind  RestartBlockerKind `json:"kind"`
 	Count int                `json:"count"`

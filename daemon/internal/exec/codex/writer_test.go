@@ -690,6 +690,7 @@ func (f *codexStageFixture) build(t *testing.T) {
 		Seeder:         localGitSeeder{repo: f.repoDir},
 		Exports:        f.records,
 		ImportStarts:   f.records,
+		LaunchPrompts:  f.records,
 		Outcomes:       f.records,
 		Authority:      codexStubAuthority{},
 		Artifacts:      f.artifacts,
@@ -1102,19 +1103,21 @@ func (s stubBlobSource) OpenContext(_ context.Context, d domain.Digest) (io.Read
 }
 
 type stubStageRecords struct {
-	mu         sync.Mutex
-	exports    map[domain.InvocationID]domain.ExecutionExport
-	starts     map[domain.InvocationID]domain.CurrentImportStart
-	outcomes   map[domain.InvocationID]domain.ExecutionOutcome
-	rejections map[domain.InvocationID]domain.ExportRejection
+	mu            sync.Mutex
+	exports       map[domain.InvocationID]domain.ExecutionExport
+	starts        map[domain.InvocationID]domain.CurrentImportStart
+	launchPrompts map[domain.InvocationID]domain.LaunchPromptBinding
+	outcomes      map[domain.InvocationID]domain.ExecutionOutcome
+	rejections    map[domain.InvocationID]domain.ExportRejection
 }
 
 func newStubStageRecords() *stubStageRecords {
 	return &stubStageRecords{
-		exports:    map[domain.InvocationID]domain.ExecutionExport{},
-		starts:     map[domain.InvocationID]domain.CurrentImportStart{},
-		outcomes:   map[domain.InvocationID]domain.ExecutionOutcome{},
-		rejections: map[domain.InvocationID]domain.ExportRejection{},
+		exports:       map[domain.InvocationID]domain.ExecutionExport{},
+		starts:        map[domain.InvocationID]domain.CurrentImportStart{},
+		launchPrompts: map[domain.InvocationID]domain.LaunchPromptBinding{},
+		outcomes:      map[domain.InvocationID]domain.ExecutionOutcome{},
+		rejections:    map[domain.InvocationID]domain.ExportRejection{},
 	}
 }
 
@@ -1148,6 +1151,30 @@ func (r *stubStageRecords) LookupCurrentImportStart(_ context.Context, id domain
 	defer r.mu.Unlock()
 	s, ok := r.starts[id]
 	return s, ok, nil
+}
+
+func (r *stubStageRecords) RecordLaunchPromptBinding(_ context.Context, binding domain.LaunchPromptBinding) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if stored, ok := r.launchPrompts[binding.InvocationID]; ok && stored.PromptDigest != binding.PromptDigest {
+		return domain.ErrImmutableTransition
+	}
+	r.launchPrompts[binding.InvocationID] = binding
+	return nil
+}
+
+func (r *stubStageRecords) ReplaceLaunchPromptBinding(_ context.Context, binding domain.LaunchPromptBinding) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.launchPrompts[binding.InvocationID] = binding
+	return nil
+}
+
+func (r *stubStageRecords) LookupLaunchPromptBinding(_ context.Context, id domain.InvocationID) (domain.LaunchPromptBinding, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.launchPrompts[id]
+	return b, ok, nil
 }
 
 func (r *stubStageRecords) RecordExecutionOutcome(_ context.Context, outcome domain.ExecutionOutcome) error {

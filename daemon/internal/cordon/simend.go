@@ -74,7 +74,7 @@ func (b *Backend) DeviceHold(ctx context.Context, runID string) (*DeviceHold, er
 		return nil, err
 	}
 	hold := DeviceHold{Reason: rec.Reason, Devices: rec.Devices}
-	if rec.Version != holdVersion || rec.RunID != runID || !hold.Valid() {
+	if _, ok := acceptsRecordVersion(simulatorHoldFormatName, rec.Version); !ok || rec.RunID != runID || !hold.Valid() {
 		return nil, fmt.Errorf("cordon: the device hold is not %s's", runID)
 	}
 	return &hold, nil
@@ -208,8 +208,10 @@ func (d *deviceEnd) recorded() (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if err == nil && (end.Version != simulatorEndVersion || end.RunID != d.runID) {
-		err = fmt.Errorf("cordon: the device end is not %s's", d.runID)
+	if err == nil {
+		if _, ok := acceptsRecordVersion(simulatorEndFormatName, end.Version); !ok || end.RunID != d.runID {
+			err = fmt.Errorf("cordon: the device end is not %s's", d.runID)
+		}
 	}
 	return err == nil, err
 }
@@ -270,7 +272,7 @@ func (d *deviceEnd) deviceRecord(id string) (deviceRecord, error) {
 	if err := readRecordUpTo(filepath.Join(d.l.simulator, id+".json"), &rec, maxSimulatorRecordBytes); err != nil {
 		return deviceRecord{}, err
 	}
-	if rec.Version != deviceRecordVersion || rec.RunID != d.runID || rec.Device != id {
+	if _, ok := acceptsRecordVersion(simulatorDeviceFormatName, rec.Version); !ok || rec.RunID != d.runID || rec.Device != id {
 		return deviceRecord{}, fmt.Errorf("cordon: the record of device %s is not %s's", id, d.runID)
 	}
 	return rec, nil
@@ -401,7 +403,7 @@ func readHeld(l layout, runID string) (*endRecord, error) {
 		}
 		return nil, err
 	}
-	if rec.Version != endRecordVersion || rec.RunID != runID || !rec.EndedBy.valid() {
+	if !validateEndRecord(rec, runID) {
 		return nil, fmt.Errorf("cordon: the held end is not %s's", runID)
 	}
 	return &rec, nil

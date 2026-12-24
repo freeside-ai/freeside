@@ -981,11 +981,11 @@ lifts a pause.
 [handover-updates note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md)).
 An update drains the daemon before it replaces the build: the daemon keeps
 accepting submissions and starts no new launch. Handover is the default local
-update model (revision 180, revising revisions 116, 162, and 174; tracked in
-#5028 and #5029, not built yet; until they merge, the shipped build keeps only
-cordoned writer launches when both launcher build and stage intent format
-match and waits for all other work, as `daemon/README.md`, Drain For An
-Update, describes). Under handover, a local update hands eligible running cordoned writers and
+update model (revision 180, revising revisions 116, 162, and 174; writer
+handover and `/update-drain/status/v3` shipped in #5028; review handover and
+interruptible daemon-side work are tracked in #5029, not built yet, so until
+#5029 merges the shipped build waits for cordoned reviews and daemon-side work,
+as `daemon/README.md`, Drain For An Update, describes). Under handover, a local update hands eligible running cordoned writers and
 eligible cordoned reviews on the daemon's host over to the replacement build
 under their existing per-run supervisors whenever both builds can exchange the
 versioned records and controls those runs need, rather than waiting for them
@@ -3242,8 +3242,7 @@ run-end proof.
 Once a cordoned writer launch has actually started, collecting and replaying
 it through export, pending import, and commit authenticates the launch-time
 rendered prompt bound to that launch rather than re-rendering the prompt
-against the replacement build's template (revision 180; tracked in #5028, not
-built yet, so today's build still re-renders the prompt on read). A template
+against the replacement build's template (revision 180; shipped in #5028). A template
 wording edit alone cannot quarantine or invalidate a started writer across a
 build change, while a changed or unauthenticated launch-time prompt still
 fails closed. An unstarted attempt or fresh relaunch still passes current

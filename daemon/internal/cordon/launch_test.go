@@ -273,7 +273,7 @@ func fakeBackend(t *testing.T, cfg Config, l *fakeLauncher) *Backend {
 	return b
 }
 
-const fixtureToken = "sk-ant-" + "oat01-cordon-fixture-0123456789abcdefghijklmnopqrstuvwxyz"
+var fixtureToken = strings.Join([]string{"sk", "ant", "oat01", "cordon", "fixture", "0123456789abcdefghijklmnopqrstuvwxyz"}, "-")
 
 func request(id string) LaunchRequest {
 	token, err := runnerio.NewSetupToken([]byte(fixtureToken))

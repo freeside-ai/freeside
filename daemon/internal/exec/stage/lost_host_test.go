@@ -50,7 +50,7 @@ func (f *lostHostFixture) restart(t *testing.T) {
 		ErrorPrefix: "test driver", DisplayName: "Test",
 		Provider: f.provider, CredentialMount: testCredentialMountPolicy, Lifetime: context.Background(),
 		Dir: f.dir, SeedRoot: f.seedRoot, ExportRoot: f.exportRoot,
-		Gate: f.Driver.gate, Seeder: f.seeder, Exports: f.exports, ImportStarts: f.exports, Outcomes: f.exports,
+		Gate: f.Driver.gate, Seeder: f.seeder, Exports: f.exports, ImportStarts: f.exports, LaunchPrompts: f.exports, Outcomes: f.exports,
 		CordonRunsRoot: f.cordonRunsRoot, HostLost: f.hostLost,
 		Authority: stubAuthority{startErr: domain.ErrAdmissionConfigurationMismatch},
 		Artifacts: newStubArtifacts(), Now: f.now,

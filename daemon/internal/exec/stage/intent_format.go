@@ -1,3 +1,10 @@
 package stage
 
-const IntentFormat = "sha256:6b16edf126aba04a83e7ef3814ce6f2ca29a18ca5aa86809ff26de1332cabe42"
+const (
+	IntentFormatName    = "freeside.stage.intent"
+	IntentFormatWrite   = 2
+	IntentFormatReadMin = 1
+	IntentFormatReadMax = 2
+)
+
+const IntentFormat = "sha256:5b16a9104a87e5dd5ceaa31a95480caf48be7ef0185ca1c6c86a69068cdb49a4"

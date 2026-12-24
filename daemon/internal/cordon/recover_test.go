@@ -137,7 +137,7 @@ func TestRecoverFinishesEveryInterruptedState(t *testing.T) {
 			if err := os.Remove(l.ended); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeEndRecord(l, endRecord{RunID: id, EndedBy: EndedByStalled, ExitCode: -1}); err != nil {
+			if err := writeEndRecord(l, endRecord{RunID: id, Kind: kindWriter, EndedBy: EndedByStalled, ExitCode: -1}); err != nil {
 				t.Fatal(err)
 			}
 			return nil

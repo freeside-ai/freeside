@@ -17,15 +17,15 @@ func (b *Backend) ReadLiveTranscript(ctx context.Context, runID string, offset i
 	if err != nil {
 		return nil, err
 	}
-	kind, err := readRequestKind(l, runID)
+	meta, err := readLaunchMeta(l, runID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if kind != kindWriter {
-		return nil, fmt.Errorf("cordon: %s is a %s launch, not a writer's", runID, kind)
+	if meta.Kind != kindWriter {
+		return nil, fmt.Errorf("cordon: %s is a %s launch, not a writer's", runID, meta.Kind)
 	}
 	f, err := os.OpenFile(l.transcript, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {

@@ -104,7 +104,7 @@ func startedWithoutSession(
 			Gate: gate, Seeder: refusalHoldSeeder{},
 			Cordons:        map[domain.ExecutionHostID]stage.CordonGate{domain.DaemonHostID: refusalHoldCordon{gate: gate}},
 			CordonRunsRoot: filepath.Join(root, "runs"),
-			Exports:        refusalHoldRecords{}, ImportStarts: refusalHoldRecords{}, Outcomes: refusalHoldRecords{},
+			Exports:        refusalHoldRecords{}, ImportStarts: refusalHoldRecords{}, LaunchPrompts: refusalHoldRecords{}, Outcomes: refusalHoldRecords{},
 			Authority: authority, Artifacts: struct{ stage.Artifacts }{}, Volumes: refusalHoldVolumes{},
 			Now: time.Now,
 		})
@@ -305,7 +305,22 @@ func (refusalHoldVolumes) AuthStoreVolume(context.Context, domain.AuthIdentityID
 type refusalHoldRecords struct {
 	stage.ExportRecorder
 	stage.ImportStartRecorder
+	stage.LaunchPromptRecorder
 	stage.OutcomeRecorder
+}
+
+func (refusalHoldRecords) RecordLaunchPromptBinding(context.Context, domain.LaunchPromptBinding) error {
+	return nil
+}
+
+func (refusalHoldRecords) ReplaceLaunchPromptBinding(context.Context, domain.LaunchPromptBinding) error {
+	return nil
+}
+
+func (refusalHoldRecords) LookupLaunchPromptBinding(
+	context.Context, domain.InvocationID,
+) (domain.LaunchPromptBinding, bool, error) {
+	return domain.LaunchPromptBinding{}, false, nil
 }
 
 func (refusalHoldRecords) LookupExecutionExport(

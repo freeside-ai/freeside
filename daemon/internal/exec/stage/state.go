@@ -33,6 +33,7 @@ const (
 )
 
 type intent struct {
+	FormatVersion  int                         `json:"format_version,omitempty"`
 	InvocationID   domain.InvocationID         `json:"invocation_id"`
 	RunID          string                      `json:"run_id"`
 	Harness        domain.HarnessClientKind    `json:"harness,omitempty"`
@@ -123,6 +124,9 @@ func providerHandoffInputFrom(in intent) ProviderHandoffInput {
 
 func (i intent) validate() error {
 	switch {
+	case i.FormatVersion != 0 && (i.FormatVersion < IntentFormatReadMin || i.FormatVersion > IntentFormatReadMax):
+		return fmt.Errorf("driver intent format_version %d is outside supported range [%d, %d]",
+			i.FormatVersion, IntentFormatReadMin, IntentFormatReadMax)
 	case !i.PromptDelivery.valid():
 		return fmt.Errorf("driver intent has invalid prompt delivery %q", i.PromptDelivery)
 	case i.InvocationID == "":
@@ -320,11 +324,7 @@ func (d *Driver) loadIntentRegatedForRunID(
 	if err != nil {
 		return intent{}, err
 	}
-	if applyCurrentPolicy {
-		err = d.regate(ctx, in, false)
-	} else {
-		err = d.regateAdmission(ctx, in)
-	}
+	in, err = d.regateWithCurrentPolicy(ctx, in, false, applyCurrentPolicy)
 	if err != nil {
 		return intent{}, err
 	}
@@ -440,12 +440,39 @@ func decodeIntent(body []byte) (intent, error) {
 	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return intent{}, err
 	}
+	var header struct {
+		FormatVersion json.RawMessage `json:"format_version"`
+	}
+	if err := strictjson.DecodeAllowingUnknownFields(body, &header, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
+		if errors.Is(err, strictjson.ErrTrailingData) {
+			return intent{}, errors.New("trailing JSON value")
+		}
+		return intent{}, err
+	}
+	version := 1
+	if len(header.FormatVersion) > 0 {
+		var parsed *int
+		if err := strictjson.Decode(header.FormatVersion, &parsed, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
+			return intent{}, fmt.Errorf("driver intent format_version: %w", err)
+		}
+		if parsed == nil {
+			return intent{}, errors.New("driver intent format_version must not be null")
+		}
+		version = *parsed
+	}
+	if version < IntentFormatReadMin || version > IntentFormatReadMax {
+		return intent{}, fmt.Errorf("driver intent format_version %d is outside supported range [%d, %d]",
+			version, IntentFormatReadMin, IntentFormatReadMax)
+	}
 	var in intent
 	if err := strictjson.Decode(body, &in, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
 		if errors.Is(err, strictjson.ErrTrailingData) {
 			return intent{}, errors.New("trailing JSON value")
 		}
 		return intent{}, err
+	}
+	if in.FormatVersion == 0 {
+		in.FormatVersion = version
 	}
 	in.Spec = withStoredIntentClass(in.Spec)
 	if err := in.validate(); err != nil {
@@ -455,11 +482,13 @@ func decodeIntent(body []byte) (intent, error) {
 }
 
 func (d *Driver) regate(ctx context.Context, i intent, forceCurrent bool) error {
-	return d.regateWithCurrentPolicy(ctx, i, forceCurrent, true)
+	_, err := d.regateWithCurrentPolicy(ctx, i, forceCurrent, true)
+	return err
 }
 
 func (d *Driver) regateAdmission(ctx context.Context, i intent) error {
-	return d.regateWithCurrentPolicy(ctx, i, false, false)
+	_, err := d.regateWithCurrentPolicy(ctx, i, false, false)
+	return err
 }
 
 func (d *Driver) providerFor(
@@ -513,71 +542,71 @@ func (d *Driver) providerDisplayName(in intent) string {
 
 func (d *Driver) regateWithCurrentPolicy(
 	ctx context.Context, i intent, forceCurrent, applyCurrentPolicy bool,
-) error {
+) (intent, error) {
 	runID, err := d.validatedProviderRunID(i.InvocationID)
 	if err != nil {
-		return err
+		return intent{}, err
 	}
 	port, err := d.portOf(i.Spec)
 	if err != nil {
-		return fmt.Errorf("intent %s: %w", i.InvocationID, err)
+		return intent{}, fmt.Errorf("intent %s: %w", i.InvocationID, err)
 	}
 	if err := i.Spec.Base.Validate(); err != nil {
-		return fmt.Errorf("intent %s base: %w", i.InvocationID, err)
+		return intent{}, fmt.Errorf("intent %s base: %w", i.InvocationID, err)
 	}
 	if err := d.authority.AuthenticateAdmission(ctx, i.InvocationID, i.Spec); err != nil {
-		return fmt.Errorf("authenticate intent %s: %w", i.InvocationID, err)
+		return intent{}, fmt.Errorf("authenticate intent %s: %w", i.InvocationID, err)
 	}
 	provider, admittedHarness, err := d.providerFor(ctx, i.InvocationID, i.Spec)
 	if err != nil {
-		return fmt.Errorf("intent %s: %w", i.InvocationID, err)
+		return intent{}, fmt.Errorf("intent %s: %w", i.InvocationID, err)
 	}
 	intentHarness := i.Harness
 	if intentHarness == "" {
 		intentHarness = domain.HarnessClientClaudeCode
 	}
 	if intentHarness != admittedHarness {
-		return fmt.Errorf("%w: intent %s names harness %q, admission names %q",
+		return intent{}, fmt.Errorf("%w: intent %s names harness %q, admission names %q",
 			ErrUnsupportedStart, i.InvocationID, intentHarness, admittedHarness)
 	}
 	switch {
 	case i.RunID != runID || provider.RunID(i.InvocationID) != runID:
-		return fmt.Errorf("%w: intent %s names run %q, derivation gives %q",
+		return intent{}, fmt.Errorf("%w: intent %s names run %q, derivation gives %q",
 			ErrUnsupportedStart, i.InvocationID, i.RunID, runID)
 	case i.Spec.CredentialMode != domain.CredentialSubscriptionContained:
-		return fmt.Errorf("%w: intent %s carries credential mode %q",
+		return intent{}, fmt.Errorf("%w: intent %s carries credential mode %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.CredentialMode)
 	case !port.fitsEgress(i.Spec.EgressProfile):
-		return fmt.Errorf("%w: intent %s carries egress profile %q",
+		return intent{}, fmt.Errorf("%w: intent %s carries egress profile %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.EgressProfile)
 	case i.Spec.AuthIdentityID == "":
-		return fmt.Errorf("%w: intent %s names no auth identity",
+		return intent{}, fmt.Errorf("%w: intent %s names no auth identity",
 			ErrUnsupportedStart, i.InvocationID)
 	case i.Spec.Workspace != provider.Workspace(i.InvocationID):
-		return fmt.Errorf("%w: intent %s names workspace %q, derivation gives %q",
+		return intent{}, fmt.Errorf("%w: intent %s names workspace %q, derivation gives %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.Workspace, provider.Workspace(i.InvocationID))
 	case i.Seed != filepath.Join(d.seedRoot, runID):
-		return fmt.Errorf("%w: intent %s names seed %q, derivation gives %q",
+		return intent{}, fmt.Errorf("%w: intent %s names seed %q, derivation gives %q",
 			ErrUnsupportedStart, i.InvocationID, i.Seed,
 			filepath.Join(d.seedRoot, runID))
 	}
 	if i.Export != nil {
 		if err := d.authenticateReleasedExport(ctx, i, i.Export.Dir); err != nil {
-			return classifyReleasedExportAuthentication(err)
+			return intent{}, classifyReleasedExportAuthentication(err)
 		}
 	}
 	if i.Spec.StageInputs == nil {
-		return fmt.Errorf("%w: intent %s carries no stage-input snapshot",
+		return intent{}, fmt.Errorf("%w: intent %s carries no stage-input snapshot",
 			ErrUnsupportedStart, i.InvocationID)
 	}
 	snapshot := i.Spec.StageInputs
 	if err := snapshot.Validate(); err != nil {
-		return fmt.Errorf("intent %s stage inputs: %w", i.InvocationID, err)
+		return intent{}, fmt.Errorf("intent %s stage inputs: %w", i.InvocationID, err)
 	}
 	if snapshot.InputDigest != i.Spec.InputDigest ||
 		snapshot.SpecificationDigest != i.Spec.SpecDigest ||
 		snapshot.PolicyDigest != i.Spec.PolicyDigest {
-		return fmt.Errorf("intent %s stage inputs disagree with start spec: %w",
+		return intent{}, fmt.Errorf("intent %s stage inputs disagree with start spec: %w",
 			i.InvocationID, domain.ErrParentKeyMismatch)
 	}
 	checks := []struct {
@@ -593,141 +622,167 @@ func (d *Driver) regateWithCurrentPolicy(
 		sum := sha256.Sum256(check.body)
 		got := domain.Digest(contentaddr.Format(sum[:]))
 		if got != check.digest {
-			return fmt.Errorf("%w: intent %s %s hashes to %s, admission names %s",
+			return intent{}, fmt.Errorf("%w: intent %s %s hashes to %s, admission names %s",
 				ErrUnsupportedStart, i.InvocationID, check.name, got, check.digest)
 		}
 	}
 	if !i.Inputs.PriorArtifactsPersisted {
-		return fmt.Errorf("%w: intent %s does not carry its prior artifact bodies",
+		return intent{}, fmt.Errorf("%w: intent %s does not carry its prior artifact bodies",
 			ErrUnsupportedStart, i.InvocationID)
 	}
 	if len(i.Inputs.PriorArtifacts) != len(snapshot.PriorArtifactDigests) {
-		return fmt.Errorf("%w: intent %s materialized %d prior artifacts, admission names %d",
+		return intent{}, fmt.Errorf("%w: intent %s materialized %d prior artifacts, admission names %d",
 			ErrUnsupportedStart, i.InvocationID, len(i.Inputs.PriorArtifacts), len(snapshot.PriorArtifactDigests))
 	}
 	for index, body := range i.Inputs.PriorArtifacts {
 		sum := sha256.Sum256(body)
 		got := domain.Digest(contentaddr.Format(sum[:]))
 		if got != snapshot.PriorArtifactDigests[index] {
-			return fmt.Errorf("%w: intent %s prior artifact %d hashes to %s, admission names %s",
+			return intent{}, fmt.Errorf("%w: intent %s prior artifact %d hashes to %s, admission names %s",
 				ErrUnsupportedStart, i.InvocationID, index, got, snapshot.PriorArtifactDigests[index])
 		}
 	}
 	vendor := snapshot.VendorInstructions
 	if vendor == nil || vendor.Vendor != i.Instructions.Vendor {
-		return fmt.Errorf("%w: intent %s vendor instructions disagree with admission",
+		return intent{}, fmt.Errorf("%w: intent %s vendor instructions disagree with admission",
 			ErrUnsupportedStart, i.InvocationID)
 	}
 	if vendor.Delivery != i.Instructions.Delivery {
-		return fmt.Errorf("%w: intent %s vendor-instruction delivery disagrees with admission",
+		return intent{}, fmt.Errorf("%w: intent %s vendor-instruction delivery disagrees with admission",
 			ErrUnsupportedStart, i.InvocationID)
 	}
 	switch {
 	case vendor.Digest == nil:
 		if i.Instructions.Present || i.Instructions.Digest != "" ||
 			len(i.Instructions.Body) != 0 {
-			return fmt.Errorf("%w: intent %s materialized absent vendor instructions",
+			return intent{}, fmt.Errorf("%w: intent %s materialized absent vendor instructions",
 				ErrUnsupportedStart, i.InvocationID)
 		}
 	case !i.Instructions.Present || i.Instructions.Digest != *vendor.Digest:
-		return fmt.Errorf("%w: intent %s vendor-instruction digest disagrees with admission",
+		return intent{}, fmt.Errorf("%w: intent %s vendor-instruction digest disagrees with admission",
 			ErrUnsupportedStart, i.InvocationID)
 	default:
 		sum := sha256.Sum256(i.Instructions.Body)
 		got := domain.Digest(contentaddr.Format(sum[:]))
 		if got != *vendor.Digest {
-			return fmt.Errorf("%w: intent %s vendor instructions hash to %s, admission names %s",
+			return intent{}, fmt.Errorf("%w: intent %s vendor instructions hash to %s, admission names %s",
 				ErrUnsupportedStart, i.InvocationID, got, *vendor.Digest)
 		}
 	}
 	if err := i.validateACPPairing(); err != nil {
-		return fmt.Errorf("%w: %w", ErrUnsupportedStart, err)
+		return intent{}, fmt.Errorf("%w: %w", ErrUnsupportedStart, err)
 	}
-	promptInputs := providerPromptInputsFrom(i.Inputs, i.Instructions, i.Spec)
-	promptInputs.Delivery = i.PromptDelivery
-	wantPrompt, promptErr := provider.RenderPrompt(promptInputs)
-	if promptErr != nil {
-		if i.Phase != phaseCommitted || i.Result == nil ||
-			i.Result.Status != exec.StatusFailed || i.Prompt != "" ||
-			i.Result.Summary != truncateFailureSummary(promptErr.Error()) {
-			return fmt.Errorf("%w: intent %s does not carry the authenticated refusal",
+	promptBound := false
+	if i.Phase != phaseSeeding {
+		binding, found, err := d.launchPrompts.LookupLaunchPromptBinding(ctx, i.InvocationID)
+		if err != nil {
+			return intent{}, fmt.Errorf("%w: lookup launch prompt binding %s: %w",
+				ErrRecoveryRetryable, i.InvocationID, err)
+		}
+		if found {
+			if err := binding.Validate(); err != nil || binding.InvocationID != i.InvocationID {
+				return intent{}, fmt.Errorf("%w: launch prompt binding %s is invalid",
+					ErrUnsupportedStart, i.InvocationID)
+			}
+			if promptDigest(i.Prompt) != binding.PromptDigest {
+				return intent{}, fmt.Errorf("%w: intent %s prompt disagrees with launch prompt binding",
+					ErrUnsupportedStart, i.InvocationID)
+			}
+			promptBound = true
+		}
+	}
+	if !promptBound {
+		promptInputs := providerPromptInputsFrom(i.Inputs, i.Instructions, i.Spec)
+		promptInputs.Delivery = i.PromptDelivery
+		wantPrompt, promptErr := provider.RenderPrompt(promptInputs)
+		if promptErr != nil {
+			if i.Phase != phaseCommitted || i.Result == nil ||
+				i.Result.Status != exec.StatusFailed || i.Prompt != "" ||
+				i.Result.Summary != truncateFailureSummary(promptErr.Error()) {
+				return intent{}, fmt.Errorf("%w: intent %s does not carry the authenticated refusal",
+					ErrUnsupportedStart, i.InvocationID)
+			}
+			if forceCurrent {
+				return i, nil
+			}
+			if err := d.authenticateOutcome(ctx, i, *i.Result); err != nil {
+				return intent{}, err
+			}
+			return i, nil
+		}
+		if i.Phase == phaseSeeding {
+			i.Prompt = wantPrompt
+		} else if i.Prompt != wantPrompt {
+			return intent{}, fmt.Errorf("%w: intent %s prompt disagrees with admitted inputs",
 				ErrUnsupportedStart, i.InvocationID)
 		}
-		if forceCurrent {
-			return nil
-		}
-		return d.authenticateOutcome(ctx, i, *i.Result)
-	}
-	if i.Prompt != wantPrompt {
-		return fmt.Errorf("%w: intent %s prompt disagrees with admitted inputs",
-			ErrUnsupportedStart, i.InvocationID)
 	}
 	requireCurrent := forceCurrent && applyCurrentPolicy
 	switch i.Phase {
 	case phaseCommitted:
 		record, found, err := d.exports.LookupExecutionExportRecord(ctx, i.InvocationID)
 		if err != nil {
-			return fmt.Errorf("authenticate committed result %s: %w", i.InvocationID, err)
+			return intent{}, fmt.Errorf("authenticate committed result %s: %w", i.InvocationID, err)
 		}
 		if i.Result.Status == exec.StatusCompleted {
 			if !found || i.Export == nil {
-				return fmt.Errorf("%w: completed intent %s has no durable export",
+				return intent{}, fmt.Errorf("%w: completed intent %s has no durable export",
 					ErrUnsupportedStart, i.InvocationID)
 			}
 			artifacts, err := d.validateReleasedExportRecord(
 				i, i.Export.outcome(), record,
 			)
 			if err != nil {
-				return err
+				return intent{}, err
 			}
 			if i.Result.HeadSHA != record.HeadSHA ||
 				!slices.Equal(i.Result.Artifacts, artifacts) {
-				return fmt.Errorf("%w: completed intent %s disagrees with durable export",
+				return intent{}, fmt.Errorf("%w: completed intent %s disagrees with durable export",
 					ErrUnsupportedStart, i.InvocationID)
 			}
 		} else {
 			if found {
-				return fmt.Errorf("%w: non-completed intent %s has a durable export",
+				return intent{}, fmt.Errorf("%w: non-completed intent %s has a durable export",
 					ErrUnsupportedStart, i.InvocationID)
 			}
 			if err := d.authenticateOutcome(ctx, i, *i.Result); err != nil {
-				return err
+				return intent{}, err
 			}
 		}
 	case phaseLost:
 		_, found, err := d.exports.LookupExecutionExportRecord(ctx, i.InvocationID)
 		if err != nil {
-			return fmt.Errorf("authenticate lost result %s: %w", i.InvocationID, err)
+			return intent{}, fmt.Errorf("authenticate lost result %s: %w", i.InvocationID, err)
 		}
 		if found {
-			return fmt.Errorf("%w: lost intent %s has a durable export",
+			return intent{}, fmt.Errorf("%w: lost intent %s has a durable export",
 				ErrUnsupportedStart, i.InvocationID)
 		}
 		if err := d.authenticateLost(ctx, i); err != nil {
-			return err
+			return intent{}, err
 		}
 	case phaseExported, phaseImportPending:
 		requireCurrent = false
 		record, found, err := d.exports.LookupExecutionExportRecord(ctx, i.InvocationID)
 		if err != nil {
-			return fmt.Errorf("%w: authenticate exported result %s: %w",
+			return intent{}, fmt.Errorf("%w: authenticate exported result %s: %w",
 				ErrRecoveryRetryable, i.InvocationID, err)
 		}
 		if found {
 			if _, err := d.validateReleasedExportRecord(
 				i, i.Export.outcome(), record,
 			); err != nil {
-				return fmt.Errorf("%w: %w", errExportAuthorityConflict, err)
+				return intent{}, fmt.Errorf("%w: %w", errExportAuthorityConflict, err)
 			}
 		} else {
 			current, err := d.currentImportStarted(ctx, i)
 			if err != nil {
-				return fmt.Errorf("%w: authenticate current import start %s: %w",
+				return intent{}, fmt.Errorf("%w: authenticate current import start %s: %w",
 					ErrRecoveryRetryable, i.InvocationID, err)
 			}
 			if current && applyCurrentPolicy {
 				if err := d.authority.AuthenticateImport(ctx, i.InvocationID, i.Spec); err != nil {
-					return currentAuthorityFailure(
+					return intent{}, currentAuthorityFailure(
 						fmt.Errorf("authenticate current import %s: %w", i.InvocationID, err))
 				}
 			}
@@ -741,11 +796,11 @@ func (d *Driver) regateWithCurrentPolicy(
 			authenticate = d.authority.AuthenticateCollect
 		}
 		if err := authenticate(ctx, i.InvocationID, i.Spec); err != nil {
-			return currentAuthorityFailure(
+			return intent{}, currentAuthorityFailure(
 				fmt.Errorf("authenticate current intent %s: %w", i.InvocationID, err))
 		}
 	}
-	return nil
+	return i, nil
 }
 
 func currentAuthorityFailure(err error) error {
@@ -756,6 +811,7 @@ func currentAuthorityFailure(err error) error {
 }
 
 func (d *Driver) saveIntent(in intent) error {
+	in.FormatVersion = IntentFormatWrite
 	if err := in.validate(); err != nil {
 		return err
 	}
@@ -842,9 +898,11 @@ func (d *Driver) listIntent(ctx context.Context, entry os.DirEntry) (intent, *in
 	if err != nil {
 		return unauthenticated(err)
 	}
-	if err := d.regateAdmission(ctx, in); err != nil {
+	updated, err := d.regateWithCurrentPolicy(ctx, in, false, false)
+	if err != nil {
 		return unauthenticated(err)
 	}
+	in = updated
 	if restored {
 		if err := d.saveIntent(in); err != nil {
 			return unauthenticated(fmt.Errorf("%w: persist recovered outcome %s: %w",

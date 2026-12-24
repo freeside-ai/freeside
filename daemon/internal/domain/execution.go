@@ -943,6 +943,28 @@ func ValidateCurrentImportStartBinding(a ExecutionAdmission, x CurrentImportStar
 	return nil
 }
 
+type LaunchPromptBinding struct {
+	InvocationID InvocationID `json:"invocation_id"`
+	PromptDigest Digest       `json:"prompt_digest"`
+	BoundAt      time.Time    `json:"bound_at"`
+}
+
+func (b LaunchPromptBinding) Validate() error {
+	if b.InvocationID == "" {
+		return fmt.Errorf("launch prompt binding invocation_id: %w", ErrEmptyID)
+	}
+	if !contentaddr.Valid(string(b.PromptDigest)) {
+		return fmt.Errorf("launch prompt binding %s prompt_digest %q: %w", b.InvocationID, b.PromptDigest, ErrInvalidDigest)
+	}
+	if b.BoundAt.IsZero() {
+		return fmt.Errorf("launch prompt binding %s bound_at: %w", b.InvocationID, ErrMissingTimestamp)
+	}
+	if b.BoundAt.Location() != time.UTC {
+		return fmt.Errorf("launch prompt binding %s bound_at: %w", b.InvocationID, ErrTimestampNotUTC)
+	}
+	return nil
+}
+
 type ExecutionOutcomeStatus string
 
 const (

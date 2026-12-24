@@ -214,6 +214,15 @@ func (b *Backend) endLost(ctx context.Context, l layout, runID string, host host
 		}
 	}
 	end := endRecord{RunID: runID, EndedBy: EndedByLost, ExitCode: -1}
+	var hdr requestHeader
+	hdr, hdrErr := readRequestHeader(l, runID)
+	switch {
+	case hdrErr == nil:
+		end.Kind, end.Configuration = hdr.Kind, hdr.Configuration
+	case errors.Is(hdrErr, os.ErrNotExist) || errors.Is(hdrErr, errMalformedRecord):
+	default:
+		return endRecord{}, "", hdrErr
+	}
 	if host != nil {
 		held, err := b.endHeldDevices(ctx, l, runID)
 		if err != nil {
@@ -221,6 +230,12 @@ func (b *Backend) endLost(ctx context.Context, l layout, runID string, host host
 		}
 		if held != nil {
 			end, reason = *held, ""
+			if end.Kind == "" {
+				if hdr.Kind == "" {
+					return endRecord{}, "", fmt.Errorf("cordon: %s's held end needs its request kind: %w", runID, hdrErr)
+				}
+				end.Kind, end.Configuration = hdr.Kind, hdr.Configuration
+			}
 		}
 	}
 	err := writeEndRecord(l, end)

@@ -129,6 +129,12 @@ func decodeControlPayload[T any](body json.RawMessage) (T, error) {
 	return value, err
 }
 
+func decodeControlPayloadAllowingUnknownFields[T any](body json.RawMessage) (T, error) {
+	var value T
+	err := strictjson.DecodeAllowingUnknownFields(body, &value, strictjson.RejectInvalidUTF8, maxControlRequestBytes)
+	return value, err
+}
+
 type pairingControlSocket struct {
 	pairing       *pairingControl
 	repositoryIDs []int64
@@ -206,11 +212,11 @@ func (p *pairingControl) registerStartRoutes(mux *http.ServeMux, attention *sign
 		}
 		return attention.RestartReadiness(ctx)
 	})
-	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps())
+	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps(), binaryHandoverCapabilities())
 }
 
 func (p *pairingControl) registerUpdateReadinessRoutes(
-	mux *http.ServeMux, attention *signet.Service, running updateStamps,
+	mux *http.ServeMux, attention *signet.Service, running updateStamps, handover runningHandoverCapabilities,
 ) {
 	p.handle(mux, updateDrainReadinessRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
 		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
@@ -223,14 +229,25 @@ func (p *pairingControl) registerUpdateReadinessRoutes(
 		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, false)
+		return drainStatusInDaemon(ctx, attention, domain.KeepCordonedNone)
 	})
 	p.handle(mux, updateDrainStatusV2Route, func(ctx context.Context, body json.RawMessage) (any, error) {
 		target, err := decodeControlPayload[updateStamps](body)
 		if err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, running.collectableBy(target))
+		keep := domain.KeepCordonedNone
+		if running.collectableBy(target) {
+			keep = domain.KeepCordonedAllHosts
+		}
+		return drainStatusInDaemon(ctx, attention, keep)
+	})
+	p.handle(mux, updateDrainStatusV3Route, func(ctx context.Context, body json.RawMessage) (any, error) {
+		target, err := decodeControlPayloadAllowingUnknownFields[updateHandoverRequest](body)
+		if err != nil {
+			return nil, err
+		}
+		return drainStatusInDaemon(ctx, attention, handover.keepCordonedFor(target))
 	})
 }
 
@@ -359,7 +376,7 @@ func (p *pairingControl) registerControlRoutes(
 		}
 		return updateDrainInDaemon(ctx, updateDrain, cancelRootImplementations, attention, cfg.Action)
 	})
-	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps())
+	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps(), binaryHandoverCapabilities())
 	p.handle(mux, "/tasks/reattempt", func(ctx context.Context, body json.RawMessage) (any, error) {
 		cfg, err := decodeControlPayload[reattemptCommandConfig](body)
 		if err != nil {

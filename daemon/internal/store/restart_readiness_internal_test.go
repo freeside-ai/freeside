@@ -21,12 +21,12 @@ func TestRestartReadinessCountsHeldReviewSlot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	read := func(keepRunningCordoned bool) RestartReadinessReport {
+	read := func(keep domain.KeepCordonedLaunches) RestartReadinessReport {
 		t.Helper()
 		var report RestartReadinessReport
 		if err := st.Read(ctx, func(tx *ReadTx) error {
 			var err error
-			report, err = tx.RestartReadinessReport(ctx, slotAt.Add(time.Minute), nil, keepRunningCordoned)
+			report, err = tx.RestartReadinessReport(ctx, slotAt.Add(time.Minute), nil, keep)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -35,11 +35,11 @@ func TestRestartReadinessCountsHeldReviewSlot(t *testing.T) {
 	}
 	want := []domain.RestartBlocker{{Kind: domain.RestartBlockerReviewLaunch, Count: 1}}
 	wantDetails := []RestartBlockerDetail{InvocationBlocker(domain.RestartBlockerReviewLaunch, admission.InvocationID)}
-	for _, keep := range []bool{false, true} {
+	for _, keep := range domain.AllKeepCordonedLaunches {
 		got := read(keep)
 		if got.Readiness.Ready || !reflect.DeepEqual(got.Readiness.Blockers, want) ||
 			!reflect.DeepEqual(got.Details, wantDetails) || got.CordonedLaunchesKept != 0 {
-			t.Fatalf("readiness keeping cordoned launches %t = %+v, want not ready with blockers %+v", keep, got, wantDetails)
+			t.Fatalf("readiness keeping cordoned launches %q = %+v, want not ready with blockers %+v", keep, got, wantDetails)
 		}
 	}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
@@ -47,7 +47,7 @@ func TestRestartReadinessCountsHeldReviewSlot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(false); !got.Readiness.Ready {
+	if got := read(domain.KeepCordonedNone); !got.Readiness.Ready {
 		t.Fatalf("readiness after the review slot was released = %+v, want ready", got)
 	}
 }

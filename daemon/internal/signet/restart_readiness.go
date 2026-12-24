@@ -23,17 +23,17 @@ type UpdateDrainResponse struct {
 }
 
 func (s *Service) RestartReadiness(ctx context.Context) (RestartReadinessResponse, error) {
-	out, _, _, err := s.RestartReadinessReport(ctx, false)
+	out, _, _, err := s.RestartReadinessReport(ctx, domain.KeepCordonedNone)
 	return out, err
 }
 
 func (s *Service) UpdateRestartReadiness(ctx context.Context) (RestartReadinessResponse, int, error) {
-	out, _, kept, err := s.RestartReadinessReport(ctx, true)
+	out, _, kept, err := s.RestartReadinessReport(ctx, domain.KeepCordonedAllHosts)
 	return out, kept, err
 }
 
 func (s *Service) RestartReadinessReport(
-	ctx context.Context, keepRunningCordoned bool,
+	ctx context.Context, keep domain.KeepCordonedLaunches,
 ) (RestartReadinessResponse, []store.RestartBlockerDetail, int, error) {
 	var running []store.RestartBlockerDetail
 	if s.runningWork != nil {
@@ -42,7 +42,7 @@ func (s *Service) RestartReadinessReport(
 	var report store.RestartReadinessReport
 	if err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		report, err = tx.RestartReadinessReport(ctx, s.now().UTC(), running, keepRunningCordoned)
+		report, err = tx.RestartReadinessReport(ctx, s.now().UTC(), running, keep)
 		return err
 	}); err != nil {
 		return RestartReadinessResponse{}, nil, 0, fmt.Errorf("restart readiness: %w", err)

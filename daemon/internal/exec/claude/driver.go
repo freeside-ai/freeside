@@ -51,6 +51,7 @@ type Config struct {
 	Seeder        stage.Seeder
 	Exports       stage.ExportRecorder
 	ImportStarts  stage.ImportStartRecorder
+	LaunchPrompts stage.LaunchPromptRecorder
 	Outcomes      stage.OutcomeRecorder
 	Authority     stage.AdmissionAuthority
 	Artifacts     stage.Artifacts
@@ -95,6 +96,7 @@ func StageConfig(cfg Config) stage.Config {
 		Seeder:              cfg.Seeder,
 		Exports:             cfg.Exports,
 		ImportStarts:        cfg.ImportStarts,
+		LaunchPrompts:       cfg.LaunchPrompts,
 		Outcomes:            cfg.Outcomes,
 		Authority:           cfg.Authority,
 		Artifacts:           cfg.Artifacts,

@@ -330,7 +330,10 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/publication_authoring.go` (the evidence gate on
   authored prose).
 - **Import and handoff:** `internal/importer/`,
-  `internal/store/handoff_journal.go`, `internal/exportscan/` (the export
+  `internal/store/handoff_journal.go`,
+  `internal/store/execution_launch_prompt.go` (records and reads the
+  launch-time rendered-prompt digest that authenticates a started
+  cordoned writer's stored prompt across build updates), `internal/exportscan/` (the export
   credential scan that refuses a handoff), `internal/credentialpattern/`
   (the credential rules both the export scan and the importer apply),
   `internal/domain/handoff_check_failure.go` (screens a handoff check's

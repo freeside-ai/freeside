@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -93,7 +94,7 @@ func TestUpdateKeepsCordonedLaunchOnlyWhenBothStampsMatch(t *testing.T) {
 	}
 	daemon := func(running updateStamps) *controlClient {
 		mux := http.NewServeMux()
-		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(mux, attention, running)
+		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(mux, attention, running, runningHandoverCapabilities{})
 		return muxControlClient(mux, "/state/freeside.db", nil)
 	}
 	requireBlocked := func(t *testing.T, readiness updateReadinessResponse) {
@@ -118,10 +119,9 @@ func TestUpdateKeepsCordonedLaunchOnlyWhenBothStampsMatch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := drainStatusFromDaemon(t.Context(), daemon(tc.running), true, tc.target)
-			status, ok := got.(drainStatusResponse)
-			if err != nil || !ok {
-				t.Fatalf("status = %#v, %v; want the detailed status", got, err)
+			var status drainStatusResponse
+			if err := daemon(tc.running).call(t.Context(), updateDrainStatusV2Route, tc.target, &status); err != nil {
+				t.Fatalf("v2 call: %v", err)
 			}
 			if tc.wantKept {
 				if !status.Ready || status.CordonedLaunchesKept != 1 || len(status.Blockers) != 0 || len(status.BlockerDetails) != 0 {
@@ -236,6 +236,8 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 	t.Parallel()
 	const dbPath = "/state/freeside.db"
 	target := updateStamps{LauncherBuild: "sha256:aa", IntentFormat: "sha256:ff"}
+	handover := binaryHandoverCapabilities().request()
+	handover.TargetLauncherBuild = target.LauncherBuild
 	plain := signet.RestartReadinessResponse{
 		Blockers: []domain.RestartBlocker{{Kind: domain.RestartBlockerExecutionLaunch, Count: 1}},
 	}
@@ -253,11 +255,14 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 	type daemonShape int
 	const (
 		current daemonShape = iota
+		v2Only404
+		v2Only405
 		launcherOnly
 		launcherOnlyStarting
 		withoutDetails
 		withoutDetailsStarting
-		failing
+		failingV3
+		failingV2
 		launcherOnlyFailing
 	)
 	daemon := func(shape daemonShape) (*controlClient, *[]string) {
@@ -286,6 +291,12 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 			}
 			return blocked, nil
 		}
+		keepOnV2 := func(_ context.Context, body json.RawMessage) (any, error) {
+			if got, err := decodeControlPayload[updateStamps](body); err != nil || got != target {
+				return nil, fmt.Errorf("stamps %+v: %w", got, err)
+			}
+			return kept, nil
+		}
 		fail := func(context.Context, json.RawMessage) (any, error) {
 			return nil, errors.New("restart readiness: the store is closed")
 		}
@@ -293,17 +304,31 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 		switch shape {
 		case current:
 			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
-			p.handle(mux, updateDrainStatusV2Route, func(_ context.Context, body json.RawMessage) (any, error) {
-				if got, err := decodeControlPayload[updateStamps](body); err != nil || got != target {
-					return nil, fmt.Errorf("stamps %+v: %w", got, err)
+			p.handle(mux, updateDrainStatusV2Route, keepOnV2)
+			p.handle(mux, updateDrainStatusV3Route, func(_ context.Context, body json.RawMessage) (any, error) {
+				if _, err := decodeControlPayloadAllowingUnknownFields[updateHandoverRequest](body); err != nil {
+					return nil, err
 				}
 				return kept, nil
+			})
+		case v2Only404:
+			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
+			p.handle(mux, updateDrainStatusV2Route, keepOnV2)
+		case v2Only405:
+			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
+			p.handle(mux, updateDrainStatusV2Route, keepOnV2)
+			mux.HandleFunc(updateDrainStatusV3Route, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusMethodNotAllowed)
 			})
 		case launcherOnly, launcherOnlyStarting:
 			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
 		case launcherOnlyFailing:
 			p.handle(mux, updateDrainStatusRoute, fail)
-		case failing:
+		case failingV3:
+			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
+			p.handle(mux, updateDrainStatusV2Route, keepOnV2)
+			p.handle(mux, updateDrainStatusV3Route, fail)
+		case failingV2:
 			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
 			p.handle(mux, updateDrainStatusV2Route, fail)
 		case withoutDetails, withoutDetailsStarting:
@@ -322,15 +347,23 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 			shape: current, want: plainStatus, wantRoutes: []string{updateDrainStatusRoute},
 		},
 		"current daemon, update target": {
-			shape: current, updateTarget: true, want: kept, wantRoutes: []string{updateDrainStatusV2Route},
+			shape: current, updateTarget: true, want: kept, wantRoutes: []string{updateDrainStatusV3Route},
+		},
+		"v2-only daemon 404, update target": {
+			shape: v2Only404, updateTarget: true, want: kept,
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route},
+		},
+		"v2-only daemon 405, update target": {
+			shape: v2Only405, updateTarget: true, want: kept,
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route},
 		},
 		"launcher-only daemon, update target": {
 			shape: launcherOnly, updateTarget: true, want: blocked,
-			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute},
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route, updateDrainStatusRoute},
 		},
 		"launcher-only daemon checking, update target": {
 			shape: launcherOnlyStarting, updateTarget: true, want: blocked,
-			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute},
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route, updateDrainStatusRoute},
 		},
 		"daemon without details": {
 			shape: withoutDetails, want: plain, wantRoutes: []string{updateDrainStatusRoute, updateDrainRoute},
@@ -338,7 +371,7 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 		"daemon without details, update target": {
 			shape: withoutDetails, updateTarget: true,
 			want:       updateReadinessResponse{RestartReadinessResponse: plain},
-			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute, updateDrainRoute},
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route, updateDrainStatusRoute, updateDrainRoute},
 		},
 		"daemon without details checking": {
 			shape: withoutDetailsStarting, want: plain, wantRoutes: []string{updateDrainStatusRoute, updateDrainRoute},
@@ -346,18 +379,22 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 		"daemon without details checking, update target": {
 			shape: withoutDetailsStarting, updateTarget: true,
 			want:       updateReadinessResponse{RestartReadinessResponse: plain},
-			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute, updateDrainRoute},
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route, updateDrainStatusRoute, updateDrainRoute},
 		},
-		"failing read": {
-			shape: failing, updateTarget: true, wantErr: true, wantRoutes: []string{updateDrainStatusV2Route},
+		"failing v3 read": {
+			shape: failingV3, updateTarget: true, wantErr: true, wantRoutes: []string{updateDrainStatusV3Route},
 		},
-		"failing fallback": {
+		"failing v2 fallback": {
+			shape: failingV2, updateTarget: true, wantErr: true,
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route},
+		},
+		"failing status fallback": {
 			shape: launcherOnlyFailing, updateTarget: true, wantErr: true,
-			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute},
+			wantRoutes: []string{updateDrainStatusV3Route, updateDrainStatusV2Route, updateDrainStatusRoute},
 		},
 	} {
 		client, routes := daemon(tc.shape)
-		got, err := drainStatusFromDaemon(t.Context(), client, tc.updateTarget, target)
+		got, err := drainStatusFromDaemon(t.Context(), client, tc.updateTarget, target, handover)
 		if (err != nil) != tc.wantErr || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: status = %#v, %v; want %#v, error %t", name, got, err, tc.want, tc.wantErr)
 		}
@@ -365,4 +402,126 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 			t.Errorf("%s: routes asked %v, want %v", name, asked, tc.wantRoutes)
 		}
 	}
+}
+
+func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
+	t.Parallel()
+	st := drainedStoreWithCordonedWriter(t, "writer-1")
+	attention := signet.NewService(st)
+	baseCaps := binaryHandoverCapabilities()
+	baseCaps.LauncherBuild = "sha256:build-n"
+	mux := http.NewServeMux()
+	(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(
+		mux, attention, updateStamps{LauncherBuild: "sha256:build-n", IntentFormat: "sha256:old"}, baseCaps)
+	client := muxControlClient(mux, "/state/freeside.db", nil)
+
+	t.Run("compatible formats with different launcher build keep local writer and accept unknown members", func(t *testing.T) {
+		t.Parallel()
+		req := baseCaps.request()
+		req.TargetLauncherBuild = "sha256:build-n-plus-1"
+		req.Formats = append(req.Formats, handoverFormatCapability{
+			Name: "freeside.review.intent", Write: 1, ReadMin: 1, ReadMax: 1,
+		})
+		payload := map[string]any{
+			"target_launcher_build": req.TargetLauncherBuild,
+			"formats":               req.Formats,
+			"future_capability":     map[string]any{"reviews": true},
+		}
+		var status drainStatusResponse
+		if err := client.call(t.Context(), updateDrainStatusV3Route, payload, &status); err != nil {
+			t.Fatalf("v3 call: %v", err)
+		}
+		if !status.Ready || status.CordonedLaunchesKept != 1 || len(status.Blockers) != 0 {
+			t.Fatalf("status = %+v, want ready with 1 kept launch", status)
+		}
+	})
+
+	t.Run("missing or incompatible formats keep nothing", func(t *testing.T) {
+		t.Parallel()
+		for name, mutate := range map[string]func(*updateHandoverRequest){
+			"missing format": func(r *updateHandoverRequest) {
+				r.Formats = r.Formats[1:]
+			},
+			"run_to_daemon drops oldest readable version": func(r *updateHandoverRequest) {
+				for i := range r.Formats {
+					if r.Formats[i].Name == "freeside.cordon.end" {
+						r.Formats[i].ReadMin = 2
+						r.Formats[i].Write = 2
+						r.Formats[i].ReadMax = 2
+					}
+				}
+			},
+			"run_to_daemon cannot read running write version": func(r *updateHandoverRequest) {
+				for i := range r.Formats {
+					if r.Formats[i].Name == "freeside.cordon.end" {
+						r.Formats[i].ReadMin = 1
+						r.Formats[i].Write = 1
+						r.Formats[i].ReadMax = 1
+					}
+				}
+			},
+			"daemon_to_supervisor writes different version": func(r *updateHandoverRequest) {
+				for i := range r.Formats {
+					if r.Formats[i].Name == "freeside.cordon.cancel" {
+						r.Formats[i].Write = 2
+						r.Formats[i].ReadMax = 2
+					}
+				}
+			},
+			"duplicate format name": func(r *updateHandoverRequest) {
+				r.Formats = append(r.Formats, r.Formats[0])
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				req := baseCaps.request()
+				mutate(&req)
+				var status drainStatusResponse
+				if err := client.call(t.Context(), updateDrainStatusV3Route, req, &status); err != nil {
+					t.Fatalf("v3 call: %v", err)
+				}
+				if status.Ready || status.CordonedLaunchesKept != 0 || len(status.Blockers) != 1 {
+					t.Fatalf("%s: status = %+v, want blocked with 0 kept", name, status)
+				}
+			})
+		}
+	})
+
+	t.Run("three successive builds N -> N+1 -> N+2 keep local handover at each step and N+3 dropping v1 refuses", func(t *testing.T) {
+		t.Parallel()
+		build := func(launcher string, endWrite, endMin, endMax, intentWrite, intentMin, intentMax int) runningHandoverCapabilities {
+			return runningHandoverCapabilities{
+				LauncherBuild: launcher,
+				Formats: []runningHandoverFormat{
+					{handoverFormatCapability: handoverFormatCapability{Name: "freeside.cordon.end", Write: endWrite, ReadMin: endMin, ReadMax: endMax}, direction: cordon.HandoverRunToDaemon},
+					{handoverFormatCapability: handoverFormatCapability{Name: "freeside.cordon.cancel", Write: 1, ReadMin: 1, ReadMax: 1}, direction: cordon.HandoverDaemonToSupervisor},
+					{handoverFormatCapability: handoverFormatCapability{Name: "freeside.stage.intent", Write: intentWrite, ReadMin: intentMin, ReadMax: intentMax}, direction: cordon.HandoverRunToDaemon},
+				},
+			}
+		}
+		buildN := build("sha256:n0", 1, 1, 1, 1, 1, 1)
+		buildN1 := build("sha256:n1", 2, 1, 2, 2, 1, 2)
+		buildN2 := build("sha256:n2", 3, 1, 3, 3, 1, 3)
+		buildN3DropsV1 := build("sha256:n3", 3, 2, 3, 3, 1, 3)
+
+		if got := buildN.keepCordonedFor(buildN1.request()); got != domain.KeepCordonedDaemonHost {
+			t.Fatalf("N -> N+1 = %q, want %q", got, domain.KeepCordonedDaemonHost)
+		}
+		if got := buildN1.keepCordonedFor(buildN2.request()); got != domain.KeepCordonedDaemonHost {
+			t.Fatalf("N+1 -> N+2 = %q, want %q", got, domain.KeepCordonedDaemonHost)
+		}
+		if got := buildN1.keepCordonedFor(buildN1.request()); got != domain.KeepCordonedAllHosts {
+			t.Fatalf("same launcher build = %q, want %q", got, domain.KeepCordonedAllHosts)
+		}
+		if got := buildN2.keepCordonedFor(buildN3DropsV1.request()); got != domain.KeepCordonedNone {
+			t.Fatalf("N+2 -> N+3 (drops v1) = %q, want %q", got, domain.KeepCordonedNone)
+		}
+		if got := buildN2.keepCordonedFor(buildN1.request()); got != domain.KeepCordonedNone {
+			t.Fatalf("downgrade N+2 -> N+1 = %q, want %q", got, domain.KeepCordonedNone)
+		}
+		buildReadAhead := build("sha256:ra", 1, 1, 2, 1, 1, 1)
+		if got := buildReadAhead.keepCordonedFor(buildN.request()); got != domain.KeepCordonedNone {
+			t.Fatalf("read-ahead [1,2] w=1 -> [1,1] w=1 = %q, want %q", got, domain.KeepCordonedNone)
+		}
+	})
 }
