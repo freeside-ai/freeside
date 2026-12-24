@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -124,6 +126,7 @@ type UpdateUndoResult struct {
 	CheckpointTime time.Time
 	SchemaVersion  int
 	Resumed        bool
+	PreservedLive  bool
 }
 
 func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 string) (UpdateUndoResult, error) {
@@ -148,41 +151,183 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 	if err := checkFileSHA256(checkpointPath, checkpointSHA256); err != nil {
 		return UpdateUndoResult{}, err
 	}
-	result := UpdateUndoResult{CheckpointTime: checkpointInfo.ModTime().UTC(), Resumed: failedExists}
+	checkpointDir := filepath.Dir(checkpointPath)
+	finalEnvPath := filepath.Join(checkpointDir, updateCheckpointFinalEnvFile)
+	finalDBPath := filepath.Join(checkpointDir, updateCheckpointFinalDBFile)
+	finalDBTmp := filepath.Join(checkpointDir, updateCheckpointFinalDBTmpFile)
+	finalEnvTmp := filepath.Join(checkpointDir, updateCheckpointFinalEnvTmpFile)
+	updateEnvPath := filepath.Join(checkpointDir, updateCheckpointEnvFile)
 
+	sourcePath := checkpointPath
+	isV2 := false
+	var v2Meta UpdateCheckpointMetadata
+	if envExists, err := pathExists(updateEnvPath); err != nil {
+		return UpdateUndoResult{}, err
+	} else if envExists {
+		meta, legacy, err := parseUpdateEnv(updateEnvPath)
+		if err != nil {
+			return UpdateUndoResult{}, fmt.Errorf("update checkpoint metadata: %w", err)
+		}
+		if !legacy {
+			if meta.CheckpointSHA256 != strings.ToLower(checkpointSHA256) {
+				return UpdateUndoResult{}, fmt.Errorf("update.env sha256 %s does not match requested %s",
+					meta.CheckpointSHA256, checkpointSHA256)
+			}
+			if err := checkCheckpointDatabasePath(meta.DatabasePath, dbPath); err != nil {
+				return UpdateUndoResult{}, err
+			}
+			isV2 = true
+			v2Meta = meta
+		}
+	}
+
+	result := UpdateUndoResult{CheckpointTime: checkpointInfo.ModTime().UTC(), Resumed: failedExists}
 	liveExists, err := pathExists(dbPath)
 	if err != nil {
 		return UpdateUndoResult{}, err
 	}
+
+	if isV2 {
+		finalEnvExists, err := pathExists(finalEnvPath)
+		if err != nil {
+			return UpdateUndoResult{}, err
+		}
+		checkpointLog, err := ReadUpdateDrainLog(ctx, checkpointPath)
+		if err != nil {
+			return UpdateUndoResult{}, err
+		}
+		checkpointSchema, err := ReadSchemaVersion(ctx, checkpointPath)
+		if err != nil {
+			return UpdateUndoResult{}, fmt.Errorf("read the checkpoint schema version: %w", err)
+		}
+		if finalEnvExists {
+			if _, err := verifySealedFinalCopy(ctx, finalEnvPath, finalDBPath, v2Meta, checkpointLog, checkpointSchema); err != nil {
+				return UpdateUndoResult{}, fmt.Errorf("sealed pre-migration checkpoint: %w", err)
+			}
+			sourcePath = finalDBPath
+		} else {
+			if failedExists {
+				return UpdateUndoResult{}, fmt.Errorf("%s exists without a sealed pre-migration copy, so it is not this undo's; inspect it", failedPath)
+			}
+			if !liveExists {
+				return UpdateUndoResult{}, fmt.Errorf("live database %s does not exist", dbPath)
+			}
+			liveLog, err := ReadUpdateDrainLog(ctx, dbPath)
+			if err != nil {
+				return UpdateUndoResult{}, err
+			}
+			if err := CheckUpdateUndo(checkpointLog, liveLog); err != nil {
+				return UpdateUndoResult{}, err
+			}
+			liveSchema, err := ReadSchemaVersion(ctx, dbPath)
+			if err != nil {
+				return UpdateUndoResult{}, fmt.Errorf("read the live schema version: %w", err)
+			}
+			if liveSchema != checkpointSchema {
+				return UpdateUndoResult{}, fmt.Errorf("live database schema version %d differs from checkpoint schema version %d without a sealed pre-migration copy; cannot safely restore without losing late writes",
+					liveSchema, checkpointSchema)
+			}
+			started, err := hasNewDaemonStartForBuild(ctx, checkpointPath, dbPath, v2Meta.NewDaemonBuild)
+			if err != nil {
+				return UpdateUndoResult{}, err
+			}
+			if started {
+				return UpdateUndoResult{}, fmt.Errorf("build %s modified %s without a sealed pre-migration copy; cannot safely restore",
+					v2Meta.NewDaemonBuild, dbPath)
+			}
+			epoch, err := randomEpoch()
+			if err != nil {
+				return UpdateUndoResult{}, err
+			}
+			if err := setSyncEpoch(ctx, dbPath, epoch); err != nil {
+				return UpdateUndoResult{}, fmt.Errorf("refresh the preserved database's sync epoch: %w", err)
+			}
+			_, localBackupPath, _, err := defaultLocalBackupPaths(dbPath)
+			if err != nil {
+				return UpdateUndoResult{}, err
+			}
+			cleanup := append(sideFiles(stagedPath), localBackupPath, stagedPath, finalDBTmp, finalEnvTmp, finalDBPath, checkpointPath)
+			if err := removeFiles(cleanup...); err != nil {
+				return UpdateUndoResult{}, err
+			}
+			if err := syncDir(filepath.Dir(dbPath)); err != nil {
+				return UpdateUndoResult{}, err
+			}
+			if checkpointDir != filepath.Dir(dbPath) {
+				if err := syncDir(checkpointDir); err != nil {
+					return UpdateUndoResult{}, err
+				}
+			}
+			result.SchemaVersion = liveSchema
+			result.PreservedLive = true
+			return result, nil
+		}
+	}
+
+	sourceHolds, sourceCols, err := readMintHoldsSchemaAgnostic(ctx, sourcePath)
+	if err != nil {
+		return UpdateUndoResult{}, err
+	}
+	sourceSchema, err := ReadSchemaVersion(ctx, sourcePath)
+	if err != nil {
+		return UpdateUndoResult{}, fmt.Errorf("read the checkpoint schema version: %w", err)
+	}
+	sourceLog, err := ReadUpdateDrainLog(ctx, sourcePath)
+	if err != nil {
+		return UpdateUndoResult{}, err
+	}
+
 	switch {
 	case !failedExists:
 		if !liveExists {
 			return UpdateUndoResult{}, fmt.Errorf("live database %s does not exist", dbPath)
 		}
-		if err := checkUndoLogs(ctx, checkpointPath, dbPath); err != nil {
+		if err := checkUndoLogs(ctx, sourcePath, dbPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := removeFiles(append(sideFiles(failedPath), stagedPath)...); err != nil {
+		failedHolds, failedCols, err := readMintHoldsSchemaAgnostic(ctx, dbPath)
+		if err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := stageUpdateRestore(ctx, checkpointPath, stagedPath); err != nil {
+		if err := checkMintHoldSchemaRepresentable(sourceCols, failedCols, failedHolds); err != nil {
+			return UpdateUndoResult{}, err
+		}
+		cleanupStaged := append(sideFiles(failedPath), stagedPath)
+		cleanupStaged = append(cleanupStaged, sideFiles(stagedPath)...)
+		if err := removeFiles(cleanupStaged...); err != nil {
+			return UpdateUndoResult{}, err
+		}
+		if err := stageUpdateRestore(ctx, sourcePath, stagedPath, sourceSchema, sourceLog, sourceHolds, failedHolds); err != nil {
 			return UpdateUndoResult{}, err
 		}
 		if err := swapInUpdateRestore(dbPath, failedPath, stagedPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
 	case !liveExists:
-		if err := removeFiles(stagedPath); err != nil {
+		if err := finishMovingSideFiles(dbPath, failedPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := stageUpdateRestore(ctx, checkpointPath, stagedPath); err != nil {
+		if err := checkUndoLogs(ctx, sourcePath, failedPath); err != nil {
+			return UpdateUndoResult{}, err
+		}
+		failedHolds, failedCols, err := readMintHoldsSchemaAgnostic(ctx, failedPath)
+		if err != nil {
+			return UpdateUndoResult{}, err
+		}
+		if err := checkMintHoldSchemaRepresentable(sourceCols, failedCols, failedHolds); err != nil {
+			return UpdateUndoResult{}, err
+		}
+		if err := removeFiles(append([]string{stagedPath}, sideFiles(stagedPath)...)...); err != nil {
+			return UpdateUndoResult{}, err
+		}
+		if err := stageUpdateRestore(ctx, sourcePath, stagedPath, sourceSchema, sourceLog, sourceHolds, failedHolds); err != nil {
 			return UpdateUndoResult{}, err
 		}
 		if err := swapInUpdateRestore(dbPath, failedPath, stagedPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
 	default:
-		swapped, err := restoredFromCheckpoint(ctx, checkpointPath, dbPath)
+		swapped, err := restoredFromCheckpoint(ctx, sourcePath, dbPath)
 		if err != nil {
 			return UpdateUndoResult{}, err
 		}
@@ -190,21 +335,46 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 			return UpdateUndoResult{}, fmt.Errorf("%s exists but %s was not restored from the checkpoint, so it is not this undo's; inspect it",
 				failedPath, dbPath)
 		}
+		failedHolds, failedCols, err := readMintHoldsSchemaAgnostic(ctx, failedPath)
+		if err != nil {
+			return UpdateUndoResult{}, fmt.Errorf("verify preserved mint holds from %s: %w", failedPath, err)
+		}
+		if err := checkMintHoldSchemaRepresentable(sourceCols, failedCols, failedHolds); err != nil {
+			return UpdateUndoResult{}, err
+		}
+		if err := verifyMintHoldsPreserved(ctx, dbPath, sourceHolds, failedHolds); err != nil {
+			return UpdateUndoResult{}, fmt.Errorf("verify restored database mint holds: %w", err)
+		}
 	}
 
 	result.SchemaVersion, err = ReadSchemaVersion(ctx, dbPath)
 	if err != nil {
 		return UpdateUndoResult{}, fmt.Errorf("read the restored schema version: %w", err)
 	}
+	if result.SchemaVersion != sourceSchema {
+		return UpdateUndoResult{}, fmt.Errorf("restored database schema version %d differs from checkpoint schema version %d",
+			result.SchemaVersion, sourceSchema)
+	}
 	_, localBackupPath, _, err := defaultLocalBackupPaths(dbPath)
 	if err != nil {
 		return UpdateUndoResult{}, err
 	}
-	if err := removeFiles(append(sideFiles(failedPath), localBackupPath, failedPath, checkpointPath)...); err != nil {
+	cleanup := append(sideFiles(failedPath), sideFiles(stagedPath)...)
+	cleanup = append(cleanup, localBackupPath, failedPath, stagedPath, finalDBTmp, finalEnvTmp)
+	if isV2 {
+		cleanup = append(cleanup, finalEnvPath, finalDBPath)
+	}
+	cleanup = append(cleanup, checkpointPath)
+	if err := removeFiles(cleanup...); err != nil {
 		return UpdateUndoResult{}, err
 	}
 	if err := syncDir(filepath.Dir(dbPath)); err != nil {
 		return UpdateUndoResult{}, err
+	}
+	if checkpointDir != filepath.Dir(dbPath) {
+		if err := syncDir(checkpointDir); err != nil {
+			return UpdateUndoResult{}, err
+		}
 	}
 	return result, nil
 }
@@ -221,19 +391,262 @@ func checkUndoLogs(ctx context.Context, checkpointPath, dbPath string) error {
 	return CheckUpdateUndo(checkpointLog, liveLog)
 }
 
-func stageUpdateRestore(ctx context.Context, checkpointPath, stagedPath string) error {
-	if err := CopyDatabaseFile(ctx, checkpointPath, stagedPath); err != nil {
-		return fmt.Errorf("stage the checkpoint: %w", err)
+func removeStagedRestore(stagedPath string) error {
+	return removeFiles(append([]string{stagedPath}, sideFiles(stagedPath)...)...)
+}
+
+func stageUpdateRestore(
+	ctx context.Context,
+	sourcePath, stagedPath string,
+	sourceSchema int,
+	sourceLog []UpdateDrainLogEntry,
+	sourceHolds, failedHolds []InstallationMintHold,
+) error {
+	if err := removeStagedRestore(stagedPath); err != nil {
+		return fmt.Errorf("clear stale staged checkpoint: %w", err)
+	}
+	if err := CopyDatabaseFile(ctx, sourcePath, stagedPath); err != nil {
+		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
+	}
+	if err := mergeMintHolds(ctx, stagedPath, failedHolds); err != nil {
+		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
 	}
 	epoch, err := randomEpoch()
 	if err != nil {
-		return errors.Join(err, os.Remove(stagedPath))
+		return errors.Join(err, removeStagedRestore(stagedPath))
 	}
 	if err := setSyncEpoch(ctx, stagedPath, epoch); err != nil {
-		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), os.Remove(stagedPath))
+		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
+	}
+	if err := verifyStagedRestore(ctx, stagedPath, sourceSchema, sourceLog, epoch, sourceHolds, failedHolds); err != nil {
+		return errors.Join(fmt.Errorf("verify the staged checkpoint: %w", err), removeStagedRestore(stagedPath))
 	}
 	if err := syncFile(stagedPath); err != nil {
-		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), os.Remove(stagedPath))
+		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
+	}
+	return nil
+}
+
+func verifyStagedRestore(
+	ctx context.Context,
+	stagedPath string,
+	sourceSchema int,
+	sourceLog []UpdateDrainLogEntry,
+	wantEpoch string,
+	sourceHolds, failedHolds []InstallationMintHold,
+) error {
+	stagedSchema, err := ReadSchemaVersion(ctx, stagedPath)
+	if err != nil {
+		return err
+	}
+	if stagedSchema != sourceSchema {
+		return fmt.Errorf("staged schema version %d differs from checkpoint schema version %d", stagedSchema, sourceSchema)
+	}
+	gotEpoch, err := readSyncEpoch(ctx, stagedPath)
+	if err != nil {
+		return err
+	}
+	if gotEpoch != wantEpoch {
+		return fmt.Errorf("staged sync_epoch %q does not match expected %q", gotEpoch, wantEpoch)
+	}
+	stagedLog, err := ReadUpdateDrainLog(ctx, stagedPath)
+	if err != nil {
+		return err
+	}
+	if !sameDrainLog(sourceLog, stagedLog) {
+		return errors.New("staged update drain log differs from checkpoint")
+	}
+	return verifyMintHoldsPreserved(ctx, stagedPath, sourceHolds, failedHolds)
+}
+
+var requiredMintHoldColumns = []string{"installation_id", "registration_id", "requested_at", "held_until"}
+
+func readMintHoldsSchemaAgnostic(ctx context.Context, path string) ([]InstallationMintHold, []string, error) {
+	db, err := openSchemaAgnostic(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+	}
+	defer func() { _ = db.Close() }()
+	cols, err := tableColumnNames(ctx, db, "publish_installation_mint_holds")
+	if err != nil {
+		return nil, nil, fmt.Errorf("read installation mint holds schema of %s: %w", path, err)
+	}
+	for _, req := range requiredMintHoldColumns {
+		if !slices.Contains(cols, req) {
+			return nil, nil, fmt.Errorf("read installation mint holds of %s: table lacks required column %q", path, req)
+		}
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT installation_id, registration_id, requested_at, held_until FROM publish_installation_mint_holds ORDER BY installation_id`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var holds []InstallationMintHold
+	for rows.Next() {
+		var (
+			hold                   InstallationMintHold
+			requestedAt, heldUntil string
+		)
+		if err := rows.Scan(&hold.InstallationID, &hold.RegistrationID, &requestedAt, &heldUntil); err != nil {
+			return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+		}
+		if hold.RequestedAt, err = parseTime(requestedAt); err != nil {
+			return nil, nil, fmt.Errorf("installation mint hold %d of %s: requested_at: %w", hold.InstallationID, path, err)
+		}
+		if hold.HeldUntil, err = parseTime(heldUntil); err != nil {
+			return nil, nil, fmt.Errorf("installation mint hold %d of %s: held_until: %w", hold.InstallationID, path, err)
+		}
+		if err := hold.validate(); err != nil {
+			return nil, nil, fmt.Errorf("installation mint hold %d of %s: %w", hold.InstallationID, path, err)
+		}
+		holds = append(holds, hold)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+	}
+	return holds, cols, nil
+}
+
+func tableColumnNames(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info('%s')`, table))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cols []string
+	for rows.Next() {
+		var (
+			cid        int
+			name, kind string
+			notNull    int
+			dflt       sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols = append(cols, name)
+	}
+	return cols, rows.Err()
+}
+
+func checkMintHoldSchemaRepresentable(sourceCols, failedCols []string, failedHolds []InstallationMintHold) error {
+	if len(failedHolds) == 0 {
+		return nil
+	}
+	for _, col := range failedCols {
+		if !slices.Contains(sourceCols, col) || !slices.Contains(requiredMintHoldColumns, col) {
+			return fmt.Errorf("restored schema cannot preserve publish_installation_mint_holds column %q for %d unresolved mint holds",
+				col, len(failedHolds))
+		}
+	}
+	return nil
+}
+
+func mergeMintHolds(ctx context.Context, stagedPath string, failedHolds []InstallationMintHold) error {
+	if len(failedHolds) == 0 {
+		return nil
+	}
+	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: stagedPath}).EscapedPath()+
+		"?mode=rw&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return fmt.Errorf("open %s for mint holds: %w", stagedPath, err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin mint hold carry transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, hold := range failedHolds {
+		var existingHeldUntilRaw string
+		err := tx.QueryRowContext(ctx,
+			`SELECT held_until FROM publish_installation_mint_holds WHERE installation_id = ?`,
+			hold.InstallationID).Scan(&existingHeldUntilRaw)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if _, err := tx.ExecContext(ctx, recordInstallationMintHoldSQL,
+				hold.InstallationID, hold.RegistrationID,
+				formatTime(hold.RequestedAt), formatTime(hold.HeldUntil)); err != nil {
+				return fmt.Errorf("carry mint hold %d: %w", hold.InstallationID, err)
+			}
+		case err != nil:
+			return fmt.Errorf("read staged mint hold %d: %w", hold.InstallationID, err)
+		default:
+			existingHeldUntil, err := parseTime(existingHeldUntilRaw)
+			if err != nil {
+				return fmt.Errorf("parse staged mint hold %d held_until: %w", hold.InstallationID, err)
+			}
+			if hold.HeldUntil.After(existingHeldUntil) {
+				if _, err := tx.ExecContext(ctx, recordInstallationMintHoldSQL,
+					hold.InstallationID, hold.RegistrationID,
+					formatTime(hold.RequestedAt), formatTime(hold.HeldUntil)); err != nil {
+					return fmt.Errorf("extend mint hold %d: %w", hold.InstallationID, err)
+				}
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit carried mint holds: %w", err)
+	}
+	return db.Close()
+}
+
+func verifyMintHoldsPreserved(
+	ctx context.Context, path string, sourceHolds, failedHolds []InstallationMintHold,
+) error {
+	if len(sourceHolds) == 0 && len(failedHolds) == 0 {
+		return nil
+	}
+	got, _, err := readMintHoldsSchemaAgnostic(ctx, path)
+	if err != nil {
+		return err
+	}
+	byID := make(map[int64]InstallationMintHold, len(got))
+	for _, hold := range got {
+		byID[hold.InstallationID] = hold
+	}
+	for _, want := range append(slices.Clone(sourceHolds), failedHolds...) {
+		have, ok := byID[want.InstallationID]
+		if !ok {
+			return fmt.Errorf("installation %d mint hold was not preserved", want.InstallationID)
+		}
+		if have.HeldUntil.Before(want.HeldUntil) {
+			return fmt.Errorf("installation %d mint hold was shortened from %s to %s",
+				want.InstallationID, formatTime(want.HeldUntil), formatTime(have.HeldUntil))
+		}
+	}
+	return nil
+}
+
+func finishMovingSideFiles(dbPath, failedPath string) error {
+	live, failed := sideFiles(dbPath), sideFiles(failedPath)
+	moved := false
+	for i := range live {
+		liveExists, err := pathExists(live[i])
+		if err != nil {
+			return err
+		}
+		if !liveExists {
+			continue
+		}
+		failedExists, err := pathExists(failed[i])
+		if err != nil {
+			return err
+		}
+		if failedExists {
+			return fmt.Errorf("both %s and %s exist; cannot establish which side file belongs to the failed database",
+				live[i], failed[i])
+		}
+		if err := os.Rename(live[i], failed[i]); err != nil {
+			return fmt.Errorf("finish moving %s aside: %w", sideFileSuffixes[i], err)
+		}
+		moved = true
+	}
+	if moved {
+		return syncDir(filepath.Dir(dbPath))
 	}
 	return nil
 }
@@ -299,14 +712,8 @@ func restoredFromCheckpoint(ctx context.Context, checkpointPath, dbPath string) 
 	if err != nil {
 		return false, err
 	}
-	if len(checkpointLog) != len(liveLog) {
+	if !sameDrainLog(checkpointLog, liveLog) {
 		return false, nil
-	}
-	for i := range checkpointLog {
-		if checkpointLog[i].ID != liveLog[i].ID ||
-			!sameDrainTransition(checkpointLog[i].Transition, liveLog[i].Transition) {
-			return false, nil
-		}
 	}
 	checkpointVersion, err := ReadSchemaVersion(ctx, checkpointPath)
 	if err != nil {
@@ -317,6 +724,18 @@ func restoredFromCheckpoint(ctx context.Context, checkpointPath, dbPath string) 
 		return false, err
 	}
 	return checkpointVersion == liveVersion, nil
+}
+
+func sameDrainLog(a, b []UpdateDrainLogEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || !sameDrainTransition(a[i].Transition, b[i].Transition) {
+			return false
+		}
+	}
+	return true
 }
 
 func readSyncEpoch(ctx context.Context, path string) (string, error) {

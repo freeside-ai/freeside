@@ -349,6 +349,28 @@
 // driver refusal releases its reservation, and a replay excludes its own
 // invocation.
 //
+// # Update Checkpoints and Rollback
+//
+// A v2 update checkpoint carries update.env (CHECKPOINT_VERSION=2,
+// CHECKPOINT_SHA256, NEW_DAEMON_DIGEST, NEW_DAEMON_BUILD, REQUIRE_EXECUTION,
+// DATABASE_PATH), freeside.db, and the swap marker. Before opening or migrating
+// the live database under the daemon lock, PrepareProvisionalUpdate seals a
+// once-only pre-migration copy (final.db and final.env) so late writes made
+// between the installer's snapshot and the old daemon's exit survive rollback,
+// and never refreshes it on a candidate retry.
+//
+// UndoUpdate reads both databases' drain logs without opening either as a
+// store and refuses with ErrUpdateDrainLifted once the new build lifted the
+// drain. Under v2, it restores final.db when sealed, or proves the live
+// database untouched (same schema, drain lineage, and no daemon_starts row for
+// NEW_DAEMON_BUILD) and preserves it in place under a fresh sync_epoch when no
+// candidate ever sealed it. Any unresolved publish_installation_mint_holds rows
+// recorded by a failed candidate are preserved into the restored database with
+// the later expiry per installation, refusing if the candidate added columns
+// the restored schema cannot represent. UpdateRecoveryPending reports pending
+// rollback state so stopped-daemon commands refuse direct database access while
+// an undo is pending.
+//
 // # Internal Records and Work Units
 //
 // Project authority bindings (projects), project images, project readiness
