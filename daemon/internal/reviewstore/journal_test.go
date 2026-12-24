@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -322,5 +323,73 @@ func TestPutCodexReviewRequestRefusesAnIncompleteRequest(t *testing.T) {
 		if _, err := journal.GetCodexReviewRequest(ctx, id); !errors.Is(err, exec.ErrUnknownInvocation) {
 			t.Errorf("refused request %s reached the store: %v", id, err)
 		}
+	}
+}
+
+func TestReviewJournalFormatGolden(t *testing.T) {
+	t.Parallel()
+	if reviewstore.JournalFormatName != "freeside.review.journal" ||
+		reviewstore.JournalFormatWrite != 1 ||
+		reviewstore.JournalFormatReadMin != 1 ||
+		reviewstore.JournalFormatReadMax != 1 {
+		t.Fatalf("unexpected journal format constants: %q write=%d read=[%d,%d]",
+			reviewstore.JournalFormatName, reviewstore.JournalFormatWrite,
+			reviewstore.JournalFormatReadMin, reviewstore.JournalFormatReadMax)
+	}
+
+	request := testReviewRequest(t)
+	request.Admission.RunnerClass = domain.BackendCordonedHostProcess
+	request.Admission.ExecutionHostID = domain.DaemonHostID
+	if err := request.Validate(); err != nil {
+		t.Fatalf("validate fixture request: %v", err)
+	}
+	reqBytes, err := json.MarshalIndent(request, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqBytes = append(reqBytes, '\n')
+	golden.Assert(t, "review-request-v1", reqBytes)
+	decodedReq, err := reviewstore.DecodeRecord[exec.ReviewRequest](reqBytes)
+	if err != nil || !reflect.DeepEqual(decodedReq, request) {
+		t.Fatalf("decode golden request = %#v, %v", decodedReq, err)
+	}
+
+	collectionEvidence := domain.Digest("sha256:" + strings.Repeat("e", 64))
+	result := exec.ReviewResult{
+		InvocationID:        "review-fixture",
+		BaseSHA:             request.BaseSHA,
+		HeadSHA:             request.HeadSHA,
+		Admission:           request.Admission,
+		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("f", 64)),
+		InstructionDigest:   request.Instructions.ResultDigest,
+		CompletedAt:         reviewEpoch,
+		Findings: []domain.Finding{{
+			ID: "finding-1", RunID: request.RunID, Source: "codex_local", Severity: "P1",
+			Location: &domain.FindingLocation{Path: "main.go", StartLine: 1, EndLine: 2},
+			Message:  "check bounds", RawText: "check bounds", CreatedAt: reviewEpoch,
+		}},
+	}
+	result.CompletionEvidence, err = reviewjournal.CodexReviewResultEvidence(result, collectionEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := reviewjournal.CodexReviewSourceOutcome{
+		InvocationID:       "review-fixture",
+		Result:             &result,
+		CollectionEvidence: collectionEvidence,
+		Collection:         &reviewjournal.CodexReviewRetainedCollection{Result: []byte(`{"findings":[]}`), Events: []byte("ev\n")},
+	}
+	if err := outcome.Validate(); err != nil {
+		t.Fatalf("validate fixture outcome: %v", err)
+	}
+	outBytes, err := json.MarshalIndent(outcome, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outBytes = append(outBytes, '\n')
+	golden.Assert(t, "review-outcome-v1", outBytes)
+	decodedOut, err := reviewstore.DecodeRecord[reviewjournal.CodexReviewSourceOutcome](outBytes)
+	if err != nil || !reflect.DeepEqual(decodedOut, outcome) {
+		t.Fatalf("decode golden outcome = %#v, %v", decodedOut, err)
 	}
 }
