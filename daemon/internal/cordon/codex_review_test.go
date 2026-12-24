@@ -384,14 +384,14 @@ func TestTheClosureVerdictReadsEveryToolOfferOfEveryRequest(t *testing.T) {
 	}
 }
 
-func TestTheSealedModelListClosesEveryModelsFileTools(t *testing.T) {
+func TestTheSealedModelListClosesEveryModelsExtraTools(t *testing.T) {
 	t.Parallel()
 	sealed, err := sealCodexCatalog([]byte(fixtureCodexModels))
 	if err != nil {
 		t.Fatal(err)
 	}
 	const want = `{"models":[{"apply_patch_tool_type":null,"context_window":272000,"experimental_supported_tools":[],` +
-		`"input_modalities":["text"],"slug":"gpt-fixture","supports_search_tool":false}]}`
+		`"input_modalities":["text"],"multi_agent_version":null,"slug":"gpt-fixture","supports_search_tool":false,"tool_mode":null}]}`
 	if string(sealed) != want {
 		t.Fatalf("sealed = %s, want %s", sealed, want)
 	}

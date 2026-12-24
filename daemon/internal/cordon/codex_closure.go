@@ -133,6 +133,8 @@ func sealCodexCatalog(raw []byte) ([]byte, error) {
 		model["experimental_supported_tools"] = json.RawMessage("[]")
 		model["input_modalities"] = json.RawMessage(`["text"]`)
 		model["supports_search_tool"] = json.RawMessage("false")
+		model["tool_mode"] = json.RawMessage("null")
+		model["multi_agent_version"] = json.RawMessage("null")
 	}
 	sealed, err := json.Marshal(map[string]any{"models": models})
 	if err != nil {

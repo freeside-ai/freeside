@@ -254,7 +254,7 @@ func useFakes(b *Backend, l *fakeLauncher) {
 }
 
 const fixtureCodexModels = `{"models":[{"slug":"gpt-fixture","apply_patch_tool_type":"freeform",` +
-	`"experimental_supported_tools":["grep_files"],"input_modalities":["text","image"],"supports_search_tool":true,"context_window":272000}]}`
+	`"tool_mode":"code_mode_only","multi_agent_version":"v2","experimental_supported_tools":["grep_files"],"input_modalities":["text","image"],"supports_search_tool":true,"context_window":272000}]}`
 
 type fakeSeeder struct{ calls int }
 
