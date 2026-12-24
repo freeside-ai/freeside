@@ -3077,25 +3077,38 @@ blockers still running by kind. The `-status` forms also name each blocker
   to its end. An admitted attempt that had not started when the force ran
   starts anyway; a repeat `-force` cancels it.
 - **`-status -update-target` asks for an update to this binary.** It sends
-  the running daemon two stamps of the calling binary
-  (`/update-drain/status/v2`): `main.launcherBuild`, and `stage.IntentFormat`,
-  which names the format of the stage driver's intent files. When both are
-  non-empty and equal the daemon's own, the
-  read leaves out held slots of `cordoned_host_process` executions with no
-  export or outcome record, on any host, and adds `cordoned_launches_kept`,
-  their count; the new build collects them after the restart (#3855). Any
-  other answer counts every launch and keeps 0. So does an update to or from
-  a build that doesn't compare intent formats (#4664): the older routes
-  `/update-drain/status` and `/update-drain/readiness` keep no launch,
-  whatever launcher build they are sent. `-update-target` is valid only with
-  `-status`. The installer passes it; `GET /restart-readiness`, plain
-  `-status`, and the execution pause keep counting every launch.
-  When to change the intent stamp, including after an edit to the rendered
-  writer prompt: `internal/exec/stage/doc.go`, Intent Format. Rationale: `devlog/2026-12-11-0941-cordoned-runs-outlive-update.md`
-  and `devlog/2026-12-17-0823-intent-format-stamp.md`.
+  the running daemon this binary's handover capabilities on
+  `/update-drain/status/v3`: `target_launcher_build` and the list of record
+  formats this binary writes and reads (`cordon.HandoverFormats()` plus
+  `stage.IntentFormatName`, decoded allowing unknown members and ignoring
+  unknown format names so later units can extend it without a new route).
+  When every format the running daemon lists is satisfied (for
+  run-to-daemon formats, the target reads at least the running daemon's
+  full readable range; for
+  daemon-to-supervisor markers such as `cancel.json` and inbox messages,
+  the target writes the same version), the read leaves out held slots of
+  non-terminal `cordoned_host_process` executions on `domain.DaemonHostID`
+  and adds `cordoned_launches_kept`, their count; when
+  `target_launcher_build` is also non-empty and matches the running
+  daemon's own, it keeps non-terminal `cordoned_host_process` executions
+  on remote execution hosts too. Any missing or incompatible format keeps
+  0. Against an older daemon without `v3` (404 or 405), `-update-target`
+  falls back to `/update-drain/status/v2`, which sends `main.launcherBuild`
+  and `stage.IntentFormat` and keeps cordoned launches on all hosts only
+  when both non-empty stamps match; against a daemon without `v2`, it falls
+  back to `/update-drain/status` (which keeps 0) and then `/update-drain`.
+  `-update-target` is valid only with `-status`. The installer passes it;
+  `GET /restart-readiness`, plain `-status`, and the execution pause keep
+  counting every launch. When to bump intent or cordon record versions:
+  `internal/exec/stage/doc.go` (Intent Format) and
+  `internal/cordon/doc.go`. Rationale:
+  `devlog/2026-12-11-0941-cordoned-runs-outlive-update.md`,
+  `devlog/2026-12-17-0823-intent-format-stamp.md`, and
+  `devlog/2026-12-24-1705-versioned-writer-handover.md`.
 - **Both `-status` forms name what blocks.** They read the local control
-  route `/update-drain/status`, or its `v2` with `-update-target`, and add
-  `blocker_details`, one `kind` and
+  route `/update-drain/status`, or `/update-drain/status/v3` (falling back
+  to `v2` then `/update-drain/status` on 404/405) with `-update-target`,
+  and add `blocker_details`, one `kind` and
   `id` per counted blocker, sorted, so the entries of each kind equal its
   count (#4786). The `id` is `invocation:<id>` for a held launch, a review
   launch, a verification job, or the holder of a credential lease no held
@@ -3108,13 +3121,14 @@ blockers still running by kind. The `-status` forms also name each blocker
   the work runs and each pass of a loop shows the same one. A launch and its own lease count
   once, and a kept cordoned launch is left out of both. The routes answer
   during start-up checks too. `GET /restart-readiness` and the drain request
-  forms have no `blocker_details`. Against a daemon without `v2`,
-  `-update-target` reads `/update-drain/status` with no stamp, so it still
-  names each blocker; against one without either, `-status` falls back to
-  the drain route's read. A held launch blocks until its place is released:
-  for a closed workflow's attempt that provably never launched, the
-  engine's reconciliation pass releases it (#4762); the status read never
-  ends one. Rationale: `devlog/2026-12-16-0827-name-drain-blockers.md`.
+  forms have no `blocker_details`. Against a daemon without `v3` or `v2`,
+  `-update-target` falls back to `/update-drain/status` with no stamp, so
+  it still names each blocker; against one without any status route,
+  `-status` falls back to the drain route's read. A held launch blocks
+  until its place is released: for a closed workflow's attempt that
+  provably never launched, the engine's reconciliation pass releases it
+  (#4762); the status read never ends one. Rationale:
+  `devlog/2026-12-16-0827-name-drain-blockers.md`.
 
 ### Daemon Crash Loops
 

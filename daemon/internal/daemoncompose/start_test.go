@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -669,6 +671,122 @@ func TestStartProvisionalUpdateCommitBoundary(t *testing.T) {
 			t.Fatalf("drain log = %+v, want one lift by %s", log, newBuild)
 		}
 	})
+}
+
+func hashTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	hashes := map[string]string{}
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			hashes[rel+"/"] = "dir"
+			return nil
+		}
+		body, err := os.ReadFile(path) //nolint:gosec // G304: walking test-owned directory under t.TempDir()
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(body)
+		hashes[rel] = hex.EncodeToString(sum[:])
+		return nil
+	}); err != nil {
+		t.Fatalf("hashTree(%s): %v", root, err)
+	}
+	return hashes
+}
+
+func TestStartProvisionalUpdateFailureLeavesKeptWriterTreesIdentical(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	newBuild := domain.Digest("sha256:" + strings.Repeat("c", 64))
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "freeside.db")
+	if _, err := topicstore.LoadOrCreateKey(dbPath, false); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Copy(t, dbPath)
+	requestDrainFromAnotherBuild(t, dbPath)
+	_, checkpointDB, checkpointSHA := writeTestUpdateCheckpoint(t, dbPath, newBuild, true)
+
+	intentDir := filepath.Join(root, "claude-driver")
+	runDir := filepath.Join(root, "cordon-runs", "kept-writer")
+	for _, dir := range []string{
+		intentDir,
+		filepath.Join(runDir, "ctl"),
+		filepath.Join(runDir, "run", "worktree"),
+		filepath.Join(runDir, "run", "tools"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(intentDir, "kept-writer.json"):                  `{"invocation_id":"inv-kept","run_id":"kept-writer","phase":"running","prompt":"v1 prompt"}`,
+		filepath.Join(runDir, "ctl", "request.json"):                  `{"version":"freeside.cordon.supervise/v5","run_id":"kept-writer","kind":"writer"}`,
+		filepath.Join(runDir, "ctl", "ended.json"):                    `{"version":"freeside.cordon.end/v1","run_id":"kept-writer","ended_by":"exited","exit_code":0}`,
+		filepath.Join(runDir, "ctl", "supervisor.json"):               `{"version":"freeside.cordon.claim/v1","run_id":"kept-writer"}`,
+		filepath.Join(runDir, "run", "worktree", "change.txt"):        "in-flight work\n",
+		filepath.Join(runDir, "run", "tools", "freeside-commit-plan"): "#!/bin/sh\nexec ./freesided commit-plan \"$@\"\n",
+	}
+	for path, body := range files {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	intentsBefore := hashTree(t, intentDir)
+	runsBefore := hashTree(t, filepath.Join(root, "cordon-runs"))
+
+	control := &publishedControlSocket{}
+	crashErr := errors.New("provisional failure before lift")
+	_, err := Start(ctx, nil, StartOptions{
+		DBPath: dbPath, StateDir: root, ListenAddr: "127.0.0.1:0",
+		DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+		FakeDriverEnabled: true, FakeDriverDir: filepath.Join(root, "driver"),
+		WrapFakeDriver: func(driver *fake.StageDriver) exec.StageDriver { return driver },
+		OpenControl:    func(string, string) (ControlSocket, error) { return control, nil },
+		StartSeams: StartSeams{
+			Now: time.Now, Build: newBuild,
+			BeforeLift: func(context.Context, *Daemon) error {
+				return crashErr
+			},
+		},
+	})
+	if !errors.Is(err, crashErr) || !BlocksDriverlessFallback(err) {
+		t.Fatalf("Start = %v, want ProvisionalUpdateError wrapping crashErr", err)
+	}
+	if _, err := store.UndoUpdate(ctx, dbPath, checkpointDB, checkpointSHA); err != nil {
+		t.Fatalf("UndoUpdate: %v", err)
+	}
+
+	assertSameTree := func(label string, before, after map[string]string) {
+		t.Helper()
+		var keysBefore, keysAfter []string
+		for k := range before {
+			keysBefore = append(keysBefore, k)
+		}
+		for k := range after {
+			keysAfter = append(keysAfter, k)
+		}
+		slices.Sort(keysBefore)
+		slices.Sort(keysAfter)
+		if !slices.Equal(keysBefore, keysAfter) {
+			t.Fatalf("%s entries changed:\nbefore: %v\nafter:  %v", label, keysBefore, keysAfter)
+		}
+		for _, k := range keysBefore {
+			if before[k] != after[k] {
+				t.Fatalf("%s file %q changed: before %s, after %s", label, k, before[k], after[k])
+			}
+		}
+	}
+	assertSameTree("claude-driver", intentsBefore, hashTree(t, intentDir))
+	assertSameTree("cordon-runs", runsBefore, hashTree(t, filepath.Join(root, "cordon-runs")))
 }
 
 func TestStartProvisionalUpdatePreservesPausedAndOperatorStop(t *testing.T) {

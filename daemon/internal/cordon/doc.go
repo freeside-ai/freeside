@@ -138,6 +138,20 @@
 // pid still has its claimed start time. Rationale:
 // devlog/2026-11-23-0752-cordon-restart-recovery.md.
 //
+// Cross-build handover (handover.go) publishes HandoverFormats, naming each
+// on-disk record a kept run depends on, its written version, its accepted read
+// range, and its direction (run_to_daemon or daemon_to_supervisor for
+// cancel.json and inbox messages read by surviving older supervisors). End
+// records write freeside.cordon.end/v2 carrying kind and configuration so
+// Export, RecoverCheck, RecoverReview, and ReadLiveTranscript do not strictly
+// decode request.json after a run ends; for v1 end records and live runs, a
+// header reader decodes only version, run_id, kind, and configuration with
+// unknown fields allowed, while the supervisor keeps strict request decoding
+// for its own build's launch. Every cordoned run stages its own digest-checked
+// copy of freesided in run/tools/ for freeside-commit-plan so replacing the
+// installed bundle never breaks a surviving writer. Rationale:
+// devlog/2026-12-24-1705-versioned-writer-handover.md.
+//
 // Export (export.go) turns a proven clean run into the importer's handoff
 // using the trusted exporter's walk over the still worktree in the daemon
 // process plus the ward's check 7 credential scan. AuthenticateReleasedExport
