@@ -35,9 +35,11 @@
 // work_hours.go imports time/tzdata so time.LoadLocation resolves a client's
 // time zone on hosts without a zone database, such as minimal containers.
 //
-// BlobStore.Has remembers digests it has seen present (from Put or a
-// successful stat) and never remembers absence, so a blob another process
-// writes into the directory, as freesided submit does, is found on the next
-// call. This memo is sound only while no code deletes or prunes a blob; any
-// deletion path must evict the removed digest from the memo or drop it.
+// BlobStore remembers digests it has seen present (from Put, PutBatch, or a
+// successful Has stat) in present and digests confirmed durable after a
+// directory sync in durable. Neither memo records absence, so a blob another
+// process writes into the directory, as freesided submit does, is found on the
+// next call and synced once before durable records it. Both memos are sound
+// only while no code deletes or prunes a blob; any deletion path must evict
+// the removed digest from both memos or drop them.
 package signet
