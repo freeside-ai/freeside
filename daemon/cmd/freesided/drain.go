@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -24,6 +25,7 @@ const (
 	updateDrainReadinessRoute = "/update-drain/readiness"
 	updateDrainStatusRoute    = "/update-drain/status"
 	updateDrainStatusV2Route  = "/update-drain/status/v2"
+	updateDrainStatusV3Route  = "/update-drain/status/v3"
 )
 
 type drainAction string
@@ -78,7 +80,7 @@ func parseDrainCommand(args []string, stderr io.Writer) (drainCommandConfig, err
 	cancel := flags.Bool("cancel", false, "lift the update drain in force")
 	status := flags.Bool("status", false, "print restart readiness without changing anything")
 	updateTarget := flags.Bool("update-target", false,
-		"with -status, leave out running cordoned launches when this binary's launcher build and intent format match the daemon's")
+		"with -status, leave out running cordoned launches this binary's handover versions can collect")
 	if err := flags.Parse(args); err != nil {
 		return drainCommandConfig{}, err
 	}
@@ -136,6 +138,107 @@ func (running updateStamps) collectableBy(target updateStamps) bool {
 	return running.LauncherBuild != "" && running.IntentFormat != "" && running == target
 }
 
+type handoverFormatCapability struct {
+	Name    string `json:"name"`
+	Write   int    `json:"write"`
+	ReadMin int    `json:"read_min"`
+	ReadMax int    `json:"read_max"`
+}
+
+type updateHandoverRequest struct {
+	TargetLauncherBuild string                     `json:"target_launcher_build"`
+	Formats             []handoverFormatCapability `json:"formats"`
+}
+
+type runningHandoverFormat struct {
+	handoverFormatCapability
+	direction cordon.HandoverDirection
+}
+
+type runningHandoverCapabilities struct {
+	LauncherBuild string
+	Formats       []runningHandoverFormat
+}
+
+func binaryHandoverCapabilities() runningHandoverCapabilities {
+	cordonFormats := cordon.HandoverFormats()
+	formats := make([]runningHandoverFormat, 0, len(cordonFormats)+1)
+	for _, f := range cordonFormats {
+		formats = append(formats, runningHandoverFormat{
+			handoverFormatCapability: handoverFormatCapability{
+				Name: f.Name, Write: f.Write, ReadMin: f.ReadMin, ReadMax: f.ReadMax,
+			},
+			direction: f.Direction,
+		})
+	}
+	formats = append(formats, runningHandoverFormat{
+		handoverFormatCapability: handoverFormatCapability{
+			Name:    stage.IntentFormatName,
+			Write:   stage.IntentFormatWrite,
+			ReadMin: stage.IntentFormatReadMin,
+			ReadMax: stage.IntentFormatReadMax,
+		},
+		direction: cordon.HandoverRunToDaemon,
+	})
+	return runningHandoverCapabilities{
+		LauncherBuild: launcherBuild,
+		Formats:       formats,
+	}
+}
+
+func (c runningHandoverCapabilities) request() updateHandoverRequest {
+	formats := make([]handoverFormatCapability, len(c.Formats))
+	for i, f := range c.Formats {
+		formats[i] = f.handoverFormatCapability
+	}
+	return updateHandoverRequest{
+		TargetLauncherBuild: c.LauncherBuild,
+		Formats:             formats,
+	}
+}
+
+func (running runningHandoverCapabilities) keepCordonedFor(target updateHandoverRequest) domain.KeepCordonedLaunches {
+	if len(running.Formats) == 0 {
+		return domain.KeepCordonedNone
+	}
+	targetByName := make(map[string]handoverFormatCapability, len(target.Formats))
+	for _, f := range target.Formats {
+		if f.Name == "" {
+			return domain.KeepCordonedNone
+		}
+		if _, dup := targetByName[f.Name]; dup {
+			return domain.KeepCordonedNone
+		}
+		targetByName[f.Name] = f
+	}
+	for _, rf := range running.Formats {
+		tf, ok := targetByName[rf.Name]
+		if !ok {
+			return domain.KeepCordonedNone
+		}
+		if tf.ReadMin < 1 || tf.Write < tf.ReadMin || tf.Write > tf.ReadMax {
+			return domain.KeepCordonedNone
+		}
+		switch rf.direction {
+		case cordon.HandoverRunToDaemon:
+			if tf.ReadMin > rf.ReadMin || tf.ReadMax < rf.ReadMax {
+				return domain.KeepCordonedNone
+			}
+		case cordon.HandoverDaemonToSupervisor:
+			if tf.Write != rf.Write {
+				return domain.KeepCordonedNone
+			}
+		}
+		if rf.direction != cordon.HandoverRunToDaemon && rf.direction != cordon.HandoverDaemonToSupervisor {
+			return domain.KeepCordonedNone
+		}
+	}
+	if running.LauncherBuild != "" && target.TargetLauncherBuild == running.LauncherBuild {
+		return domain.KeepCordonedAllHosts
+	}
+	return domain.KeepCordonedDaemonHost
+}
+
 type updateReadinessResponse struct {
 	signet.RestartReadinessResponse
 	CordonedLaunchesKept int `json:"cordoned_launches_kept"`
@@ -185,15 +288,22 @@ func runDrainStatusCommand(ctx context.Context, dbPath string, updateTarget bool
 		return nil, err
 	}
 	defer func() { _ = access.Close() }()
-	return drainStatusFromDaemon(ctx, access.client, updateTarget, binaryUpdateStamps())
+	return drainStatusFromDaemon(ctx, access.client, updateTarget, binaryUpdateStamps(), binaryHandoverCapabilities().request())
 }
 
 func drainStatusFromDaemon(
-	ctx context.Context, client *controlClient, updateTarget bool, target updateStamps,
+	ctx context.Context, client *controlClient, updateTarget bool, target updateStamps, handover updateHandoverRequest,
 ) (any, error) {
 	var status drainStatusResponse
 	if updateTarget {
-		err := client.call(ctx, updateDrainStatusV2Route, target, &status)
+		err := client.call(ctx, updateDrainStatusV3Route, handover, &status)
+		if err == nil {
+			return status, nil
+		}
+		if !daemonLacksRoute(err) {
+			return nil, err
+		}
+		err = client.call(ctx, updateDrainStatusV2Route, target, &status)
 		if err == nil {
 			return status, nil
 		}
