@@ -142,9 +142,9 @@ Prepare these pieces in order, using the linked instructions:
    installed daemon's state directory. Setup configures GitHub permissions;
    it does not install the Mac app. Keep registration codes and private keys
    out of command arguments and use the documented standard-input flow.
-2. **Execution environment.** Prepare Apple `container`, the pinned
-   [agent and exporter images](../images/README.md), authenticated agent
-   identities, and a Codex reviewer identity. The current production exercise
+2. **Execution environment.** Prepare the pinned agent CLIs the cordon runs
+   ([the cordon's settings](../daemon/README.md#store-instance-and-project-settings)),
+   authenticated agent identities, and a Codex reviewer identity. The current production exercise
    uses Claude for execution and Codex for review. It also needs an exact
    repository base, allowed paths, trusted prompt packages, and an approved
    verification recipe.

@@ -14,8 +14,8 @@ process sweep or edit an acknowledgement into the database.
 ## Prepare A Controlled Run
 
 Use the retained, private environment described in the
-[production walkthrough](production-walkthrough.md), including its existing rig
-ownership, authenticated pairing, approved image, and provider prerequisites.
+[production walkthrough](production-walkthrough.md), including its
+authenticated pairing, recipe binding, and provider prerequisites.
 Use an expendable task whose provider and forge effects you are authorized to
 exercise. Leave the production harness lifecycle instructions unchanged.
 
@@ -40,11 +40,10 @@ credentials in a transcript or evidence bundle.
 
 1. **Queued work:** Stop before dispatch. Verify that no invocation starts,
    confirmation invents no task start, and another task remains admissible.
-   Then Stop a task whose warded invocation is held before its launch, such
-   as one refused at its pre-job probe, with its attempt already recorded. It
-   must reach `confirmed`, and the held invocation must not be held again. On a
-   class with no never-launched proof, such as the cordoned one, the same Stop
-   must reach `failed_to_stop` with one warning that names the reason.
+   Then Stop a task whose cordoned invocation is held before its launch, with
+   its attempt already recorded. The cordoned class has no never-launched
+   proof, so the Stop must reach `failed_to_stop` with one warning that names
+   the reason.
 2. **Active work:** Stop during specification or implementation, then repeat
    with review and verification. Record request acceptance and first runtime
    cancellation observation. Discovery should occur within the configured
@@ -74,8 +73,8 @@ Keep these observations with the controlled run's private evidence:
   acknowledgement and its evidence digest. The daemon retains a bound inventory
   artifact; concrete ownership and teardown records remain in the state root.
 - Every captured run's stage attempts and native/shadow review requests,
-  including children that finished before Stop. Inspect their ward journals
-  and exact owned resource identities. A successful delete call alone is not
+  including children that finished before Stop. Inspect their recorded
+  launches and exact owned resource identities. A successful delete call alone is not
   absence evidence.
 - Verification records under `task-verification/`: the exact owner label and
   CID, host-command join result, and subsequent owned-container absence. An

@@ -31,9 +31,9 @@ or evidence.
   Pair the recorded start and verdict by invocation. Compare the same patch
   on each revision's approved base recipe. Include admission, total elapsed
   time, overlap, and slot waits. Separate warm, cold, uncached-test,
-  one-place, failure, and full-recipe runs. Ward, project-image, and
-  `macverify` paths are retiring under #4634, so new optimization work
-  targets Cordoned execution and verification rather than retired runners.
+  one-place, failure, and full-recipe runs. The Ward,
+  project-image, and `macverify` paths are gone (#4634), so optimization work
+  targets Cordoned execution and verification.
   - **Integrity guard:** Serial-equivalent failure and transcript semantics
     for verification (#4569: a failure at ordinal k lets earlier steps
     finish, cancels later ones, and records steps up to k exactly as a

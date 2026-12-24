@@ -260,9 +260,8 @@
 // body limit.
 //
 // The native effort tables in harness_effort.go follow the harness builds
-// pinned by CLAUDE_CODE_VERSION in images/agent-claude/Containerfile,
-// CODEX_VERSION in images/agent-codex/Containerfile, and AGY_VERSION in
-// images/agent-agy/Containerfile. Moving a pin to a build with a different
+// pinned by ClaudeCodeHarnessBuild, CodexHarnessBuild, and
+// AntigravityHarnessBuild in internal/agentbaseline. Moving a pin to a build with a different
 // value set updates its table in the same change. The pinned Codex build
 // forwards the effort value to the service unchecked, so an unsupported level
 // for a model fails that launch rather than the table.
