@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
@@ -99,12 +100,33 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	var (
 		storedAuthorization domain.CandidateAuthorization
 		sourceImage         domain.ProjectImage
+		prePubFeedbackValid bool
 	)
 	err = w.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		storedAuthorization, err = tx.GetCandidateAuthorization(ctx, authorization.ID)
-		if err != nil || noImage {
+		if err != nil {
 			return err
+		}
+		if task.Successor == nil && continuationVerification == "" {
+			if producer, ok := prePublicationFeedbackProducerFromVerificationID(authorization.InvocationID); ok {
+				if err := authenticatePrePublicationFeedbackProducer(
+					ctx, tx, task.RunID, producer, task.Publication,
+				); err != nil {
+					return err
+				}
+				exported, err := tx.GetExecutionExportRecord(ctx, producer)
+				if err != nil {
+					return err
+				}
+				if exported.HeadSHA == request.HeadSHA && exported.ObservedBaseSHA == request.BaseSHA &&
+					authorization.InvocationID == productionVerificationInvocationIDForProducer(task.RunID, producer) {
+					prePubFeedbackValid = true
+				}
+			}
+		}
+		if noImage {
+			return nil
 		}
 		sourceImage, err = tx.GetProjectImage(ctx, checkpoint.ProjectImage)
 		return err
@@ -122,6 +144,9 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 		sourceVerificationValid = authorization.InvocationID == continuationVerification
 	}
 	if task.Successor != nil && authorization.InvocationID == productionVerificationInvocationIDForProducer(task.RunID, task.Successor.FeedbackInvocationID) {
+		sourceVerificationValid = true
+	}
+	if prePubFeedbackValid {
 		sourceVerificationValid = true
 	}
 	var sourceRecipeValid bool
@@ -281,6 +306,20 @@ func retryableOrTerminal(ctx context.Context, err error, sentinel error) error {
 
 func remediationSourceReadError(ctx context.Context, err error) error {
 	return retryableOrTerminal(ctx, err, errRemediationSourceIdentity)
+}
+
+func prePublicationFeedbackProducerFromVerificationID(
+	verificationID domain.InvocationID,
+) (domain.InvocationID, bool) {
+	producer, ok := strings.CutPrefix(string(verificationID), "verify-")
+	if !ok {
+		return "", false
+	}
+	id := domain.InvocationID(producer)
+	if !domain.HasOperatorFeedbackInvocationPrefix(id) {
+		return "", false
+	}
+	return id, true
 }
 
 func validRemediationSourceVerificationID(

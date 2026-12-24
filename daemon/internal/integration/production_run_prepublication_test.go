@@ -6,15 +6,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/advisory"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/inference"
+	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -226,9 +230,11 @@ func TestProductionExportReportsUsageOnlyAfterItsWriteCommits(t *testing.T) {
 	}
 }
 
-func TestPrePublicationFeedbackExportRecordsExportOnly(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarnessWithBoundIssue(t, "", 79)
+func setupPrePublicationFeedbackHarness(
+	t *testing.T, issue int,
+) (*productionPublicationHarness, domain.DeviceID) {
+	t.Helper()
+	p := newProductionPublicationHarnessWithBoundIssue(t, "", issue)
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
 		policy, err := tx.GetResolvedPolicy(p.ctx, p.runID)
 		if err != nil {
@@ -245,11 +251,20 @@ func TestPrePublicationFeedbackExportRecordsExportOnly(t *testing.T) {
 	}
 	const deviceID domain.DeviceID = "pre-publication-device"
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
-		return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Pre-publication device", Status: domain.DeviceActive, PairedAt: p.now, Scope: domain.DeviceScopeOperator})
+		return tx.PutDevice(p.ctx, domain.Device{
+			ID: deviceID, DisplayName: "Pre-publication device", Status: domain.DeviceActive,
+			PairedAt: p.now, Scope: domain.DeviceScopeOperator,
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	invocation := answerFeedbackQuestion(t, p, p.invocation, "pre-publication-answer", deviceID)
+	return p, deviceID
+}
+
+func exportPrePublicationFeedbackAttempt(
+	t *testing.T, p *productionPublicationHarness, invocation domain.InvocationID, content string,
+) (domain.ExecutionAdmission, domain.ExecutionExport, engine.ProductionReplay) {
+	t.Helper()
 	p.driver.Script(invocation, fake.StageScript{
 		PendingInspects: 1, Outcome: fake.OutcomeComplete,
 		Result: exec.StageResult{Summary: "Answered implementation exported."},
@@ -271,7 +286,7 @@ func TestPrePublicationFeedbackExportRecordsExportOnly(t *testing.T) {
 	}
 	replay := buildProductionReplayWithContentAt(t, p.publicationHarness, p.runID, run.SpecDigest,
 		submissionSpecification(string(p.runID)), p.declaration.BoundIssue, invocation, fakePublicationTime.Add(time.Minute),
-		"production change\nanswered implementation\n")
+		content)
 	completedAt := replay.ImportOptions.CommitDate.Add(30 * time.Second)
 	p.now = completedAt.Add(time.Second)
 	exported, err := domain.NewExecutionExport(domain.ExecutionExportInput{
@@ -282,16 +297,272 @@ func TestPrePublicationFeedbackExportRecordsExportOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.RecordExecutionExport(p.ctx, p.store, exported, replay, nil, nil); err != nil {
-		t.Fatalf("a pre-publication feedback export was refused: %v", err)
+	return admission, exported, replay
+}
+
+func TestPrePublicationFeedbackExport(t *testing.T) {
+	t.Parallel()
+	t.Run("unattended", func(t *testing.T) {
+		t.Parallel()
+		p, deviceID := setupPrePublicationFeedbackHarness(t, 79)
+		invocation := answerFeedbackQuestion(t, p, p.invocation, "pre-publication-answer", deviceID)
+		admission, exported, replay := exportPrePublicationFeedbackAttempt(
+			t, p, invocation, "production change\nanswered implementation\n",
+		)
+		if admission.OperatingMode != domain.ModeUnattended {
+			t.Fatalf("feedback admission mode = %q, want %q", admission.OperatingMode, domain.ModeUnattended)
+		}
+		if err := engine.RecordExecutionExport(p.ctx, p.store, exported, replay, nil, nil); err != nil {
+			t.Fatalf("a pre-publication feedback export was refused: %v", err)
+		}
+		if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+			_, err := tx.GetExecutionExport(p.ctx, invocation)
+			return err
+		}); err != nil {
+			t.Fatalf("the feedback export was not kept: %v", err)
+		}
+		if pending := p.productionExportRecordClaimsPending(t); pending != 1 {
+			t.Fatalf("pending publication tasks = %d, want 1", pending)
+		}
+		p.replay = replay
+		p.reviewer.Script(engine.ProductionReviewInvocationID(p.runID, 1), fake.ReviewScript{
+			Outcome: fake.OutcomeComplete,
+			Result: exec.ReviewResult{
+				BaseSHA: p.baseSHA, HeadSHA: replay.HeadSHA,
+				CompletedAt: p.now, CompletionEvidence: productionDigest([]byte("clean pre-PR feedback review")),
+			},
+		})
+		result, err := p.reconcileLanes()
+		if err != nil || result.ReadyItemsCreated != 1 {
+			t.Fatalf("publish pre-PR feedback: %#v, %v", result, err)
+		}
+		var binding domain.ReadyItemPRBinding
+		if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+			var err error
+			binding, err = tx.GetReadyItemPRBinding(p.ctx, domain.ProductionReadyItemID(p.runID))
+			return err
+		}); err != nil {
+			t.Fatalf("read ready binding: %v", err)
+		}
+		if binding.ProducingInvocationID != invocation ||
+			binding.PublicationInvocationID != domain.ProductionPublicationInvocationID(p.runID) {
+			t.Fatalf("ready binding = %#v, want producer %q and first publication %q",
+				binding, invocation, domain.ProductionPublicationInvocationID(p.runID))
+		}
+		assertRealRunCheckpoint(t, p, true, "ready")
+	})
+
+	t.Run("attended", func(t *testing.T) {
+		t.Parallel()
+		p, deviceID := setupPrePublicationFeedbackHarness(t, 80)
+		invocation := answerFeedbackQuestion(t, p, p.invocation, "pre-publication-attended-answer", deviceID)
+		p.workflow = p.newEngineForMode(
+			t, productionCrashSeams{}, true, map[domain.Digest]bool{p.recipeD: true}, domain.ModeAttendedDev, false,
+		)
+		admission, exported, replay := exportPrePublicationFeedbackAttempt(
+			t, p, invocation, "production change\nanswered attended implementation\n",
+		)
+		if admission.OperatingMode != domain.ModeAttendedDev {
+			t.Fatalf("feedback admission mode = %q, want %q", admission.OperatingMode, domain.ModeAttendedDev)
+		}
+		if err := engine.RecordExecutionExport(p.ctx, p.store, exported, replay, nil, nil); err != nil {
+			t.Fatalf("an attended pre-publication feedback export was refused: %v", err)
+		}
+		if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+			_, err := tx.GetExecutionExport(p.ctx, invocation)
+			return err
+		}); err != nil {
+			t.Fatalf("the attended feedback export was not kept: %v", err)
+		}
+		if pending := p.productionExportRecordClaimsPending(t); pending != 0 {
+			t.Fatalf("an attended pre-publication feedback export minted %d publication tasks", pending)
+		}
+	})
+}
+
+func TestPrePublicationFeedbackExportChainedQuestions(t *testing.T) {
+	t.Parallel()
+	p, deviceID := setupPrePublicationFeedbackHarness(t, 81)
+	firstFeedback := answerFeedbackQuestion(t, p, p.invocation, "pre-pub-chain-1", deviceID)
+	secondFeedback := answerFeedbackQuestion(t, p, firstFeedback, "pre-pub-chain-2", deviceID)
+	admission, exported, replay := exportPrePublicationFeedbackAttempt(
+		t, p, secondFeedback, "production change\nchained pre-PR feedback implementation\n",
+	)
+	if admission.OperatingMode != domain.ModeUnattended {
+		t.Fatalf("chained feedback admission mode = %q, want %q", admission.OperatingMode, domain.ModeUnattended)
 	}
+	if err := engine.RecordExecutionExport(p.ctx, p.store, exported, replay, nil, nil); err != nil {
+		t.Fatalf("record chained pre-PR feedback export: %v", err)
+	}
+	if pending := p.productionExportRecordClaimsPending(t); pending != 1 {
+		t.Fatalf("pending publication tasks after chained pre-PR feedback = %d, want 1", pending)
+	}
+	p.replay = replay
+	p.reviewer.Script(engine.ProductionReviewInvocationID(p.runID, 1), fake.ReviewScript{
+		Outcome: fake.OutcomeComplete,
+		Result: exec.ReviewResult{
+			BaseSHA: p.baseSHA, HeadSHA: replay.HeadSHA,
+			CompletedAt: p.now, CompletionEvidence: productionDigest([]byte("clean chained pre-PR review")),
+		},
+	})
+	result, err := p.reconcileLanes()
+	if err != nil || result.ReadyItemsCreated != 1 {
+		t.Fatalf("publish chained pre-PR feedback: %#v, %v", result, err)
+	}
+	var binding domain.ReadyItemPRBinding
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
-		_, err := tx.GetExecutionExport(p.ctx, invocation)
+		var err error
+		binding, err = tx.GetReadyItemPRBinding(p.ctx, domain.ProductionReadyItemID(p.runID))
 		return err
 	}); err != nil {
-		t.Fatalf("the feedback export was not kept: %v", err)
+		t.Fatalf("read chained ready binding: %v", err)
 	}
-	if pending := p.productionExportRecordClaimsPending(t); pending != 0 {
-		t.Fatalf("a pre-publication feedback export minted %d publication tasks", pending)
+	if binding.ProducingInvocationID != secondFeedback ||
+		binding.PublicationInvocationID != domain.ProductionPublicationInvocationID(p.runID) {
+		t.Fatalf("chained ready binding = %#v, want producer %q and first publication %q",
+			binding, secondFeedback, domain.ProductionPublicationInvocationID(p.runID))
 	}
+	assertRealRunCheckpoint(t, p, true, "ready")
+}
+
+func TestPrePublicationFeedbackExportRemediationRound(t *testing.T) {
+	t.Parallel()
+	p, deviceID := setupPrePublicationFeedbackHarness(t, 82)
+	classifier := inferencefake.New()
+	classifier.Script(inference.ClassifierSiteID, inferencefake.Script{Response: inference.Response{
+		Output:       []byte(`{"materiality":"high","confidence":"high","note":"actionable"}`),
+		ComputeUnits: 3,
+	}})
+	advisoryStore, err := advisory.Open(
+		filepath.Join(t.TempDir(), "advisory.json"), 20, 16<<10,
+		advisory.WithClock(func() time.Time { return p.now }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := inference.Limits{
+		Calls: 10, ComputeUnits: 100_000, AttentionItems: 10, Starvation: time.Hour,
+	}
+	p.judgments, err = inference.New(inference.Config{
+		StatePath: filepath.Join(t.TempDir(), "ledger.json"),
+		Roles:     inferencefake.Roles{Provider: "fake", Model: "classifier", Driver: classifier},
+		Sites: []inference.Site{inference.ClassifierSite(inference.Budget{
+			Window: time.Hour, Site: limits, Project: limits, Global: limits,
+			MaxCallsPerRoot: 10, MaxStarvationPerRoot: time.Hour,
+		})},
+		Advisory: advisoryStore, Now: func() time.Time { return p.now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+
+	feedbackID := answerFeedbackQuestion(t, p, p.invocation, "pre-pub-remediate-answer", deviceID)
+	_, exported, replay := exportPrePublicationFeedbackAttempt(
+		t, p, feedbackID, "production change\npre-PR feedback candidate\n",
+	)
+	if err := engine.RecordExecutionExport(p.ctx, p.store, exported, replay, nil, nil); err != nil {
+		t.Fatalf("record pre-PR feedback export: %v", err)
+	}
+	p.replay = replay
+	finding := domain.Finding{
+		ID: "review-finding-pre-pub-remediate", RunID: p.runID,
+		Source: "codex_local", Severity: domain.FindingSeverityP1,
+		Location:  &domain.FindingLocation{Path: "README.md", StartLine: 1, EndLine: 1},
+		Message:   "the pre-PR feedback candidate is incomplete",
+		RawText:   "the pre-PR feedback candidate is incomplete",
+		CreatedAt: p.now,
+	}
+	p.reviewer.Script(engine.ProductionReviewInvocationID(p.runID, 1), fake.ReviewScript{
+		Outcome: fake.OutcomeComplete,
+		Result: exec.ReviewResult{
+			BaseSHA: p.baseSHA, HeadSHA: replay.HeadSHA,
+			CompletedAt: p.now, CompletionEvidence: productionDigest([]byte("blocking pre-PR review findings")),
+			Findings: []domain.Finding{finding},
+		},
+	})
+	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 {
+		t.Fatalf("blocking round 1 review = %#v, %v", result, err)
+	}
+
+	remediationID := domain.InvocationID("inv-remediate-1-" + string(p.runID))
+	p.driver.Script(remediationID, fake.StageScript{
+		PendingInspects: 1, Outcome: fake.OutcomeComplete,
+		Result: exec.StageResult{Summary: "Remediation export completed."},
+	})
+	if result, err := p.workflow.Reconcile(p.ctx); err != nil || result.InvocationsStarted != 1 {
+		t.Fatalf("remediation dispatch = %#v, %v", result, err)
+	}
+	var (
+		run       domain.Run
+		admission domain.ExecutionAdmission
+	)
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		var err error
+		if run, err = tx.GetRun(p.ctx, p.runID); err != nil {
+			return err
+		}
+		admission, err = tx.GetExecutionAdmissionRecord(p.ctx, remediationID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	remediated := buildProductionReplayWithContentAt(
+		t, p.publicationHarness, p.runID, run.SpecDigest,
+		submissionSpecification(string(p.runID)), p.declaration.BoundIssue, remediationID,
+		fakePublicationTime.Add(2*time.Minute),
+		"production change\nremediated pre-PR feedback finding\n",
+	)
+	remediatedAt := remediated.ImportOptions.CommitDate.Add(30 * time.Second)
+	p.now = remediatedAt.Add(time.Second)
+	remediationExport, err := domain.NewExecutionExport(domain.ExecutionExportInput{
+		InvocationID: remediationID, AdmissionID: admission.ID,
+		ObservedBaseSHA: p.baseSHA, HeadSHA: remediated.HeadSHA,
+		ManifestDigest: remediated.ManifestDigest, RecordedAt: remediatedAt,
+		EvidenceManifestDigest: remediated.EvidenceManifestDigest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.RecordExecutionExport(p.ctx, p.store, remediationExport, remediated, nil, nil); err != nil {
+		t.Fatalf("record remediation export superseding pre-PR feedback: %v", err)
+	}
+	p.replay = remediated
+	p.now = p.now.Add(time.Minute)
+	p.reviewer.Script(engine.ProductionReviewInvocationID(p.runID, 2), fake.ReviewScript{
+		Outcome: fake.OutcomeComplete,
+		Result: exec.ReviewResult{
+			BaseSHA: p.baseSHA, HeadSHA: remediated.HeadSHA,
+			CompletedAt: p.now, CompletionEvidence: productionDigest([]byte("clean remediated pre-PR review")),
+		},
+	})
+	var completed engine.ReconcileResult
+	for range 4 {
+		result, err := p.reconcileLanes()
+		if err != nil {
+			t.Fatalf("reconcile remediated pre-PR feedback: %v", err)
+		}
+		completed.PublicationTasksCompleted += result.PublicationTasksCompleted
+		completed.ReadyItemsCreated += result.ReadyItemsCreated
+		if completed.PublicationTasksCompleted > 0 {
+			break
+		}
+	}
+	if completed.PublicationTasksCompleted != 1 || completed.ReadyItemsCreated != 1 {
+		t.Fatalf("remediated pre-PR feedback convergence = %#v", completed)
+	}
+	var binding domain.ReadyItemPRBinding
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		var err error
+		binding, err = tx.GetReadyItemPRBinding(p.ctx, domain.ProductionReadyItemID(p.runID))
+		return err
+	}); err != nil {
+		t.Fatalf("read remediated ready binding: %v", err)
+	}
+	if binding.ProducingInvocationID != remediationID ||
+		binding.PublicationInvocationID != domain.ProductionPublicationInvocationID(p.runID) {
+		t.Fatalf("remediated ready binding = %#v, want producer %q and first publication %q",
+			binding, remediationID, domain.ProductionPublicationInvocationID(p.runID))
+	}
+	assertRealRunCheckpoint(t, p, true, "ready")
 }

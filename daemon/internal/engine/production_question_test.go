@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/importer"
+	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	specifyfake "github.com/freeside-ai/freeside/daemon/internal/specify/fake"
@@ -49,20 +52,43 @@ func newBlockedImplementationFixtureWithDecisions(
 func newBlockedImplementationFixtureWith(
 	t *testing.T, kind domain.BlockedKind, summary string, decisions []domain.Decision,
 ) blockedImplementationFixture {
-	return newBlockedImplementationFixtureCore(t, kind, summary, decisions, false)
+	return newBlockedImplementationFixtureCore(t, kind, summary, decisions, false, nil)
 }
 
 func newBlockedImplementationCampaignFixture(
 	t *testing.T, kind domain.BlockedKind, summary string,
 ) blockedImplementationFixture {
-	return newBlockedImplementationFixtureCore(t, kind, summary, decisionsFixture(), true)
+	return newBlockedImplementationFixtureCore(t, kind, summary, decisionsFixture(), true, nil)
 }
 
 func newBlockedImplementationFixtureCore(
 	t *testing.T, kind domain.BlockedKind, summary string, decisions []domain.Decision, campaign bool,
+	extraPolicyKeys []domain.PolicyKey,
 ) blockedImplementationFixture {
 	t.Helper()
 	f := newSpecificationFixture(t, false, 4)
+	if len(extraPolicyKeys) > 0 {
+		keys := append(slices.Clone(f.policy.Keys), extraPolicyKeys...)
+		updatedPolicy, err := domain.NewResolvedPolicy(f.policy.RunID, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.policy = updatedPolicy
+		f.policyArt = testSpecificationArtifact(t, "resolved-policy-with-paths", domain.ArtifactKindPolicy,
+			updatedPolicy.Digest, domain.ProducerDaemon, "policy-resolver")
+		policyBody, err := json.Marshal(updatedPolicy.Keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.blobs.Put(f.policyArt.Digest, strings.NewReader(string(policyBody))); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.PutArtifact(t.Context(), f.policyArt)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	driver := f.newDriver(t)
 	blocked := domain.BlockedOutcome{
 		Version: domain.BlockedOutcomeEncodingVersion, Kind: kind, Decisions: decisions,
@@ -439,6 +465,638 @@ func TestBlockedImplementationAnswerRetriesImplementer(t *testing.T) {
 	}
 	if replay, err := f.engine.reconcileOperatorFeedback(t.Context()); err != nil || replay != 0 {
 		t.Fatalf("replayed feedback reconciliation = %d, %v", replay, err)
+	}
+}
+
+func setupPrePublicationFeedbackEngineFixture(
+	t *testing.T, mode domain.OperatingMode, commandID string,
+) (blockedImplementationFixture, domain.InvocationID, domain.ExecutionAdmission, ProductionPublication, domain.AutomationTrustProfile) {
+	t.Helper()
+	ctx := t.Context()
+	pathKey := domain.PolicyKey{
+		Key: "paths", Value: "README.md",
+		Provenance: domain.KeyProvenance{
+			Source: domain.ProvenancePreset,
+			Digest: domain.Digest(contentaddr.Sum([]byte("pre-pub-policy-paths"))),
+		},
+	}
+	f := newBlockedImplementationFixtureCore(
+		t, domain.BlockedKindOwnerDecision, decisionsFixture()[0].Question, decisionsFixture(), false,
+		[]domain.PolicyKey{pathKey},
+	)
+	f.engine.productionPublication = &productionPublicationWorkflow{
+		store: f.store, attention: f.signet, artifacts: f.blobs,
+		now: func() time.Time { return *f.now },
+	}
+	if _, err := f.engine.Reconcile(ctx); err != nil {
+		t.Fatalf("reconcile blocked implementation: %v", err)
+	}
+	snapshot, err := f.signet.GetAttentionItem(ctx, f.questionID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := domain.AnswerRouteRetryImplementation
+	if _, err := f.signet.Submit(ctx, signet.ClientCommand{
+		CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: snapshot.EntityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: f.questionID(), Action: domain.ActionAnswerAndRetry,
+			ItemVersion: snapshot.Item.ItemVersion, ArtifactDigests: snapshot.Item.ArtifactDigests,
+			Message: "Keep both adapters.", AnswerRoute: &route,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := f.engine.reconcileOperatorFeedback(ctx); err != nil || created != 1 {
+		t.Fatalf("reconcileOperatorFeedback = %d, %v", created, err)
+	}
+	feedbackID := operatorFeedbackInvocationID(commandID)
+	stageID := operatorFeedbackStageID(feedbackID)
+	base := domain.BaseRevision{
+		Repo: "owner/repo", RepositoryID: 1,
+		BaseRef: "refs/heads/main", BaseSHA: strings.Repeat("1", 40),
+	}
+	profileDigest := seedUnattendedAdmissionTrust(t, f.store, base)
+	var (
+		profile     domain.AutomationTrustProfile
+		publication ProductionPublication
+		inv         domain.AgentInvocation
+		run         domain.Run
+	)
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if profile, err = tx.GetTrustProfile(ctx, profileDigest); err != nil {
+			return err
+		}
+		if inv, err = tx.GetAgentInvocation(ctx, feedbackID); err != nil {
+			return err
+		}
+		if run, err = tx.GetRun(ctx, f.run.ID); err != nil {
+			return err
+		}
+		entry, err := tx.GetOutbox(ctx, string(productionInvocationID(f.run.ID)))
+		if err != nil {
+			return err
+		}
+		marker, err := authenticateProductionMarker(entry, f.run.ID)
+		if err != nil {
+			return err
+		}
+		publication = marker.Publication
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inputDigest, err := inv.ComputeInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trustDigest *domain.Digest
+	if mode == domain.ModeUnattended {
+		trustDigest = &profileDigest
+	}
+	ceiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	identity := domain.AuthIdentityID("auth-1")
+	imageRef := domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32))
+	admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+		InvocationID: feedbackID, RunID: run.ID, StageID: stageID, AttemptID: attemptIDFor(feedbackID),
+		Backend: string(domain.BackendFreshVMReadOnlyVolumeHandoff), BackendConfigurationDigest: unattendedConfigDigest,
+		Capabilities: ceiling, OperatingMode: mode, CredentialMode: domain.CredentialSubscriptionContained,
+		EgressProfile: domain.EgressProviderOnly, ImageRef: &imageRef,
+		SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: inputDigest,
+		Base: base, Workspace: "workspace-1", AuthIdentityID: &identity,
+		TrustProfileDigest: trustDigest, AdmittedAt: f.now.UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		for index := range run.Stages {
+			if run.Stages[index].ID == stageID {
+				run.Stages[index].Attempts = append(run.Stages[index].Attempts, domain.Attempt{
+					ID: attemptIDFor(feedbackID), StageID: stageID, Number: 1, InvocationID: feedbackID,
+				})
+				break
+			}
+		}
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		if err := tx.RecordExecutionAdmission(ctx, admission); err != nil {
+			return err
+		}
+		return tx.MarkOutboxDispatched(ctx, string(feedbackID))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.run, err = f.runByID(ctx, f.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, feedbackID, admission, publication, profile
+}
+
+func (f blockedImplementationFixture) runByID(ctx context.Context, runID domain.RunID) (domain.Run, error) {
+	var run domain.Run
+	err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		run, err = tx.GetRun(ctx, runID)
+		return err
+	})
+	return run, err
+}
+
+func buildPrePublicationFeedbackExportAndReplay(
+	t *testing.T,
+	st *store.Store,
+	runID domain.RunID,
+	admission domain.ExecutionAdmission,
+	publication ProductionPublication,
+	profile domain.AutomationTrustProfile,
+	headSHA string,
+	commitDate time.Time,
+) (domain.ExecutionExport, ProductionReplay) {
+	t.Helper()
+	var resolved domain.ResolvedPolicy
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		resolved, err = tx.GetResolvedPolicy(t.Context(), runID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	allowedPaths, err := productionReplayAllowedPaths(productionBinding{
+		run: domain.Run{ID: runID}, admission: admission, resolvedPolicy: resolved,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := (importer.Policy{Allowlist: allowedPaths}).WithProtectedPaths(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := []byte("candidate-" + headSHA)
+	blobDigest := export.Digest(digestProductionBytes(blob))
+	mode := "0644"
+	size := int64(len(blob))
+	manifest := export.Manifest{
+		Version: export.ManifestVersion,
+		Entries: []export.Entry{{
+			Path: "README.md", Kind: export.EntryRegular, Mode: &mode, Size: &size, Digest: &blobDigest,
+		}},
+	}
+	manifestBytes, err := manifest.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDigest := digestProductionBytes(manifestBytes)
+	replay := ProductionReplay{
+		InvocationID: admission.InvocationID, ObservedBaseSHA: admission.Base.BaseSHA,
+		HeadSHA: headSHA, Manifest: manifest, ManifestDigest: manifestDigest,
+		ImportOptions: importer.Options{
+			BaseSHA: admission.Base.BaseSHA, CommitDate: commitDate,
+			AuthorName: publication.CommitAuthor.Name(), AuthorEmail: publication.CommitAuthor.Email(),
+			Policy: policy,
+		},
+	}
+	exported, err := domain.NewExecutionExport(domain.ExecutionExportInput{
+		InvocationID: admission.InvocationID, AdmissionID: admission.ID,
+		ObservedBaseSHA: admission.Base.BaseSHA, HeadSHA: headSHA,
+		ManifestDigest: manifestDigest, RecordedAt: commitDate.Add(10 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exported, replay
+}
+
+func TestPrePublicationFeedbackRecordExecutionExport(t *testing.T) {
+	t.Parallel()
+	t.Run("unattended_queues_and_replays_idempotently", func(t *testing.T) {
+		t.Parallel()
+		f, feedbackID, admission, publication, profile := setupPrePublicationFeedbackEngineFixture(
+			t, domain.ModeUnattended, "engine-pre-pub-unattended",
+		)
+		exported, replay := buildPrePublicationFeedbackExportAndReplay(
+			t, f.store, f.run.ID, admission, publication, profile, strings.Repeat("a", 40), f.now.UTC(),
+		)
+		if err := RecordExecutionExport(t.Context(), f.store, exported, replay, nil, nil); err != nil {
+			t.Fatalf("first RecordExecutionExport: %v", err)
+		}
+		if err := RecordExecutionExport(t.Context(), f.store, exported, replay, nil, nil); err != nil {
+			t.Fatalf("replayed RecordExecutionExport: %v", err)
+		}
+		var task productionPublicationTask
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			entry, err := tx.GetOutbox(t.Context(), productionPublicationTaskKey(f.run.ID))
+			if err != nil {
+				return err
+			}
+			task, err = decodeProductionPublicationTask(entry)
+			return err
+		}); err != nil {
+			t.Fatalf("read queued publication task: %v", err)
+		}
+		if task.Successor != nil || task.ProducingInvocationID != feedbackID ||
+			task.PublicationID != domain.ProductionPublicationInvocationID(f.run.ID) ||
+			task.VerificationID != productionVerificationInvocationIDForProducer(f.run.ID, feedbackID) {
+			t.Fatalf("queued task = %#v", task)
+		}
+	})
+
+	t.Run("attended_records_export_only", func(t *testing.T) {
+		t.Parallel()
+		f, feedbackID, admission, publication, profile := setupPrePublicationFeedbackEngineFixture(
+			t, domain.ModeAttendedDev, "engine-pre-pub-attended",
+		)
+		exported, replay := buildPrePublicationFeedbackExportAndReplay(
+			t, f.store, f.run.ID, admission, publication, profile, strings.Repeat("b", 40), f.now.UTC(),
+		)
+		if err := RecordExecutionExport(t.Context(), f.store, exported, replay, nil, nil); err != nil {
+			t.Fatalf("attended RecordExecutionExport: %v", err)
+		}
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			if _, err := tx.GetExecutionExportRecord(t.Context(), feedbackID); err != nil {
+				return err
+			}
+			return requireNoPublicationTask(t.Context(), t, tx)
+		}); err != nil {
+			t.Fatalf("verify attended export-only: %v", err)
+		}
+	})
+
+	t.Run("conflicting_second_export_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		f, feedbackID, admission, publication, profile := setupPrePublicationFeedbackEngineFixture(
+			t, domain.ModeUnattended, "engine-pre-pub-conflict",
+		)
+		exported, replay := buildPrePublicationFeedbackExportAndReplay(
+			t, f.store, f.run.ID, admission, publication, profile, strings.Repeat("c", 40), f.now.UTC(),
+		)
+		otherHead := strings.Repeat("d", 40)
+		otherExport, otherReplay := buildPrePublicationFeedbackExportAndReplay(
+			t, f.store, f.run.ID, admission, publication, profile, otherHead, f.now.Add(time.Minute).UTC(),
+		)
+		existingTask := productionPublicationTask{
+			Version: productionPublicationTaskVersion, RunID: f.run.ID, ProjectID: f.run.ProjectID,
+			ProducingInvocationID: feedbackID,
+			VerificationID:        productionVerificationInvocationIDForProducer(f.run.ID, feedbackID),
+			PublicationID:         domain.ProductionPublicationInvocationID(f.run.ID),
+			HeadSHA:               otherExport.HeadSHA, Artifacts: []domain.Digest{},
+			Replay: otherReplay, Publication: publication,
+			Summary: "Imported candidate " + otherExport.HeadSHA + " over base " + otherExport.ObservedBaseSHA + ".",
+		}
+		existingPayload, err := json.Marshal(existingTask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+			_, _, err := tx.EnqueueOutbox(
+				ctx, productionPublicationTaskKey(f.run.ID), KindProductionPublicationRequested, existingPayload,
+			)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := RecordExecutionExport(ctx, f.store, exported, replay, nil, nil); !errors.Is(err, domain.ErrImmutableTransition) {
+			t.Fatalf("conflicting second pre-PR export = %v, want ErrImmutableTransition", err)
+		}
+		if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+			_, err := tx.GetExecutionExportRecord(ctx, feedbackID)
+			return err
+		}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("conflicting export was not rolled back: %v", err)
+		}
+	})
+}
+
+func TestPrePublicationFeedbackAuthenticateTaskSuccessorFailClosed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f, feedbackID, admission, publication, profile := setupPrePublicationFeedbackEngineFixture(
+		t, domain.ModeUnattended, "engine-pre-pub-auth-gate",
+	)
+	exported, replay := buildPrePublicationFeedbackExportAndReplay(
+		t, f.store, f.run.ID, admission, publication, profile, strings.Repeat("f", 40), f.now.UTC(),
+	)
+	if err := RecordExecutionExport(ctx, f.store, exported, replay, nil, nil); err != nil {
+		t.Fatalf("RecordExecutionExport: %v", err)
+	}
+	var task productionPublicationTask
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		entry, err := tx.GetOutbox(ctx, productionPublicationTaskKey(f.run.ID))
+		if err != nil {
+			return err
+		}
+		task, err = decodeProductionPublicationTask(entry)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		return authenticateTaskSuccessor(ctx, tx, task)
+	}); err != nil {
+		t.Fatalf("authentic pre-PR feedback task rejected: %v", err)
+	}
+	mismatched := task
+	mismatched.Publication.Title = "tampered title"
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		return authenticateTaskSuccessor(ctx, tx, mismatched)
+	}); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("mismatched publication = %v, want ErrParentKeyMismatch", err)
+	}
+
+	readyItemID := domain.ProductionReadyItemID(f.run.ID)
+	readyItem, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID: readyItemID, ProjectID: f.run.ProjectID,
+		Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(f.run.ID), RunID: &f.run.ID},
+		Type:    domain.AttentionReadyForFinalReview, Priority: domain.PriorityNormal,
+		Reason: "ready", RequestedDecision: []domain.Action{domain.ActionReturnToAgent},
+		PRReference: &domain.PRReference{Repo: admission.Base.Repo, Number: 17},
+		PRHeadSHA:   task.HeadSHA,
+		AgentClaims: []domain.AgentClaim{summaryClaimFixture(feedbackID, "Ready.")},
+		ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate,
+		Status: domain.StatusOpen,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicationInvocationID := domain.ProductionPublicationInvocationID(f.run.ID)
+	identity := digestProductionBytes([]byte("pr-binding"))
+	intent := publicationrecord.Intent{
+		FormatVersion:         publicationrecord.IntentFormatCurrent,
+		Identity:              identity,
+		InvocationID:          publicationInvocationID,
+		Branch:                "feat/pre-pub-auth",
+		Repo:                  admission.Base.Repo,
+		BaseRef:               admission.Base.BaseRef,
+		SourceHeadSHA:         task.HeadSHA,
+		AuthorizationID:       digestProductionBytes([]byte("auth-id")),
+		ProducingInvocationID: feedbackID,
+		ReservationRunID:      f.run.ID,
+	}
+	intentPayload, err := json.Marshal(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomePayload, err := json.Marshal(publicationrecord.Outcome{
+		Identity: identity, Repo: admission.Base.Repo, BaseRef: admission.Base.BaseRef,
+		HeadSHA: task.HeadSHA, Branch: publicationrecord.ExpectedBranch(intent),
+		PRNumber: 17, EvidenceEligible: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intentKey := "publish/" + string(publicationInvocationID) + "/publish.publication"
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.MarkOutboxDispatched(ctx, productionPublicationTaskKey(f.run.ID)); err != nil {
+			return err
+		}
+		res, err := tx.GetOutbox(ctx, intentKey)
+		if err != nil {
+			return err
+		}
+		if _, promoted, err := tx.PromoteOutbox(
+			ctx, intentKey, res.Kind, "publish.publication", res.Payload, intentPayload,
+		); err != nil || !promoted {
+			return errors.Join(err, errors.New("promote publication reservation failed"))
+		}
+		if err := tx.MarkOutboxDispatched(ctx, intentKey); err != nil {
+			return err
+		}
+		if _, _, err := tx.RecordInbox(ctx, "publish.outcome/"+string(identity), "publish.outcome", outcomePayload); err != nil {
+			return err
+		}
+		if err := tx.PutAttentionItem(ctx, readyItem); err != nil {
+			return err
+		}
+		return tx.RecordReadyItemPRBinding(ctx, domain.ReadyItemPRBinding{
+			ItemID: readyItemID, RunID: f.run.ID, ProducingInvocationID: feedbackID,
+			PublicationInvocationID: publicationInvocationID,
+			PublicationIdentity:     identity,
+			Repo:                    admission.Base.Repo, RepositoryID: admission.Base.RepositoryID,
+			PRNumber: 17, BaseRef: admission.Base.BaseRef,
+			HeadSHA: task.HeadSHA, RecordedAt: f.now.UTC(),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := f.signet.GetAttentionItem(ctx, readyItemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const returnCmd = "return-after-pr"
+	submitResult, err := f.signet.Submit(ctx, signet.ClientCommand{
+		CommandID: returnCmd, DeviceID: "device-1", ExpectedEntityVersion: snap.EntityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: readyItemID, Action: domain.ActionReturnToAgent,
+			ItemVersion: snap.Item.ItemVersion, PRHeadSHA: snap.Item.PRHeadSHA,
+			ArtifactDigests: snap.Item.ArtifactDigests, Message: "Adjust the error message.",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		supersededItem domain.AttentionItem
+		currentRun     domain.Run
+		sourceInv      domain.AgentInvocation
+	)
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if supersededItem, err = tx.GetAttentionItem(ctx, readyItemID); err != nil {
+			return err
+		}
+		if currentRun, err = tx.GetRun(ctx, f.run.ID); err != nil {
+			return err
+		}
+		sourceInv, err = tx.GetAgentInvocation(ctx, productionInvocationID(f.run.ID))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := f.engine.persistImplementationFeedback(
+		ctx, supersededItem, submitResult.Record, currentRun, sourceInv,
+		feedbackID, admission.Base.BaseSHA, task.HeadSHA, []byte("diff --git a/README.md b/README.md\n"),
+	)
+	if err != nil || !created {
+		t.Fatalf("persistImplementationFeedback = %t, %v", created, err)
+	}
+	postPRFeedback := operatorFeedbackInvocationID(returnCmd)
+	masquerade := task
+	masquerade.Successor = nil
+	masquerade.ProducingInvocationID = postPRFeedback
+	masquerade.VerificationID = productionVerificationInvocationIDForProducer(f.run.ID, postPRFeedback)
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		return authenticateTaskSuccessor(ctx, tx, masquerade)
+	}); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("post-PR feedback masquerading with Successor == nil = %v, want ErrParentKeyMismatch", err)
+	}
+
+	remediationID := remediationInvocationID(f.run.ID, 1)
+	remediationStage := remediationStageID(f.run.ID, 1)
+	var rootInv domain.AgentInvocation
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		rootInv, err = tx.GetAgentInvocation(ctx, productionInvocationID(f.run.ID))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	remediationInput := testSpecificationArtifact(
+		t, remediationInputArtifactID(f.run.ID, 1), domain.ArtifactKindEvidence,
+		digestProductionBytes([]byte("remediation-input")), domain.ProducerDaemon, ProductionReviewInvocationID(f.run.ID, 1),
+	)
+	remediationInv, err := domain.NewAgentInvocation(
+		remediationID, []domain.ArtifactID{rootInv.InputIDs[0], remediationInput.ID}, nil, 0,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remediationInputDigest, err := remediationInv.ComputeInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	identityID := domain.AuthIdentityID("auth-1")
+	remediationAdmission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+		InvocationID: remediationID, RunID: f.run.ID, StageID: remediationStage, AttemptID: attemptIDFor(remediationID),
+		Backend: string(domain.BackendFreshVMReadOnlyVolumeHandoff), BackendConfigurationDigest: unattendedConfigDigest,
+		Capabilities: ceiling, OperatingMode: domain.ModeUnattended, CredentialMode: domain.CredentialSubscriptionContained,
+		EgressProfile: domain.EgressProviderOnly, ImageRef: admission.ImageRef,
+		SpecDigest: f.run.SpecDigest, PolicyDigest: f.run.PolicyDigest, InputDigest: remediationInputDigest,
+		Base: admission.Base, Workspace: "workspace-1", AuthIdentityID: &identityID,
+		TrustProfileDigest: admission.TrustProfileDigest, AdmittedAt: f.now.UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedDigest := digestProductionBytes(f.blockedRaw)
+	f.driver.Script(remediationID, execfake.StageScript{
+		Outcome: execfake.OutcomeBlocked,
+		Result:  exec.StageResult{Artifacts: []domain.Digest{blockedDigest}, Summary: f.blocked.Decisions[0].Question},
+	})
+	if err := f.driver.Start(ctx, remediationID, exec.StartSpecFromAdmission(remediationAdmission)); err != nil {
+		t.Fatal(err)
+	}
+	remClaim := domain.AgentClaim{
+		Label: export.BlockedEvidenceLabel, Artifact: domain.ArtifactID("blocked-" + remediationID),
+		Digest: blockedDigest,
+		Provenance: domain.Provenance{
+			ProducerClass: domain.ProducerAgent, ProducerInvocationID: remediationID,
+			HeadBinding: domain.HeadIndependent, SensitivityClass: domain.SensitivityNormal,
+		},
+		Metadata: domain.EvidenceMetadata{
+			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: int64(len(f.blockedRaw)),
+			CreatedAt: f.now.UTC(), Source: domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
+		},
+	}
+	remArtMeta := remClaim.Metadata
+	remArtMeta.Source = domain.EvidenceSourceRun
+	remArt, err := domain.NewArtifact(domain.ArtifactInput{
+		ID: remClaim.Artifact, Type: domain.ArtifactKindEvidence, Digest: remClaim.Digest,
+		Provenance: remClaim.Provenance, Metadata: remArtMeta,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updatedRun domain.Run
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		updated, err := tx.GetRun(ctx, f.run.ID)
+		if err != nil {
+			return err
+		}
+		updated.Stages = append(updated.Stages, domain.Stage{
+			ID: remediationStage, RunID: f.run.ID, Name: productionStageName,
+			Attempts: []domain.Attempt{{
+				ID: attemptIDFor(remediationID), StageID: remediationStage, Number: 1, InvocationID: remediationID,
+			}},
+		})
+		if err := tx.PutRun(ctx, updated); err != nil {
+			return err
+		}
+		updatedRun = updated
+		if err := tx.PutArtifact(ctx, remediationInput); err != nil {
+			return err
+		}
+		if err := tx.PutAgentInvocation(ctx, remediationInv); err != nil {
+			return err
+		}
+		if err := tx.RecordExecutionAdmission(ctx, remediationAdmission); err != nil {
+			return err
+		}
+		if err := tx.PutArtifact(ctx, remArt); err != nil {
+			return err
+		}
+		return tx.PutAgentClaims(ctx, remediationID, []domain.AgentClaim{remClaim})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.engine.acceptProductionAttempt(
+		ctx, updatedRun, updatedRun.Stages[len(updatedRun.Stages)-1].Attempts[0],
+	); err != nil {
+		t.Fatalf("accept blocked remediation: %v", err)
+	}
+	remQuestionID := productionQuestionItemID(remediationID)
+	remSnap, err := f.signet.GetAttentionItem(ctx, remQuestionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const remAnswerCmd = "answer-remediation-question"
+	route := domain.AnswerRouteRetryImplementation
+	if _, err := f.signet.Submit(ctx, signet.ClientCommand{
+		CommandID: remAnswerCmd, DeviceID: "device-1", ExpectedEntityVersion: remSnap.EntityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: remQuestionID, Action: domain.ActionAnswerAndRetry,
+			ItemVersion: remSnap.Item.ItemVersion, ArtifactDigests: remSnap.Item.ArtifactDigests,
+			Message: "Answer remediation question.", AnswerRoute: &route,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := f.engine.reconcileOperatorFeedback(ctx); err != nil || created != 1 {
+		t.Fatalf("remediation question reconcileOperatorFeedback = %d, %v", created, err)
+	}
+	remFeedback := operatorFeedbackInvocationID(remAnswerCmd)
+	remTask := task
+	remTask.Successor = nil
+	remTask.ProducingInvocationID = remFeedback
+	remTask.VerificationID = productionVerificationInvocationIDForProducer(f.run.ID, remFeedback)
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		return authenticateTaskSuccessor(ctx, tx, remTask)
+	}); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("remediation-descended feedback accepted as pre-PR producer: %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestAcceptProductionAttemptRefusesUnattendedFeedbackWithoutPublicationTask(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f, feedbackID, _, _, _ := setupPrePublicationFeedbackEngineFixture(
+		t, domain.ModeUnattended, "engine-pre-pub-missing-task",
+	)
+	f.driver.Script(feedbackID, execfake.StageScript{
+		Outcome: execfake.OutcomeComplete,
+		Result:  exec.StageResult{HeadSHA: strings.Repeat("9", 40), Summary: "Completed without export."},
+	})
+	var admission domain.ExecutionAdmission
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		admission, err = tx.GetExecutionAdmissionRecord(ctx, feedbackID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.driver.Start(ctx, feedbackID, exec.StartSpecFromAdmission(admission)); err != nil {
+		t.Fatal(err)
+	}
+	stage, ok := findOperatorFeedbackStage(f.run, feedbackID)
+	if !ok || len(stage.Attempts) != 1 {
+		t.Fatalf("feedback stage = %#v, %t", stage, ok)
+	}
+	_, err := f.engine.acceptProductionAttempt(ctx, f.run, stage.Attempts[0])
+	if !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("acceptProductionAttempt without atomic publication task = %v, want ErrParentKeyMismatch", err)
 	}
 }
 
