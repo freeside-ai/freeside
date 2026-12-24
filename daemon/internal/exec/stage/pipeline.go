@@ -1380,6 +1380,16 @@ func (d *Driver) commitResultLocked(
 		return false, nil
 	}
 	if result.Status != exec.StatusCompleted {
+		if in.Phase == phaseSeeding && in.Prompt != "" {
+			if port, portErr := d.portOf(in.Spec); portErr == nil && port.runsOutliveDaemon() {
+				if err := d.saveIntent(in); err != nil {
+					return false, err
+				}
+				if err := d.bindUnstartedTerminalPrompt(context.Background(), in, true); err != nil {
+					return false, err
+				}
+			}
+		}
 		if len(result.Usage) > 0 {
 			in.PendingUsage = slices.Clone(result.Usage)
 			if err := d.saveIntent(in); err != nil {
@@ -1468,6 +1478,16 @@ func (d *Driver) commitLost(ctx context.Context, id domain.InvocationID, check *
 }
 
 func (d *Driver) commitLostLocked(ctx context.Context, in intent, check *domain.HandoffCheckFailure) error {
+	if in.Phase == phaseSeeding && in.Prompt != "" {
+		if port, portErr := d.portOf(in.Spec); portErr == nil && port.runsOutliveDaemon() {
+			if err := d.saveIntent(in); err != nil {
+				return err
+			}
+			if err := d.bindUnstartedTerminalPrompt(ctx, in, false); err != nil {
+				return err
+			}
+		}
+	}
 	if err := d.recordLost(ctx, in, check); err != nil {
 		return err
 	}
@@ -1697,13 +1717,15 @@ func (d *Driver) Reconcile(ctx context.Context, held func(error) bool) (Recovery
 			}
 			continue
 		}
-		if err := d.regate(ctx, in, false); err != nil {
+		updated, err := d.regateWithCurrentPolicy(ctx, in, false, true)
+		if err != nil {
 			record(IntentFailure{
 				Entry: filepath.Base(d.intentPath(in.RunID)), Invocation: in.InvocationID,
 				Cause: unauthenticatedCause(err), Err: err,
 			})
 			continue
 		}
+		in = updated
 		if port, err := d.portOf(in.Spec); err == nil && port.runsOutliveDaemon() && in.Phase == phaseRunning {
 			record(IntentFailure{
 				Entry: filepath.Base(d.intentPath(in.RunID)), Invocation: in.InvocationID,
@@ -1985,9 +2007,19 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 				d.dropRelaunchRefusal(in.InvocationID)
 				in.HandedOver = true
 			}
+			rendered, err := d.renderCurrentPrompt(in)
+			if err != nil {
+				return fmt.Errorf("%w: %w", errRelaunchRefused, err)
+			}
+			in.Prompt = rendered
 			if err := d.advance(&in, phaseSeeding, nil); err != nil {
 				return fmt.Errorf("%w: return pre-journal refusal to seeding: %w",
 					ErrRecoveryRetryable, err)
+			}
+			if port.runsOutliveDaemon() {
+				if err := d.rebindUnstartedPrompt(ctx, in); err != nil {
+					return err
+				}
 			}
 			return d.resume(ctx, in)
 		}

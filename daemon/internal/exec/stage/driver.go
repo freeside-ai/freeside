@@ -709,6 +709,11 @@ func (d *Driver) StartWithInputs(
 				return err
 			}
 		}
+		if promptErr == nil {
+			if err := d.bindUnstartedTerminalPrompt(ctx, in, false); err != nil {
+				return err
+			}
+		}
 		if err := d.recordOutcome(ctx, in, *in.Result); err != nil {
 			return err
 		}
@@ -1428,6 +1433,18 @@ func (d *Driver) commitPreJournalCancellationLocked(
 			return false, nil
 		}
 	case phaseSeeding:
+	}
+	if in.Prompt != "" {
+		if port, portErr := d.portOf(in.Spec); portErr == nil && port.runsOutliveDaemon() {
+			if in.Phase == phaseSeeding {
+				if err := d.saveIntent(in); err != nil {
+					return false, err
+				}
+			}
+			if err := d.bindUnstartedTerminalPrompt(context.Background(), in, in.Phase == phaseSeeding); err != nil {
+				return false, err
+			}
+		}
 	}
 	if err := d.recordOutcome(context.Background(), in, result); err != nil {
 		return false, err

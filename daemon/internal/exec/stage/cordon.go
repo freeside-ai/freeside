@@ -129,13 +129,85 @@ func (d *Driver) bindLaunchPrompt(ctx context.Context, port CordonGate, in inten
 		return fmt.Errorf("%w: check cordon start before replacing prompt binding: %w", ErrRecoveryRetryable, startedErr)
 	}
 	if started {
-		return handoffSpecRefusal{fmt.Errorf("%w: cannot replace launch prompt binding for started run %s",
-			ErrUnsupportedStart, in.RunID)}
+		return fmt.Errorf("%w: %w: cannot replace launch prompt binding for started run %s",
+			ErrRecoveryRetryable, ErrUnsupportedStart, in.RunID)
 	}
 	if err := d.launchPrompts.ReplaceLaunchPromptBinding(ctx, binding); err != nil {
 		return fmt.Errorf("%w: replace launch prompt binding: %w", ErrRecoveryRetryable, err)
 	}
 	return nil
+}
+
+func (d *Driver) renderCurrentPrompt(in intent) (string, error) {
+	provider, err := d.providerForIntent(in)
+	if err != nil {
+		return "", err
+	}
+	promptInputs := providerPromptInputsFrom(in.Inputs, in.Instructions, in.Spec)
+	promptInputs.Delivery = in.PromptDelivery
+	rendered, err := provider.RenderPrompt(promptInputs)
+	if err != nil {
+		return "", fmt.Errorf("%w: render relaunch prompt %s: %w", ErrUnsupportedStart, in.InvocationID, err)
+	}
+	return rendered, nil
+}
+
+func (d *Driver) rebindUnstartedPrompt(ctx context.Context, in intent) error {
+	existing, found, err := d.launchPrompts.LookupLaunchPromptBinding(ctx, in.InvocationID)
+	if err != nil {
+		return fmt.Errorf("%w: lookup launch prompt binding: %w", ErrRecoveryRetryable, err)
+	}
+	want := promptDigest(in.Prompt)
+	if !found || existing.PromptDigest == want {
+		return nil
+	}
+	if err := d.launchPrompts.ReplaceLaunchPromptBinding(ctx, domain.LaunchPromptBinding{
+		InvocationID: in.InvocationID,
+		PromptDigest: want,
+		BoundAt:      d.now().UTC(),
+	}); err != nil {
+		return fmt.Errorf("%w: rebind unstarted launch prompt: %w", ErrRecoveryRetryable, err)
+	}
+	return nil
+}
+
+func (d *Driver) bindUnstartedTerminalPrompt(ctx context.Context, in intent, checkStarted bool) error {
+	if in.Prompt == "" {
+		return nil
+	}
+	port, err := d.portOf(in.Spec)
+	if err != nil || !port.runsOutliveDaemon() {
+		return nil
+	}
+	binding := domain.LaunchPromptBinding{
+		InvocationID: in.InvocationID,
+		PromptDigest: promptDigest(in.Prompt),
+		BoundAt:      d.now().UTC(),
+	}
+	err = d.launchPrompts.RecordLaunchPromptBinding(ctx, binding)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, domain.ErrImmutableTransition) {
+		return err
+	}
+	if checkStarted {
+		lost, lostErr := d.onLostHost(ctx, in.Spec)
+		if lostErr != nil {
+			return lostErr
+		}
+		if !lost {
+			started, startedErr := d.handoffStarted(ctx, in)
+			if startedErr != nil {
+				return startedErr
+			}
+			if started {
+				return fmt.Errorf("%w: cannot replace launch prompt binding for started run %s",
+					ErrUnsupportedStart, in.RunID)
+			}
+		}
+	}
+	return d.launchPrompts.ReplaceLaunchPromptBinding(ctx, binding)
 }
 
 func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult, error) {

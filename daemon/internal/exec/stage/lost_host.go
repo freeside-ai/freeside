@@ -134,7 +134,7 @@ func (d *Driver) refuseLostHostStart(
 		result.Summary = truncateFailureSummary(promptErr.Error())
 		in.Phase, in.Prompt, in.Result = phaseCommitted, "", &result
 	}
-	if err := d.regateWithCurrentPolicy(ctx, in, promptErr != nil, false); err != nil {
+	if _, err := d.regateWithCurrentPolicy(ctx, in, promptErr != nil, false); err != nil {
 		return err
 	}
 	if promptErr != nil {
