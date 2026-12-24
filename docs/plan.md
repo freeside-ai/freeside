@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 179
+revision: 180
 status: active
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Freeside
@@ -976,19 +976,41 @@ pause and the stop and restarts it again. The pause is not the update drain
 below, which stays reserved for swapping builds, so a new build's start never
 lifts a pause.
 
-**Update drain** (revisions 116, 162, and 174;
-[decision note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md)).
-An update drains the daemon before it replaces
-the build: the daemon keeps accepting submissions, starts no new launch, and
-lets running launches finish. An update whose new build has the running
-daemon's launcher build (Section
+**Update drain** (revisions 116, 162, 174, and 180;
+[graceful-updates note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md),
+[handover-updates note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md)).
+An update drains the daemon before it replaces the build: the daemon keeps
+accepting submissions and starts no new launch. Handover is the default local
+update model (revision 180, revising revisions 116, 162, and 174; tracked in
+#5028 and #5029, not built yet; until they merge, the shipped build keeps only
+cordoned writer launches when both launcher build and stage intent format
+match and waits for all other work, as `daemon/README.md`, Drain For An
+Update, describes). Under handover, a local update hands eligible running cordoned writers and
+eligible cordoned reviews on the daemon's host over to the replacement build
+under their existing per-run supervisors whenever both builds can exchange the
+versioned records and controls those runs need, rather than waiting for them
+to finish or gating handover on exact equality of the launcher build (Section
 [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
-Hosts) and its stage intent format (the form of the stage driver's durable
-record of a run) doesn't wait for running cordoned writer launches, on the
-daemon's host or an execution host: they outlive the restart, and the new
-build collects them under the same records and recovery code. Every other
-kind of running work still holds the swap. When either is different or
-missing, or either build can't compare both, the swap waits for every launch.
+Hosts) and the stage intent format. Running cordoned launches on an extra
+execution host still require a matching launcher build as well as compatible
+records to hand over, because remote hosts enforce exact launcher-build
+matching for control, collection, and admission (Section
+[5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
+Hosts; revisions 137, 159, and 173). Drain-wait remains the fallback whenever
+compatibility is missing, unknown, or broken (such as a breaking format change
+that drops reader compatibility, or a launcher-build change while an extra
+host holds a launch), and for any non-handoverable launch (such as an
+uncordoned run): the swap then waits for those launches to finish.
+Interruptible daemon-side work (verification waits and host checks, background
+probes, and publication passes) exits promptly during an update drain instead
+of holding the swap for minutes; on the replacement build, or after a canceled
+drain, interrupted verification and host checks run again cleanly, probes
+repeat, and publication resumes idempotently from durable intent (Section
+[5.9](#59-durability-effectively-once)) without duplicating external effects,
+never losing agent work or completed reviews. Non-interruptible work
+(credential mutation leases, CLI sign-in leases, janitor pre-swap quiesce
+under Section [10](#10-operations-and-onboarding), GitHub App Agent Identity,
+and any launch that cannot hand over) still holds the swap until it finishes.
 An update that leaves the daemon unchanged keeps it running and needs no drain.
 A drain is not the durable operator stop. It exists only so an update can swap
 builds, so the new build's start ends it: the drain lifts by itself when a
@@ -3209,6 +3231,19 @@ run-end proof after the CLI exits, and writes the run's durable end record.
 Launches outlive a daemon restart: recovery waits for live supervisors,
 finishes interrupted exports, and ends unended runs lost after running the
 run-end proof.
+
+Once a cordoned writer launch has actually started, collecting and replaying
+it through export, pending import, and commit authenticates the launch-time
+rendered prompt bound to that launch rather than re-rendering the prompt
+against the replacement build's template (revision 180; tracked in #5028, not
+built yet, so today's build still re-renders the prompt on read). A template
+wording edit alone cannot quarantine or invalidate a started writer across a
+build change, while a changed or unauthenticated launch-time prompt still
+fails closed. An unstarted attempt or fresh relaunch still passes current
+admission, policy, and prompt rendering checks; entering a pre-launch phase
+alone does not prove that a writer started. Run-end proof, per-run isolation,
+export gates, delivery rules, outcome checks, and single-writer authority stay
+intact.
 
 A daemon-commanded cancellation durably records its intent before stopping
 the run, and that intent takes precedence over a clean exit: after the
@@ -8021,9 +8056,17 @@ stop rules (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain):
 2. If the daemon is unchanged, replace only the app, leave the daemon running,
    and skip to step 5.
 3. Drain, or force behind a separate confirmation. An operator or system stop
-   stays in force throughout. When the launcher build and the stage intent
-   format both match, running cordoned writer launches continue through the
-   swap; otherwise the swap waits for every launch.
+   stays in force throughout. Under revision 180 (revising revisions 116, 162,
+   and 174; tracked in #5028 and #5029, not built yet; today's build still
+   requires matching launcher build and stage intent format for cordoned
+   writers and waits for all other work), compatible running cordoned writers
+   and eligible cordoned reviews continue through the local swap,
+   interruptible daemon-side work exits promptly to repeat or resume on the
+   new build, and the swap waits only for launches that cannot hand over
+   (including incompatible, uncordoned, and mismatched-launcher remote
+   launches), non-interruptible leases, and janitor pre-swap quiesce (Section
+   [5.2](#52-the-daemon-and-its-supervisor), Update drain, and GitHub App
+   Agent Identity below).
 4. Checkpoint the database if a running daemon was drained, then swap the
    bundle. The new daemon lifts the drain when it starts serving.
 5. Leave alone every extra host whose launcher build matches the daemon's.
@@ -8261,11 +8304,17 @@ scopes are not the Workflow settings layers of Section
   replaces the launcher (Section
   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
   Execution Hosts; revisions 137, 159, and 173).
-  The installer drains through the daemon before it swaps the bundle, and
-  when the new build has the running daemon's launcher build and stage
-  intent format it swaps without waiting for running cordoned writer
-  launches (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain;
-  revisions 116, 162, and 174).
+  The installer drains through the daemon before it swaps the bundle. Under
+  revision 180 (revising revisions 116, 162, and 174; tracked in #5028 and
+  #5029, not built yet), local updates hand compatible running cordoned
+  writers and eligible cordoned reviews over to the replacement build and exit
+  interruptible daemon-side work promptly, waiting only for launches that
+  cannot hand over (including incompatible, uncordoned, and
+  mismatched-launcher remote launches), non-interruptible leases, and janitor
+  pre-swap quiesce (Section [5.2](#52-the-daemon-and-its-supervisor), Update
+  drain, and GitHub App Agent Identity below; until #5028 and #5029 merge, the
+  shipped build keeps only cordoned writer launches when both launcher build
+  and stage intent format match).
   The installed app's `daemon start|stop|status` command is the
   second, and it is the operator's, or a delegated proof session's (next
   rule). No procedure names it for a script: since #2080 a deputy run
@@ -8449,11 +8498,25 @@ For a candidate that passes this gate, the janitor first requires
 `repository_selection` in the canonical installation response to be `selected`.
 A missing or different mode is drift, even when the current repository IDs
 happen to match. The janitor alone may mint an installation token without
-`repository_ids`, so that complete repository enumeration is possible. That
-token is narrowed to the minimum permission set that GitHub's list-repositories
-endpoint accepts. This credential stays in daemon memory and may call only that
-paginated read endpoint. It is never logged, persisted, or exposed to a worker,
-and it is revoked as soon as enumeration completes or fails.
+`repository_ids`, so that complete repository enumeration is possible. That token is narrowed to the minimum permission set that GitHub's
+list-repositories endpoint accepts. This credential stays in daemon memory and
+may call only that paginated read endpoint. It is never logged, persisted, or
+exposed to a worker. Under revision 180 (revising the 2026-10-13 and
+2026-10-14 janitor-hold decisions; tracked in #5027, not built yet; today's
+build still revokes each token as soon as enumeration completes or fails and
+holds on the first unknown mint or failed revocation;
+[decision note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md)),
+the janitor may reuse a validated `metadata: read` token within one
+installation in daemon memory for grant enumeration only. Reuse preserves
+every pre-token check, minimum read scope, complete pagination, and
+memory-only credential boundary, and never extends stale grant authority.
+Outstanding token exposure (every live in-memory token together with
+unresolved mints and failed revocations) stays durably bounded per
+installation across restarts, crashes, and update rollbacks while allowing
+recovery from a single transient fault without locking out production
+execution. During a planned update drain, before reporting ready to swap, the
+janitor stops new passes, settles any active pass, and revokes idle in-memory
+tokens; if the drain is canceled, checks resume normally.
 
 The returned repository pages are untrusted until pagination completes and their
 canonical IDs form the compared set. Only then does a pending envelope become an
@@ -9278,23 +9341,58 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 179 ("Hold a Task Until Its Prerequisites Merge")
+Revision 180 ("Hand Over Local Updates and Reuse Janitor Tokens")
 
-1. **A submission may name the issues it builds on.** The daemon accepts the
-   task at once and starts nothing until each of them has merged (Section
-   [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)). Until now a submission had to wait outside Freeside.
-2. **Only a merge clears a prerequisite**: a Freeside task for the issue that
-   a merge completed, or an issue that GitHub shows a merge closed. Closing
-   the issue by hand clears nothing.
-3. **A waiting task takes no WIP slot** (Section [4](#4-the-attention-model), Lifecycle Rules), so
-   it can't keep its own prerequisite from starting.
+1. **Handover replaces drain-wait as the default local update model**
+   (Sections [5.2](#52-the-daemon-and-its-supervisor), Update drain, and
+   [10](#10-operations-and-onboarding), Optional Signed Distribution and
+   Environments; revising revisions 116, 162, and 174; tracked in #5028 and
+   #5029). Local updates hand eligible running cordoned writers and eligible
+   cordoned reviews on the daemon's host over to the replacement build through
+   versioned records and controls rather than waiting for them or gating
+   handover on exact equality of both build stamps; drain-wait remains the
+   fallback when compatibility is unknown or broken, for non-handoverable
+   launches, and for remote execution-host launches when the launcher build
+   changes; forced update stays explicit, and remote execution-host matching
+   rules stay unchanged.
+2. **Post-start writer collection authenticates the launch-time rendered
+   prompt** (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
+   Writer Outcome Authority; tracked in #5028). Once a cordoned writer launch
+   has actually started, collection through export, pending import, and commit
+   authenticates the prompt bound to that launch rather than re-rendering with
+   the replacement build's template, while unstarted attempts and relaunches
+   keep current admission, policy, and prompt checks.
+3. **Interruptible daemon-side work exits promptly during a local update
+   drain** (Sections [5.2](#52-the-daemon-and-its-supervisor), Update drain,
+   and [10](#10-operations-and-onboarding), Optional Signed Distribution and
+   Environments; tracked in #5029). Verification waits and host checks run
+   again cleanly, background probes repeat, and publication resumes
+   idempotently from durable intent (Section
+   [5.9](#59-durability-effectively-once)) without duplicating external
+   effects or losing agent work or completed reviews; credential mutation
+   leases, CLI sign-in leases, janitor pre-swap quiesce, and launches that
+   cannot hand over still hold the swap.
+4. **The installation janitor reuses its `metadata: read` token in memory,
+   bounds outstanding token exposure durably across crashes and rollback, and
+   quiesces before swap readiness** (Section
+   [10](#10-operations-and-onboarding), GitHub App Agent Identity; revising
+   the 2026-10-13 and 2026-10-14 janitor-hold decisions; tracked in #5027).
+   Reuse preserves pre-token checks, minimum read scope, complete pagination,
+   and the memory-only credential boundary without extending stale grant
+   authority; planned updates stop new passes, settle active ones, and revoke
+   idle tokens before reporting ready, and a single transient fault no longer
+   locks out production execution while runaway unrevoked token creation stays
+   strictly bounded.
 
-Rejected: refusing the submission until the issues merge, which keeps the
-wait outside Freeside; and starting the specifier early, which would plan
-against a base that lacks the prerequisite.
+Rejected: waiting out compatible runs or checkpoint-and-resuming agent
+sessions across updates; keeping exact source-stamp or template re-rendering
+equality as the handover test; preserving interrupted verification checks
+instead of re-running them cleanly; and keeping single-strike 69-minute
+janitor lockouts or per-pass mint-and-revoke churn.
 
-(Planned in #4974; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-23-1523-hold-until-prerequisites-merge.md).)
+(Owner decisions, 2026-12-24; tracked in #5025 and #5032; the owner accepts
+the revision by merging its pull request;
+[decision note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md).)
 
 ## 14. Risks
 

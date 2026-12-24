@@ -5952,3 +5952,21 @@ also covers an old release.
 
 (Planned in #4852; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-23-1454-leave-claimed-issues-alone.md).)
+
+## Revision 179 ("Hold a Task Until Its Prerequisites Merge"):
+
+1. **A submission may name the issues it builds on.** The daemon accepts the
+   task at once and starts nothing until each of them has merged (Section
+   [5.18](../plan.md#518-the-world-model-post-merge-recompute-and-frontier-projection)). Until now a submission had to wait outside Freeside.
+2. **Only a merge clears a prerequisite**: a Freeside task for the issue that
+   a merge completed, or an issue that GitHub shows a merge closed. Closing
+   the issue by hand clears nothing.
+3. **A waiting task takes no WIP slot** (Section [4](../plan.md#4-the-attention-model), Lifecycle Rules), so
+   it can't keep its own prerequisite from starting.
+
+Rejected: refusing the submission until the issues merge, which keeps the
+wait outside Freeside; and starting the specifier early, which would plan
+against a base that lacks the prerequisite.
+
+(Planned in #4974; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-23-1523-hold-until-prerequisites-merge.md).)
