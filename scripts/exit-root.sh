@@ -28,7 +28,7 @@
 #                    an expired one; the approval digest changes. A review
 #                    that fails on an expired intent says to rerun with this
 #                    flag.
-#   --rehearse       rehearse a real run's configuration on a new root (A
+#   --rehearse       check a real run's configuration on a new root (A
 #                    rehearsal, below); needs --template
 #
 # A pass directory holds settings.json (deputy settings keys), the submit
@@ -38,157 +38,82 @@
 # `routing` and `pool_limits` (by the symbols `writer` and `second_writer`),
 # and `seed_exhausted` (the symbol whose pool the pass seeds before submit).
 #
-# A deputy pass, in order, each step skipped once done:
-#   1. Refuse a root under a supervised state root (supervised-paths.sh), a
-#      root another pass made, and settings that a template and the machine
-#      file both set, or that set a key this script computes, all before
-#      anything is created. Refuse (exit 2) any existing production rig lease,
-#      before the fetch: a manifest at
-#      <passwd home>/.freeside/rig-locks/production-rig.json (the lease
-#      directory EXIT_ROOT_RIG_LEASE_ROOT replaces, for tests), whether it
-#      belongs to this root or another, or one that can't be read, because
-#      prelaunch refuses a stale lease and neither exit-root nor freesided
-#      deputy recovers it.
+# Every deputy pass runs its project cordoned, with no project image. In
+# order, each step skipped once done:
+#   1. Refuse, before anything is created: a root under a supervised state
+#      root (supervised-paths.sh), a root another pass or an older version of
+#      this script made, settings that a template and the machine file both
+#      set or that set a key this script computes, a configuration with no
+#      settings.cordon or settings.images.agent_base, one with a Codex
+#      reviewer and no Codex CLI in settings.cordon, one whose
+#      repository.execution_mode isn't cordoned, and one that still has a key
+#      or onboard flag of the retired project images, naming it.
 #      Fetch repository.base_ref from origin into the repository checkout
 #      the machine file names; a failed fetch stops the run (exit 1) before
 #      anything is created. A template or machine file that sets
 #      repository.base_sha names the base the pass requires, and a fetched
 #      tip other than that commit is refused (exit 2), on a new root and a
-#      rerun alike, and again at each review's fetch; a real run's template
-#      leaves it out.
+#      rerun alike; a real run's template leaves it out.
 #   2. Pick the lowest free port from port_base that no other root under
 #      roots_dir claims, and keep it on every rerun.
 #   3. Build <root>/builds/<sha>/freesided from `git archive`, stamped with
-#      -X main.version=<sha> (preflight's daemon_build check needs the stamp).
+#      -X main.version=<sha>.
 #   4. Render <root>/daemon/settings.json, mode 0600, from the machine file,
-#      the template, and the state file, on every run. The rendered
-#      repository.base_sha is the tip step 1 fetched, or the tip a later
-#      onboarding review in the same run fetched, so prelaunch and onboarding
-#      follow the base ref with no fetch or re-pin by hand.
-#   5. Pin images.agent and approved_recipe from
-#      <root>/daemon/onboard-approved.json whenever it holds a completed
-#      approval the script hasn't pinned from yet. An approval that applied
-#      at a tip the base ref moved to after its review records that tip as
-#      its image_request.commit_sha; the state file takes it as the
-#      reviewed tip. A pin that replaces the recipe adds the replaced one
-#      to retained_recipes, so evidence stored under it still reads
-#      (#3556). When the settings, apart from repository.base_sha, or the
-#      root's enrollments (from `freesided auth list`) differ from the last
-#      prepared inputs (a new root, a new build's prompt packages, a changed
-#      machine file, a new image, an enrollment from enroll-codex), run
-#      `freesided auth prepare -db ... -create -settings ... -out ...`; a
-#      moved tip alone runs none, since no adoption input reads the base.
-#      Before auth prepare, a Codex reviewer whose review.auth_snapshot
-#      doesn't exist stops the run with approval=codex_enrollment: the login
-#      and enroll-codex commands that create it; a rerun once it exists goes
-#      on. On a tree mismatch, commit its patch on branch exit-root/<pass>
-#      of the agent-tree checkout, never touching the checkout's current
-#      branch or working tree, re-render settings.json, and run auth prepare
-#      again. Record auth prepare's review_configuration_digest in the state
-#      file. No deputy is started to do setup.
-#   6. Every onboarding review runs at the base ref's tip, fetched from the
-#      repository checkout's origin just before `freesided onboard` runs
-#      (which refuses any other -commit); the state file records that tip,
-#      and step 4 renders at it. A review refused because the tip moved in
-#      those seconds keeps the completed approval in place, and a rerun
-#      reviews the new tip with no auth prepare first. Once onboarded, run
-#      the review again when the review configuration digest or the
-#      template's repository.base_sha differs from the ones the last review
-#      answered, since prelaunch keeps passing the old trust profile; the
-#      base ref moving on its own asks for none. A root whose state file
-#      predates that record but holds a completed approval reviews again
-#      once, to record what its review binds. Before that review's approval,
-#      stop with its approval command, which fetches the base ref into the
-#      repository checkout first: an approval after the tip moved applies at
-#      the new tip when nothing it covers changed there, and reads that tip's
-#      recipe and image inputs. A review that changes nothing the active
-#      approval trusts completes on its own (`freesided onboard` carries the
-#      approval forward): its output becomes the completed approval, step 5
-#      pins its image, and the run goes on with no stop. Then run
-#      `freesided prelaunch -no-live` and act on its first_missing:
-#      trust_profile: run the onboarding review (never -approve) with the
-#        state file's review digest and stop with the approval command,
-#        unless it carried the approval forward;
-#      project_image, approved_recipe: stop with the approval command when
-#        the approving run's output, <root>/daemon/onboard-approved.json,
-#        is missing or incomplete.
+#      the template, the state file, and the fetched tip, on every run.
+#      approved_recipe is the SHA-256 of .freeside/verify.json at the tip
+#      until onboarding binds the project's recipe, and the stored
+#      recipe_binding's digest after that: a later recipe change on the base
+#      ref needs no approval, and an import that disagrees with the binding
+#      is refused.
+#   5. Stop with approval=claude_enrollment, one line per login, while the
+#      root's host token store lacks a matching token for the writer, the
+#      second writer, or a Claude reviewer on its own identity. Then stop with
+#      approval=codex_enrollment while a Codex reviewer's review.auth_snapshot
+#      doesn't exist: the login and enroll-codex commands that create it.
+#   6. When the settings, apart from repository.base_sha, or the root's
+#      enrollments (from `freesided auth list`) differ from the last prepared
+#      inputs (a new root, a new build's prompt packages, a changed machine
+#      file, a new enrollment), run `freesided auth prepare -db ... -create
+#      -settings ... -out ...`; a moved tip alone runs none, since no
+#      adoption input reads the base. On a tree mismatch, commit its patch on
+#      branch exit-root/<pass> of the agent-tree checkout, never touching the
+#      checkout's current branch or working tree, re-render settings.json,
+#      and run auth prepare again. Record its review_configuration_digest in
+#      the state file. No deputy is started to do setup.
 #   7. Import the rendered settings into <root>/daemon/freeside.db with
-#      `freesided settings import -update`, persist any retained_recipes, and
-#      turn on the instance `execution` switch and project `enabled` switch
-#      with `freesided settings set`. Stop (exit 1) while the passing
-#      prelaunch says no recorded image serves the rendered base: a submit
-#      then would hold under image_upkeep_pending until image upkeep builds
-#      the tip's image, so the operator reruns once it has. Then apply the
-#      pass's routing order and pool limits, run `freesided probe-lineup`
-#      (one short call per role), and require `prelaunch -no-live` to pass
-#      (or fail only on `state/system_health` items that close on the deputy
-#      start this script prints, with no operator stop).
+#      `freesided settings import -update`. It comes before onboarding, which
+#      reads the project's repository and approved recipe from the store.
+#   8. Run the onboarding review, `freesided onboard -no-image`, never with
+#      -approve, and stop with its installation or approval command. The
+#      approval writes <root>/daemon/onboard-approved.json and the project's
+#      recipe_binding. It is refused when the tip's recipe isn't the stored
+#      approved_recipe; a rerun imports the new one and reviews again. Once
+#      approved, review again when the review configuration digest or the
+#      rendered repository, base ref, allowed paths, or project differ from
+#      what the last review answered. A review that changes nothing the active
+#      approval trusts completes with no stop.
+#   9. Turn on the instance `execution` switch and the project's `enabled`
+#      switch, apply the pass's routing order and pool limits, and check the
+#      submit inputs with `freesided check-submission`, exiting 2 when submit
+#      would refuse them.
+# Onboarding and the deputy each take the App authority, which an executing
+# prod holds, so pause prod first (daemon/README.md, Pause Execution For A
+# Deputy Run). The deputy's own start checks come after this script: it makes
+# no provider call, so a wrong model name shows only there.
 #
 # A scenario pass extracts the build's source tree and execs its
 # scripts/dev-instance.sh --daemon-only --scenario <name> --root
 # <root>/instance --listen <listen_host>:<port>, which stays in the
 # foreground; a scenario instance is single-use, so a rerun is refused.
 #
-# A rehearsal (--rehearse, #3753) runs a real run's template on a new
+# A rehearsal (--rehearse, #3753) checks a real run's template on a new
 # ephemeral root before the owner is booked, so defects in the real
 # configuration surface without the operator. It shares step 1's refusals
-# and fetch, step 3's build (which also builds freeside-project-image), and
-# step 4's render, then:
-#   a. Checks the submit inputs it rendered under <root>/inputs with
-#      `freesided check-submission` (#4004), prelaunch's inputs submission
-#      check alone: what submit refuses of a new submission before it saves
-#      anything, plus the policy's paths against the rendered settings'
-#      repository.allowed_paths, which submit leaves to admission. It reads
-#      the settings and the four files and nothing else. Inputs it refuses
-#      stop the rehearsal with exit 2 before the reviewer check and the
-#      build, so the template is corrected without spending an attempt or
-#      reaching the operator's checkpoint. A build whose source has no
-#      check-submission verb can't be rehearsed and exits 1.
-#   b. Stops before the image build, so neither stop spends an attempt
-#      (#3967), when a Codex reviewer's store is missing, with
-#      approval=codex_enrollment (exit 3) as step 5 does, or when its access
-#      token has under an hour left (`freesided probe-lineup
-#      -review-credential-only`), with approval=codex_renewal (exit 3): the
-#      renew-codex command, whose <root> and <approved_recipe> are the root
-#      whose database enrolled the reviewer. Any other failure of that check
-#      exits 1 before the build.
-#   c. Reads .freeside/verify.json at the fetched tip, the bytes
-#      `freesided onboard` reads, and builds the project image with
-#      freeside-project-image, which runs the recipe's project_image
-#      commands that don't ask for history in the image. It first reuses an
-#      image an earlier rehearsal on this host recorded, when one is still
-#      admissible at the tip (-reuse-if-admissible -source <checkout>, on
-#      the terms onboarding reuses an admitted image, and with the image
-#      still in the local container store); --rebuild-image skips that and
-#      always builds. Images are recorded in a rehearsal-only catalog,
-#      <roots_dir>/.rehearsal-images/<fingerprint>/freeside.db, where the
-#      fingerprint is `git hash-object` of `git ls-tree -r <sha>` over the
-#      builder and proof sources and the database's migrations at --build
-#      (builder_sources), so a build whose builder or migration history
-#      differs gets an empty catalog and builds fresh, and never opens a
-#      database another build's migrations moved past it. Rehearsals with
-#      the same builder sources share that database; SQLite orders their
-#      writes and the builder turn their builds, though two that create a
-#      new catalog at once can race, and the loser fails and is rerun.
-#      A reused image's recipe proof ran at its own build commit, not at
-#      the tip.
-#      The builder gets only the image flags from the machine file's
-#      onboard_args lists (see builder_flags) and
-#      -local-registry-port exit_root.rehearsal.local_registry_port, a
-#      registry no onboarding pushes to. It has no token source, so it
-#      clones anonymously and a private repository's build fails; that
-#      project's recipe is proven at onboarding instead.
-#   d. Renders the settings again with images.agent set to the built image
-#      and runs `freesided probe-lineup` with no rig token, whose writer
-#      calls read the token from the writer's credential volume, since
-#      nothing here enrolls it on the new root, and whose reviewer call
-#      still refuses a token that aged under its ten-minute floor during
-#      the build.
-# It never runs onboard, prelaunch, deputy, submit, routing, set-pool-limit,
-# or auth add, needs no App credential, reads or writes nothing under the
-# prod root, and reads no rig lease, since it takes none; a scenario pass
-# reads none either. Its root is single-use: a rerun names a new root, and no
-# deputy pass resumes one.
+# and fetch, step 3's build, and step 4's render, then checks the submit
+# inputs as step 9 does and stops on a missing Codex reviewer store as step 5
+# does. It enrolls nothing, runs no other freesided command, calls no
+# provider, and needs no App credential. Its root is single-use: a rerun
+# names a new root, and no deputy pass resumes one.
 #
 # Stdout: root=<root>, api_url=<url> once known, client=<command> (attaches
 # the Debug app, built from the same <sha> source tree as the deputy, once
@@ -197,30 +122,22 @@
 # before submit, and, on a ready root, submit=<command>, which submits the
 # pass's inputs once the deputy is started. A scenario pass prints its
 # approval= line, then dev-instance.sh's own root= (the instance), api_url=,
-# and task= lines. A rehearsal prints root=, then nothing more when the
-# submit-input check refuses, its one approval= line when a reviewer stop
-# comes before the build, or image=<ref> once the image builds,
-# image_source=reused or image_source=built right after it,
-# probe=<root>/daemon/lineup-probe.json once the probe passes, and
-# rehearsal=passed last.
+# and task= lines. A rehearsal prints root=, then its approval= line when the
+# reviewer's store is missing, or rehearsal=passed.
 # Progress goes to stderr; logs go to <root>/logs.
 #
-# Exit codes: 0 when the root is ready, 3 when it stopped for an approval,
-# 2 on a usage error or refusal, 1 on any other failure, including a failed
-# fetch of the base ref and a tip no recorded image serves yet. A scenario
-# pass exits with dev-instance.sh's code. A rehearsal exits 0 only when both
-# the image build and the probe passed, 2 when the submit-input check
-# refused the template's inputs or could not load the settings rendered
-# from the template and machine file, 3 when a reviewer stop came before the
-# build, and 1 when the input check could not run (including a build
-# without it), or the reviewer check, the build, or the probe failed.
+# Exit codes: 0 when the root is ready or the rehearsal passed, 3 when it
+# stopped for an approval, 2 on a usage error, a refusal, or submit inputs
+# that submit would refuse, 1 on any other failure, including a failed fetch
+# of the base ref. A scenario pass exits with dev-instance.sh's code.
 #
-# Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, go, and lsof.
+# Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, go, lsof, and
+# sha256sum or shasum.
 set -euo pipefail
 
 usage() {
   echo 'usage: exit-root.sh --pass PASS --build SHA [--machine FILE] [--template DIR] [--replace-intent] NAME' >&2
-  echo '       exit-root.sh --rehearse --pass LABEL --template DIR --build SHA [--machine FILE] [--rebuild-image] NAME' >&2
+  echo '       exit-root.sh --rehearse --pass LABEL --template DIR --build SHA [--machine FILE] NAME' >&2
   exit 2
 }
 say() { echo "exit-root: $*" >&2; }
@@ -239,13 +156,11 @@ machine="${HOME:-}/.config/freeside/exit-root-machine.json"
 template=''
 replace_intent=false
 rehearse=false
-rebuild_image=false
 name=''
 while [[ $# -gt 0 ]]; do
   case $1 in
   --replace-intent) replace_intent=true ;;
   --rehearse) rehearse=true ;;
-  --rebuild-image) rebuild_image=true ;;
   --pass | --build | --machine | --template)
     [[ $# -ge 2 && -n "$2" ]] || usage
     case $1 in
@@ -270,14 +185,23 @@ repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 passes_dir="$repo_root/scripts/exit-root/passes"
 # shellcheck source=scripts/supervised-paths.sh
 source "$repo_root/scripts/supervised-paths.sh"
+# shellcheck source=scripts/claude-enrollments.sh
+source "$repo_root/scripts/claude-enrollments.sh"
 for tool in jq git go lsof; do
   # Without lsof every port would look free.
   command -v "$tool" >/dev/null || refuse "$tool is required"
 done
 
+if command -v sha256sum >/dev/null; then
+  sha256=(sha256sum)
+elif command -v shasum >/dev/null; then
+  sha256=(shasum -a 256)
+else
+  refuse 'sha256sum or shasum is required'
+fi
+
 [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$name" != . && "$name" != .. ]] ||
   refuse "root name \"$name\" must be letters, digits, '.', '_', or '-'"
-[[ "$name" != .rehearsal-images ]] || refuse 'a root may not be named .rehearsal-images, the rehearsal image catalog'
 scenario=''
 case $pass in
 scenario:*)
@@ -295,7 +219,6 @@ if [[ "$rehearse" == true ]]; then
   [[ -n "$template" ]] || refuse "--rehearse needs --template, the real run's template"
   [[ "$replace_intent" == false ]] || refuse '--rehearse runs no onboarding review, so --replace-intent does not apply'
 fi
-[[ "$rebuild_image" == false || "$rehearse" == true ]] || refuse '--rebuild-image applies only to --rehearse'
 
 [[ -f "$machine" ]] || refuse "no machine file at $machine (copy scripts/exit-root/machine.example.json there and fill it in)"
 jq -e 'type == "object" and (.exit_root | type == "object") and ((.settings // {}) | type == "object")' \
@@ -337,7 +260,7 @@ trap cleanup EXIT
 computed_paths='[["version"],["listen"],["seed_root"],["prompts","prompt_package"],
   ["prompts","specification_prompt_package"],["prompts","remediation_prompt_package"],
   ["repository","checkout"],["agent_tree","commit"],["agent_tree","second_writer"],
-  ["images","agent"],["approved_recipe"],["retained_recipes"]]'
+  ["approved_recipe"]]'
 # leaves lists every key path that holds a non-object or an empty object;
 # arrays are leaves. clash names each path in one list that equals, or sits
 # above or below, a path in the other.
@@ -364,11 +287,6 @@ pass_file() {
   fi
 }
 
-# resolve_tip <base_ref>: fetches the base ref from the repository checkout's
-# origin and prints its tip. The fetch also puts the tip in the checkout,
-# which the deputy's base checks and `freesided onboard -source` read the
-# commit from. git's error goes to the scratch directory, since the root's
-# logs may not exist yet.
 resolve_tip() {
   git -C "$repo_checkout" fetch --quiet --no-tags origin "$1" 2>"$work/fetch-base.err" || {
     tail -n 20 "$work/fetch-base.err" >&2
@@ -408,6 +326,23 @@ if [[ -z "$scenario" ]]; then
   jq '.settings // {}' "$machine" >"$work/machine-settings.json"
   merge_refusing_clash "the $pass template and the machine file" "$work/template.json" \
     "$work/machine-settings.json" "$work/sources.json"
+  retired=$(jq -n -r --slurpfile m "$machine" --slurpfile s "$work/sources.json" '
+    [($m[0].exit_root | keys_unsorted[] | select(. == "placeholder" or . == "rehearsal") | "exit_root." + .),
+     ($s[0] | (.images | objects | select(has("agent")) | "images.agent"),
+       (select(has("retained_recipes")) | "retained_recipes"))] | join(", ")')
+  [[ -z "$retired" ]] ||
+    refuse "the template or machine file has keys that retired with project images: $retired; remove them"
+  jq -e '.cordon | type == "object" and
+    ([.agent_cli, .agent_cli_sha256, .projects] | all(type == "string" and length > 0))' "$work/sources.json" >/dev/null ||
+    refuse 'neither the template nor the machine file has a cordon section with agent_cli, agent_cli_sha256, and projects, which a cordoned project needs'
+  jq -e '(.agent_tree.review_harness // "" | . != "" and . != "codex_cli") or
+    (.cordon | [.codex_cli, .codex_cli_sha256] | all(type == "string" and length > 0))' "$work/sources.json" >/dev/null ||
+    refuse 'the reviewer runs on Codex, so the cordon section must name codex_cli and codex_cli_sha256'
+  jq -e '.images.agent_base | type == "string" and length > 0' "$work/sources.json" >/dev/null 2>&1 ||
+    refuse 'neither the template nor the machine file sets images.agent_base, which a project with no image needs'
+  mode=$(jq -r '.repository.execution_mode // ""' "$work/sources.json")
+  [[ -z "$mode" || "$mode" == cordoned ]] ||
+    refuse "repository.execution_mode is \"$mode\"; exit-root runs every project cordoned, and ward is retired"
   computed_clash=$(jq -r --argjson c "$computed_paths" "$jq_lib"'clash(leaves; $c) | join(", ")' "$work/sources.json")
   [[ -z "$computed_clash" ]] || refuse "the template or machine file sets keys this script computes: $computed_clash"
 
@@ -435,93 +370,38 @@ if [[ -z "$scenario" ]]; then
   jq -e '[(.routing // {} | .[][]), (.pool_limits // {} | keys[]), (.seed_exhausted // empty)]
     | all(. != "second_writer")' <<<"$pass_json" >/dev/null || [[ "$second_writer" == true ]] ||
     refuse 'pass.json names second_writer without "second_writer": true'
-  # The script passes these itself; -approve stays the operator's.
   # shellcheck disable=SC2016 # $r is jq's
   for list in '.exit_root.onboard_args' '.exit_root.repositories[$r].onboard_args'; do
-    jq -e --arg r "$repo" "($list // []) | type == \"array\" and all(type == \"string\") and
-      all(. != \"-db\" and . != \"-repository-id\" and . != \"-commit\" and . != \"-base-ref\" and
-        . != \"-source\" and . != \"-review-config-digest\" and . != \"-approve\" and . != \"-resume\" and
-        . != \"-replace-intent\")" "$machine" >/dev/null ||
-      refuse "$list must be an array of strings without a flag the script sets or -approve"
+    flags=$(jq -r --arg r "$repo" "($list // []) | if type == \"array\" and all(type == \"string\") then .[] else error end
+      | select(startswith(\"-\")) | sub(\"^--?\"; \"\") | split(\"=\")[0]" "$machine" 2>/dev/null) ||
+      refuse "$list must be an array of strings"
+    while IFS= read -r flag; do
+      case $flag in
+      db | repository-id | base-ref | review-config-digest | approve | resume | replace-intent | no-image | project | allowed-path)
+        refuse "$list has -$flag, which this script sets, the settings supply, or the operator passes"
+        ;;
+      commit | source | recipe | base-image | base-build-ref | registry | local-registry-port | image-name | ref-tag | \
+        git | container | temp-dir | dns | build-proxy | go-module-dir | swift-package-dir)
+        refuse "$list has -$flag, which retired with project images; remove it"
+        ;;
+      esac
+    done <<<"$flags"
   done
 
-  if [[ "$rehearse" == true ]]; then
-    # flag_pairs splits one onboard_args list into [name, value] pairs, each
-    # either "-name value" or "-name=value" with one or two dashes; onboard's
-    # only boolean flags are the ones the loop above refuses. A pair never
-    # spans the two lists.
-    # shellcheck disable=SC2016 # jq's variables, not the shell's
-    jq_flags='def flag_pairs: if length == 0 then empty
-      elif (.[0] | test("^--?[^-=][^=]*=")) then (.[0] | sub("^--?"; "") | capture("^(?<n>[^=]+)=(?<v>.*)$") | [.n, .v]), (.[1:] | flag_pairs)
-      elif (.[0] | test("^--?[^-]")) and length >= 2 then [(.[0] | sub("^--?"; "")), .[1]], (.[2:] | flag_pairs)
-      else error("\(.[0]) is not a flag with a value") end;
-    def pairs($r): ((.exit_root.onboard_args // []) | flag_pairs), ((.exit_root.repositories[$r].onboard_args // []) | flag_pairs);'
-    jq -e --arg r "$repo" "$jq_flags"'[pairs($r)] | length >= 0' "$machine" >/dev/null 2>&1 ||
-      refuse "the machine file's onboard_args must hold flags with values, as freesided onboard reads them"
-    rehearsal_port=$(mval '(.exit_root.rehearsal | objects | .local_registry_port)')
-    if ! [[ "$rehearsal_port" =~ ^[0-9]+$ ]] || ((rehearsal_port < 1024 || rehearsal_port > 65535)); then
-      refuse 'a rehearsal needs exit_root.rehearsal.local_registry_port, a loopback registry port from 1024 to 65535 that no onboarding uses'
-    fi
-    jq -e --arg r "$repo" --arg p "$rehearsal_port" "$jq_flags"'
-      all(pairs($r); .[0] != "local-registry-port" or (.[1] | tostring) != $p)' "$machine" >/dev/null ||
-      refuse "exit_root.rehearsal.local_registry_port $rehearsal_port is onboarding's -local-registry-port; a rehearsal must never push into the registry real roots' images come from"
-    # builder_flags: the image flags freeside-project-image takes, by an
-    # allowlist so a new App flag in onboard_args never reaches the builder.
-    # -registry is left out too, so the image lands only in the rehearsal's
-    # own loopback registry.
-    builder_flags=()
-    while IFS= read -r arg; do builder_flags+=("$arg"); done < <(jq -r --arg r "$repo" "$jq_flags"'
-      pairs($r) | select(.[0] | IN("base-image", "base-build-ref", "dns", "build-proxy", "image-name",
-        "go-module-dir", "swift-package-dir", "ref-tag", "git", "container", "temp-dir")) | "-" + .[0], .[1]' "$machine")
-    # builder_sources: what the build's builder and offline proof are made
-    # of, and the migrations its store opens the catalog with. Their tree at
-    # --build names the image catalog, so an image is reused only by a
-    # builder built from the same sources as the one that built it, and a
-    # build never meets a catalog whose migration history it would refuse.
-    builder_sources=(daemon/internal/projectimage daemon/cmd/freeside-project-image daemon/internal/verify
-      daemon/internal/ward/verification_room.go daemon/internal/domain/project_image.go images daemon/migrations)
-    fingerprint=$(git -C "$repo_root" ls-tree -r "$build_sha" -- "${builder_sources[@]}" | git -C "$repo_root" hash-object --stdin) ||
-      die "could not read the builder sources at $build_sha in $repo_root"
-    catalog="$roots_dir/.rehearsal-images/$fingerprint"
-  fi
-
-  if [[ "$rehearse" == false ]]; then
-    # Prelaunch takes the production rig lease and refuses any existing lease,
-    # whether for this root or another; neither exit-root nor freesided deputy
-    # recovers a rig lease. Refuse it here, before the fetch and anything this
-    # run creates. The lease directory is the passwd home's, as the daemon's
-    # is, not $HOME's.
-    if [[ -n "${EXIT_ROOT_RIG_LEASE_ROOT:-}" ]]; then
-      rig_lease_root=$EXIT_ROOT_RIG_LEASE_ROOT
-    else
-      account_home=$(supervised_account_home) ||
-        refuse 'no passwd home to find the production rig lease in; set EXIT_ROOT_RIG_LEASE_ROOT'
-      rig_lease_root=$account_home/.freeside/rig-locks
-    fi
-    rig_manifest=$rig_lease_root/production-rig.json
-    if [[ -e "$rig_manifest" || -L "$rig_manifest" ]]; then
-      rig_holder=$(jq -er '.resources.state_root | strings' "$rig_manifest" 2>/dev/null) ||
-        refuse "the production rig manifest at $rig_manifest can't be read; inspect it before running a deputy pass"
-      rig_owner=$(jq -r '"\(.owner.user // "?")@\(.owner.host // "?") pid=\(.owner.pid // "?") since \(.acquired_at // "?")"' \
-        "$rig_manifest" 2>/dev/null || echo 'an unreadable owner')
-      refuse "the production rig lease at $rig_manifest belongs to $rig_holder: held by $rig_owner. Prelaunch takes that lease and neither exit-root nor freesided deputy recovers it; if nothing holds it, recover it with \`freesided rig recover -state-root $rig_holder -confirm\`, then rerun"
-    fi
-  fi
-
-  # Every pass renders the deputy at the base ref's tip, so it fetches that
-  # first, before anything on the root is created or changed: the deputy's
-  # repository_base and implementer_image checks read the base from this
-  # checkout. A required base guards a pass that needs one exact commit,
-  # such as the fixture's reset baseline.
   base_tip=$(resolve_tip "$base_ref") || exit 1
   [[ -z "$template_base" || "$template_base" == "$base_tip" ]] ||
     refuse "the template requires repository.base_sha $template_base, but $base_ref's tip in $repo_checkout is $base_tip; reset $base_ref to $template_base, or drop repository.base_sha from the template or machine file so exit-root renders the tip"
+  git -C "$repo_checkout" show "$base_tip:.freeside/verify.json" >"$work/verify.json" 2>"$work/verify.err" || {
+    tail -n 20 "$work/verify.err" >&2
+    die "$base_ref's tip $base_tip in $repo_checkout has no readable .freeside/verify.json, which onboarding would refuse too"
+  }
+  tip_recipe="sha256:$("${sha256[@]}" <"$work/verify.json" | cut -d' ' -f1)"
 fi
 
 # --------------------------------------------------------- refuse and create
 refuse_supervised_path "exit root" "$root" || exit 2
-[[ "$rehearse" == false ]] || refuse_supervised_path "rehearsal image catalog" "$catalog" || exit 2
 
+state_version=exit-root-v2
 state_get() { jq -r "$1 // empty" "$state"; }
 # state_set <key> <json value>
 state_set() {
@@ -534,7 +414,8 @@ port_listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 
 if [[ -e "$root" || -L "$root" ]]; then
   [[ -f "$state" ]] || refuse "$root exists but holds no exit-root.json; name a new root"
-  # Each rehearsal attempt keeps its own record as it ran.
+  [[ "$(state_get .version)" == "$state_version" ]] ||
+    refuse "$root was made by an older exit-root.sh, whose projects have an image no daemon serves; name a new root"
   [[ "$rehearse" == false ]] || refuse "$root already exists; a rehearsal root is single-use, so name a new root"
   [[ "$(state_get .rehearsal)" != true ]] ||
     refuse "$root is a rehearsal root, which is single-use; name a new root for this pass"
@@ -554,8 +435,8 @@ else
   done
   mkdir -m 0700 "$root"
   mkdir -m 0700 "$root/daemon" "$root/seed" "$logs"
-  jq -n --arg pass "$pass" --argjson port "$port" --argjson rehearsal "$rehearse" '
-    {version: "exit-root-v1", pass: $pass, port: $port} + (if $rehearsal then {rehearsal: true} else {} end)' >"$state"
+  jq -n --arg pass "$pass" --argjson port "$port" --argjson rehearsal "$rehearse" --arg version "$state_version" '
+    {version: $version, pass: $pass, port: $port} + (if $rehearsal then {rehearsal: true} else {} end)' >"$state"
   say "created $root (port $port)"
   # Printed now, so a build that fails below still names the root.
   [[ "$rehearse" == false ]] || printf 'root=%s\n' "$root"
@@ -580,13 +461,6 @@ if [[ ! -d "$build_dir" ]]; then
       >"$logs/build.log" 2>&1 || {
       tail -n 20 "$logs/build.log" >&2
       die "go build failed at $build_sha"
-    }
-  fi
-  if [[ "$rehearse" == true ]]; then
-    (cd "$partial/src/daemon" && go build -o "$partial/freeside-project-image" ./cmd/freeside-project-image) \
-      >>"$logs/build.log" 2>&1 || {
-      tail -n 20 "$logs/build.log" >&2
-      die "go build of freeside-project-image failed at $build_sha"
     }
   fi
   mv "$partial" "$build_dir"
@@ -619,13 +493,23 @@ if [[ -z "$(state_get .tree_commit)" ]]; then
   state_set tree_commit "\"$tree_start\""
 fi
 
-# render_settings: repository.base_sha is the tip this run fetched last,
-# step 1's or a later review's, so the deputy follows the base ref; the
-# approval stays the trust profile's, which a moved tip alone doesn't change.
+bound_recipe() {
+  local db="$root/daemon/freeside.db"
+  [[ -f "$db" ]] || return 0
+  "$freesided" settings show -db "$db" -project "$(jq -r '.repository.project // empty' "$work/sources.json")" \
+    >"$logs/settings-show.json" 2>"$logs/settings-show.err" || {
+    tail -n 20 "$logs/settings-show.err" >&2
+    die "could not read the project's stored settings; see $logs/settings-show.err"
+  }
+  jq -r '.sections // [] | .[] | select(.section == "recipe_binding") | .value.recipe_digest' "$logs/settings-show.json"
+}
+recipe=$(bound_recipe) || exit 1
+recipe=${recipe:-$tip_recipe}
+
 render_settings() {
   local second='null'
   [[ "$second_writer" != true ]] || second=$(jq -c '.exit_root.second_writer' "$machine")
-  jq -n --slurpfile sources "$work/sources.json" --slurpfile s "$state" --slurpfile m "$machine" \
+  jq -n --slurpfile sources "$work/sources.json" --slurpfile s "$state" --arg recipe "$recipe" \
     --arg listen "$listen" --arg root "$root" --arg prompts "$src/prompts/phase-1a" \
     --arg checkout "$repo_checkout" --arg base "$base_tip" --argjson second "$second" '
     $sources[0] * {
@@ -637,16 +521,14 @@ render_settings() {
         specification_prompt_package: ($prompts + "/specifier.md"),
         remediation_prompt_package: ($prompts + "/remediator.md")
       },
-      repository: {checkout: $checkout, base_sha: $base},
+      repository: {checkout: $checkout, base_sha: $base, execution_mode: "cordoned"},
       agent_tree: ({commit: $s[0].tree_commit} + (if $second == null then {} else {second_writer: $second} end)),
-      images: {agent: ($s[0].image // $m[0].exit_root.placeholder.image)},
-      approved_recipe: ($s[0].recipe // $m[0].exit_root.placeholder.recipe)
-    } + (if ($s[0].retained_recipes // []) == [] then {} else {retained_recipes: $s[0].retained_recipes} end)' >"$settings.tmp"
+      approved_recipe: $recipe
+    }' >"$settings.tmp"
   chmod 0600 "$settings.tmp"
   mv "$settings.tmp" "$settings"
 }
 
-# The submit inputs prelaunch checks and the pass submits.
 mkdir -p "$root/inputs"
 for input in task.md policy.json work-unit.json; do
   cp "$(pass_file "$input")" "$root/inputs/$input"
@@ -660,38 +542,7 @@ jq --argjson author "$(jq -c '.exit_root.commit_author // null' "$machine")" '
 setting() { jq -r "$1" "$settings"; }
 
 # ------------------------------------------------------------- the steps
-missing=''
-passed=''
-run_prelaunch() {
-  local rc=0
-  rm -f "$root/daemon/prelaunch.json"
-  "$freesided" prelaunch -root "$root" -no-live -task "$root/inputs/task.md" \
-    -policy "$root/inputs/policy.json" -publication "$root/inputs/publication.json" \
-    -work-unit "$root/inputs/work-unit.json" >"$logs/prelaunch.json" 2>"$logs/prelaunch.err" || rc=$?
-  if [[ "$rc" -gt 1 || ! -f "$root/daemon/prelaunch.json" ]]; then
-    tail -n 20 "$logs/prelaunch.err" >&2
-    die "prelaunch did not run (status $rc)"
-  fi
-  missing=$(jq -r '.first_missing.prerequisite // ""' "$root/daemon/prelaunch.json")
-  passed=$(jq -r '.passed' "$root/daemon/prelaunch.json")
-}
-
-prelaunch_failures() {
-  jq -r '.checks[] | select(.status == "failed") | "  \(.group) \(.name): \(.evidence)"' "$root/daemon/prelaunch.json" >&2
-}
-
-# deputy_closes_prelaunch_failures: prints the comma-separated item IDs and
-# succeeds only when prelaunch's single failed check is state/system_health,
-# health_items is non-empty, and every entry has closes_on_deputy_start true
-# and operator_stop false.
-deputy_closes_prelaunch_failures() {
-  jq -er '
-    select(
-      ([.checks[] | select(.status == "failed")] | length == 1 and .[0].group == "state" and .[0].name == "system_health")
-      and ((.health_items // []) | length > 0 and all(.[]; .closes_on_deputy_start == true and .operator_stop == false))
-    ) | .health_items | map(.id) | join(", ")
-  ' "$root/daemon/prelaunch.json"
-}
+unread_container_bin=/usr/local/bin/container
 
 prepare_root() {
   local db="$root/daemon/freeside.db" result="$logs/auth-prepare.json" attempt matches
@@ -726,20 +577,19 @@ settings_set() {
   }
 }
 
-sync_stored_settings() {
-  local db="$root/daemon/freeside.db" project retained
+import_settings() {
+  local db="$root/daemon/freeside.db"
   say "importing settings into $db (log: $logs/settings-import.json)"
-  "$freesided" settings import -update -db "$db" -settings "$settings" \
+  "$freesided" settings import -update -db "$db" -settings "$settings" -container-bin "$unread_container_bin" \
     >"$logs/settings-import.json" 2>"$logs/settings-import.err" || {
     tail -n 20 "$logs/settings-import.err" >&2
     die "settings import failed; see $logs/settings-import.err"
   }
+}
+
+switch_on() {
+  local project
   project=$(setting .repository.project)
-  retained=$(jq -c '.retained_recipes // []' "$state")
-  if [[ "$retained" != '[]' && "$(jq -c --arg p "$project" --argjson r "$retained" '.stored_retained_recipes == {project: $p, recipes: $r}' "$state")" != true ]]; then
-    settings_set retained-recipes -project "$project" -section retained_recipes -value "$retained"
-    state_set stored_retained_recipes "$(jq -cn --arg p "$project" --argjson r "$retained" '{project: $p, recipes: $r}')"
-  fi
   if [[ "$(state_get .switched_on_project)" != "$project" ]]; then
     settings_set execution -section execution -value '{"enabled":true}'
     settings_set enabled -project "$project" -section enabled -value '{"enabled":true}'
@@ -786,25 +636,29 @@ emit_head() {
   printf 'client=bash %s --attach %s\n' "$(printf '%q' "$src/scripts/dev-instance.sh")" "$(printf '%q' "$root")"
 }
 
-# onboard_review: the one-time review, never -approve; stops with exit 3
-# unless the review carried the active approval forward, which it records
-# as the completed approval and returns. The digest comes from the state
-# file, so a rerun that skips auth prepare (the installation resume) still
-# has it. `freesided onboard` refuses a -commit that isn't the base ref's
-# live tip, so the review runs at the tip fetched just before it, and the
-# run then renders the settings there.
+require_claude_enrollments() {
+  local missing identity token_state command
+  missing=$(missing_claude_enrollments "$freesided" "$root/daemon/freeside.db" "$root/daemon" "$settings" \
+    "$(setting .cordon.agent_cli)" "$(setting .cordon.agent_cli_sha256)" "$logs/host-tokens.err" "$recipe") || {
+    tail -n 20 "$logs/host-tokens.err" >&2
+    die "could not read the root's Claude tokens; see $logs/host-tokens.err"
+  }
+  [[ -n "$missing" ]] || return 0
+  emit_head
+  say "run each approval=claude_enrollment command, which prompts for a token from \`claude setup-token\`, then rerun this command"
+  while IFS=$'\t' read -r identity token_state command; do
+    say "$identity: $token_state"
+    printf 'approval=claude_enrollment: %s\n' "$command"
+  done <<<"$missing"
+  exit 3
+}
+
 onboard_review() {
-  local digest tip bound args=() arg status review="$root/daemon/onboard-review.json" approved="$root/daemon/onboard-approved.json"
+  local digest answered args=() arg status review="$root/daemon/onboard-review.json" approved="$root/daemon/onboard-approved.json"
   digest=$(state_get .review_configuration_digest)
   [[ -n "$digest" ]] || die "auth prepare recorded no review_configuration_digest; see $logs/auth-prepare.json"
-  tip=$(resolve_tip "$base_ref") || exit 1
-  # The tip can move during auth prepare; a required base still binds.
-  [[ -z "$template_base" || "$template_base" == "$tip" ]] ||
-    refuse "the template requires repository.base_sha $template_base, but $base_ref moved to $tip before the onboarding review; reset $base_ref to $template_base and rerun"
-  base_tip=$tip
-  args=(onboard "$(setting .repository.repo)" -db "$root/daemon/freeside.db"
-    -repository-id "$(setting .repository.repository_id)" -commit "$tip"
-    -base-ref "$base_ref" -source "$repo_checkout" -review-config-digest "$digest")
+  args=(onboard "$repo" -db "$root/daemon/freeside.db" -no-image -project "$(setting .repository.project)"
+    -repository-id "$(setting .repository.repository_id)" -base-ref "$base_ref" -review-config-digest "$digest")
   while IFS= read -r arg; do args+=("$arg"); done < <(jq -r --arg r "$repo" \
     '(.exit_root.onboard_args // [])[], (.exit_root.repositories[$r].onboard_args // [])[]' "$machine")
   if [[ "$replace_intent" == true ]]; then
@@ -812,7 +666,7 @@ onboard_review() {
   elif [[ "$(state_get .onboard_resume)" == true ]]; then
     args+=(-resume)
   fi
-  say "running the onboarding review at $tip (log: $logs/onboard-review.err)"
+  say "running the onboarding review (log: $logs/onboard-review.err)"
   "$freesided" "${args[@]}" >"$review" 2>"$logs/onboard-review.err" || {
     tail -n 20 "$logs/onboard-review.err" >&2
     # An expired intent's error ends with the -replace-intent command that
@@ -822,21 +676,15 @@ onboard_review() {
     [[ "$replace_intent" == true ]] ||
       ! grep -q -F 'open a new intent, which changes the approval digest, with:' "$logs/onboard-review.err" ||
       say "rerun this command with --replace-intent to open a new installation intent"
-    die 'the onboarding review failed; the completed approval, if any, stays in place, and a rerun reviews the tip again'
+    die 'the onboarding review failed; the completed approval, if any, stays in place, and a rerun reviews again'
   }
-  # An approval from before this review binds an older review; keep it, but
-  # out of the way of the step that reads the new one. A refused review
-  # leaves it where it is.
   [[ ! -e "$approved" ]] || mv "$approved" "$root/daemon/onboard-approved.superseded-$(date +%s).json"
-  # What this review bound, so a later run sees when either moves.
-  bound=$(jq -n --arg d "$digest" --arg b "$tip" --arg t "$template_base" \
-    '{review_configuration_digest: $d, base_sha: $b, template_base_sha: $t}')
+  answered=$(jq -n --arg d "$digest" --argjson a "$(repository_authority)" \
+    '{review_configuration_digest: $d, repository_authority: $a}')
   status=$(jq -r '.status // empty' "$review")
   case $status in
   installation_pending)
     state_set onboard_resume true
-    # A new intent voids any recorded review's approval: its digest binds
-    # the old intent revision.
     state_set onboarded null
     state_set approval_command null
     emit_head
@@ -847,19 +695,12 @@ onboard_review() {
     exit 3
     ;;
   review_required)
-    # The approval fetches the base ref first: if the tip moved since this
-    # review, `freesided onboard` applies the approval there when nothing it
-    # covers changed, reading the tip's recipe and image inputs from the
-    # checkout.
-    local command
-    command="$(printf '%q ' git -C "$repo_checkout" fetch --quiet --no-tags origin "$base_ref")&& "
-    command+="$(printf '%q ' "$freesided" "${args[@]}" -approve "$(jq -r '.approval_digest' "$review")")> $(printf '%q' "$approved")"
+    local command expires
+    command="$(printf '%q ' "$freesided" "${args[@]}" -approve "$(jq -r '.approval_digest' "$review")")> $(printf '%q' "$approved")"
     state_set approval_command "$(jq -n --arg c "$command" '$c')"
-    state_set onboarded "$bound"
-    render_settings
+    state_set onboarded "$answered"
     emit_head
     say "read the review in $review before approving"
-    local expires
     expires=$(jq -r '.installation.pending.expires_at // empty' "$review")
     [[ -z "$expires" ]] ||
       say "approve before the installation intent expires at $expires; rerun with --replace-intent after that"
@@ -867,26 +708,17 @@ onboard_review() {
     exit 3
     ;;
   complete)
-    # Nothing the active approval trusts changed, so the review carried it
-    # forward: the review's output is the completed approval.
     cp "$review" "$approved"
-    state_set onboarded "$bound"
-    render_settings
+    state_set onboarded "$answered"
     say "the onboarding review carried the active approval forward; no approval needed"
-    onboard_carried=true
     ;;
   *) die "the onboarding review returned status \"$status\"; see $review" ;;
   esac
 }
 
-# require_review_store: a Codex reviewer's store exists before the first
-# start, or this stops with the enrollment commands; exit 3. Only
-# enroll-codex creates that store, from a login in a separate CODEX_HOME,
-# because a raw login placed at review.auth_snapshot would be spent by the
-# first refresh and leave the reviewer unenrolled.
 require_review_store() {
   local snapshot input_root login command
-  [[ "$(setting '.agent_tree.review_harness // "codex_cli"')" == codex_cli ]] || return 0
+  [[ "$(setting '.agent_tree.review_harness // ""')" =~ ^(codex_cli)?$ ]] || return 0
   snapshot=$(setting .review.auth_snapshot)
   [[ ! -e "$snapshot" ]] || return 0
   input_root=$(setting .review.input_root)
@@ -908,41 +740,11 @@ require_review_store() {
   exit 3
 }
 
-# require_review_lifetime: a rehearsal's Codex reviewer token outlasts the
-# image build, or this stops with the renewal command before the build;
-# exit 3 (#3967). probe-lineup -review-credential-only holds it to the
-# one-hour floor renew-codex guarantees, reading only the store. The
-# lineup probe's own ten-minute floor still applies after the build. The
-# rehearsal root's database never enrolled the reviewer, so the command
-# leaves <root> and <approved_recipe> for the root whose database did. Any
-# other failure of the check exits 1 with its log tail.
-require_review_lifetime() {
-  local command
-  [[ "$(setting '.agent_tree.review_harness // "codex_cli"')" == codex_cli ]] || return 0
-  say "checking that the reviewer's access token outlasts the image build (log: $logs/review-credential.err)"
-  "$freesided" probe-lineup -root "$root" -review-credential-only \
-    >"$logs/review-credential.json" 2>"$logs/review-credential.err" && return 0
-  tail -n 20 "$logs/review-credential.err" >&2
-  grep -q 'under the lifetime floor' "$logs/review-credential.err" ||
-    die "the reviewer's credential check failed before the image build; see $logs/review-credential.err"
-  command="freesided renew-codex -db <root>/daemon/freeside.db"
-  command+=" $(printf '%q ' -auth-identity "$(setting .agent_tree.review_auth_identity)" \
-    -auth-store-root "$(setting .review.input_root)" -auth-store "$(setting .review.auth_snapshot)")"
-  command+="-approved-recipe <approved_recipe>"
-  emit_head
-  say "the reviewer's access token must outlast the image build; renew it against the root whose database enrolled it"
-  say "(<root> and <approved_recipe> are that root's, which may be an earlier rehearsal root;" \
-    "docs/production-walkthrough.md, Recover Expired Reviewer Credentials), then rehearse again on a new root"
-  printf 'approval=codex_renewal: %s\n' "$command"
-  exit 3
-}
-
 approved_complete() {
   local approved="$root/daemon/onboard-approved.json"
   [[ -s "$approved" && "$(jq -r '.status // empty' "$approved" 2>/dev/null)" == complete ]]
 }
 
-# stop_for_approval: the review ran, but its approval hasn't; exit 3.
 stop_for_approval() {
   emit_head
   say "no completed onboarding approval at $root/daemon/onboard-approved.json; run the approval command, which writes it"
@@ -950,106 +752,45 @@ stop_for_approval() {
   exit 3
 }
 
-# pin_approved_image: pins the image and recipe of a completed approval the
-# script hasn't pinned from yet. A re-onboarding's approval can name a new
-# image while prelaunch still passes on the old one, so this runs whenever
-# the approval changes, not only when prelaunch names the image missing.
-# An approval that applied at a tip the base ref moved to after the review
-# names that tip in image_request.commit_sha, which the state file records
-# as the base the approval bound.
-pin_approved_image() {
-  local approved="$root/daemon/onboard-approved.json" source image recipe commit bound previous
-  approved_complete || return 0
-  source=$(git -C "$repo_root" hash-object -- "$approved")
-  [[ "$source" != "$(state_get .image_source)" ]] || return 0
-  image=$(jq -r '.project_image.image_ref // empty' "$approved")
-  recipe=$(jq -r '.project_image.recipe_digest // empty' "$approved")
-  [[ -n "$image" && -n "$recipe" ]] || die "$approved names no project_image"
-  commit=$(jq -r '.image_request.commit_sha // empty' "$approved")
-  bound=$(state_get .onboarded.base_sha)
-  if [[ -n "$commit" && -n "$bound" && "$commit" != "$bound" ]]; then
-    state_set onboarded "$(jq -c --arg b "$commit" '.onboarded + {base_sha: $b}' "$state")"
-    say "the approval applied at $commit, the base ref's tip after the review at $bound"
-  fi
-  # Evidence the root stored under the recipe this replaces still names it,
-  # and the deputy's store refuses evidence under a recipe it doesn't
-  # approve, so the replaced recipe stays retained (#3556).
-  previous=$(state_get .recipe)
-  if [[ -n "$previous" && "$previous" != "$recipe" ]]; then
-    state_set retained_recipes "$(jq -c --arg p "$previous" --arg r "$recipe" \
-      '[(.retained_recipes // [])[], $p] | unique | map(select(. != $r))' "$state")"
-    say "retained_recipes keeps $previous, so evidence stored under it still reads"
-  fi
-  state_set image "\"$image\""
-  state_set recipe "\"$recipe\""
-  state_set image_source "\"$source\""
-  say "set images.agent to $image and approved_recipe to $recipe"
+repository_authority() {
+  jq -cS '.repository | {repo, repository_id, base_ref, allowed_paths, project}' "$settings"
 }
 
-# take_onboarding_image: prelaunch names project_image or approved_recipe
-# missing, after pin_approved_image already pinned any completed approval.
-take_onboarding_image() {
-  approved_complete || stop_for_approval
-  die "settings already carry the approved image, but prelaunch still reports $missing: $(jq -r '.first_missing.evidence' "$root/daemon/prelaunch.json")"
-}
-
-# check_onboarding: prelaunch keeps passing a trust profile whose review
-# configuration or base has since moved, so the script compares the review
-# configuration digest and the template's repository.base_sha with what its
-# onboarding review answered, and reviews again, once, when either moved.
-# The base ref moving on its own asks for no review: the deputy follows the
-# tip, and the approval stays the trust profile's. A review not yet approved
-# stops for its approval rather than running again, with two exceptions:
-# --replace-intent reviews again under a new intent, and an approval that
-# ran but did not complete (its redirect left onboard-approved.json without
-# a complete status) reviews again, because its digest may no longer match:
-# an approval that promoted the installation before a failed build leaves
-# it trusted, and the next review returns a new digest. A root with no
-# record and no completed approval is a fresh one, which prelaunch's
-# trust_profile step onboards. A root with no record but a completed
-# approval was onboarded before the script recorded what a review bound, so
-# there is nothing to compare: it reviews again, and that review records
-# it. One recorded before the template's pin was kept reads the reviewed
-# base, which was then that pin.
-check_onboarding() {
-  local bound_digest bound_base digest moved=false
+onboard_project() {
+  local review=''
   if [[ -z "$(state_get .onboarded)" ]]; then
-    approved_complete || return 0
-    say "the root's onboarding predates the record of what its review bound; reviewing again at $base_ref's tip"
-    onboard_review
-    approved_complete || stop_for_approval
-    return 0
-  fi
-  if [[ "$replace_intent" == true ]]; then
-    say "reviewing again under a new installation intent (--replace-intent)"
-    moved=true
+    review='no onboarding review is recorded'
+  elif [[ "$replace_intent" == true ]]; then
+    review='--replace-intent opens a new installation intent'
   elif [[ -e "$root/daemon/onboard-approved.json" ]] && ! approved_complete; then
-    say "the approval command ran but did not complete; reviewing again"
-    moved=true
+    review='the approval command ran but did not complete'
+  elif [[ "$(state_get .onboarded.review_configuration_digest)" != "$(state_get .review_configuration_digest)" ]]; then
+    review='the review configuration changed since the last review'
+  elif [[ "$(jq -cS .onboarded.repository_authority "$state")" != "$(repository_authority)" ]]; then
+    review="the project's repository settings changed since the last review"
   fi
-  bound_digest=$(state_get .onboarded.review_configuration_digest)
-  bound_base=$(state_get '.onboarded.template_base_sha // .onboarded.base_sha')
-  digest=$(state_get .review_configuration_digest)
-  if [[ "$digest" != "$bound_digest" ]]; then
-    say "the review configuration moved from $bound_digest to $digest since the onboarding review; reviewing again"
-    moved=true
+  if [[ -n "$review" ]]; then
+    say "$review; reviewing"
+    onboard_review
   fi
-  if [[ "$template_base" != "$bound_base" ]]; then
-    say "repository.base_sha moved from ${bound_base:-none} to ${template_base:-none} in the template since the onboarding review; reviewing the base ref's tip"
-    moved=true
-  fi
-  [[ "$moved" == false ]] || onboard_review
   approved_complete || stop_for_approval
+  [[ -n "$(bound_recipe)" ]] ||
+    die "onboarding completed, but the project has no stored recipe_binding; see $root/daemon/onboard-approved.json"
 }
 
-# start_key: the inputs auth prepare adopts from, the rendered settings
-# and the root's enrollments, as one digest. The settings part leaves out
-# repository.base_sha, which no adoption input reads and which follows the
-# base ref, so a moved tip alone skips auth prepare; prelaunch reads the base
-# from the settings itself. The enrollment part keeps only what adoption
-# reads, leaving out generations, expiries, timestamps, pools, and model
-# catalogs, which change without changing the adopted tree. Prints nothing
-# when the enrollments can't be read, which forces auth prepare.
+check_submission() {
+  local rc=0
+  say "checking the submit inputs in $root/inputs as submit would (log: $logs/check-submission.err)"
+  "$freesided" check-submission -root "$root" -task "$root/inputs/task.md" \
+    -policy "$root/inputs/policy.json" -publication "$root/inputs/publication.json" \
+    -work-unit "$root/inputs/work-unit.json" >"$logs/check-submission.err" 2>&1 || rc=$?
+  [[ "$rc" -ne 0 ]] || return 0
+  tail -n 20 "$logs/check-submission.err" >&2
+  [[ "$rc" -ne 1 ]] ||
+    refuse "submit would refuse the pass's inputs; correct the template or the machine file, then rerun (a rehearsal needs a new root)"
+  die "check-submission did not run (status $rc); see $logs/check-submission.err"
+}
+
 start_key() {
   local settings_key enrollments db="$root/daemon/freeside.db"
   settings_key=$(jq -S 'del(.repository.base_sha)' "$settings" | git -C "$repo_root" hash-object --stdin)
@@ -1064,155 +805,28 @@ start_key() {
   printf '%s\n%s\n' "$settings_key" "$enrollments" | git -C "$repo_root" hash-object --stdin
 }
 
+render_settings
+
 # ------------------------------------------------------------- rehearsal
-# A rehearsal builds the real project's image, then probes the real lineup
-# on it, and stops there: nothing below this block runs on its root.
 if [[ "$rehearse" == true ]]; then
-  mkdir -p "$root/rehearsal"
-  recipe_file="$root/rehearsal/verify.json"
-  git -C "$repo_checkout" show "$base_tip:.freeside/verify.json" >"$recipe_file" 2>"$logs/verify-recipe.err" || {
-    tail -n 20 "$logs/verify-recipe.err" >&2
-    die "$base_ref's tip $base_tip in $repo_checkout has no readable .freeside/verify.json, which onboarding would refuse too"
-  }
-  # The input check and both reviewer stops come before the build, so none
-  # spends the attempt the build costs. This render pins the placeholder
-  # image, which none of them reads.
-  render_settings
-  # An older freesided would read the unknown verb as the daemon's own
-  # command line, so a build without it is refused from its source instead.
-  grep -qF 'case "check-submission":' "$src/daemon/cmd/freesided/main.go" ||
-    die "the build at $build_sha has no freesided check-submission (#4004), so its rehearsal can't check the submit inputs; rehearse on a build that has it"
-  say "checking the submit inputs in $root/inputs as submit would (log: $logs/check-submission.err)"
-  check_rc=0
-  "$freesided" check-submission -root "$root" -task "$root/inputs/task.md" \
-    -policy "$root/inputs/policy.json" -publication "$root/inputs/publication.json" \
-    -work-unit "$root/inputs/work-unit.json" >"$logs/check-submission.err" 2>&1 || check_rc=$?
-  if [[ "$check_rc" -eq 1 ]]; then
-    tail -n 20 "$logs/check-submission.err" >&2
-    refuse "the template's submit inputs fail the check submit would make; correct the template or the machine file, then rehearse again on a new root"
-  elif [[ "$check_rc" -ne 0 ]]; then
-    tail -n 20 "$logs/check-submission.err" >&2
-    die "check-submission did not run (status $check_rc); see $logs/check-submission.err"
-  fi
+  check_submission
   require_review_store
-  require_review_lifetime
-  # The catalog outlives this root, so it sits beside the roots, never in
-  # one; each mkdir makes one level so both get mode 0700.
-  for dir in "$roots_dir/.rehearsal-images" "$catalog"; do
-    mkdir -m 0700 "$dir" 2>/dev/null || [[ -d "$dir" ]] || die "could not create the rehearsal image catalog $dir"
-  done
-  reuse_flags=(-reuse-if-admissible -source "$repo_checkout")
-  if [[ "$rebuild_image" == true ]]; then
-    reuse_flags=()
-    say "building the project image at $base_tip and running its recipe proof (log: $logs/project-image.err)"
-  else
-    say "reusing an admissible project image from $catalog, or building one at $base_tip and running its recipe proof (log: $logs/project-image.err)"
-  fi
-  "$build_dir/freeside-project-image" -db "$catalog/freeside.db" -repository "$repo" \
-    -repository-id "$(jq -r '.repository.repository_id // empty' "$work/sources.json")" -commit "$base_tip" \
-    -recipe "$recipe_file" -local-registry-port "$rehearsal_port" ${builder_flags[@]+"${builder_flags[@]}"} \
-    ${reuse_flags[@]+"${reuse_flags[@]}"} >"$logs/project-image.json" 2>"$logs/project-image.err" || {
-    tail -n 20 "$logs/project-image.err" >&2
-    say "if $repo is private, its image can't build without the App's token, and its recipe is proven at onboarding instead"
-    die "the project image build or its recipe proof failed at $base_tip; see $logs/project-image.err"
-  }
-  image=$(jq -r '.image_ref // empty' "$logs/project-image.json")
-  [[ -n "$image" ]] || die "freeside-project-image printed no image_ref; see $logs/project-image.json"
-  image_source=built
-  if [[ "$rebuild_image" == false ]]; then
-    image_source=$(tail -n 1 "$logs/project-image.err")
-    [[ "$image_source" =~ ^image_source=(reused|built)$ ]] ||
-      die "freeside-project-image did not end with image_source=reused or image_source=built; see $logs/project-image.err"
-    image_source=${image_source#image_source=}
-  fi
-  state_set image "\"$image\""
-  state_set image_source "\"$image_source\""
-  printf 'image=%s\n' "$image"
-  printf 'image_source=%s\n' "$image_source"
-  # images.agent is the built image; approved_recipe keeps the placeholder,
-  # which probe-lineup doesn't read.
-  render_settings
-  say "probing the lineup on $image (one short call per launch; log: $logs/probe-lineup.err)"
-  "$freesided" probe-lineup -root "$root" >"$logs/probe-lineup.json" 2>"$logs/probe-lineup.err" || {
-    tail -n 20 "$logs/probe-lineup.err" >&2
-    die "probe-lineup failed; see $logs/probe-lineup.err and, when it wrote one, $root/daemon/lineup-probe.json"
-  }
-  printf 'probe=%s\n' "$root/daemon/lineup-probe.json"
   printf 'rehearsal=passed\n'
   exit 0
 fi
 
-# Prelaunch compares agent_tree.commit only with the patch the last auth
-# prepare wrote, and a new build's prompt packages, a changed machine file,
-# or a new enrollment alter what adoption emits without changing that patch.
-# So any change to auth prepare's inputs since the last match runs auth
-# prepare before prelaunch is trusted; the state file keeps the inputs'
-# digest as that pass left them, since auth prepare itself records the
-# settings' identities.
-onboard_carried=false
-converged=false
-for _ in 1 2 3 4 5 6 7 8; do
-  pin_approved_image
-  render_settings
+# ---------------------------------------------------------------- onboard
+require_claude_enrollments
+require_review_store
+key=$(start_key)
+if [[ -z "$key" || "$key" != "$(state_get .composed_inputs)" ]]; then
+  prepare_root
   key=$(start_key)
-  if [[ -z "$key" || "$key" != "$(state_get .composed_inputs)" ]]; then
-    require_review_store
-    prepare_root
-    key=$(start_key)
-    [[ -z "$key" ]] || state_set composed_inputs "\"$key\""
-  fi
-  check_onboarding
-  if [[ "$onboard_carried" == true ]]; then
-    # Pin and render the carried approval's image before prelaunch reads it.
-    onboard_carried=false
-    continue
-  fi
-  run_prelaunch
-  case $missing in
-  agent_tree)
-    die "prelaunch still reports agent_tree after auth prepare matched: $(jq -r '.first_missing.evidence' "$root/daemon/prelaunch.json")"
-    ;;
-  trust_profile)
-    onboard_review
-    onboard_carried=false
-    ;;
-  project_image | approved_recipe) take_onboarding_image ;;
-  '')
-    if [[ "$passed" == true ]]; then
-      converged=true
-      break
-    fi
-    if deputy_items=$(deputy_closes_prelaunch_failures); then
-      say "open system-health items ($deputy_items) close on the deputy start this script prints; going on"
-      converged=true
-      break
-    fi
-    prelaunch_failures
-    die "prelaunch failed with nothing left to onboard; see $root/daemon/prelaunch.json"
-    ;;
-  *) die "prelaunch reports an unknown first_missing \"$missing\"" ;;
-  esac
-done
-[[ "$converged" == true ]] || die 'the root did not converge; see the steps above'
-
-sync_stored_settings
-
-# Readiness passes a base no recorded image serves, since attempts hold on
-# it, so a submit now would wait under image_upkeep_pending. The match is on
-# the evidence prose of preflight's implementer_image selection
-# (daemon/cmd/freesided/preflight.go), which prelaunch -no-live copies under
-# the composition group; if that wording changes, this stop stops firing.
-# It runs before routing, so a rerun pays for no lineup probe.
-rendered_base=$(setting .repository.base_sha)
-if jq -e --arg e "no recorded image serves base $rendered_base" \
-  'any(.checks[]; .group == "composition" and .name == "implementer_image" and (.evidence | contains($e)))' \
-  "$root/daemon/prelaunch.json" >/dev/null; then
-  emit_head
-  say "no recorded image serves $base_ref's tip $rendered_base yet, so a submit now would hold under image_upkeep_pending"
-  say "image upkeep builds it in a running deputy: start $freesided deputy -root $root -listen $listen -prod-daemon $(setting .prod.installed_daemon) -memory-budget-mib $(setting .memory_budget_mib), wait for its image upkeep to record the tip's image, stop it, and rerun this command"
-  say "if upkeep refuses the tip instead, as its gate may for a changed recipe, this stop stays until that change is approved and an image serves the tip"
-  exit 1
+  [[ -z "$key" ]] || state_set composed_inputs "\"$key\""
 fi
+import_settings
+onboard_project
+switch_on
 
 # ------------------------------------------------------- routing and pools
 writer=$(setting .agent_tree.auth_identity)
@@ -1241,22 +855,8 @@ while IFS=$'\t' read -r pool limit; do
 done < <(jq -r --arg w "$writer" --arg s "$second" "$symbols"'
   (.pool_limits // {}) | to_entries[] | "identity:\(.key | id)\t\(.value)"' <<<"$pass_json")
 
-# --------------------------------------------------------- probe and check
-say "probing the lineup (one short call per role; log: $logs/probe-lineup.err)"
-"$freesided" probe-lineup -root "$root" >"$logs/probe-lineup.json" 2>"$logs/probe-lineup.err" || {
-  tail -n 20 "$logs/probe-lineup.err" >&2
-  die 'probe-lineup failed'
-}
-run_prelaunch
-if [[ "$passed" != true ]]; then
-  if [[ -z "$missing" ]] && deputy_items=$(deputy_closes_prelaunch_failures); then
-    say "open system-health items ($deputy_items) close on the deputy start printed below; going on"
-  else
-    prelaunch_failures
-    die "the final prelaunch failed; see $root/daemon/prelaunch.json"
-  fi
-fi
-
+# ------------------------------------------------------------------ ready
+check_submission
 emit_head
 seed=$(jq -r '.seed_exhausted // empty' <<<"$pass_json")
 if [[ -n "$seed" ]]; then
