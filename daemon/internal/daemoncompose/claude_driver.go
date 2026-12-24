@@ -905,7 +905,20 @@ func composeClaudeDriver(
 				settle: func(ctx context.Context, failed error) error {
 					return daemonGate.settle(ctx, domain.BackendCordonedHostProcess, failed)
 				},
-				configurationDigest: reviewConfigurationDigest, holdBeforeLift: &preLiftHold, now: utcNow,
+				configurationDigest: reviewConfigurationDigest, holdBeforeLift: &preLiftHold,
+				updateDrainInForce: func(ctx context.Context) (bool, error) {
+					var draining bool
+					err := st.Read(ctx, func(tx *store.ReadTx) error {
+						drain, err := tx.UpdateDrainInForce(ctx)
+						if err != nil {
+							return err
+						}
+						draining = drain != nil
+						return nil
+					})
+					return draining, err
+				},
+				now:    utcNow,
 				logger: logger.With("subsystem", "cordoned_review", "role", domain.RoleReviewer),
 			})
 			if err != nil {

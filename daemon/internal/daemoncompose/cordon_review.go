@@ -50,15 +50,21 @@ type cordonedReviewConfig struct {
 	settle              func(context.Context, error) error
 	configurationDigest domain.Digest
 	holdBeforeLift      *atomic.Bool
+	updateDrainInForce  func(context.Context) (bool, error)
 	now                 func() time.Time
 	logger              *slog.Logger
+}
+
+type runningReview struct {
+	stopLaunch context.CancelFunc
+	stopped    bool
 }
 
 type cordonedReviewSource struct {
 	cfg           cordonedReviewConfig
 	beginTaskWork func(context.Context, domain.RunID) (context.Context, func(), error)
 	mu            sync.Mutex
-	running       map[domain.InvocationID]context.CancelFunc
+	running       map[domain.InvocationID]runningReview
 }
 
 var (
@@ -76,7 +82,7 @@ func newCordonedReviewSource(cfg cordonedReviewConfig) (*cordonedReviewSource, e
 		cfg.configurationDigest == "" {
 		return nil, errors.New("cordoned review source: incomplete configuration")
 	}
-	return &cordonedReviewSource{cfg: cfg, running: make(map[domain.InvocationID]context.CancelFunc)}, nil
+	return &cordonedReviewSource{cfg: cfg, running: make(map[domain.InvocationID]runningReview)}, nil
 }
 
 func cordonedReviewRunID(id domain.InvocationID) string { return "review-" + string(id) }
@@ -173,7 +179,7 @@ func (s *cordonedReviewSource) refuseStart(ctx context.Context, id domain.Invoca
 		InvocationID: id, FailureClass: exec.ClassifyReviewSourceFailure(cause),
 		Failure: fmt.Sprintf("the cordoned review didn't start: %v", cause),
 	}
-	if err := s.finish(ctx, id, outcome); err != nil {
+	if _, err := s.finish(ctx, id, outcome); err != nil {
 		return transientReviewFailure(errors.Join(cause, err))
 	}
 	return cause
@@ -269,27 +275,40 @@ func (s *cordonedReviewSource) claim(id domain.InvocationID, stopLaunch context.
 	if _, ok := s.running[id]; ok {
 		return false
 	}
-	s.running[id] = stopLaunch
+	s.running[id] = runningReview{stopLaunch: stopLaunch}
 	return true
 }
 
-func (s *cordonedReviewSource) unclaim(id domain.InvocationID) {
+func (s *cordonedReviewSource) unclaim(id domain.InvocationID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if stopLaunch := s.running[id]; stopLaunch != nil {
-		stopLaunch()
+	entry := s.running[id]
+	if entry.stopLaunch != nil {
+		entry.stopLaunch()
 	}
 	delete(s.running, id)
+	return entry.stopped
 }
 
 func (s *cordonedReviewSource) stopRunning(id domain.InvocationID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stopLaunch, ok := s.running[id]
-	if stopLaunch != nil {
-		stopLaunch()
+	entry, ok := s.running[id]
+	if !ok {
+		return false
 	}
-	return ok
+	entry.stopped = true
+	s.running[id] = entry
+	if entry.stopLaunch != nil {
+		entry.stopLaunch()
+	}
+	return true
+}
+
+func (s *cordonedReviewSource) isStopped(id domain.InvocationID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running[id].stopped
 }
 
 func (s *cordonedReviewSource) isRunning(id domain.InvocationID) bool {
@@ -303,7 +322,14 @@ func (s *cordonedReviewSource) run(
 	ctx context.Context, id domain.InvocationID, req exec.ReviewRequest,
 	launch func(context.Context) (cordon.LaunchResult, error),
 ) {
-	defer s.unclaim(id)
+	var keptUnderDrain bool
+	defer func() {
+		if s.unclaim(id) && keptUnderDrain {
+			if err := s.release(context.WithoutCancel(ctx), id); err != nil {
+				s.cfg.logger.Warn("release a stopped cordoned review", "invocation", id, "error", err)
+			}
+		}
+	}()
 	res, err := launch(ctx)
 	if errors.Is(err, cordon.ErrDetached) {
 		return
@@ -317,7 +343,8 @@ func (s *cordonedReviewSource) run(
 			}
 		}
 	}
-	if err := s.finish(ctx, id, s.outcome(ctx, id, req, res, err)); err != nil {
+	keptUnderDrain, err = s.finish(ctx, id, s.outcome(ctx, id, req, res, err))
+	if err != nil {
 		s.cfg.logger.Warn("finish a cordoned review", "invocation", id, "error", err)
 	}
 }
@@ -408,15 +435,29 @@ func readReviewTranscript(path string) ([]byte, error) {
 	return body, nil
 }
 
-func (s *cordonedReviewSource) finish(ctx context.Context, id domain.InvocationID, outcome reviewjournal.CodexReviewSourceOutcome) error {
-	if _, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id)); errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
+func (s *cordonedReviewSource) finish(
+	ctx context.Context, id domain.InvocationID, outcome reviewjournal.CodexReviewSourceOutcome,
+) (keptUnderDrain bool, err error) {
+	existing, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id))
+	switch {
+	case errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound):
 		if err := s.cfg.journal.PutCodexReviewOutcome(ctx, string(id), outcome); err != nil {
-			return fmt.Errorf("persist the cordoned review's outcome: %w", err)
+			return false, fmt.Errorf("persist the cordoned review's outcome: %w", err)
 		}
-	} else if err != nil {
-		return err
+		existing = outcome
+	case err != nil:
+		return false, err
 	}
-	return s.release(ctx, id)
+	if !existing.AbortRequired && !s.isStopped(id) && s.cfg.updateDrainInForce != nil {
+		draining, err := s.cfg.updateDrainInForce(ctx)
+		if err != nil {
+			return false, fmt.Errorf("check update drain before releasing cordoned review: %w", err)
+		}
+		if draining {
+			return true, nil
+		}
+	}
+	return false, s.release(ctx, id)
 }
 
 func (s *cordonedReviewSource) release(ctx context.Context, id domain.InvocationID) error {
@@ -456,7 +497,7 @@ func (s *cordonedReviewSource) Inspect(ctx context.Context, id domain.Invocation
 				return "", err
 			}
 		}
-		if outcome.Result != nil {
+		if outcome.Result != nil && outcome.Result.ConfigurationDigest == s.cfg.configurationDigest {
 			return exec.StatusCompleted, nil
 		}
 		return exec.StatusFailed, nil
@@ -632,6 +673,14 @@ func (s *cordonedReviewSource) Poll(ctx context.Context, id domain.InvocationID)
 	if outcome.Result == nil {
 		return exec.ReviewResult{}, errors.Join(exec.ErrNoResult, &exec.ReviewSourceFailure{
 			Class: outcome.FailureClass, Err: errors.New(outcome.Failure), Usage: outcome.Usage,
+		})
+	}
+	if outcome.Result.ConfigurationDigest != s.cfg.configurationDigest {
+		return exec.ReviewResult{}, errors.Join(exec.ErrNoResult, &exec.ReviewSourceFailure{
+			Class: domain.ReviewFailureTransient,
+			Err: fmt.Errorf("the cordoned review's answer was discarded: the review ran under configuration %q, and the approved one is %s",
+				outcome.Result.ConfigurationDigest, s.cfg.configurationDigest),
+			Usage: outcome.Result.Usage,
 		})
 	}
 	return *outcome.Result, nil
