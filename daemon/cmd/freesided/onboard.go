@@ -188,6 +188,13 @@ func runOnboardCommand(
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
+	canonicalDB, err := canonicalDatabasePath(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	if err := refusePendingUpdateRecovery(canonicalDB); err != nil {
+		return err
+	}
 	defer func() { err = withIntentRecovery(err, args, cfg.RepositoryID) }()
 	if cfg.StateDir == "" {
 		return errors.New("-state-dir is required")

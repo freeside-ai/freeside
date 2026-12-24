@@ -75,6 +75,9 @@ func openStoreOrControl(dbPath string) (_ storeAccess, err error) {
 	}
 	lock, err := daemonlock.Acquire(dbPath)
 	if err == nil {
+		if err := refusePendingUpdateRecovery(canonical); err != nil {
+			return storeAccess{}, errors.Join(err, lock.Close())
+		}
 		return storeAccess{lock: lock}, nil
 	}
 	if !errors.Is(err, daemonlock.ErrAlreadyRunning) {
@@ -92,7 +95,33 @@ func openStoreOrControl(dbPath string) (_ storeAccess, err error) {
 	return storeAccess{client: client}, nil
 }
 
+func refusePendingUpdateRecovery(dbPath string) error {
+	pending, err := store.UpdateRecoveryPending(dbPath)
+	if err != nil {
+		return fmt.Errorf("check pending update recovery for %s: %w", dbPath, err)
+	}
+	if pending {
+		return fmt.Errorf("an update recovery is pending for %s; finish or undo the update before opening the stopped database", dbPath)
+	}
+	return nil
+}
+
 func requireNoDaemon(command, dbPath string) (*daemonlock.Lock, error) {
+	lock, err := requireNoDaemonForUndo(command, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := canonicalDatabasePath(dbPath)
+	if err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	if err := refusePendingUpdateRecovery(canonical); err != nil {
+		return nil, errors.Join(fmt.Errorf("%s: %w", command, err), lock.Close())
+	}
+	return lock, nil
+}
+
+func requireNoDaemonForUndo(command, dbPath string) (*daemonlock.Lock, error) {
 	lock, err := daemonlock.Acquire(dbPath)
 	if errors.Is(err, daemonlock.ErrAlreadyRunning) {
 		return nil, fmt.Errorf("%s: stop the daemon first (%s.daemon.lock is held)", command, dbPath)

@@ -59,12 +59,23 @@
 //   - Look for work a retired ward run left before composing the driver, and
 //     refuse to compose while any is left. This build can't prove a container
 //     run ended, so a record that can't be read counts as work left.
-//   - Serve HTTP and the control socket before the host checks and driver
-//     composition, so a client can read and decide while they run. Until
-//     startChecks finishes, one open start_checks_running item holds unattended
-//     admission, ProjectReadinessGate refuses submissions, and the control
-//     socket answers only status reads. The full control routes, the loops,
-//     and the deliveries start after it.
+//   - On an ordinary start, serve HTTP and the control socket before the host
+//     checks and driver composition, so a client can read and decide while they
+//     run. Until startChecks finishes, one open start_checks_running item holds
+//     unattended admission, ProjectReadinessGate refuses submissions, and the
+//     control socket answers only status reads. The full control routes, the
+//     loops, and the deliveries start after it.
+//   - On a v2 checkpointed update (when PrepareProvisionalUpdate seals the
+//     pre-migration database before opening the store), hold the update drain,
+//     keep HTTP, the control socket, readiness, background loops, kept-run
+//     reconciliation, cordoned review collection, and standing adapter-proof
+//     binding writes paused until host checks, driver composition, and cordoned
+//     conformance pass. When REQUIRE_EXECUTION is true, refuse non-executing,
+//     paused, gated, crash-loop, deferred-proof, or driverless-fallback starts
+//     instead of lifting the drain. Lift the matching drain once as the commit
+//     boundary, then release the review hold, commit standing proof bindings,
+//     run deferred reconciliation, close start_checks_running, publish HTTP and
+//     the control socket, and start loops.
 //   - Bind each composed part through StartupBindings: served requests read the
 //     bindings while composition still writes them. While the checks run, an
 //     unbound part that would otherwise read as "nothing to check" refuses.
@@ -73,9 +84,10 @@
 //     stranded-export sweep without stopping startup, and settle any operator
 //     messages a stopped daemon left before startChecks finishes, because
 //     writer messages are refused until then.
-//   - Run LiftUpdateDrain before serving, so it precedes the first client write.
-//     Composition runs it again before the cordoned proofs when conformance is
-//     on, which changes nothing once lifted.
+//   - Run LiftUpdateDrain before serving on an ordinary start, so it precedes
+//     the first client write. Composition runs it again before the cordoned
+//     proofs when conformance is on (skipped on provisional starts), which
+//     changes nothing once lifted.
 //   - Derive cordon paths from stateDir, not SeedRoot, because the cordon
 //     denies writes under the daemon's root and SeedRoot can sit outside it.
 //   - Hold new work for a CLI update through its cordon_adoptions record, not

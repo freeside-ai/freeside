@@ -241,6 +241,9 @@ type ClaudeStartupConfig struct {
 	DoctorInterval   time.Duration
 	Now              func() time.Time
 	LiftUpdateDrain  func(context.Context) error
+	DeferReconcile   bool
+	Provisional      bool
+	RequireExecution bool
 }
 
 func (cfg ClaudeStartupConfig) judgmentRoles(roles JudgmentRoles) inference.RoleSource {
@@ -254,6 +257,7 @@ type ClaudeWorkflow struct {
 	ClaudeWiring    *ClaudeComposition
 	Workflow        *engine.Engine
 	SettleDiscovery func()
+	FinishReconcile func(context.Context) error
 }
 
 func ComposeClaudeWorkflow(
@@ -268,7 +272,9 @@ func ComposeClaudeWorkflow(
 		workflow     *engine.Engine
 	)
 	claudeWiring, err = composeClaudeDriver(
-		ctx, st, blobs, *cfg.Claude, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
+		ctx, st, blobs, *cfg.Claude, claudeUsageCaptures, cfg.LiftUpdateDrain,
+		claudeDriverStartMode{provisional: cfg.Provisional, requireExecution: cfg.RequireExecution},
+		cfg.Logger)
 	if err != nil {
 		var roleFailure *RoleAdmissionError
 		if errors.As(err, &roleFailure) {
@@ -476,6 +482,9 @@ func ComposeClaudeWorkflow(
 		return nil, err
 	}
 	roleFailure := claudeWiring.selectionGate.current()
+	if cfg.Provisional && cfg.RequireExecution && roleFailure != nil {
+		return nil, fmt.Errorf("writer role %s cannot be admitted during checkpointed update: %w", roleFailure.Role, roleFailure.Err)
+	}
 	if settling && roleFailure != nil && launchCoverageRefusal(roleFailure) {
 		cfg.Logger.Warn("a writer role can't be admitted while an automatic CLI update settles; new work holds meanwhile",
 			"error", roleFailure)
@@ -494,19 +503,29 @@ func ComposeClaudeWorkflow(
 	}); ok {
 		guarded.SetTaskWorkGuard(workflow.BeginRunWork)
 	}
-	recovery, reconcileErr := claudeWiring.driver.Reconcile(ctx, heldClaudeRecovery)
-	if reconcileErr != nil {
-		return nil, fmt.Errorf("reconcile orphaned handoffs: %w", reconcileErr)
+	finishReconcile := func(runCtx context.Context) error {
+		recovery, reconcileErr := claudeWiring.driver.Reconcile(runCtx, heldClaudeRecovery)
+		if reconcileErr != nil {
+			return fmt.Errorf("reconcile orphaned handoffs: %w", reconcileErr)
+		}
+		if err := convergeStageIntentItems(runCtx, st, recovery.Quarantined, startupNow(cfg.Now)); err != nil {
+			return fmt.Errorf("report quarantined stage intents: %w", err)
+		}
+		if err := settleOperatorMessages(runCtx, st, claudeWiring.driver, cfg.Now, cfg.Logger); err != nil {
+			return fmt.Errorf("settle operator messages: %w", err)
+		}
+		return nil
 	}
-	if err := convergeStageIntentItems(ctx, st, recovery.Quarantined, startupNow(cfg.Now)); err != nil {
-		return nil, fmt.Errorf("report quarantined stage intents: %w", err)
-	}
-	if err := settleOperatorMessages(ctx, st, claudeWiring.driver, cfg.Now, cfg.Logger); err != nil {
-		return nil, fmt.Errorf("settle operator messages: %w", err)
+	if !cfg.DeferReconcile {
+		if err := finishReconcile(ctx); err != nil {
+			return nil, err
+		}
+		finishReconcile = nil
 	}
 	return &ClaudeWorkflow{
 		ClaudeWiring: claudeWiring, Workflow: workflow,
 		SettleDiscovery: settleDiscovery,
+		FinishReconcile: finishReconcile,
 	}, nil
 }
 

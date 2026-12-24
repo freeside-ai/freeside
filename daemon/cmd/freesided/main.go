@@ -691,7 +691,7 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 	ctx, stop := newContext()
 	h, err := run(ctx, stop, cfg)
 	var composition *daemoncompose.StoredCompositionError
-	if !errors.As(err, &composition) || cfg.StoredExecution == nil {
+	if !errors.As(err, &composition) || cfg.StoredExecution == nil || daemoncompose.BlocksDriverlessFallback(err) {
 		return h, ctx, stop, err
 	}
 	stop()

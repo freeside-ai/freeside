@@ -2,7 +2,11 @@ package daemoncompose
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -12,11 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
+	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
@@ -231,6 +238,119 @@ func TestStartServesWhileStartChecksRun(t *testing.T) {
 	_ = listener.Close()
 }
 
+func writeTestUpdateCheckpoint(
+	t *testing.T, dbPath string, newBuild domain.Digest, requireExecution bool,
+) (checkpointDir, checkpointDB, checkpointSHA string) {
+	t.Helper()
+	checkpointDir = filepath.Join(filepath.Dir(dbPath), "update-checkpoint")
+	if err := os.MkdirAll(checkpointDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkpointDB = filepath.Join(checkpointDir, "freeside.db")
+	if err := store.CopyDatabaseFile(t.Context(), dbPath, checkpointDB); err != nil {
+		t.Fatal(err)
+	}
+	cpRoot, err := os.OpenRoot(checkpointDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cpRoot.Close() }()
+	body, err := cpRoot.ReadFile("freeside.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	checkpointSHA = hex.EncodeToString(sum[:])
+	env := fmt.Sprintf(
+		"CHECKPOINT_VERSION=2\nCHECKPOINT_SHA256=%s\nNEW_DAEMON_DIGEST=%s\nNEW_DAEMON_BUILD=%s\nREQUIRE_EXECUTION=%t\nCHECKPOINT_TAKEN_AT=2026-12-24T00:00:00Z\nLOG_SIZE=0\nPREVIOUS_APP_INODE=1\nDATABASE_PATH=%s\n",
+		checkpointSHA, strings.TrimPrefix(string(newBuild), "sha256:"), newBuild, requireExecution, dbPath,
+	)
+	if err := cpRoot.WriteFile("update.env", []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cpRoot.WriteFile("swapped", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return checkpointDir, checkpointDB, checkpointSHA
+}
+
+func TestStartHoldsUpdateDrainDuringCheckpointedStartChecks(t *testing.T) {
+	t.Parallel()
+	stateDir := gateDir(t)
+	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	instance := storedInstance()
+	instance[domain.InstanceSectionExecution] = `{"enabled":true}`
+	project := storedProject("acme/widgets", 42, "main")
+	project[domain.ProjectSectionEnabled] = `{"enabled":true}`
+	dbPath := openStoredStartDB(t, instance, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-widgets": project,
+	})
+	oldBuild := domain.Digest("sha256:" + strings.Repeat("a", 64))
+	newBuild := domain.Digest("sha256:" + strings.Repeat("b", 64))
+	requestDrainFromAnotherBuild(t, dbPath)
+	writeTestUpdateCheckpoint(t, dbPath, newBuild, true)
+
+	control := &publishedControlSocket{}
+	hookRan := false
+	_, err = Start(t.Context(), nil, StartOptions{
+		DBPath: dbPath, StateDir: filepath.Dir(dbPath), ListenAddr: "127.0.0.1:0",
+		DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+		AppAuthority:    AppAuthority{Lock: lock},
+		StoredExecution: &StoredExecution{Launch: RunLaunch{StateDir: filepath.Dir(dbPath)}},
+		OpenControl:     func(string, string) (ControlSocket, error) { return control, nil },
+		StartSeams: StartSeams{
+			Now: time.Now, Build: newBuild,
+			BeforeCompose: func(ctx context.Context, d *Daemon) error {
+				hookRan = true
+				if control.published {
+					t.Error("the control address was published before the checkpointed update lifted its drain")
+				}
+				client := http.Client{Timeout: 500 * time.Millisecond}
+				defer client.CloseIdleConnections()
+				if response, err := client.Get(d.Readiness().APIURL + "/health"); err == nil {
+					_ = response.Body.Close()
+					t.Errorf("HTTP answered %s before the checkpointed update lifted its drain", response.Status)
+				}
+				readiness, err := d.Attention.RestartReadiness(ctx)
+				if err != nil {
+					t.Errorf("RestartReadiness during provisional checks: %v", err)
+				} else if readiness.Drain == nil {
+					t.Errorf("readiness.Drain = nil, want original drain from %s", oldBuild)
+				}
+				var inForce *domain.UpdateDrainTransition
+				if err := d.Store.Read(ctx, func(tx *store.ReadTx) error {
+					var readErr error
+					inForce, readErr = tx.UpdateDrainInForce(ctx)
+					return readErr
+				}); err != nil {
+					t.Errorf("UpdateDrainInForce during provisional checks: %v", err)
+				} else if inForce == nil || inForce.Build != oldBuild {
+					t.Errorf("inForce = %+v, want original drain from %s", inForce, oldBuild)
+				}
+				return nil
+			},
+		},
+	})
+	var composition *StoredCompositionError
+	if !errors.As(err, &composition) {
+		t.Fatalf("Start = %v, want a StoredCompositionError from the host check", err)
+	}
+	if !hookRan {
+		t.Fatal("BeforeCompose never ran")
+	}
+	log, err := store.ReadUpdateDrainLog(t.Context(), dbPath)
+	if err != nil {
+		t.Fatalf("ReadUpdateDrainLog: %v", err)
+	}
+	if len(log) != 1 || log[0].Transition.State != domain.UpdateDrainDraining || log[0].Transition.Build != oldBuild {
+		t.Fatalf("persisted drain log = %+v, want only the original draining row from %s", log, oldBuild)
+	}
+}
+
 type gateAtRoutesControlSocket struct {
 	noopControlSocket
 	atRoutes func()
@@ -354,5 +474,462 @@ func TestStartFromFlagsRunsJudgmentsAndHoldsTheCLIToItsPin(t *testing.T) {
 	unmatched.CLI.SHA256 = strings.Repeat("0", 64)
 	if composing, err := start(t, unmatched); composing || err == nil || !strings.Contains(err.Error(), "pin changed") {
 		t.Fatalf("a start with a CLI its pin doesn't match = %v, want the pin refusal before composition", err)
+	}
+}
+
+func TestStartProvisionalUpdateCommitBoundary(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	oldBuild := domain.Digest("sha256:" + strings.Repeat("a", 64))
+	newBuild := domain.Digest("sha256:" + strings.Repeat("b", 64))
+
+	setup := func(t *testing.T) (root, dbPath, checkpointDB, checkpointSHA, intentFile string, intentBytes []byte) {
+		t.Helper()
+		root = t.TempDir()
+		dbPath = filepath.Join(root, "freeside.db")
+		if _, err := topicstore.LoadOrCreateKey(dbPath, false); err != nil {
+			t.Fatal(err)
+		}
+		storetest.Copy(t, dbPath)
+		requestDrainFromAnotherBuild(t, dbPath)
+		_, checkpointDB, checkpointSHA = writeTestUpdateCheckpoint(t, dbPath, newBuild, true)
+
+		st, err := store.OpenExisting(ctx, dbPath, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			_, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
+				Section: domain.InstanceSectionExecution,
+				Value:   []byte(`{"enabled":true}`),
+				SetBy:   "late-client-decision",
+			}, time.Now().UTC())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		intentDir := filepath.Join(root, "claude-driver")
+		if err := os.MkdirAll(intentDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		intentFile = filepath.Join(intentDir, "kept-writer.json")
+		intentBytes = []byte(`{"invocation_id":"inv-kept","phase":"running"}`)
+		if err := os.WriteFile(intentFile, intentBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root, dbPath, checkpointDB, checkpointSHA, intentFile, intentBytes
+	}
+
+	t.Run("failure immediately before lift preserves drain, kept intent, and late writes", func(t *testing.T) {
+		t.Parallel()
+		root, dbPath, checkpointDB, checkpointSHA, intentFile, intentBytes := setup(t)
+		control := &publishedControlSocket{}
+		crashErr := errors.New("crash immediately before lift")
+		_, err := Start(ctx, nil, StartOptions{
+			DBPath: dbPath, StateDir: root, ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			FakeDriverEnabled: true, FakeDriverDir: filepath.Join(root, "driver"),
+			WrapFakeDriver: func(driver *fake.StageDriver) exec.StageDriver { return driver },
+			OpenControl:    func(string, string) (ControlSocket, error) { return control, nil },
+			StartSeams: StartSeams{
+				Now: time.Now, Build: newBuild,
+				BeforeLift: func(context.Context, *Daemon) error {
+					if control.published {
+						t.Error("control socket published before lift")
+					}
+					return crashErr
+				},
+			},
+		})
+		if !errors.Is(err, crashErr) || !BlocksDriverlessFallback(err) {
+			t.Fatalf("Start = %v, want ProvisionalUpdateError wrapping crashErr", err)
+		}
+		intentRoot, err := os.OpenRoot(filepath.Dir(intentFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotIntent, err := intentRoot.ReadFile(filepath.Base(intentFile))
+		_ = intentRoot.Close()
+		if err != nil || string(gotIntent) != string(intentBytes) {
+			t.Fatalf("kept writer intent changed before lift: got %q (%v), want %q", gotIntent, err, intentBytes)
+		}
+		log, err := store.ReadUpdateDrainLog(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 1 || log[0].Transition.State != domain.UpdateDrainDraining || log[0].Transition.Build != oldBuild {
+			t.Fatalf("drain log before lift = %+v, want unlifted drain from %s", log, oldBuild)
+		}
+		if _, err := store.UndoUpdate(ctx, dbPath, checkpointDB, checkpointSHA); err != nil {
+			t.Fatalf("UndoUpdate after pre-lift failure: %v", err)
+		}
+		st, err := store.OpenExisting(ctx, dbPath, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+		var foundLate bool
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			revs, err := tx.InstanceSettingsRevisions(ctx)
+			for _, rev := range revs {
+				if rev.SetBy == "late-client-decision" {
+					foundLate = true
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !foundLate {
+			t.Fatal("late accepted decision was lost during rollback")
+		}
+	})
+
+	t.Run("failure immediately after lift refuses rollback", func(t *testing.T) {
+		t.Parallel()
+		root, dbPath, checkpointDB, checkpointSHA, _, _ := setup(t)
+		control := &publishedControlSocket{}
+		crashErr := errors.New("crash immediately after lift")
+		_, err := Start(ctx, nil, StartOptions{
+			DBPath: dbPath, StateDir: root, ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			FakeDriverEnabled: true, FakeDriverDir: filepath.Join(root, "driver"),
+			WrapFakeDriver: func(driver *fake.StageDriver) exec.StageDriver { return driver },
+			OpenControl:    func(string, string) (ControlSocket, error) { return control, nil },
+			StartSeams: StartSeams{
+				Now: time.Now, Build: newBuild,
+				AfterLift: func(context.Context, *Daemon) error {
+					return crashErr
+				},
+			},
+		})
+		if !errors.Is(err, crashErr) {
+			t.Fatalf("Start = %v, want crashErr", err)
+		}
+		log, err := store.ReadUpdateDrainLog(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 2 || log[1].Transition.State != domain.UpdateDrainLifted || log[1].Transition.Build != newBuild {
+			t.Fatalf("drain log after lift = %+v, want lifted by %s", log, newBuild)
+		}
+		if _, err := store.UndoUpdate(ctx, dbPath, checkpointDB, checkpointSHA); !errors.Is(err, store.ErrUpdateDrainLifted) {
+			t.Fatalf("UndoUpdate after post-lift crash = %v, want ErrUpdateDrainLifted", err)
+		}
+	})
+
+	t.Run("successful provisional update lifts once and serves after lift", func(t *testing.T) {
+		t.Parallel()
+		root, dbPath, _, _, _, _ := setup(t)
+		control := &publishedControlSocket{}
+		beforeLiftPublished := true
+		d, err := Start(ctx, nil, StartOptions{
+			DBPath: dbPath, StateDir: root, ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			FakeDriverEnabled: true, FakeDriverDir: filepath.Join(root, "driver"),
+			WrapFakeDriver: func(driver *fake.StageDriver) exec.StageDriver { return driver },
+			OpenControl:    func(string, string) (ControlSocket, error) { return control, nil },
+			StartSeams: StartSeams{
+				Now: time.Now, Build: newBuild,
+				BeforeLift: func(context.Context, *Daemon) error {
+					beforeLiftPublished = control.published
+					return nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = d.Close() }()
+		if beforeLiftPublished {
+			t.Error("control socket was published before lift")
+		}
+		if !control.published {
+			t.Error("control socket was not published after lift")
+		}
+		client := http.Client{Timeout: 5 * time.Second}
+		defer client.CloseIdleConnections()
+		resp, err := client.Get(d.Readiness().APIURL + "/health")
+		if err != nil {
+			t.Fatalf("GET /health after lift: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /health status = %s, want 200 OK", resp.Status)
+		}
+		log, err := store.ReadUpdateDrainLog(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 2 || log[1].Transition.State != domain.UpdateDrainLifted || log[1].Transition.Build != newBuild {
+			t.Fatalf("drain log = %+v, want one lift by %s", log, newBuild)
+		}
+	})
+}
+
+func TestStartProvisionalUpdatePreservesPausedAndOperatorStop(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	newBuild := domain.Digest("sha256:" + strings.Repeat("b", 64))
+
+	t.Run("non-executing paused update lifts drain and stays paused with operator stop", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dbPath := filepath.Join(root, "freeside.db")
+		if _, err := topicstore.LoadOrCreateKey(dbPath, false); err != nil {
+			t.Fatal(err)
+		}
+		storetest.Copy(t, dbPath)
+		st, err := store.OpenExisting(ctx, dbPath, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if err := RequestExecutionPause(ctx, st, "operator-test", now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := releaseExecutionPause(ctx, st, now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		requestDrainFromAnotherBuild(t, dbPath)
+		writeTestUpdateCheckpoint(t, dbPath, newBuild, false)
+
+		d, err := Start(ctx, nil, StartOptions{
+			DBPath: dbPath, StateDir: root, ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			OpenControl: func(string, string) (ControlSocket, error) { return noopControlSocket{}, nil },
+			StartSeams:  StartSeams{Now: time.Now, Build: newBuild},
+		})
+		if err != nil {
+			t.Fatalf("Start non-executing checkpointed update: %v", err)
+		}
+		defer func() { _ = d.Close() }()
+		pause, err := ReadExecutionPause(ctx, d.Store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pause == nil || pause.State != domain.ExecutionPauseReleased {
+			t.Fatalf("execution pause after provisional update lift = %+v, want released pause preserved", pause)
+		}
+	})
+
+	t.Run("execution-required update refuses non-executing start without lifting drain", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dbPath := filepath.Join(root, "freeside.db")
+		if _, err := topicstore.LoadOrCreateKey(dbPath, false); err != nil {
+			t.Fatal(err)
+		}
+		storetest.Copy(t, dbPath)
+		requestDrainFromAnotherBuild(t, dbPath)
+		writeTestUpdateCheckpoint(t, dbPath, newBuild, true)
+
+		_, err := Start(ctx, nil, StartOptions{
+			DBPath: dbPath, StateDir: root, ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			OpenControl: func(string, string) (ControlSocket, error) { return noopControlSocket{}, nil },
+			StartSeams:  StartSeams{Now: time.Now, Build: newBuild},
+		})
+		if err == nil || !BlocksDriverlessFallback(err) {
+			t.Fatalf("Start = %v, want ProvisionalUpdateError refusing non-executing start", err)
+		}
+		log, err := store.ReadUpdateDrainLog(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 1 || log[0].Transition.State != domain.UpdateDrainDraining {
+			t.Fatalf("drain log = %+v, want unlifted drain", log)
+		}
+	})
+}
+
+func TestCordonAdapterProofRejectDeferredOnProvisionalUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "freeside.db")
+	storetest.Copy(t, dbPath)
+	st, err := store.OpenExisting(ctx, dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	now := time.Now().UTC()
+	digestA := domain.Digest("sha256:" + strings.Repeat("a", 64))
+	claudeID := domain.AuthIdentity{
+		ID: "claude-main", Provider: domain.AuthProviderClaude, AccountBinding: "acct-claude-1",
+		AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
+		Interim: domain.InterimClientFacts{AuthStoreVolume: "claude-vol", RefreshStrategy: domain.RefreshOnDemand},
+	}
+	claudeEnroll := domain.ClientEnrollment{
+		ID: "claude-main/claude_code", AuthIdentityID: claudeID.ID,
+		HarnessClient: domain.HarnessClientClaudeCode, Route: agentbaseline.DefaultClaudeRoute,
+		AuthMethod: domain.AuthMethodSetupToken, CredentialMode: domain.CredentialSubscriptionContained,
+		RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+		AccountBinding: claudeID.AccountBinding,
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, claudeID, now.Add(-5*time.Minute)); err != nil {
+			return err
+		}
+		if err := tx.RecordClientEnrollment(ctx, claudeEnroll, now.Add(-4*time.Minute)); err != nil {
+			return err
+		}
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, claudeID.ID, "adopt-claude",
+			&domain.LeaseGenerationBinding{
+				EnrollmentID: claudeEnroll.ID, Generation: 0,
+				AuthStoreVolume: "claude-vol", StoreManifestDigest: &digestA,
+			}, now.Add(-3*time.Minute), now.Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		_, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: claudeEnroll.ID, AuthStoreVolume: "claude-vol",
+			StoreManifestDigest: &digestA, LeaseFence: lease.Fence,
+			AccountBinding: claudeID.AccountBinding, RecordedAt: now.Add(-2 * time.Minute),
+		}, now.Add(-2*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prompts := map[domain.RoleName]agentbaseline.Prompt{
+		domain.RoleSpecifier:   {Name: "spec", Digest: digestA},
+		domain.RoleImplementer: {Name: "impl", Digest: digestA},
+		domain.RoleRemediator:  {Name: "rem", Digest: digestA},
+		domain.RoleReviewer:    {Name: "rev", Digest: digestA},
+	}
+	writers := map[domain.RoleName]agentbaseline.Selection{
+		domain.RoleSpecifier:   {Model: "claude-sonnet-4-6", Effort: domain.EffortHigh},
+		domain.RoleImplementer: {Model: "claude-sonnet-4-6", Effort: domain.EffortHigh},
+		domain.RoleRemediator:  {Model: "claude-sonnet-4-6", Effort: domain.EffortHigh},
+	}
+	tree, err := agentbaseline.Tree(agentbaseline.TreeInput{
+		ClaudeEnrollment:       claudeEnroll,
+		ClaudeReviewEnrollment: &claudeEnroll,
+		ReviewModel:            "claude-sonnet-4-6",
+		ReviewEffort:           domain.EffortHigh,
+		Writers:                writers,
+		TermsBasisDate:         "2026-08-01",
+		Prompts:                prompts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := agenttree.Render(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := agenttree.Revision(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedTree, err := agenttree.Parse(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := &engine.AgentSelection{
+		Tree: parsedTree, LineupRevision: rev, Launch: agentbaseline.RoleLaunch,
+		EffectiveEgress: []string{"api.anthropic.com:443"},
+		VendorEffectiveEgress: map[domain.AgentVendor][]string{
+			domain.AgentVendorClaude: {"api.anthropic.com:443"},
+		},
+		AttemptBudget: 30 * time.Minute, ExpiryMargin: 5 * time.Minute,
+	}
+	token, err := runnerio.NewSetupToken([]byte("sk-ant-" + "oat01-fixture-setup-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proof := &CordonAdapterProof{
+		Store: st,
+		Selection: func(context.Context) (*engine.AgentSelection, error) {
+			return selection, nil
+		},
+		ReadToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
+			return token, nil
+		},
+		StateDir: root,
+		SeedRoot: filepath.Join(root, "seeds"),
+		Logger:   slog.New(slog.DiscardHandler),
+	}
+	retry, err := proof.ProveAtStart(ctx)
+	if err != nil || !retry {
+		t.Fatalf("ordinary ProveAtStart = (%v, %v), want (true, nil)", retry, err)
+	}
+
+	proof.RejectDeferred = true
+	retry, err = proof.ProveAtStart(ctx)
+	if err == nil || retry {
+		t.Fatalf("provisional RejectDeferred ProveAtStart = (%v, %v), want (false, non-nil error)", retry, err)
+	}
+
+	reviewProvider, err := ReviewProviderFor(ctx, st, parsedTree, domain.RoleReviewer)
+	if err != nil {
+		t.Fatalf("ReviewProviderFor: %v", err)
+	}
+	reviewSpec := ReviewRole(domain.RoleReviewer, reviewProvider, RoutedReviewEndpoints(reviewProvider, ""))
+	reviewSpec.PromptName = "rev"
+	reviewSpec.PromptDigest = digestA
+	if err := checkProvisionalCordonedReview(ctx, st, parsedTree, reviewSpec, now); err == nil {
+		t.Fatal("checkProvisionalCordonedReview succeeded with no standing cordoned review conformance")
+	}
+	reviewAgent, err := engine.CheckReviewRole(ctx, st, parsedTree, agentbaseline.RoleLaunch, reviewSpec, "", now)
+	if err != nil {
+		t.Fatalf("CheckReviewRole: %v", err)
+	}
+	reviewLaunch, err := agentbaseline.RoleLaunch(domain.RoleReviewer)
+	if err != nil {
+		t.Fatalf("RoleLaunch: %v", err)
+	}
+	stage := reviewLaunch.Stage
+	failedRow, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+		AdapterDigest: reviewAgent.Adapter.Digest,
+		RunnerClass:   domain.BackendCordonedHostProcess,
+		Launch:        &stage,
+		Outcome:       domain.ConformanceFailed,
+		ProvedAt:      now,
+	})
+	if err != nil {
+		t.Fatalf("NewAdapterConformance(failed): %v", err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, err := tx.RecordAdapterConformance(ctx, failedRow)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkProvisionalCordonedReview(ctx, st, parsedTree, reviewSpec, now); err == nil {
+		t.Fatal("checkProvisionalCordonedReview succeeded after ConformanceFailed row")
+	}
+	passedRow, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+		AdapterDigest: reviewAgent.Adapter.Digest,
+		RunnerClass:   domain.BackendCordonedHostProcess,
+		Launch:        &stage,
+		Outcome:       domain.ConformancePassed,
+		ProvedCapabilities: domain.LaunchCapabilitiesProvableUnder(
+			domain.BackendCordonedHostProcess,
+			reviewLaunch.RequiredCapabilities(),
+		),
+		ProvedAt: now.Add(time.Second),
+	})
+	if err != nil {
+		t.Fatalf("NewAdapterConformance(passed): %v", err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, err := tx.RecordAdapterConformance(ctx, passedRow)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkProvisionalCordonedReview(ctx, st, parsedTree, reviewSpec, now); err != nil {
+		t.Fatalf("checkProvisionalCordonedReview after ConformancePassed = %v, want nil", err)
 	}
 }

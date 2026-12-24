@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
@@ -663,6 +664,25 @@ type ClaudeComposition struct {
 	issueReadTokens            publish.TokenSource
 	openIssues                 *publish.OpenIssueLister
 	issueClaims                issueClaimSource
+	releasePreLiftHold         func(context.Context)
+}
+
+type claudeDriverStartMode struct {
+	provisional      bool
+	requireExecution bool
+}
+
+func checkProvisionalCordonedReview(
+	ctx context.Context, st *store.Store, tree agenttree.Tree, spec engine.ReviewRole, now time.Time,
+) error {
+	agent, err := engine.CheckReviewRole(ctx, st, tree, agentbaseline.RoleLaunch, spec, "", now)
+	if err != nil && !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
+		return fmt.Errorf("reviewer role cannot be admitted during checkpointed update: %w", err)
+	}
+	if err := engine.CheckCordonedReviewCoverage(ctx, st, agent); err != nil {
+		return fmt.Errorf("cordoned reviewer adapter conformance is not standing during checkpointed update: %w", err)
+	}
+	return nil
 }
 
 func wardEnforceableEgressProfiles() []domain.EgressProfile {
@@ -672,7 +692,7 @@ func wardEnforceableEgressProfiles() []domain.EgressProfile {
 func composeClaudeDriver(
 	ctx context.Context, st *store.Store, blobs *signet.BlobStore, cfg ClaudeDriverConfig,
 	usage engine.ClaudeUsageSink,
-	liftDrain func(context.Context) error, logger *slog.Logger,
+	liftDrain func(context.Context) error, mode claudeDriverStartMode, logger *slog.Logger,
 ) (_ *ClaudeComposition, err error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -780,10 +800,14 @@ func composeClaudeDriver(
 		codexAccess = reviewerCodexAccess(cfg, st)
 		reviewSource = noWardedReview{harness: cfg.ReviewProvider.HarnessClient, intents: storedReviewIntents{store: st}}
 	}
-	if cfg.RunConformance {
+	if cfg.RunConformance && !mode.provisional {
 		if err := liftDrain(ctx); err != nil {
 			return nil, err
 		}
+	}
+	var preLiftHold atomic.Bool
+	if mode.provisional {
+		preLiftHold.Store(true)
 	}
 	proofs := newCordonProofs(st, logger)
 	trouble := newHostTrouble(st, logger)
@@ -844,7 +868,7 @@ func composeClaudeDriver(
 				settle: func(ctx context.Context, failed error) error {
 					return daemonGate.settle(ctx, domain.BackendCordonedHostProcess, failed)
 				},
-				configurationDigest: reviewConfigurationDigest, now: utcNow,
+				configurationDigest: reviewConfigurationDigest, holdBeforeLift: &preLiftHold, now: utcNow,
 				logger: logger.With("subsystem", "cordoned_review", "role", domain.RoleReviewer),
 			})
 			if err != nil {
@@ -868,9 +892,16 @@ func composeClaudeDriver(
 	runningConfiguration := runningConfigurationDigestFor(cordonBackend, named.hostConfiguration)
 	var (
 		proveHeldCordoned func(context.Context) (bool, error)
+		commitStanding    func(context.Context)
 		cordonProofRetry  bool
 		cordonCandidates  *cordonCandidateProver
 	)
+	if mode.provisional && mode.requireExecution && !cfg.RunConformance {
+		return nil, errors.Join(
+			errors.New("checkpointed update requires cordoned adapter conformance checks"),
+			cordonCloser.Close(ctx),
+		)
+	}
 	if len(hostGates) > 0 {
 		cordonProof := &CordonAdapterProof{
 			Store: st,
@@ -880,10 +911,13 @@ func composeClaudeDriver(
 			Hosts: cordonProofHosts(hostGates, func(host domain.ExecutionHostID) domain.Digest {
 				return runningConfiguration(host, domain.BackendCordonedHostProcess, "")
 			}),
-			ReadToken: gateConfig.readToken,
-			StateDir:  cfg.StateDir, SeedRoot: cfg.SeedRoot,
-			RequireProof: gateConfig.unattended,
-			Logger:       logger.With("subsystem", "cordoned_adapter_conformance"),
+			ReadToken:         gateConfig.readToken,
+			StateDir:          cfg.StateDir,
+			SeedRoot:          cfg.SeedRoot,
+			RequireProof:      gateConfig.unattended,
+			RejectDeferred:    mode.provisional && mode.requireExecution,
+			SkipStandingWrite: mode.provisional,
+			Logger:            logger.With("subsystem", "cordoned_adapter_conformance"),
 		}
 		proofBase := cfg.served()[0]
 		cordonProof.Base = domain.BaseRevision{
@@ -915,9 +949,16 @@ func composeClaudeDriver(
 			}
 		}
 		proveHeldCordoned = cordonProof.ProveHeld
+		commitStanding = cordonProof.CommitStandingBindings
 		if cfg.RunConformance {
 			if cordonProofRetry, err = cordonProof.ProveAtStart(ctx); err != nil {
 				return nil, errors.Join(fmt.Errorf("run cordoned adapter conformance: %w", err), cordonCloser.Close(ctx))
+			}
+			if mode.provisional && mode.requireExecution && cordonProofRetry {
+				return nil, errors.Join(
+					errors.New("cordoned adapter conformance was deferred during checkpointed update"),
+					cordonCloser.Close(ctx),
+				)
 			}
 		} else if err := cordonProof.Recover(ctx); err != nil {
 			return nil, errors.Join(fmt.Errorf("recover cordoned adapter conformance: %w", err), cordonCloser.Close(ctx))
@@ -973,6 +1014,13 @@ func composeClaudeDriver(
 	}
 	checkWriterRolesNow := func(ctx context.Context) *RoleAdmissionError {
 		return checkWriterRolesOn(ctx, st, *agents, domain.BackendCordonedHostProcess, writerPrompts, utcNow())
+	}
+	if mode.provisional && mode.requireExecution && cordonBackend != nil {
+		if reviewSpec, ok := reviewRoles[domain.RoleReviewer]; ok {
+			if err := checkProvisionalCordonedReview(ctx, st, agents.Tree, reviewSpec, utcNow()); err != nil {
+				return nil, errors.Join(err, cordonCloser.Close(ctx))
+			}
+		}
 	}
 	selectionGate := newAgentSelectionGate(st, checkWriterRolesNow(ctx))
 	selectionGate.check = checkWriterRolesNow
@@ -1088,6 +1136,12 @@ func composeClaudeDriver(
 		cordonGates: hostGates,
 		Closer:      sessionGroup{cordonCloser, follower, driver, janitor},
 		janitor:     janitor,
+		releasePreLiftHold: func(releaseCtx context.Context) {
+			preLiftHold.Store(false)
+			if commitStanding != nil {
+				commitStanding(releaseCtx)
+			}
+		},
 	}
 	if cfg.OperatingMode == domain.ModeUnattended && cfg.ProjectID != "" {
 		composition.readiness = composeProjectReadiness(st, cfg, reviewConfigurationDigest, projectReadinessGitHub{
