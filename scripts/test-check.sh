@@ -736,9 +736,6 @@ assert_contains '/scripts/check.sh'
 assert_contains '/app/scripts/generate-api-client.sh'
 assert_contains '/.githooks/commit-msg'
 
-# The executor cases compare each tool's whole argument list, so an unset
-# APP_MACVERIFY shows CI's command line unchanged and a set one shows the
-# exact flags the executor's room needs, nothing more.
 app_args_match() { # <stub> <expected>; compares the stub's recorded arguments
   if [ "$(cat "$1.args")" = "$2" ]; then
     pass=$((pass + 1))
@@ -754,11 +751,12 @@ cp "$SCRIPT_DIR/../app/scripts/swift-scratch.sh" "$app_root/app/scripts/swift-sc
 shipped_check=$CHECK
 CHECK=$app_root/scripts/check.sh
 app_job=$(dirname "$app_root")
-xcode_base() { # <scheme> <destination>; the arguments CI's xcodebuild gets
+xcode_base() {
   printf '%s\n' -project Freeside.xcodeproj -scheme "$1" -destination "$2" \
     -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
     -skipPackagePluginValidation
 }
+xcode_check_derived_data=$(printf '%s\n' -derivedDataPath "$app_root/app/DerivedData/check")
 xcode_room_options=$(printf '%s\n' -derivedDataPath "$app_job/derived-data" \
   -clonedSourcePackagesDirPath "$app_job/source-packages" \
   -disablePackageRepositoryCache -scmProvider system -skipMacroValidation \
@@ -770,7 +768,7 @@ xcode_room_setting='OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox'
 ios_settings=$'ARCHS=arm64\nONLY_ACTIVE_ARCH=YES'
 mac_settings=$'-configuration\nRelease\nARCHS=arm64\nONLY_ACTIVE_ARCH=YES'
 
-begin_case "app test, build-mac, and build-ios add nothing without APP_MACVERIFY"
+begin_case "app build-mac and build-ios use worktree DerivedData and app test adds nothing without APP_MACVERIFY"
 swift_stub=$(make_stub swift 0)
 xcode_stub=$(make_stub xcodebuild 0)
 PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app test
@@ -779,12 +777,14 @@ app_args_match "$swift_stub" $'test\n--only-use-versions-from-resolved-file'
 PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-mac
 assert_rc 0
 app_args_match "$xcode_stub" "$(xcode_base FreesideMac platform=macOS)
+$xcode_check_derived_data
 $xcode_settings
 $mac_settings
 build"
 PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-ios
 assert_rc 0
 app_args_match "$xcode_stub" "$(xcode_base FreesideIOS 'generic/platform=iOS Simulator')
+$xcode_check_derived_data
 $xcode_settings
 $ios_settings
 build"
@@ -809,6 +809,41 @@ $xcode_settings
 $xcode_room_setting
 $ios_settings
 build"
+
+begin_case "cordoned worktree app build-mac and build-ios put DerivedData in run/tmp without APP_MACVERIFY"
+mkdir -p "$TMP/cordon-runs/run-1/run/worktree/scripts" \
+  "$TMP/cordon-runs/run-1/run/worktree/app/scripts" \
+  "$TMP/cordon-runs/run-1/run/tmp"
+cordon_run=$(cd -P "$TMP/cordon-runs/run-1/run" && pwd -P)
+cp "$shipped_check" "$cordon_run/worktree/scripts/check.sh"
+cp "$SCRIPT_DIR/../app/scripts/swift-scratch.sh" "$cordon_run/worktree/app/scripts/swift-scratch.sh"
+CHECK=$cordon_run/worktree/scripts/check.sh
+cordon_derived_data=$(printf '%s\n' -derivedDataPath "$cordon_run/tmp/swift-xcode-derived-data")
+PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-mac
+assert_rc 0
+app_args_match "$xcode_stub" "$(xcode_base FreesideMac platform=macOS)
+$cordon_derived_data
+$xcode_settings
+$mac_settings
+build"
+PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-ios
+assert_rc 0
+app_args_match "$xcode_stub" "$(xcode_base FreesideIOS 'generic/platform=iOS Simulator')
+$cordon_derived_data
+$xcode_settings
+$ios_settings
+build"
+rmdir "$cordon_run/tmp"
+rm -f "$xcode_stub.args"
+PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app build-mac
+assert_rc 1
+assert_contains "swift-scratch: $cordon_run/tmp must be a writable directory"
+if [ ! -e "$xcode_stub.args" ]; then
+  pass=$((pass + 1))
+else
+  report_failure "xcodebuild ran without a writable cordoned run/tmp"
+fi
+CHECK=$app_root/scripts/check.sh
 rm -f "$swift_stub" "$swift_stub.args" "$xcode_stub" "$xcode_stub.args"
 
 begin_case "app linux runs only the Linux suites in one swift test call"
