@@ -381,3 +381,29 @@ func TestFollowCommandRejectsFlagMisuse(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotSelectsTheImplementationAdmission(t *testing.T) {
+	t.Parallel()
+	const (
+		impl  domain.InvocationID = "inv-impl"
+		later domain.InvocationID = "inv-later"
+	)
+	var out bytes.Buffer
+	if err := writeSnapshot(&out, observedb.Snapshot{
+		Observation:             domain.RunObservation{RunID: followRun},
+		AuthenticatedConclusion: domain.RunConclusion{Outcome: domain.RunOutcomePending},
+		Admissions: []observedb.Admission{
+			{InvocationID: impl, Stage: "implement"},
+			{InvocationID: later, Stage: string(domain.StageNameReview)},
+		},
+	}); err != nil {
+		t.Fatalf("write snapshot: %v", err)
+	}
+	var got supervisionSnapshot
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if got.Admission == nil || got.Admission.InvocationID != impl {
+		t.Fatalf("admission = %+v, want invocation %s", got.Admission, impl)
+	}
+}
