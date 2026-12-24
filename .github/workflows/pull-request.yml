@@ -134,9 +134,9 @@ jobs:
           select_component vocabulary daemon/ api/ app/ prompts/ scripts/ \
             .github/workflows/vocabulary-ci.yml
           scripts_mac_installer=false
-          if [[ $select_all == true ]] || changed_under scripts/ app/scripts/ \
-            .githooks/ app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
-            .claude/skills/ .agents/skills/ skills/ mise.toml mise.lock \
+          if [[ $select_all == true ]] || changed_under app/scripts/ \
+            scripts/test-install-mac-app.sh scripts/test-install-ios-app.sh \
+            app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
             .github/workflows/scripts-ci.yml; then
             scripts_mac_installer=true
           fi
