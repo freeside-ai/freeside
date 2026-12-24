@@ -15,69 +15,70 @@
 # (Run The Installed Daemon From Its Settings) is the procedure this
 # automates and keeps the by-hand steps.
 #
+# The installed prod must be a build at or after this script's: an older one
+# refuses the rendered settings, because its import requires images.agent.
+#
 # It is resumable: each run reads the state file, does every step that
 # remains, and stops at the first one only the operator can take, printing
 # one approval= line with the command to run. It never runs a command that
 # stops, starts, pauses, or resumes prod (docs/plan.md §10): it prints those.
-# In order, each skipped once the state file records it:
+# In order, each skipped once done:
 #   1. Refuse a bad DIR, a config that sets a key or flag this script sets
-#      or an execution mode the installed daemon can't launch, a placeholder
-#      image or recipe that isn't a digest, an agent-tree checkout that
-#      isn't a repository holding the commit the run starts from (or, on a
-#      resume, the recorded one), and a missing tool, before anything is
-#      created.
+#      or one that retired with project images, a config with no cordon or
+#      agent base, with a Codex reviewer and no Codex CLI in the cordon, or
+#      with an execution mode other than cordoned, an agent-tree checkout
+#      that isn't a repository holding the commit the run starts from (or, on
+#      a resume, the recorded one), a project that still has a project image
+#      (daemon/README.md, Cut Freeside Over To No Project Image, moves it),
+#      and a missing tool, before anything is created.
 #   2. Copy prompts/phase-1a from the commit the installed app was built
 #      from (its Info.plist's FreesideBuildCommit; a -dirty or unknown
 #      commit is refused unless prod_onboard.prompt_commit names one) into
 #      DIR/prompts/<commit>, with `git archive` from this script's checkout.
-#   3. Until the settings are imported, first check that the writer's
-#      Claude credential (agent_tree.auth_volume, and
-#      agent_tree.second_writer.auth_volume when set) has a valid setup
-#      token in prod's host token store or its credential volume with
-#      `freesided auth check-volume`, exiting 1 when one has none. Then
-#      fetch repository.base_ref from origin in repository.checkout and
-#      render DIR/settings.json, mode 0600: the config's settings plus the
-#      keys this script computes, every computed path under DIR. images.agent and approved_recipe are the
-#      config's placeholders until the onboarding approval names the real
-#      ones; build.base_build_ref and build.dns are the config's, the same
-#      values `onboard` gets. Settings that differ from the ones auth prepare
-#      read (apart from the base tip, the tree commit, and the image and
-#      recipe) clear its digest and the approval, so steps 6 and 7 run again.
-#   4. While a step that needs prod stopped remains (auth prepare and the
-#      onboarding review), stop with approval=FreesideMac daemon stop when a
-#      daemon holds the database (`freesided drain -status` answers), or
-#      when one of those steps refuses a held database.
-#   5. A Codex reviewer with no store at review.auth_snapshot stops with the
-#      login and `freesided enroll-codex` commands; only enrollment creates
-#      that store.
+#   3. Until this directory's import has run, the project has a recipe
+#      binding, and DIR/onboard-approved.json records a completed approval,
+#      fetch repository.base_ref from origin in repository.checkout and render
+#      DIR/settings.json, mode 0600: the config's settings, its
+#      prod_onboard.instance_sections, and the keys this script computes,
+#      every computed path under DIR. The sections are in it because a Codex
+#      reviewer's configuration digest covers the cordon's Codex CLI.
+#      approved_recipe is the stored binding's digest, or, with none, the
+#      SHA-256 of .freeside/verify.json at the fetched tip. Settings that
+#      differ from the ones auth prepare read (apart from the base tip, the
+#      tree commit, and the recipe) clear its digest and the approval, so
+#      steps 6 to 9 run again.
+#   4. Stop with approval=FreesideMac daemon stop when a daemon holds the
+#      database (`freesided drain -status` answers), or when one of the next
+#      steps refuses a held database: they need prod stopped.
+#   5. Stop with approval=claude_enrollment, one line per login, while the
+#      host token store lacks a matching token for the writer, the second
+#      writer, or a Claude reviewer on its own identity. Then stop with the
+#      login and `freesided enroll-codex` commands when a Codex reviewer has
+#      no store at review.auth_snapshot; only enrollment creates that store.
 #   6. Run `freesided auth prepare`. On a tree mismatch, commit its patch on
 #      branch prod-onboard/<project> of the agent-tree checkout with a
 #      scratch index, never touching a branch a worktree has checked out,
 #      render again at the new commit, and run it again. Record the review
-#      configuration digest it prints. It runs the container CLI from PATH,
-#      with prod_onboard.container_bin's directory first when that is set.
-#   7. Run `freesided onboard` at the base ref's tip with that digest (with
-#      -resume after an installation stop). installation_pending and
-#      review_required each stop with their approval; the approval command
-#      writes DIR/onboard-approved.json. A review that carries an active
-#      approval forward completes with no stop.
-#   8. Pin the approval's image and recipe, render the final settings, and
-#      run `freesided settings import` once.
-#   9. `freesided settings set` each prod_onboard.instance_sections entry
-#      (cordon and execution_host_launcher among them), then the project's
-#      execution_mode, ward, when the config names no mode, then the
-#      instance's execution and the project's enabled switches. Unset, the
-#      project would take the cordoned default, which the installed daemon
-#      launches only with a cordon section. It is a set, not a rendered
-#      settings key, so it reaches a directory already imported and moves
-#      no prepared fingerprint, and it runs once, so an operator's later
-#      change stands. A directory onboarded before this script set the
-#      mode, or while the section was named writer_class, counts its old
-#      state keys: writer_class for the mode this script set, and
-#      config_class for the class its config named, read as that class's
-#      mode. A mode the config names is imported, or set once when the
-#      directory was imported without it; cordoned needs
-#      instance_sections.cordon.
+#      configuration digest it prints.
+#   7. Run `freesided settings import` once, before onboarding, which reads
+#      the project's repository and recipe from the store. Until the approval,
+#      a config whose settings changed is imported again with -update, and a
+#      recipe that changed at the tip replaces the stored approved_recipe. A
+#      directory an earlier version imported and didn't finish is refused:
+#      importing it again would undo settings changed since.
+#   8. `freesided settings set` each prod_onboard.instance_sections entry
+#      added since the import, then the project's execution_mode to cordoned
+#      when this directory last stored another one, as the ward an earlier
+#      version set. Each runs once, so an operator's later change stands.
+#   9. Run `freesided onboard -no-image` with step 6's digest (with -resume
+#      after an installation stop). installation_pending and review_required
+#      each stop with their approval; the approval command writes
+#      DIR/onboard-approved.json and the project's recipe_binding. An approval
+#      that failed can leave the binding behind, so onboarding is done only
+#      when the file says complete too; until then a rerun reviews again. A
+#      review that carries the active approval forward completes with no stop.
+#      Then turn on the instance's execution and the project's enabled
+#      switches.
 #  10. Stop once with approval=FreesideMac daemon start --timeout 30 when
 #      prod is stopped, or `freesided execution resume` when it runs driverless.
 #  11. Every later run confirms: `freesided execution status` prints
@@ -87,14 +88,15 @@
 #      couldn't decide). Otherwise it prints each such item's id and
 #      diagnostic code and exits 1.
 #
-# Stdout: one approval=<command> per stop, and next=<step> once prod
-# executes. Progress goes to stderr; command output goes to DIR/logs.
+# Stdout: one approval=<command> per stop (one per login at step 5), and
+# next=<step> once prod executes. Progress goes to stderr; command output
+# goes to DIR/logs.
 #
 # Exit codes: 0 when prod executes, 3 when it stopped for the operator, 2 on
 # a usage error or refusal, 1 on any other failure.
 #
-# Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, and tar; plutil only
-# when the config names no prompt_commit.
+# Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, tar, and sha256sum or
+# shasum; plutil only when the config names no prompt_commit.
 set -Eeuo pipefail
 # A failure no step names still exits 1, as the exit codes above promise.
 trap 'exit 1' ERR
@@ -137,9 +139,18 @@ status_wait=${PROD_ONBOARD_STATUS_WAIT_SECONDS:-30}
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=scripts/supervised-paths.sh
 source "$repo_root/scripts/supervised-paths.sh"
+# shellcheck source=scripts/claude-enrollments.sh
+source "$repo_root/scripts/claude-enrollments.sh"
 for tool in jq git tar; do
   command -v "$tool" >/dev/null || refuse "$tool is required"
 done
+if command -v sha256sum >/dev/null; then
+  sha256=(sha256sum)
+elif command -v shasum >/dev/null; then
+  sha256=(shasum -a 256)
+else
+  refuse 'sha256sum or shasum is required'
+fi
 
 # ------------------------------------------------------------ the directory
 clean_absolute() {
@@ -167,13 +178,20 @@ jq -e 'type == "object" and (.prod_onboard | type == "object") and (.settings | 
   "$config" >/dev/null 2>&1 || refuse "config $config must be a JSON object with prod_onboard and settings objects"
 cval() { jq -r "$1 // empty" "$config"; }
 
+retired=$(jq -r '
+  [(.prod_onboard | (("placeholder", "base_build_ref", "dns", "container_bin") as $k | select(has($k)) | "prod_onboard.\($k)"),
+      (.instance_sections | objects | ("image_builds", "agent_base", "cordoned_launches") as $k | select(has($k))
+        | "prod_onboard.instance_sections.\($k)")),
+    (.settings.images | objects | select(has("agent")) | "settings.images.agent")] | join(", ")' "$config")
+[[ -z "$retired" ]] || refuse "the config has retired keys: $retired; remove them"
+
 # Settings keys the script computes; a config that sets one, or a key inside
 # one, is refused. leaves lists every key path holding a non-object or an
 # empty object; clash names each path in one list that equals, or sits
 # above or below, a path in the other.
 computed_paths='[["version"],["seed_root"],["prompts","prompt_package"],
   ["prompts","specification_prompt_package"],["prompts","remediation_prompt_package"],
-  ["repository","base_sha"],["agent_tree","commit"],["images","agent"],["approved_recipe"],
+  ["repository","base_sha"],["agent_tree","commit"],["approved_recipe"],
   ["build","base_build_ref"],["build","dns"]]'
 # shellcheck disable=SC2016 # jq's variables, not the shell's
 jq_lib='def leaves: [paths(type != "object" or length == 0) | select(all(.[]; type == "string"))];
@@ -181,46 +199,40 @@ def prefix($a; $b): ($a | length) <= ($b | length) and $b[0:($a | length)] == $a
 def clash($ps; $qs): [$ps[] as $p | $qs[] as $q | select(prefix($p; $q) or prefix($q; $p)) | $p | join(".")] | unique;'
 computed_clash=$(jq -r --argjson c "$computed_paths" "$jq_lib"'.settings | clash(leaves; $c) | join(", ")' "$config")
 [[ -z "$computed_clash" ]] || refuse "the config's settings set keys this script computes: $computed_clash"
-# The script passes these itself; -approve stays the operator's.
-jq -e '(.prod_onboard.onboard_args // []) | type == "array" and all(type == "string") and
-  all(. != "-db" and . != "-repository-id" and . != "-commit" and . != "-base-ref" and . != "-source" and
-    . != "-review-config-digest" and . != "-approve" and . != "-resume" and . != "-replace-intent" and
-    . != "-base-build-ref" and . != "-dns")' "$config" >/dev/null ||
-  refuse 'prod_onboard.onboard_args must be an array of strings without a flag the script sets or -approve'
-# The sections the script sets after the import. The script sets the
-# execution switch itself, and a pause is the operator's. The retired
-# cordoned_launches is refused here, because `settings set` would refuse it
-# only after the import.
-# Each value is an object, because `settings set -value null` clears a
-# section rather than setting it.
+flags=$(jq -r '(.prod_onboard.onboard_args // []) | if type == "array" and all(type == "string") then .[] else error end
+  | select(startswith("-")) | sub("^--?"; "") | split("=")[0]' "$config" 2>/dev/null) ||
+  refuse 'prod_onboard.onboard_args must be an array of strings'
+while IFS= read -r flag; do
+  case $flag in
+  db | repository-id | base-ref | review-config-digest | approve | resume | replace-intent | no-image | project | allowed-path)
+    refuse "prod_onboard.onboard_args has -$flag, which this script sets, the settings supply, or the operator passes"
+    ;;
+  commit | source | recipe | base-image | base-build-ref | registry | local-registry-port | image-name | ref-tag | \
+    git | container | temp-dir | dns | build-proxy | go-module-dir | swift-package-dir)
+    refuse "prod_onboard.onboard_args has -$flag, which retired with project images; remove it"
+    ;;
+  esac
+done <<<"$flags"
 jq -e '.prod_onboard.instance_sections | type == "object" and
-  (keys | all(. == "image_builds" or . == "agent_base" or . == "cordon" or . == "execution_host_launcher")) and
-  all(.[]; type == "object")' \
+  (keys | all(. == "cordon" or . == "execution_host_launcher")) and all(.[]; type == "object") and
+  (.cordon | objects | [.agent_cli, .agent_cli_sha256, .projects] | all(type == "string" and length > 0))' \
   "$config" >/dev/null ||
-  refuse 'prod_onboard.instance_sections must be an object with only image_builds, agent_base, cordon, or execution_host_launcher, each an object; cordoned_launches is retired (set a count per host with freesided execution-host-count)'
-# The settings file takes cordon and execution_host_launcher too, but a
-# rendered key would neither reach a directory already imported nor leave
-# its prepared fingerprint alone; a set after the import does both.
+  refuse 'prod_onboard.instance_sections must hold a cordon object with agent_cli, agent_cli_sha256, and projects, and beside it only an execution_host_launcher object'
+jq -e '(.settings.agent_tree.review_harness // "" | . != "" and . != "codex_cli") or
+  (.prod_onboard.instance_sections.cordon | [.codex_cli, .codex_cli_sha256] | all(type == "string" and length > 0))' \
+  "$config" >/dev/null ||
+  refuse 'the reviewer runs on Codex, so prod_onboard.instance_sections.cordon must name codex_cli and codex_cli_sha256'
+jq -e '.settings.images.agent_base | type == "string" and length > 0' "$config" >/dev/null 2>&1 ||
+  refuse 'settings.images.agent_base is required: a project with no image names it at every admission'
 for key in cordon execution_host_launcher; do
   jq -e --arg k "$key" '.settings | has($k) | not' "$config" >/dev/null ||
-    refuse "settings.$key is set: name it under prod_onboard.instance_sections.$key, which the script sets after the import"
+    refuse "settings.$key is set: name it under prod_onboard.instance_sections.$key, which the script adds to the settings it renders"
 done
-# The installed daemon composes a cordon only from the stored cordon section
-# (#3850), so a cordoned writer would wait at admission without it.
-ward_mode=ward
-cordoned_mode=cordoned
-jq -e --arg ward "$ward_mode" --arg cordoned "$cordoned_mode" '
-  (.prod_onboard.instance_sections | has("cordon")) as $cordon |
-  [.settings.repository | objects | select(has("execution_mode")) | .execution_mode] |
-  all(. == "" or . == $ward or (. == $cordoned and $cordon))' "$config" >/dev/null ||
-  refuse "settings.repository.execution_mode must be unset or $ward_mode, or $cordoned_mode with prod_onboard.instance_sections.cordon set: the installed daemon composes a cordon only from that section"
-config_mode=$(jq -r '.settings.repository.execution_mode // ""' "$config")
-jq -e '(.prod_onboard.dns // []) | type == "array" and all(type == "string")' "$config" >/dev/null ||
-  refuse 'prod_onboard.dns must be an array of strings'
+jq -e '[.settings.repository | objects | select(has("execution_mode")) | .execution_mode] | all(. == "" or . == "cordoned")' \
+  "$config" >/dev/null ||
+  refuse 'settings.repository.execution_mode must be unset or cordoned: this script runs every project cordoned, and ward is retired'
 
 app=$(cval .prod_onboard.app)
-base_build_ref=$(cval .prod_onboard.base_build_ref)
-container_bin=$(cval .prod_onboard.container_bin)
 repo=$(cval .settings.repository.repo)
 repository_id=$(cval .settings.repository.repository_id)
 base_ref=$(cval .settings.repository.base_ref)
@@ -229,33 +241,7 @@ project=$(cval .settings.repository.project)
 tree_checkout=$(cval .settings.agent_tree.checkout)
 freesided=$(cval .settings.prod.installed_daemon)
 app_state_dir=$(cval .settings.prod.app_state_dir)
-exporter=$(cval .settings.images.exporter)
-auth_volume=$(cval .settings.agent_tree.auth_volume)
-second_volume=$(cval .settings.agent_tree.second_writer.auth_volume)
 [[ "$app" == /*.app ]] || refuse 'prod_onboard.app must be the absolute path of the installed Freeside.app'
-[[ -n "$base_build_ref" ]] || refuse 'prod_onboard.base_build_ref is required (the local tag matching onboard -base-image)'
-[[ -z "$container_bin" || ("$container_bin" == /* && "${container_bin##*/}" == container) ]] ||
-  refuse 'prod_onboard.container_bin must be the absolute path of a file named container'
-# The placeholders reach the rendered settings as they are, and the daemon
-# refuses either unless it is a digest. The image pattern is
-# domain.ImageRef.Validate's plus '<' and '>', which no OCI reference holds,
-# so the example's <...> text is refused; its whitespace set is RE2's \s,
-# not the wider [:space:]. The recipe's is contentaddr.Valid. Each is read
-# with a sentinel, because command substitution would strip a trailing
-# newline the daemon refuses. Patterns sit in variables, which bash 3.2
-# needs for some regex quoting.
-jq -e '.prod_onboard.placeholder | type == "object"' "$config" >/dev/null ||
-  refuse 'prod_onboard.placeholder must be an object with image and recipe'
-placeholder_image_pattern=$'^[^ \t\n\f\r@<>]+@sha256:[0-9a-f]{64}$'
-placeholder_recipe_pattern='^sha256:[0-9a-f]{64}$'
-placeholder_image=$(jq -j '.prod_onboard.placeholder.image // empty' "$config" && printf .)
-placeholder_image=${placeholder_image%.}
-placeholder_recipe=$(jq -j '.prod_onboard.placeholder.recipe // empty' "$config" && printf .)
-placeholder_recipe=${placeholder_recipe%.}
-[[ "$placeholder_image" =~ $placeholder_image_pattern ]] ||
-  refuse 'prod_onboard.placeholder.image must be a digest-pinned image reference (name@sha256:<64 lowercase hex>), not the example'"'"'s <...> text'
-[[ "$placeholder_recipe" =~ $placeholder_recipe_pattern ]] ||
-  refuse 'prod_onboard.placeholder.recipe must be a recipe digest (sha256:<64 lowercase hex>), not the example'"'"'s <...> text'
 [[ -n "$repo" && -n "$repository_id" && -n "$base_ref" ]] ||
   refuse 'settings.repository needs repo, repository_id, and base_ref'
 [[ "$repo_checkout" == /* ]] || refuse 'settings.repository.checkout must be an absolute path'
@@ -289,6 +275,19 @@ db="$app_state_dir/freeside.db"
 freeside_mac="$app/Contents/MacOS/FreesideMac"
 quote() { printf '%q' "$1"; }
 mac_command() { printf '%s daemon %s' "$(quote "$freeside_mac")" "$*"; }
+
+project_section() { # <section> <jq path in its value>
+  local shown
+  [[ -f "$db" ]] || return 0
+  shown=$("$freesided" settings show -db "$db" -project "$project") ||
+    die "could not read $project's stored settings in $db"
+  jq -r --arg s "$1" ".sections // [] | .[] | select(.section == \$s) | .value | $2 // empty" <<<"$shown"
+}
+bound_recipe() { project_section recipe_binding .recipe_digest; }
+
+project_image=$(project_section agent_image .) || exit 1
+[[ -z "$project_image" ]] ||
+  refuse "$project still has the project image $project_image, which the daemon leaves out; move it to a recipe binding first (daemon/README.md, Cut Freeside Over To No Project Image)"
 
 # ------------------------------------------------------- refuse and create
 state="$dir/prod-onboard.json"
@@ -367,8 +366,6 @@ if [[ -z "$(state_get .tree_commit)" ]]; then
   state_set tree_commit "\"$tree_start\""
 fi
 
-# resolve_tip: fetches the base ref from origin into the repository checkout,
-# which `onboard -source` reads, and prints its tip.
 resolve_tip() {
   git -C "$repo_checkout" fetch --quiet --no-tags origin "$base_ref" 2>"$work/fetch-base.err" || {
     tail -n 20 "$work/fetch-base.err" >&2
@@ -378,10 +375,18 @@ resolve_tip() {
     die "fetching $base_ref in $repo_checkout gave no commit"
 }
 
+recipe_at() { # <commit>
+  git -C "$repo_checkout" show "$1:.freeside/verify.json" >"$work/verify.json" 2>"$work/verify.err" || {
+    tail -n 20 "$work/verify.err" >&2
+    die "$base_ref's tip $1 in $repo_checkout has no readable .freeside/verify.json, which onboarding would refuse too"
+  }
+  printf 'sha256:%s\n' "$("${sha256[@]}" <"$work/verify.json" | cut -d' ' -f1)"
+}
+
 render_settings() {
   jq -n --slurpfile c "$config" --slurpfile s "$state" --arg dir "$dir" --arg prompts "$prompts" \
-    --arg base "$base_tip" '
-    $c[0].settings * {
+    --arg base "$base_tip" --arg recipe "$run_recipe" '
+    ($c[0].settings + $c[0].prod_onboard.instance_sections) * {
       version: "freeside-deputy-settings-v1",
       seed_root: ($dir + "/seed"),
       prompts: {
@@ -389,11 +394,10 @@ render_settings() {
         specification_prompt_package: ($prompts + "/specifier.md"),
         remediation_prompt_package: ($prompts + "/remediator.md")
       },
-      repository: {base_sha: $base},
+      repository: {base_sha: $base, execution_mode: "cordoned"},
       agent_tree: {commit: $s[0].tree_commit},
-      images: {agent: ($s[0].image // $c[0].prod_onboard.placeholder.image)},
-      approved_recipe: ($s[0].recipe // $c[0].prod_onboard.placeholder.recipe),
-      build: {base_build_ref: $c[0].prod_onboard.base_build_ref, dns: ($c[0].prod_onboard.dns // [])}
+      approved_recipe: $recipe,
+      build: {base_build_ref: "", dns: []}
     }' >"$settings.tmp"
   chmod 0600 "$settings.tmp"
   mv "$settings.tmp" "$settings"
@@ -426,12 +430,9 @@ run_stopped() {
   return 1
 }
 
-# require_review_store: as exit-root.sh's. Only enroll-codex creates a Codex
-# reviewer's store, from a login in a separate CODEX_HOME, because a raw
-# login placed at review.auth_snapshot would be spent by the first refresh.
 require_review_store() {
   local snapshot input_root login command
-  [[ "$(setting '.agent_tree.review_harness // "codex_cli"')" == codex_cli ]] || return 0
+  [[ "$(setting '.agent_tree.review_harness // ""')" =~ ^(codex_cli)?$ ]] || return 0
   snapshot=$(setting .review.auth_snapshot)
   [[ ! -e "$snapshot" ]] || return 0
   input_root=$(setting .review.input_root)
@@ -447,13 +448,22 @@ require_review_store() {
   exit 3
 }
 
-check_volume() {
-  local args=(auth check-volume -state-dir "$app_state_dir" -exporter-image "$exporter" -auth-volume "$2")
-  [[ -z "$container_bin" ]] || args+=(-container-bin "$container_bin")
-  "$freesided" "${args[@]}" >"$logs/auth-check-volume-$1.json" 2>"$logs/auth-check-volume-$1.err" || {
-    tail -n 20 "$logs/auth-check-volume-$1.err" >&2
-    die "auth check-volume refused the $1 credential $2: neither the host token store nor the volume holds a valid setup token, or it could not be read (the error above says which; daemon/README.md, Enroll An Agent Credential); fix it, then rerun this command"
+require_claude_enrollments() {
+  local missing identity token_state command recipe recipes=("$run_recipe")
+  while IFS= read -r recipe; do recipes+=("$recipe"); done < <(jq -r '(.retained_recipes // [])[]' "$settings")
+  missing=$(missing_claude_enrollments "$freesided" "$db" "$app_state_dir" "$settings" \
+    "$(cval .prod_onboard.instance_sections.cordon.agent_cli)" \
+    "$(cval .prod_onboard.instance_sections.cordon.agent_cli_sha256)" "$logs/host-tokens.err" "${recipes[@]}") || {
+    tail -n 20 "$logs/host-tokens.err" >&2
+    die "could not read prod's Claude tokens; see $logs/host-tokens.err"
   }
+  [[ -n "$missing" ]] || return 0
+  say "with prod stopped, run each approval=claude_enrollment command, which prompts for a token from \`claude setup-token\`, then rerun this command"
+  while IFS=$'\t' read -r identity token_state command; do
+    say "$identity: $token_state"
+    printf 'approval=claude_enrollment: %s\n' "$command"
+  done <<<"$missing"
+  exit 3
 }
 
 # commit_tree: commits auth prepare's patch on prod-onboard/<project> with a
@@ -484,26 +494,19 @@ commit_tree() {
   state_set tree_commit "\"$commit\""
 }
 
-# prepared_fingerprint: the rendered settings less the keys that move after
-# auth prepare without moving its digest: the base tip, the tree commit
-# prepare itself writes, and the approval's image and recipe.
 prepared_fingerprint() {
-  jq -S 'del(.repository.base_sha, .agent_tree.commit, .images.agent, .approved_recipe)' "$settings" |
+  jq -S 'del(.repository.base_sha, .agent_tree.commit, .approved_recipe)' "$settings" |
     git hash-object --stdin
 }
 
-# prepare: auth prepare until the tree matches, then record its digest and
-# the settings it was computed for. auth prepare runs the container CLI from
-# PATH, so a configured one goes first there.
 prepare() {
-  local out="$dir/prepare" result="$dir/prepare/result.json" attempt matches path=$PATH
-  [[ -z "$container_bin" ]] || path="${container_bin%/*}:$PATH"
+  local out="$dir/prepare" result="$dir/prepare/result.json" attempt matches
   for attempt in 1 2; do
     mkdir -p "$out"
     chmod 0700 "$out"
     say "running auth prepare (log: $logs/auth-prepare.err)"
     run_stopped "$result" "$logs/auth-prepare.err" \
-      env PATH="$path" "$freesided" auth prepare -db "$db" -settings "$settings" -out "$out" ||
+      "$freesided" auth prepare -db "$db" -settings "$settings" -out "$out" ||
       die "auth prepare failed; see $logs/auth-prepare.err"
     matches=$(jq -r '.agent_tree_matches' "$result")
     if [[ "$matches" == true ]]; then
@@ -529,25 +532,15 @@ stop_for_approval() {
   exit 3
 }
 
-# onboard_review: the one-time review, never -approve, at the base ref's tip
-# fetched just before it, since `freesided onboard` refuses any other
-# -commit. Stops with exit 3 unless the review carried an active approval
-# forward.
 onboard_review() {
-  local tip args=() arg status review="$dir/onboard-review.json" command dns
-  tip=$(resolve_tip) || exit 1
-  base_tip=$tip
-  args=(onboard "$repo" -db "$db" -repository-id "$repository_id" -commit "$tip" -base-ref "$base_ref"
-    -source "$repo_checkout" -review-config-digest "$(state_get .review_configuration_digest)"
-    -base-build-ref "$base_build_ref")
-  while IFS= read -r dns; do args+=(-dns "$dns"); done < <(jq -r '(.prod_onboard.dns // [])[]' "$config")
+  local args=() arg status review="$dir/onboard-review.json" command
+  args=(onboard "$repo" -db "$db" -no-image -project "$project" -repository-id "$repository_id"
+    -base-ref "$base_ref" -review-config-digest "$(state_get .review_configuration_digest)")
   while IFS= read -r arg; do args+=("$arg"); done < <(jq -r '(.prod_onboard.onboard_args // [])[]' "$config")
   [[ "$(state_get .onboard_resume)" != true ]] || args+=(-resume)
-  say "running the onboarding review at $tip (log: $logs/onboard-review.err)"
+  say "running the onboarding review (log: $logs/onboard-review.err)"
   run_stopped "$review" "$logs/onboard-review.err" "$freesided" "${args[@]}" ||
-    die 'the onboarding review failed; a rerun reviews the tip again'
-  # An approval output from an earlier review binds that review; keep it
-  # out of the way of the step that reads the new one.
+    die 'the onboarding review failed; a rerun reviews again'
   [[ ! -e "$approved" ]] || mv "$approved" "$dir/onboard-approved.superseded-$(date +%s).json"
   status=$(jq -r '.status // empty' "$review")
   case $status in
@@ -559,11 +552,7 @@ onboard_review() {
     exit 3
     ;;
   review_required)
-    # The approval fetches the base ref first: if the tip moved since this
-    # review, `freesided onboard` applies the approval there when nothing it
-    # covers changed.
-    command="$(printf '%q ' git -C "$repo_checkout" fetch --quiet --no-tags origin "$base_ref")&& "
-    command+="$(printf '%q ' "$freesided" "${args[@]}" -approve "$(jq -r '.approval_digest' "$review")")> $(quote "$approved")"
+    command="$(printf '%q ' "$freesided" "${args[@]}" -approve "$(jq -r '.approval_digest' "$review")")> $(quote "$approved")"
     state_set approval_command "$(jq -n --arg c "$command" '$c')"
     stop_for_approval
     ;;
@@ -575,16 +564,6 @@ onboard_review() {
   esac
 }
 
-# pin_approved_image: the approval's image and recipe go into the settings.
-pin_approved_image() {
-  local image recipe
-  image=$(jq -r '.project_image.image_ref // empty' "$approved")
-  recipe=$(jq -r '.project_image.recipe_digest // empty' "$approved")
-  [[ -n "$image" && -n "$recipe" ]] || die "$approved names no project_image"
-  state_set image "\"$image\""
-  state_set recipe "\"$recipe\""
-}
-
 # settings_set <log name> <args...>: one settings set, logged.
 settings_set() {
   local name=$1
@@ -593,6 +572,32 @@ settings_set() {
     tail -n 20 "$logs/settings-set-$name.err" >&2
     die "settings set $name failed; see $logs/settings-set-$name.err"
   }
+}
+
+unread_container_bin=/usr/local/bin/container
+
+import_settings() { # [-update]
+  say "importing $settings (log: $logs/settings-import.json)"
+  "$freesided" settings import "$@" -db "$db" -settings "$settings" -container-bin "$unread_container_bin" \
+    >"$logs/settings-import.json" 2>"$logs/settings-import.err" || {
+    tail -n 20 "$logs/settings-import.err" >&2
+    die "settings import failed; see $logs/settings-import.err"
+  }
+  jq --slurpfile c "$config" --arg f "$(prepared_fingerprint)" '. + {imported: true, imported_settings: $f,
+    config_mode: "cordoned", sections: ($c[0].prod_onboard.instance_sections | map_values(true))}' "$state" >"$state.tmp"
+  mv "$state.tmp" "$state"
+}
+
+store_settings() {
+  local stored
+  if [[ "$(state_get .imported)" != true ]]; then
+    import_settings
+  elif [[ "$(state_get .imported_settings)" != "$(prepared_fingerprint)" ]]; then
+    import_settings -update
+  fi
+  stored=$(project_section approved_recipe .) || exit 1
+  [[ "$stored" == "$run_recipe" ]] ||
+    settings_set approved_recipe -project "$project" -section approved_recipe -value "\"$run_recipe\""
 }
 
 start_approval() {
@@ -642,44 +647,34 @@ confirm() {
 }
 
 # ------------------------------------------------------------- the steps
-if [[ "$(state_get .imported)" != true ]]; then
-  check_volume writer "$auth_volume"
-  [[ -z "$second_volume" ]] || check_volume second-writer "$second_volume"
+bound=$(bound_recipe) || exit 1
+onboarded=false
+if [[ "$(state_get .imported)" == true && "$(state_get .sections.cordon)" == true && -n "$bound" ]] &&
+  approved_complete; then
+  onboarded=true
+fi
+if [[ "$onboarded" == false && "$(state_get .imported)" == true && -z "$(state_get .imported_settings)" ]]; then
+  refuse "an earlier version of this script imported $dir, which has no finished cordoned onboarding; importing it again would undo settings changed since, so finish by hand (daemon/README.md, Run The Installed Daemon From Its Settings)"
+fi
+
+if [[ "$onboarded" == false ]]; then
   base_tip=$(resolve_tip) || exit 1
+  run_recipe=$bound
+  [[ -n "$run_recipe" ]] || run_recipe=$(recipe_at "$base_tip") || exit 1
   render_settings
-  # A digest binds the settings auth prepare read, so settings the config
-  # changed since then are prepared and reviewed again: importing them under
-  # the old approval would leave prod refusing its start.
   if [[ -n "$(state_get .review_configuration_digest)" && "$(state_get .prepared_settings)" != "$(prepared_fingerprint)" ]]; then
     say "the config's settings changed since auth prepare; preparing and reviewing them again"
     state_set review_configuration_digest null
     state_set approval_command null
     [[ ! -e "$approved" ]] || mv "$approved" "$dir/onboard-approved.superseded-$(date +%s).json"
   fi
-  if [[ -z "$(state_get .review_configuration_digest)" ]] || ! approved_complete; then
-    ! daemon_running || stop_for_daemon
-  fi
+  ! daemon_running || stop_for_daemon
+  require_claude_enrollments
   if [[ -z "$(state_get .review_configuration_digest)" ]]; then
     require_review_store
     prepare
   fi
-  if ! approved_complete; then
-    # A printed approval that hasn't run stops again; one that ran without
-    # completing reviews again.
-    [[ -z "$(state_get .approval_command)" || -e "$approved" ]] || stop_for_approval
-    onboard_review
-  fi
-  pin_approved_image
-  render_settings
-  say "importing $settings (log: $logs/settings-import.json)"
-  import_args=(settings import -db "$db" -settings "$settings")
-  [[ -z "$container_bin" ]] || import_args+=(-container-bin "$container_bin")
-  "$freesided" "${import_args[@]}" >"$logs/settings-import.json" 2>"$logs/settings-import.err" || {
-    tail -n 20 "$logs/settings-import.err" >&2
-    die "settings import failed; see $logs/settings-import.err"
-  }
-  state_set imported true
-  state_set config_mode "$(jq -n --arg m "$config_mode" '$m')"
+  store_settings
 fi
 
 while IFS= read -r section; do
@@ -687,14 +682,13 @@ while IFS= read -r section; do
   settings_set "$section" -section "$section" -value "$(jq -c --arg s "$section" '.prod_onboard.instance_sections[$s]' "$config")"
   state_set sections "$(jq -c --arg s "$section" '(.sections // {}) + {($s): true}' "$state")"
 done < <(jq -r '.prod_onboard.instance_sections | keys[]' "$config")
-if [[ -z "$config_mode" && "$(state_get '.execution_mode // .writer_class')" != true ]]; then
-  settings_set execution_mode -project "$project" -section execution_mode -value "\"$ward_mode\""
-  state_set execution_mode true
+if [[ "$(state_get '.config_mode // {cordoned_host_process: "cordoned"}[.config_class // ""]')" != cordoned ]]; then
+  settings_set execution_mode -project "$project" -section execution_mode -value '"cordoned"'
+  state_set config_mode '"cordoned"'
 fi
-recorded_config_mode=$(state_get ".config_mode // {fresh_vm_read_only_volume_handoff: \"$ward_mode\", cordoned_host_process: \"$cordoned_mode\"}[.config_class // \"\"]")
-if [[ -n "$config_mode" && "$recorded_config_mode" != "$config_mode" ]]; then
-  settings_set execution_mode -project "$project" -section execution_mode -value "\"$config_mode\""
-  state_set config_mode "$(jq -n --arg m "$config_mode" '$m')"
+if [[ "$onboarded" == false ]]; then
+  [[ -z "$(state_get .approval_command)" || -e "$approved" ]] || stop_for_approval
+  onboard_review
 fi
 if [[ "$(state_get .switches)" != true ]]; then
   settings_set execution -section execution -value '{"enabled":true}'
