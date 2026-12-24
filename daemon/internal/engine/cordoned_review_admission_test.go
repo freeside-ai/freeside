@@ -56,6 +56,7 @@ func recordCordonedReviewProof(
 func TestCordonedReviewCoverageNeedsTheReviewLaunchsCordonedRow(t *testing.T) {
 	t.Parallel()
 	claude := func(t *testing.T) ReviewRoleAgent { return cordonedReviewAgent(t, agentbaseline.ClaudeWardAdapter) }
+	codex := func(t *testing.T) ReviewRoleAgent { return cordonedReviewAgent(t, agentbaseline.CodexReviewAdapter) }
 	for _, tc := range []struct {
 		name    string
 		agent   func(*testing.T) ReviewRoleAgent
@@ -75,9 +76,19 @@ func TestCordonedReviewCoverageNeedsTheReviewLaunchsCordonedRow(t *testing.T) {
 				recordCordonedReviewProof(t, st, agent, domain.StageNameImplementation)
 			},
 		},
-		{name: "codex", agent: func(t *testing.T) ReviewRoleAgent {
-			return cordonedReviewAgent(t, agentbaseline.CodexReviewAdapter)
-		}},
+		{name: "codex without a row", agent: codex},
+		{
+			name: "codex proved for the review launch under the cordon", agent: codex, covered: true,
+			record: func(t *testing.T, st *store.Store, agent ReviewRoleAgent) {
+				recordCordonedReviewProof(t, st, agent, agent.launch.Stage)
+			},
+		},
+		{
+			name: "codex while only claude is proved", agent: codex,
+			record: func(t *testing.T, st *store.Store, agent ReviewRoleAgent) {
+				recordCordonedReviewProof(t, st, claude(t), agent.launch.Stage)
+			},
+		},
 		{name: "antigravity", agent: func(t *testing.T) ReviewRoleAgent {
 			return cordonedReviewAgent(t, agentbaseline.AntigravityReviewAdapter)
 		}},

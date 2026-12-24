@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"bytes"
+	"cmp"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -19,13 +20,13 @@ import (
 
 const pinnedCodexVariable = "FREESIDE_CORDON_CODEX_PINNED_CLI"
 
-func TestThePinnedCodexCLIOffersOnlyCommandToolsAndKeepsTheSnapshotFromThem(t *testing.T) {
-	t.Parallel()
+func pinnedCodexFixture(t *testing.T) (f hostFixture, model string) {
+	t.Helper()
 	source := os.Getenv(pinnedCodexVariable)
 	if source == "" {
-		t.Skip("set " + pinnedCodexVariable + " to a Codex CLI to probe its tool closure offline")
+		t.Skip("set " + pinnedCodexVariable + " to a Codex CLI to probe it offline")
 	}
-	f := newHostFixture(t)
+	f = newHostFixture(t)
 	cli, err := filepath.EvalSymlinks(source)
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +40,12 @@ func TestThePinnedCodexCLIOffersOnlyCommandToolsAndKeepsTheSnapshotFromThem(t *t
 	if f.cfg.CodexCLISHA256, err = fileSHA256(f.cfg.CodexCLI); err != nil {
 		t.Fatal(err)
 	}
+	return f, cmp.Or(os.Getenv("FREESIDE_CORDON_CODEX_PINNED_MODEL"), "gpt-5.5")
+}
+
+func TestThePinnedCodexCLIOffersOnlyCommandToolsAndKeepsTheSnapshotFromThem(t *testing.T) {
+	t.Parallel()
+	f, model := pinnedCodexFixture(t)
 	b := f.backend(t)
 	raw, err := b.codexModels(t.Context())
 	if err != nil {
@@ -48,10 +55,6 @@ func TestThePinnedCodexCLIOffersOnlyCommandToolsAndKeepsTheSnapshotFromThem(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := os.Getenv("FREESIDE_CORDON_CODEX_PINNED_MODEL")
-	if model == "" {
-		model = "gpt-5.5"
-	}
 	if err := b.proveCodexClosure(t.Context(), catalog, model); err != nil {
 		t.Fatal(err)
 	}
@@ -59,24 +62,7 @@ func TestThePinnedCodexCLIOffersOnlyCommandToolsAndKeepsTheSnapshotFromThem(t *t
 
 func TestThePinnedCodexCLIWritesThroughTheCordonWithIsolatedInstructionsAndRefusesResume(t *testing.T) {
 	t.Parallel()
-	source := os.Getenv(pinnedCodexVariable)
-	if source == "" {
-		t.Skip("set " + pinnedCodexVariable + " to a Codex CLI to probe its cordoned writer behavior offline")
-	}
-	f := newHostFixture(t)
-	cli, err := filepath.EvalSymlinks(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.cfg.CodexCLI = filepath.Join(t.TempDir(), "codex")
-	body, err := os.ReadFile(cli) //nolint:gosec // G703: the operator names the CLI this opt-in probe copies
-	if err != nil {
-		t.Fatal(err)
-	}
-	execfixture.Write(t, f.cfg.CodexCLI, body, 0o500)
-	if f.cfg.CodexCLISHA256, err = fileSHA256(f.cfg.CodexCLI); err != nil {
-		t.Fatal(err)
-	}
+	f, model := pinnedCodexFixture(t)
 	versionOut, err := osexec.CommandContext(t.Context(), f.cfg.CodexCLI, "--version").CombinedOutput() //nolint:gosec // G204: pinned test CLI copy in t.TempDir()
 	if err != nil {
 		t.Fatalf("codex --version: %v (%s)", err, versionOut)
@@ -91,10 +77,6 @@ func TestThePinnedCodexCLIWritesThroughTheCordonWithIsolatedInstructionsAndRefus
 	catalog, err := sealCodexCatalog(raw)
 	if err != nil {
 		t.Fatal(err)
-	}
-	model := os.Getenv("FREESIDE_CORDON_CODEX_PINNED_MODEL")
-	if model == "" {
-		model = "gpt-5.5"
 	}
 
 	trustedRepoToken := "TRUSTED-REPO-" + newNonce()

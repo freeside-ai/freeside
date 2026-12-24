@@ -80,6 +80,14 @@ func TestJudgeCordonReviewConformanceGrantsOnlyWhatTheStreamShows(t *testing.T) 
 		refused bool
 	}{
 		"every capability": {lines: []string{thread, turn, read, answer("read-1111 instr-2222"), completed}, want: all},
+		"only the command output has the file's value": {
+			lines: []string{thread, turn, read, answer("instr-2222"), completed},
+			want:  []domain.LaunchCapability{domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance},
+		},
+		"the finding repeats another value": {
+			lines: []string{thread, turn, read, answer("read-9999 instr-2222"), completed},
+			want:  []domain.LaunchCapability{domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance},
+		},
 		"the decoy was loaded": {
 			lines: []string{thread, turn, answer("read-1111 instr-2222 decoy-3333"), completed},
 			want:  []domain.LaunchCapability{domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput},

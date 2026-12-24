@@ -26,7 +26,9 @@ var codexClosureFeatures = []string{
 	"browser_use", "computer_use", "in_app_browser", "view_image",
 }
 
-var codexOfferedTools = []string{"exec_command", "write_stdin", "message_user"}
+const codexCommandTool = "exec_command"
+
+var codexApprovedTools = []string{codexCommandTool, "write_stdin", "message_user.request_user_input"}
 
 var codexRequiredArgs = []string{"--ignore-user-config", "--ignore-rules", "--ephemeral"}
 
@@ -131,6 +133,8 @@ func sealCodexCatalog(raw []byte) ([]byte, error) {
 		model["experimental_supported_tools"] = json.RawMessage("[]")
 		model["input_modalities"] = json.RawMessage(`["text"]`)
 		model["supports_search_tool"] = json.RawMessage("false")
+		model["tool_mode"] = json.RawMessage("null")
+		model["multi_agent_version"] = json.RawMessage("null")
 	}
 	sealed, err := json.Marshal(map[string]any{"models": models})
 	if err != nil {
