@@ -1015,7 +1015,7 @@ still right.
   migration's rewrite, so it can go with the migration. The squash that
   takes the migration below the baseline (Squashing Migrations, whose squash
   rule says when one is due) deletes every test that starts below the new
-  baseline and the `rewind*` helpers only those tests use, as #3252 did
+  baseline, as #3252 did
   (`devlog/2026-11-16-1313-migration-baseline-squash.md`). Don't make a
   head-schema test depend on a row format only an old migration wrote; a
   reader of such a format retires with the reader (#3266), not the squash.
