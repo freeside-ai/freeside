@@ -604,6 +604,7 @@ func ComposeClaudeLoops(
 		evictLabel:   claudeWiring.evictLabelIssues,
 		initiators:   cfg.IntakeInitiators,
 		gate:         claudeWiring.ReadinessGate(),
+		checkClaim:   claudeWiring.refuseClaimedIssue,
 		now:          func() time.Time { return time.Now().UTC() },
 	}
 	loops := &ClaudeLoops{

@@ -32,7 +32,7 @@ func (s *Service) completeTask(ctx context.Context, in ClientCommand) (CommandRe
 	var result CommandResult
 	commit := func() error {
 		return s.store.Write(ctx, func(tx *store.WriteTx) error {
-			if err := gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindCompleteTask); err != nil {
+			if err := gateActiveCommandSender(ctx, &tx.ReadTx, in.DeviceID, domain.CommandKindCompleteTask); err != nil {
 				return err
 			}
 			if old, snap, err := tx.GetCompleteTaskReceipt(ctx, in.CommandID); err == nil {

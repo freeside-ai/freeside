@@ -26,6 +26,7 @@ type Service struct {
 	now                      func() time.Time
 	logger                   *slog.Logger
 	taskSubmitter            TaskSubmitter
+	submissionCheck          SubmissionCheck
 	taskStopGuard            func(context.Context, domain.TaskID, func() error) error
 	taskCompletionRetirement func(context.Context, *store.WriteTx, domain.TaskID) error
 	usageOperator            UsageOperator
@@ -145,6 +146,10 @@ func WithLogger(logger *slog.Logger) Option {
 
 func WithTaskSubmitter(submitter TaskSubmitter) Option {
 	return func(s *Service) { s.taskSubmitter = submitter }
+}
+
+func WithSubmissionCheck(check SubmissionCheck) Option {
+	return func(s *Service) { s.submissionCheck = check }
 }
 
 func NewService(st *store.Store, opts ...Option) *Service {
@@ -294,7 +299,7 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 		}
 		replay := getErr == nil
 		if !replay {
-			if err := gateActiveCommandSender(ctx, tx, command.DeviceID, domain.CommandKindDecision); err != nil {
+			if err := gateActiveCommandSender(ctx, &tx.ReadTx, command.DeviceID, domain.CommandKindDecision); err != nil {
 				return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 			}
 			if err := validateLineSelections(ctx, &tx.ReadTx, in.Payload.TaskLines); err != nil {

@@ -164,7 +164,7 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 		s.pairing.mux, in.Store, in.Blobs, in.LocalBackupFiles, in.ApprovedRecipes, repositoryIDs,
 		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, in.CommitWorkflowClosure, in.CommitTaskStop,
 		in.UpdateDrain, in.CancelRootImplementations, in.Running,
-		in.ProjectReadinessGate)
+		in.ProjectReadinessGate, in.SubmissionCheck)
 	s.pairing.registerPerfRoutes(s.pairing.mux, in.Store, in.Shutdown, s.flight)
 	s.pairing.registerCheckHostRoute(s.pairing.mux, hostCheckerFor(in.HostChecks))
 	var pauseControl *daemoncompose.ExecutionPauseControl
@@ -239,7 +239,7 @@ func (p *pairingControl) registerControlRoutes(
 	execution executionMode, attention *signet.Service,
 	commitWorkflowClosure, commitTaskStop func(context.Context, domain.TaskID, func() error) error,
 	updateDrain engine.UpdateDrain, cancelRootImplementations func(context.Context) error,
-	running *engine.RunningWork, readinessGate engine.ProjectReadinessGate,
+	running *engine.RunningWork, readinessGate engine.ProjectReadinessGate, submissionCheck signet.SubmissionCheck,
 ) {
 	p.registerNotifyTest(mux, st, attention)
 	p.handleGet(mux, "/execution", func(context.Context, *http.Request) (any, error) {
@@ -420,6 +420,6 @@ func (p *pairingControl) registerControlRoutes(
 		if err != nil {
 			return nil, err
 		}
-		return applySubmissionWithGate(withStore(ctx), st, blobs, req, readinessGate)
+		return applySubmissionWithGate(withStore(ctx), st, blobs, req, readinessGate, submissionCheck)
 	})
 }

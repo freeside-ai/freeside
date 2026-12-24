@@ -3681,7 +3681,29 @@ A client supplies only project, source, and optional name. It may also set
 answers 409 `unfinished_duplicate` with the existing task's id, and writes
 nothing, when an unfinished task in the same project already holds
 byte-identical source text, however that task was submitted. Without the
-flag, every new `command_id` creates a new task. This configuration
+flag, every new `command_id` creates a new task.
+
+When the source is a bare GitHub issue URL in the project's own repository,
+the daemon first checks that nobody holds the issue
+(`docs/coordination.md`, Claiming). While a hand-run session's claim, an open
+pull request that closes the issue, or a daemon claim is active, it answers
+`submit_task` with a 400, and `freesided submit` through the control socket
+with an error. The message names the issue, who holds it, when the claim
+expires, and a link to the comment or pull request. When GitHub can't be read,
+or an issue has more comments or linked pull requests than the check reads (10
+pages of 100, and 16 MiB a page), the daemon refuses too and says it couldn't
+check. An unfinished duplicate, when the command asks to refuse one, and an
+unconfigured project keep their own answers. An author GitHub doesn't report as
+an owner, member, or collaborator still counts with write permission on the
+repository, because GitHub hides private organization membership; a private
+member with only read access isn't counted. A refusal
+records nothing, so the same command succeeds once the claim ends, and a replay
+of a submission already recorded is answered as before. Four submissions
+aren't checked: prose, an issue in another repository, one made by
+`freesided submit` with no daemon running, and one to a daemon with no driver
+composed.
+
+This client-task configuration
 is independent of label intake: neither configuration falls back to the other.
 Attribution syntax and provenance claims do not grant publication authority.
 Production still authenticates the author against the selected GitHub App and
@@ -7016,8 +7038,10 @@ check that did not pass. A refusal records nothing, so the same command
 succeeds once the project is ready, and a replay of a submission already
 recorded is answered as before. Label intake leaves a new occurrence
 unadmitted and logs the refusal; the first pass after the project is ready
-admits it. A hand-back, external-review, or readiness re-entry cycle that
-comes due waits the same way and starts on the first pass after; a cycle whose
+admits it. It leaves an occurrence the same way while someone else holds its
+issue or the claims can't be read, and logs the claim. A hand-back,
+external-review, or readiness re-entry cycle that comes due while the project
+is not ready waits and starts on the first pass after; a cycle whose
 head moved while it ran holds its run under `blocking_system_health` until
 then.
 Each of these checks reruns the store-local checks against the record, so a
@@ -7956,8 +7980,9 @@ the items still open. The recovery journal keeps the choice, so
 task is already abandoned, skips the abandon and finishes the cleanup. Any
 other submission naming a finished task is refused; that task no longer
 holds the source, so submitting without `--replace` under a new id is
-accepted. The result's `replaced_task`
-is the abandon's result for that task. When the cleanup fails after the
+accepted. An active claim on the source's issue refuses a replacement too, and
+the named task's own open pull request is one: close it first. The result's
+`replaced_task` is the abandon's result for that task. When the cleanup fails after the
 new task committed, `submit` prints the result, exits 1, and names the
 `abandon -task <task-id> -episode <episode>` repair.
 

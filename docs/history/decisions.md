@@ -5925,3 +5925,15 @@ also covers an old release.
 
 (Planned in #4833; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-17-1240-adopt-proven-cli-updates.md).)
+
+## Revision 177 ("Prioritize Cordoned Implementation and Review"):
+
+1. **Codex and Antigravity advance together** (Section [11](../plan.md#11-roadmap-build-order-and-coordination)).
+   This supersedes the Codex scheduling decisions in revisions 99 and 163.
+   Ward retirement can still interrupt Ward-dependent review.
+2. **Antigravity writer development can overlap the review proof.** This
+   changes revision 146's start order. The proof and owner approval still
+   gate live use (Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)).
+
+(Owner decision, 2026-12-17,
+[decision note](../../devlog/2026-12-17-1703-cordoned-provider-priorities.md).)

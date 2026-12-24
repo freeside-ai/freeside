@@ -33,7 +33,7 @@ func (s *Service) deleteTask(ctx context.Context, in ClientCommand) (CommandResu
 	var result CommandResult
 	commit := func() error {
 		return s.store.Write(ctx, func(tx *store.WriteTx) error {
-			if err := gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindDeleteTask); err != nil {
+			if err := gateActiveCommandSender(ctx, &tx.ReadTx, in.DeviceID, domain.CommandKindDeleteTask); err != nil {
 				return err
 			}
 			if old, snap, err := tx.GetTaskDeleteCommand(ctx, in.CommandID); err == nil {

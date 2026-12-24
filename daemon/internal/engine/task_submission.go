@@ -171,6 +171,17 @@ func (t *TaskSubmitter) submit(ctx context.Context, tx *store.WriteTx, in signet
 	return signet.TaskSubmissionResult{TaskID: task.ID, SpecificationRunID: submitted.Run.ID, Name: task.Name}, nil
 }
 
+func RefuseUnfinishedDuplicate(
+	ctx context.Context, tx *store.ReadTx, project domain.ProjectID, source []byte,
+) error {
+	artifact, err := SubmissionArtifact(domain.ArtifactKindSpecification,
+		domain.Digest(contentaddr.Sum(source)), domain.EvidenceMediaTextMarkdown, int64(len(source)))
+	if err != nil {
+		return err
+	}
+	return refuseUnfinishedDuplicateSource(ctx, tx, project, artifact.ID)
+}
+
 func refuseUnfinishedDuplicateSource(
 	ctx context.Context, tx *store.ReadTx, project domain.ProjectID, source domain.ArtifactID,
 ) error {

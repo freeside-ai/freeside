@@ -21,4 +21,12 @@
 // repository rule while leaving the per-issue rule standing. An operator's
 // start decision on a demoted card is explicit human admission and stays
 // outside this gate.
+//
+// ActiveClaim decides whether someone already holds an issue, under the rules
+// in docs/coordination.md (Claiming). Its evidence is untrusted GitHub text, so
+// only a counted author's claim holds the issue, and a claim can only delay
+// work. CountedAuthors.CanWrite is asked only about an author whose claim is
+// otherwise active, because GitHub hides private organization membership from
+// the association it reports. A counted author's claim whose expiry can't be
+// read holds the issue until it is fixed or removed.
 package intake

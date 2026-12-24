@@ -642,6 +642,7 @@ type ClaudeComposition struct {
 	readiness                  *projectReadinessSet
 	issueReadTokens            publish.TokenSource
 	openIssues                 *publish.OpenIssueLister
+	issueClaims                issueClaimSource
 }
 
 func wardEnforceableEgressProfiles() []domain.EgressProfile {
@@ -1017,6 +1018,8 @@ func composeClaudeDriver(
 		issueReadTokens:        issueReadTokens,
 		openIssues: publish.NewOpenIssueLister(
 			issueReadTokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase),
+		issueClaims: publish.NewIssueClaimReader(
+			issueReadTokens, &http.Client{Timeout: issueClaimReadLimit}, DefaultGitHubAPIBase),
 		fetchTip:             fetchTip,
 		observeRepositoryTip: observeRefTip,
 		observePull: func(obsCtx context.Context, repo string, number int) (publish.PullObservation, error) {

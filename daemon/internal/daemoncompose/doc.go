@@ -126,8 +126,10 @@
 // publish failure degrades phone notifications instead of stopping the daemon
 // (pairing already fails closed on the same check, and the inbox still works).
 // Label intake polls beside ActiveResourceReconciler, logging and isolating
-// failures per initiator or occurrence. JudgmentSites is shared with preflight,
-// so new sites are checked there too.
+// failures per initiator or occurrence. Label intake and submissions of an
+// issue URL share one claim check, which reads GitHub outside any store
+// transaction and treats a failed read as a reason to wait, never as no claim.
+// JudgmentSites is shared with preflight, so new sites are checked there too.
 //
 // ActiveResourceReconciler runs on a process cadence, not a durable schedule.
 // Run logs reactions refusals before handling the pass error because

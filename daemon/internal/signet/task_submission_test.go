@@ -60,7 +60,9 @@ func (f *fakeTaskSubmitter) SubmitTask(ctx context.Context, tx *store.WriteTx, i
 	return signet.TaskSubmissionResult{TaskID: task.ID, SpecificationRunID: runID, Name: name}, nil
 }
 
-func newSubmitTaskService(t *testing.T, submitter signet.TaskSubmitter, deviceStatus domain.DeviceStatus) (*signet.Service, *store.Store) {
+func newSubmitTaskService(
+	t *testing.T, submitter signet.TaskSubmitter, deviceStatus domain.DeviceStatus, extra ...signet.Option,
+) (*signet.Service, *store.Store) {
 	t.Helper()
 	ctx := context.Background()
 	s := storetest.Open(t, t.TempDir()+"/signet.db", store.Options{})
@@ -85,7 +87,7 @@ func newSubmitTaskService(t *testing.T, submitter signet.TaskSubmitter, deviceSt
 	if submitter != nil {
 		opts = append(opts, signet.WithTaskSubmitter(submitter))
 	}
-	return signet.NewService(s, opts...), s
+	return signet.NewService(s, append(opts, extra...)...), s
 }
 
 func submitTaskCommand(commandID, source, name string) signet.ClientCommand {

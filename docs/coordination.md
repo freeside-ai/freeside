@@ -181,9 +181,18 @@ remove the marker, which is its release, or until a person deletes the
 comment; a closed issue needs no claim. The daemon releases it when the task
 ends with no open pull request of its own for the issue. It never deletes the
 comment, because the comment also carries the specification's rendering;
-removing the marker is the one comment edit that changes claim state. The
-daemon never reads claims and won't stop for one, so a daemon claim wins
-arbitration against any other claim on the unit, whatever their order. A
+removing the marker is the one comment edit that changes claim state.
+
+Before the daemon takes an issue, from a bare issue URL submitted to it or
+from label intake, it checks the issue for an active claim and leaves a
+claimed issue alone: it refuses the submission, or label intake waits until
+the claim ends. It applies the active-claim and marker author rules below.
+GitHub reports a private organization member as `CONTRIBUTOR` to a reader
+outside the organization, which can include the daemon's App, so the daemon
+also counts an author whose permission on the repository is write or higher.
+It doesn't check for a planning reservation, and it doesn't stop work it has
+already accepted for a claim posted later. So a daemon claim, once posted,
+wins arbitration against any other claim on the unit, whatever their order. A
 session that finds one deletes its own claim comment, stops, and reports the
 overlap to the owner.
 

@@ -624,12 +624,12 @@ func replacementError(result submitResult) error {
 }
 
 func applySubmission(ctx context.Context, st *store.Store, blobs *signet.BlobStore, req submitApplyRequest) (submitResult, error) {
-	return applySubmissionWithGate(ctx, st, blobs, req, nil)
+	return applySubmissionWithGate(ctx, st, blobs, req, nil, nil)
 }
 
 func applySubmissionWithGate(
 	ctx context.Context, st *store.Store, blobs *signet.BlobStore, req submitApplyRequest,
-	gate engine.ProjectReadinessGate,
+	gate engine.ProjectReadinessGate, check signet.SubmissionCheck,
 ) (submitResult, error) {
 	if err := validateSubmitApply(req); err != nil {
 		return submitResult{}, fmt.Errorf("submit: invalid prepared request: %w", err)
@@ -676,7 +676,7 @@ func applySubmissionWithGate(
 	}
 	egressErr := engine.SubmittedEgressPolicy(resolvedPolicy)
 	acceptedManual := false
-	if egressErr != nil || sourceErr != nil || workUnit == nil {
+	if egressErr != nil || sourceErr != nil || workUnit == nil || check != nil {
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
 			original, err := tx.GetManualSubmission(ctx, manual.Identity)
 			if errors.Is(err, store.ErrNotFound) {
@@ -706,6 +706,18 @@ func applySubmissionWithGate(
 	attachments, err := signet.ResolveTaskAttachments(blobs, req.Attachments)
 	if err != nil {
 		return submitResult{}, fmt.Errorf("submit: %w", err)
+	}
+	if check != nil && !acceptedManual {
+		if req.ReplaceTaskID == "" {
+			if err := st.Read(ctx, func(tx *store.ReadTx) error {
+				return refuseUnfinishedDuplicate(ctx, tx, cfg.ProjectID, specArtifact.ID)
+			}); err != nil {
+				return submitResult{}, fmt.Errorf("submit: %w", err)
+			}
+		}
+		if err := check(ctx, signet.PendingSubmission{ProjectID: cfg.ProjectID, Source: spec.body}); err != nil {
+			return submitResult{}, fmt.Errorf("submit: %w", err)
+		}
 	}
 	if _, err := blobs.Put(spec.digest, bytes.NewReader(spec.body)); err != nil {
 		return submitResult{}, fmt.Errorf("submit: store specification bytes: %w", err)

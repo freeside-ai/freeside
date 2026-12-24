@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 177
+revision: 178
 status: active
-updated: 2026-12-17
+updated: 2026-12-23
 ---
 
 # Freeside
@@ -4845,8 +4845,12 @@ the daemon's store. Not yet built: #1433 through #1439 build the comment, and
   terminal task's open pull request closed. A confirmed operator completion
   and a confirmed delete are terminal states under this rule. A re-admitted
   task's next state renders the claim again. The marker is a coordination signal for hand-run
-  sessions and `trackercollect`. The daemon never reads it, so it grants
-  nothing. Which authors' markers count is the coordination protocol's rule:
+  sessions and `trackercollect`, and it grants nothing. The daemon reads an
+  issue's claims for one purpose: to leave an issue alone while a hand-run
+  session, an open pull request that closes it, or another daemon claim holds
+  it. It checks before it takes the issue (Section [5.12](#512-workflow-definition-initiators-and-artifacts)) and never
+  stops work it has already accepted. Which authors' markers count is the
+  coordination protocol's rule:
   the repository's owner, members, and collaborators, and the project's own
   Freeside App, whose marker counts only as this claim. A task whose create
   records no comment holds no claim the daemon can release; an ambiguous
@@ -4919,9 +4923,13 @@ the daemon's store. Not yet built: #1433 through #1439 build the comment, and
   well, so either can reset the timers of stale-issue automation, which the
   `issue_comment` audit cannot see.
 - **Intake independence.** Label intake reads an issue's number, state, and
-  label names. It never reads comments or `issue_comment` events, so the
-  daemon's own comment and its edits cannot create a task, relabel an issue,
-  or make anything intake-eligible. One path can see the comment: a later
+  label names to decide what is eligible. It never reads `issue_comment`
+  events, and a comment cannot create a task, relabel an issue, or make
+  anything intake-eligible, the daemon's own comment and its edits included.
+  Before it admits an eligible issue, it also reads the issue's active claim
+  (Claim and release). A claim can only delay the issue: intake waits while
+  one is active or can't be checked, then admits the same occurrence. One
+  other path can see the comment: a later
   specifier run on the same issue may receive the issue's comments as
   daemon-fetched research. Research is input and never authority, so the
   comment gains nothing there.
@@ -5060,6 +5068,12 @@ Additional rules:
   result. Two sources are the same when their text is byte-for-byte
   identical. A deleted task never counts as an unfinished duplicate.
   `freesided submit` already refuses an unfinished duplicate by default.
+  The daemon also refuses, and creates nothing, when the source is the bare
+  URL of an issue in the project's own repository and that issue has an active
+  claim (Section [5.11](#511-github-integration-reconciliation-plus-intake), Claim and release), or when it can't check for
+  one. The refusal names the claim. `freesided submit` through a running
+  daemon is refused the same way. A daemon with no GitHub access composed, and
+  a submission made with no daemon running, make no such check.
   The client supplies none of the other immutable run inputs. The daemon
   resolves the project's configured policy and publication metadata for new
   work. Their digests and the submission identity bind the reserved run.
@@ -9239,17 +9253,20 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 177 ("Prioritize Cordoned Implementation and Review")
+Revision 178 ("Leave a Claimed Issue Alone")
 
-1. **Codex and Antigravity advance together** (Section [11](#11-roadmap-build-order-and-coordination)).
-   This supersedes the Codex scheduling decisions in revisions 99 and 163.
-   Ward retirement can still interrupt Ward-dependent review.
-2. **Antigravity writer development can overlap the review proof.** This
-   changes revision 146's start order. The proof and owner approval still
-   gate live use (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)).
+1. **The daemon doesn't take an issue that someone else already claims**
+   (Sections [5.11](#511-github-integration-reconciliation-plus-intake) and
+   [5.12](#512-workflow-definition-initiators-and-artifacts)). It refuses a submission of the
+   issue's bare URL, and label intake waits until the claim ends. When it
+   can't read the claims, it refuses or waits too. This reverses the part of
+   revision 119 that had the daemon never read a claim.
+2. **A claim can only delay work.** It grants nothing, it doesn't stop work
+   already accepted, and only a claim from the repository's owner, a member, a
+   collaborator, or the project's own Freeside App counts.
 
-(Owner decision, 2026-12-17,
-[decision note](../devlog/2026-12-17-1703-cordoned-provider-priorities.md).)
+(Planned in #4852; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-23-1454-leave-claimed-issues-alone.md).)
 
 ## 14. Risks
 

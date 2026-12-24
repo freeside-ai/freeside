@@ -112,6 +112,7 @@ type ControlRouteInputs struct {
 	ExecutionPause            *ExecutionPauseControl
 	RepositoryIDs             []int64
 	ProjectReadinessGate      engine.ProjectReadinessGate
+	SubmissionCheck           signet.SubmissionCheck
 	Onboard                   *OnboardHost
 	HostChecks                *HostChecks
 	Shutdown                  <-chan struct{}
@@ -597,7 +598,8 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		IntegrityProbe: integrityProbe, Usage: d.Usage, Attention: attention,
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
-		Onboard: onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(), ExecutionPause: executionPause,
+		SubmissionCheck: late.submissionCheck(st),
+		Onboard:         onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(), ExecutionPause: executionPause,
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()
@@ -804,6 +806,7 @@ func newAttentionService(
 		signet.WithDoctorSchedule(DoctorScheduleID, doctorAvailable.Load),
 		signet.WithBlobStore(blobs),
 		signet.WithTaskSubmitter(engine.NewTaskSubmitter(blobs, manualInitiator, late.ProjectReadinessGate)),
+		signet.WithSubmissionCheck(late.clientSubmissionCheck(st, manualInitiator)),
 		signet.WithTaskLineChanger(func(
 			ctx context.Context, tx *store.WriteTx, change signet.TaskLineChange, now time.Time,
 		) (signet.TaskLineChangeOutcome, error) {

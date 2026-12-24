@@ -64,6 +64,10 @@ func composeWiredDaemon(
 			return publish.LabelIssuesObservation{Issues: labeledOpen(wiringIssue), RepositoryID: tipWatchRepositoryID}, nil
 		},
 	}
+	wiring.issueClaims = stubIssueClaims{Open: true}
+	wiring.projectAuthority = engine.FixedProjectAuthority(engine.ProjectAuthority{
+		Repo: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID,
+	})
 	wiring.served = ClaudeDriverConfig{
 		Repo: testTipWatch.Repo, RepositoryID: testTipWatch.RepositoryID, BaseRef: testTipWatch.Branch,
 	}
@@ -86,6 +90,30 @@ func composeWiredDaemon(
 	return d, wiring
 }
 
+type stubIssueClaims publish.IssueClaimEvidence
+
+func (s stubIssueClaims) ReadIssueClaims(
+	_ context.Context, repo string, repositoryID int64, number int,
+) (publish.IssueClaimEvidence, error) {
+	if repo != testTipWatch.Repo || repositoryID != testTipWatch.RepositoryID || number != wiringIssue {
+		return publish.IssueClaimEvidence{}, fmt.Errorf("read claims of %s (%d) issue %d", repo, repositoryID, number)
+	}
+	return publish.IssueClaimEvidence(s), nil
+}
+
+func (stubIssueClaims) CanWrite(_ context.Context, repo string, author publish.EvidenceAuthor) (bool, error) {
+	if repo != testTipWatch.Repo {
+		return false, fmt.Errorf("read permission on %s", repo)
+	}
+	return author.Login == "private-member", nil
+}
+
+type unreadableIssueClaims struct{ stubIssueClaims }
+
+func (unreadableIssueClaims) ReadIssueClaims(context.Context, string, int64, int) (publish.IssueClaimEvidence, error) {
+	return publish.IssueClaimEvidence{}, errors.New("GitHub is down")
+}
+
 type wiringFixture struct {
 	*wiredDaemon
 	t         *testing.T
@@ -94,6 +122,7 @@ type wiringFixture struct {
 	loops     *ClaudeLoops
 	initiator IntakeInitiator
 	readyItem domain.AttentionItem
+	claude    *ClaudeComposition
 }
 
 func newWiringFixture(t *testing.T) *wiringFixture {
@@ -116,6 +145,8 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 	var wiring *ClaudeComposition
 	f.wiredDaemon, wiring = composeWiredDaemon(t, intake,
 		readinessSetOf(f.evaluator), manual, wiringProject)
+
+	f.claude = wiring
 
 	noop := func(context.Context) error { return nil }
 	var err error
@@ -195,9 +226,14 @@ func (f *wiringFixture) submit(t *testing.T, commandID string) error {
 
 func (d *wiredDaemon) submitTo(t *testing.T, project domain.ProjectID, commandID string) error {
 	t.Helper()
+	return d.submitSource(t, project, commandID, "New work")
+}
+
+func (d *wiredDaemon) submitSource(t *testing.T, project domain.ProjectID, commandID, source string) error {
+	t.Helper()
 	_, err := d.attention.Submit(t.Context(), signet.ClientCommand{
 		CommandID: commandID, DeviceID: wiringDevice, Kind: domain.CommandKindSubmitTask,
-		SubmitTask: signet.SubmitTaskPayload{ProjectID: project, Source: "New work"},
+		SubmitTask: signet.SubmitTaskPayload{ProjectID: project, Source: source},
 	})
 	return err
 }
@@ -291,6 +327,106 @@ func TestComposedDaemonAppliesTheReadinessGateWhereWorkStarts(t *testing.T) {
 	}
 	assertReentryStarted(t, f.store, f.readyItem,
 		domain.ReadinessInvalidationHeadChanged, reentryTestBase, reentryTestNewHead)
+}
+
+func TestComposedDaemonLeavesAClaimedIssueAlone(t *testing.T) {
+	t.Parallel()
+	const daemonClaim = "<!-- work-claim:v1 -->\n\n**Claim:** freeside-task-9\n**Expires:** none"
+	comment := func(author publish.EvidenceAuthor, body string) stubIssueClaims {
+		return stubIssueClaims{Open: true, Comments: []publish.IssueClaimComment{{ID: 3, Author: author, Body: body}}}
+	}
+	bot := func(id int64) publish.EvidenceAuthor {
+		return publish.EvidenceAuthor{ID: id, Bot: true, Association: "NONE"}
+	}
+	issue := fmt.Sprintf("https://github.com/%s/issues/%d", testTipWatch.Repo, wiringIssue)
+	for name, tc := range map[string]struct {
+		claims   issueClaimSource
+		identity appBotIdentitySource
+		want     error
+	}{
+		"hand-run claim": {
+			claims: comment(publish.EvidenceAuthor{ID: 5, Association: "OWNER"}, "<!-- work-claim:v1 -->\n\n**Claim:** session"),
+			want:   signet.ErrIssueClaimed,
+		},
+		"private member's claim": {
+			claims: comment(publish.EvidenceAuthor{ID: 6, Login: "private-member", Association: "CONTRIBUTOR"},
+				"<!-- work-claim:v1 -->\n\n**Claim:** session"),
+			want: signet.ErrIssueClaimed,
+		},
+		"claims unreadable":         {claims: unreadableIssueClaims{}, want: signet.ErrIssueClaimUnchecked},
+		"App's claim":               {claims: comment(bot(900), daemonClaim), identity: staticBotIdentity(900), want: signet.ErrIssueClaimed},
+		"another bot's claim":       {claims: comment(bot(901), daemonClaim), identity: staticBotIdentity(900)},
+		"App identity unresolvable": {claims: comment(bot(900), daemonClaim), identity: staticBotIdentity(0), want: signet.ErrIssueClaimUnchecked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWiringFixture(t)
+			f.claude.issueClaims, f.claude.appBotIdentity = tc.claims, tc.identity
+
+			if err := f.submitSource(t, wiringProject, "cmd-issue", issue+"\n"); !errors.Is(err, tc.want) ||
+				f.submitted(t, "cmd-issue") != (tc.want == nil) {
+				t.Errorf("client submission = %v, want %v", err, tc.want)
+			}
+			if err := f.late.submissionCheck(f.store)(t.Context(), signet.PendingSubmission{ProjectID: wiringProject, Source: []byte(issue)}); !errors.Is(err, tc.want) {
+				t.Errorf("control routes' check = %v, want %v", err, tc.want)
+			}
+			if err := f.intake(t); !errors.Is(err, tc.want) || f.admitted(t) != (tc.want == nil) {
+				t.Errorf("label intake = %v, want %v", err, tc.want)
+			}
+			if err := f.submit(t, "cmd-prose"); err != nil {
+				t.Errorf("prose submission = %v, want accepted without a check", err)
+			}
+			if err := f.submitSource(t, wiringProject, "cmd-other", "https://github.com/other/repo/issues/7"); err != nil {
+				t.Errorf("another repository's issue = %v, want accepted without a check", err)
+			}
+
+			f.claude.issueClaims = stubIssueClaims{Open: true}
+			if err := f.submitSource(t, wiringProject, "cmd-issue", issue+"\n"); err != nil || !f.submitted(t, "cmd-issue") {
+				t.Errorf("client submission once released = %v, want accepted", err)
+			}
+			if err := f.intake(t); err != nil || !f.admitted(t) {
+				t.Errorf("label intake once released = %v, want admitted", err)
+			}
+		})
+	}
+}
+
+func TestClaimCheckLeavesEarlierSubmissionRefusalsAlone(t *testing.T) {
+	t.Parallel()
+	f := newWiringFixture(t)
+	issue := fmt.Sprintf("https://github.com/%s/issues/%d", testTipWatch.Repo, wiringIssue)
+	if err := f.submitSource(t, wiringProject, "cmd-first", issue); err != nil {
+		t.Fatal(err)
+	}
+	f.claude.issueClaims = unreadableIssueClaims{}
+
+	_, err := f.attention.Submit(t.Context(), signet.ClientCommand{
+		CommandID: "cmd-again", DeviceID: wiringDevice, Kind: domain.CommandKindSubmitTask,
+		SubmitTask: signet.SubmitTaskPayload{ProjectID: wiringProject, Source: issue, RefuseUnfinishedDuplicate: true},
+	})
+	if _, ok := errors.AsType[*signet.UnfinishedDuplicateError](err); !ok {
+		t.Errorf("unfinished duplicate = %v, want UnfinishedDuplicateError", err)
+	}
+	if err := f.submitSource(t, "unconfigured", "cmd-unconfigured", issue); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unconfigured project = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSubmissionCheckPassesWithoutADriver(t *testing.T) {
+	t.Parallel()
+	f := newIntakeFixture(t)
+	late := &StartupBindings{}
+	if err := late.submissionCheck(f.store)(t.Context(), signet.PendingSubmission{
+		ProjectID: wiringProject, Source: []byte("https://github.com/o/r/issues/7"),
+	}); err != nil {
+		t.Fatalf("check with no composition = %v, want none", err)
+	}
+}
+
+type staticBotIdentity int64
+
+func (id staticBotIdentity) Resolve(context.Context, string) (publish.AppBotIdentity, error) {
+	return publish.AppBotIdentity{BotUserID: int64(id)}, nil
 }
 
 type twoProjectWiring struct {

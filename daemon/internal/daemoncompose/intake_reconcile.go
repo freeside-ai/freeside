@@ -77,6 +77,7 @@ type intakeReconciler struct {
 	evictLabel   func(repo, label string)
 	initiators   []IntakeInitiator
 	gate         engine.ProjectReadinessGate
+	checkClaim   func(ctx context.Context, issue domain.IssueSubjectRef) error
 	now          func() time.Time
 	repos        keyedrun.Group[string]
 }
@@ -169,7 +170,8 @@ func (r *intakeReconciler) reconcileInitiator(ctx context.Context, init IntakeIn
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if errors.Is(err, domain.ErrProjectNotReady) {
+			if errors.Is(err, domain.ErrProjectNotReady) ||
+				errors.Is(err, signet.ErrIssueClaimed) || errors.Is(err, signet.ErrIssueClaimUnchecked) {
 				logger.Info("label-intake occurrence deferred",
 					"repo", init.Repo, "label", init.Label, "issue", number, "error", err)
 				continue
@@ -234,6 +236,13 @@ func (r *intakeReconciler) admit(
 	if r.gate != nil {
 		if err := r.store.Read(ctx, func(tx *store.ReadTx) error {
 			return r.gate(ctx, tx, init.ProjectID)
+		}); err != nil {
+			return domain.IntakeOccurrence{}, fmt.Errorf("defer occurrence: %w", err)
+		}
+	}
+	if r.checkClaim != nil {
+		if err := r.checkClaim(ctx, domain.IssueSubjectRef{
+			Repo: occurrence.Repo, RepositoryID: occurrence.RepositoryID, IssueNumber: occurrence.IssueNumber,
 		}); err != nil {
 			return domain.IntakeOccurrence{}, fmt.Errorf("defer occurrence: %w", err)
 		}

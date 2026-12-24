@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -15,6 +19,14 @@ import (
 type TaskSubmitter interface {
 	SubmitTask(ctx context.Context, tx *store.WriteTx, in TaskSubmissionInput) (TaskSubmissionResult, error)
 }
+
+type PendingSubmission struct {
+	ProjectID                 domain.ProjectID
+	Source                    []byte
+	RefuseUnfinishedDuplicate bool
+}
+
+type SubmissionCheck func(ctx context.Context, in PendingSubmission) error
 
 type TaskSubmissionInput struct {
 	CommandID     string
@@ -37,6 +49,65 @@ type UnfinishedDuplicateError struct {
 func (e *UnfinishedDuplicateError) Error() string {
 	return fmt.Sprintf("unfinished task %s in this project already holds the same source", e.TaskID)
 }
+
+var (
+	ErrIssueClaimed        = errors.New("the issue is already claimed")
+	ErrIssueClaimUnchecked = errors.New("the issue's claims could not be checked")
+)
+
+const maxClaimHolderBytes = 200
+
+type IssueClaimedError struct {
+	Issue            string
+	Holder           string
+	ExpiresAt        *time.Time
+	ExpiryUnreadable bool
+	Link             string
+}
+
+func (e *IssueClaimedError) Error() string {
+	expiry := ""
+	switch {
+	case e.ExpiresAt != nil:
+		expiry = " until " + e.ExpiresAt.UTC().Format("2006-01-02T15:04Z")
+	case e.ExpiryUnreadable:
+		expiry = " with an unreadable expiry"
+	}
+	return fmt.Sprintf("issue %s is already claimed by %s%s: %s", e.Issue, printableHolder(e.Holder), expiry, e.Link)
+}
+
+func (e *IssueClaimedError) Unwrap() error { return ErrIssueClaimed }
+
+func printableHolder(holder string) string {
+	holder = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, holder)), " ")
+	if holder == "" {
+		return "an unnamed holder"
+	}
+	if len(holder) <= maxClaimHolderBytes {
+		return holder
+	}
+	cut := maxClaimHolderBytes
+	for !utf8.RuneStart(holder[cut]) {
+		cut--
+	}
+	return holder[:cut] + "..."
+}
+
+type IssueClaimUncheckedError struct {
+	Issue string
+	Cause error
+}
+
+func (e *IssueClaimUncheckedError) Error() string {
+	return fmt.Sprintf("couldn't check whether issue %s is already claimed: %v", e.Issue, e.Cause)
+}
+
+func (e *IssueClaimUncheckedError) Unwrap() error { return ErrIssueClaimUnchecked }
 
 type TaskSubmissionResult struct {
 	TaskID             domain.TaskID
@@ -78,12 +149,15 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 		return CommandResult{}, err
 	}
 	requestDigest := domain.Digest(contentaddr.Sum(requestBytes))
+	if err := s.checkNewSubmission(ctx, in, source); err != nil {
+		return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, err)
+	}
 	if _, err := s.blobs.Put(digest, bytes.NewReader(source)); err != nil {
 		return CommandResult{}, fmt.Errorf("submit command %q store source: %w", in.CommandID, err)
 	}
 	var result CommandResult
 	err = s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateSubmitTaskScope(ctx, tx, in.DeviceID, p); err != nil {
+		if err := gateSubmitTaskScope(ctx, &tx.ReadTx, in.DeviceID, p); err != nil {
 			return fmt.Errorf("submit command %q: %w", in.CommandID, err)
 		}
 		if recorded, snap, getErr := tx.GetTaskSubmissionSnapshot(ctx, in.CommandID); getErr == nil {
@@ -103,7 +177,7 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 		} else if !errors.Is(getErr, store.ErrNotFound) {
 			return getErr
 		}
-		if err := gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindSubmitTask); err != nil {
+		if err := gateActiveCommandSender(ctx, &tx.ReadTx, in.DeviceID, domain.CommandKindSubmitTask); err != nil {
 			return err
 		}
 		if err := validateLineSelections(ctx, &tx.ReadTx, requestedLines); err != nil {
@@ -138,6 +212,33 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 		return CommandResult{}, err
 	}
 	return result, nil
+}
+
+func (s *Service) checkNewSubmission(ctx context.Context, in ClientCommand, source []byte) error {
+	if s.submissionCheck == nil {
+		return nil
+	}
+	recorded := false
+	if err := s.store.Read(ctx, func(tx *store.ReadTx) error {
+		if err := gateSubmitTaskScope(ctx, tx, in.DeviceID, in.SubmitTask); err != nil {
+			return err
+		}
+		_, err := tx.GetTaskSubmission(ctx, in.CommandID)
+		if err == nil {
+			recorded = true
+			return nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindSubmitTask)
+	}); err != nil || recorded {
+		return err
+	}
+	return s.submissionCheck(ctx, PendingSubmission{
+		ProjectID: in.SubmitTask.ProjectID, Source: source,
+		RefuseUnfinishedDuplicate: in.SubmitTask.RefuseUnfinishedDuplicate,
+	})
 }
 
 var errEmptyTaskLines = errors.New("task_lines must name at least one role when present")
