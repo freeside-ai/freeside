@@ -5970,3 +5970,56 @@ against a base that lacks the prerequisite.
 
 (Planned in #4974; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-23-1523-hold-until-prerequisites-merge.md).)
+
+## Revision 180 ("Hand Over Local Updates and Reuse Janitor Tokens"):
+
+1. **Handover replaces drain-wait as the default local update model**
+   (Sections [5.2](../plan.md#52-the-daemon-and-its-supervisor), Update drain, and
+   [10](../plan.md#10-operations-and-onboarding), Optional Signed Distribution and
+   Environments; revising revisions 116, 162, and 174; tracked in #5028 and
+   #5029). Local updates hand eligible running cordoned writers and eligible
+   cordoned reviews on the daemon's host over to the replacement build through
+   versioned records and controls rather than waiting for them or gating
+   handover on exact equality of both build stamps; drain-wait remains the
+   fallback when compatibility is unknown or broken, for non-handoverable
+   launches, and for remote execution-host launches when the launcher build
+   changes; forced update stays explicit, and remote execution-host matching
+   rules stay unchanged.
+2. **Post-start writer collection authenticates the launch-time rendered
+   prompt** (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
+   Writer Outcome Authority; tracked in #5028). Once a cordoned writer launch
+   has actually started, collection through export, pending import, and commit
+   authenticates the prompt bound to that launch rather than re-rendering with
+   the replacement build's template, while unstarted attempts and relaunches
+   keep current admission, policy, and prompt checks.
+3. **Interruptible daemon-side work exits promptly during a local update
+   drain** (Sections [5.2](../plan.md#52-the-daemon-and-its-supervisor), Update drain,
+   and [10](../plan.md#10-operations-and-onboarding), Optional Signed Distribution and
+   Environments; tracked in #5029). Verification waits and host checks run
+   again cleanly, background probes repeat, and publication resumes
+   idempotently from durable intent (Section
+   [5.9](../plan.md#59-durability-effectively-once)) without duplicating external
+   effects or losing agent work or completed reviews; credential mutation
+   leases, CLI sign-in leases, janitor pre-swap quiesce, and launches that
+   cannot hand over still hold the swap.
+4. **The installation janitor reuses its `metadata: read` token in memory,
+   bounds outstanding token exposure durably across crashes and rollback, and
+   quiesces before swap readiness** (Section
+   [10](../plan.md#10-operations-and-onboarding), GitHub App Agent Identity; revising
+   the 2026-10-13 and 2026-10-14 janitor-hold decisions; tracked in #5027).
+   Reuse preserves pre-token checks, minimum read scope, complete pagination,
+   and the memory-only credential boundary without extending stale grant
+   authority; planned updates stop new passes, settle active ones, and revoke
+   idle tokens before reporting ready, and a single transient fault no longer
+   locks out production execution while runaway unrevoked token creation stays
+   strictly bounded.
+
+Rejected: waiting out compatible runs or checkpoint-and-resuming agent
+sessions across updates; keeping exact source-stamp or template re-rendering
+equality as the handover test; preserving interrupted verification checks
+instead of re-running them cleanly; and keeping single-strike 69-minute
+janitor lockouts or per-pass mint-and-revoke churn.
+
+(Owner decisions, 2026-12-24; tracked in #5025 and #5032; the owner accepts
+the revision by merging its pull request;
+[decision note](../../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md).)
