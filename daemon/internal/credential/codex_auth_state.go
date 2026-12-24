@@ -640,25 +640,6 @@ func (a *StoreLeaser) Get(
 	return lease, nil
 }
 
-func (a *StoreLeaser) Renew(
-	ctx context.Context,
-	id domain.AuthIdentityID,
-	holder domain.InvocationID,
-	fence int64,
-	now, expiresAt time.Time,
-) (domain.AuthStoreMutationLease, error) {
-	var lease domain.AuthStoreMutationLease
-	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		var err error
-		lease, err = tx.RenewAuthStoreMutationLease(ctx, id, holder, fence, now, expiresAt)
-		return err
-	})
-	if err != nil {
-		return domain.AuthStoreMutationLease{}, err
-	}
-	return lease, nil
-}
-
 func (a *StoreLeaser) WithHeldLeaseMutation(
 	ctx context.Context, expected domain.AuthStoreMutationLease,
 	now func() time.Time, mutation func() error,

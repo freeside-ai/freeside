@@ -3,8 +3,10 @@
 package claude
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -153,4 +155,21 @@ func runLoopbackClaude(t *testing.T, cli, worktree string, instructions []byte, 
 		t.Fatalf("the agent CLI wrote no transcript: %v; stderr: %s", err, stderr.Bytes())
 	}
 	return stdout.Bytes()
+}
+
+func initEvent(transcript []byte) string {
+	scanner := bufio.NewScanner(bytes.NewReader(transcript))
+	scanner.Buffer(make([]byte, 4096), 16<<20)
+	for scanner.Scan() {
+		var record struct {
+			Type       string          `json:"type"`
+			Subtype    string          `json:"subtype"`
+			MCPServers json.RawMessage `json:"mcp_servers"`
+			Plugins    json.RawMessage `json:"plugins"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &record) == nil && record.Type == "system" && record.Subtype == "init" {
+			return "plugins " + string(record.Plugins) + ", mcp_servers " + string(record.MCPServers)
+		}
+	}
+	return "no init event"
 }

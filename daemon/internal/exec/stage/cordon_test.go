@@ -649,6 +649,27 @@ func TestCancelAndConfirmOfACordonedRunAsksWardNoQuiescence(t *testing.T) {
 	}
 }
 
+func TestCancelAndConfirmSettlesACordonedRunItsPipelineDetachedFrom(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	launched := make(chan struct{})
+	cordon := detachingCordon(launched)
+	cordon.recoverFn = func(CordonExportRequest) (CordonRecovery, error) {
+		return CordonRecovery{Outcome: CordonRecoveryCanceled}, nil
+	}
+	d, base := newCordonDriver(t, cordon, refusingWardGate(t), newStubExports())
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	<-launched
+	if err := d.CancelAndConfirm(ctx, testInvoke); err != nil {
+		t.Fatalf("CancelAndConfirm: %v", err)
+	}
+	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCanceled {
+		t.Fatalf("Collect = %+v, %v; want canceled", result, err)
+	}
+}
+
 func TestCordonedSendMessageGoesThroughThePort(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

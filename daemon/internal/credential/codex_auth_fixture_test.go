@@ -84,7 +84,6 @@ type fakeLeaser struct {
 
 	onAcquire func(id domain.AuthIdentityID, holder domain.InvocationID, now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
 	onGet     func(current domain.AuthStoreMutationLease) (domain.AuthStoreMutationLease, error)
-	onRenew   func(current domain.AuthStoreMutationLease, now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
 	onRelease func(id domain.AuthIdentityID, holder domain.InvocationID, fence int64, releasedAt time.Time) error
 	onVolume  func(id domain.AuthIdentityID) (string, error)
 
@@ -243,22 +242,6 @@ func (l *fakeLeaser) Get(_ context.Context, id domain.AuthIdentityID) (domain.Au
 	if l.onGet != nil {
 		return l.onGet(l.lease)
 	}
-	return l.lease, nil
-}
-
-func (l *fakeLeaser) Renew(
-	_ context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
-	fence int64, now, expiresAt time.Time,
-) (domain.AuthStoreMutationLease, error) {
-	l.recordCall("lease-renew " + string(id))
-	if l.onRenew != nil {
-		return l.onRenew(l.lease, now, expiresAt)
-	}
-	if id != l.lease.AuthIdentityID || holder != l.lease.Holder || fence != l.lease.Fence ||
-		!l.lease.HeldAt(now) {
-		return domain.AuthStoreMutationLease{}, errors.New("fake leaser: caller cannot renew the lease")
-	}
-	l.lease.ExpiresAt = expiresAt
 	return l.lease, nil
 }
 

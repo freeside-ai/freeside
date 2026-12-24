@@ -1,10 +1,6 @@
 // Package credential handles Claude setup tokens on the daemon host, without
 // a container runtime.
 //
-// It may import neither ward nor wardstore, and both may import it. A provider
-// that still runs in the ward hands its checks in as functions, so nothing
-// here starts a container.
-//
 // Two facts about the Claude CLI shape model discovery. It answers a
 // stream-json initialize control_request with its models without running a
 // turn, though it still contacts the provider on startup. Its stream's

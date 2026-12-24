@@ -24,8 +24,6 @@ import (
 const (
 	codexAuthRefreshLeaseDuration = 2 * time.Minute
 	codexAuthRefreshResponseLimit = 1 << 20
-	codexAuthStartTimeout         = 30 * time.Second
-	codexAuthStartLeaseMargin     = time.Second
 )
 
 var (
@@ -180,53 +178,9 @@ func codexAuthRefreshThreshold(cfg CodexAuthConfig) time.Duration {
 }
 
 type CodexAuthLease struct {
-	cfg           CodexAuthConfig
-	lease         domain.AuthStoreMutationLease
-	holder        domain.InvocationID
-	leaseDuration time.Duration
-}
-
-func (g *CodexAuthLease) ReserveStart(
-	ctx context.Context,
-) (context.Context, context.CancelFunc, error) {
-	if g == nil {
-		startCtx, cancel := context.WithCancel(ctx)
-		return startCtx, cancel, nil
-	}
-	now := g.cfg.Now()
-	expiresAt := now.Add(g.leaseDuration)
-	if expiresAt.Before(g.lease.ExpiresAt) {
-		expiresAt = g.lease.ExpiresAt
-	}
-	renewed, err := g.cfg.AuthStoreLeaser.Renew(
-		ctx, g.lease.AuthIdentityID, g.holder, g.lease.Fence, now, expiresAt,
-	)
-	if err != nil {
-		return nil, nil, codexOperationalCheckf(
-			runnerio.CheckAuthStoreMutationLease,
-			"renew Codex auth launch lease for identity %q: %v",
-			g.lease.AuthIdentityID, err,
-		)
-	}
-	g.lease = renewed
-	if err := verifyCodexAuthRefreshLeaseWindow(
-		ctx, g.cfg, g.lease, g.lease.AuthIdentityID, g.holder,
-		codexAuthStartTimeout+codexAuthStartLeaseMargin,
-	); err != nil {
-		return nil, nil, err
-	}
-	wallNow := time.Now()
-	remaining := g.lease.ExpiresAt.Sub(g.cfg.Now()) - codexAuthStartLeaseMargin
-	if remaining <= 0 {
-		return nil, nil, runnerio.Failf(
-			runnerio.CheckAuthStoreMutationLease,
-			"Codex auth launch lease for identity %q has no start window",
-			g.lease.AuthIdentityID,
-		)
-	}
-	budget := min(codexAuthStartTimeout, remaining)
-	startCtx, cancel := context.WithDeadline(ctx, wallNow.Add(budget))
-	return startCtx, cancel, nil
+	cfg    CodexAuthConfig
+	lease  domain.AuthStoreMutationLease
+	holder domain.InvocationID
 }
 
 func (g *CodexAuthLease) Verify(ctx context.Context) error {
@@ -293,9 +247,7 @@ func AcquireCodexAuth(
 			launch.AuthIdentityID, err,
 		)
 	}
-	guard := &CodexAuthLease{
-		cfg: cfg, lease: lease, holder: holder, leaseDuration: leaseDuration,
-	}
+	guard := &CodexAuthLease{cfg: cfg, lease: lease, holder: holder}
 	defer func() {
 		if retErr != nil {
 			retErr = errors.Join(retErr, guard.Release(ctx))
@@ -561,19 +513,6 @@ func (guard *CodexAuthLease) VerifyAdmission(ctx context.Context, launch CodexAu
 		return err
 	}
 	return guard.Verify(ctx)
-}
-
-func (guard *CodexAuthLease) ReserveStartAdmission(
-	ctx context.Context, launch CodexAuthLaunch,
-) (context.Context, context.CancelFunc, error) {
-	if guard == nil {
-		startCtx, cancel := context.WithCancel(ctx)
-		return startCtx, cancel, nil
-	}
-	if err := CheckCodexAuthReenrollment(ctx, guard.cfg.AuthState, launch); err != nil {
-		return nil, nil, err
-	}
-	return guard.ReserveStart(ctx)
 }
 
 func verifyCodexAuthRefreshLease(

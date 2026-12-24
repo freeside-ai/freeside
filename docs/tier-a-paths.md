@@ -12,7 +12,6 @@ lists only the names resolved against it. Entries are relative to
 `daemon/`, so one outside it starts with `../`:
 
 - **Runner containment, egress, and credential volumes:**
-  `internal/ward/`, `internal/wardstore/`,
   `internal/daemonshell/tailscale_cli.go` (chooses the only Tailscale CLI
   the daemon starts, and refuses one a cordoned run on its host could
   replace), `internal/daemonshell/tailscaled_socket.go` and
@@ -64,8 +63,6 @@ lists only the names resolved against it. Entries are relative to
   that forward trusts, and prints the daemon's public key), and
   `cmd/freeside-launcher-build/` (computes the launcher build hash that
   decides which host launchers the daemon treats as its own build).
-- **Retired ward's runtime namespace:** `internal/wardname/` (the one
-  definition of the runtime names ward creates and cleans up).
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
   `internal/acp/` (decides which of an Antigravity session's calls run, and
@@ -89,8 +86,6 @@ lists only the names resolved against it. Entries are relative to
   proof lets it run unattended), `internal/store/execution.go` (the
   admission write, which re-checks an admission's agent binding against
   the enrollment generation whose credential it runs on),
-  `internal/macverify/` (the host
-  verification executor's backend and its declaration),
   `internal/engine/candidate_writers.go` (the rule that picks, from the
   runs that wrote a candidate, which room verifies each of its commands),
   `internal/engine/cordoned_check_admission.go` (admits a verification to
@@ -370,12 +365,9 @@ lists only the names resolved against it. Entries are relative to
   running writer's transcript (#1926) or a running routed reviewer's
   events file (#4398). `internal/liveread/` opens the transcript without
   following links (`openat2` with `RESOLVE_NO_SYMLINKS`) for the static
-  reader binary, `internal/ward/` seeds that reader onto a per-run
-  read-only mount and runs it from that mount for a writer (#4414) and
-  reads a reviewer's from its review container, at the path the
-  review's result is read from, `internal/cordon/` reads a writer's from a
-  cordoned run's control directory (#3709), and `internal/cordonhost/`
-  carries that read from a named host; `internal/exec/stage/live_transcript.go`
+  reader binary, `internal/cordon/` reads a writer's from a cordoned run's
+  control directory (#3709), and `internal/cordonhost/` carries that read
+  from a named host; `internal/exec/stage/live_transcript.go`
   scans it as it grows and withholds it on a match,
   `internal/engine/production_review_gate.go` opens and ends a reviewer's
   tail from its observations, `internal/daemoncompose/live_transcript.go`
@@ -402,8 +394,8 @@ lists only the names resolved against it. Entries are relative to
   sections out of an author's fence and the publisher keeps its close
   keyword out of one).
 - **Strict JSON decoding:** `internal/strictjson/` (the decoder for
-  importer, export, stage, publish, and ward input, so what it accepts
-  decides what reaches those gates).
+  importer, export, stage, and publish input, so what it accepts decides
+  what reaches those gates).
 - **Verification verdicts, recipe approval, and trusted export:**
   `internal/verify/`, `internal/export/`, `cmd/freeside-export/`,
   `internal/domain/default_branch_recipe.go` (validates the recorded

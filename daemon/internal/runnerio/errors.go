@@ -108,12 +108,3 @@ func Failw(c Check, cause error, format string, args ...any) error {
 		Err:     cause,
 	}
 }
-
-func Evidencef(c Check, format string, args ...any) error {
-	return &ConformanceFailure{
-		Backend:         BackendName,
-		Check:           c,
-		Reason:          fmt.Sprintf(format, args...),
-		ContentEvidence: true,
-	}
-}

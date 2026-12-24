@@ -1,6 +1,6 @@
 # daemon
 
-`freesided`, the Go daemon: event inbox, workflow engine, signet (attention service), StageDriver and ReviewSource, ward (runner layer), gauntlet (hostile import and clean verification), git/publish service, store, and sync API. It owns workflow state and all credentials; clients are thin (see `docs/plan.md` §5.1, §5.2).
+`freesided`, the Go daemon: event inbox, workflow engine, signet (attention service), StageDriver and ReviewSource, cordon (runner layer), gauntlet (hostile import and clean verification), git/publish service, store, and sync API. It owns workflow state and all credentials; clients are thin (see `docs/plan.md` §5.1, §5.2).
 
 Daemon CI builds and tests on **Linux as well as macOS from day one**: the daemon core takes no Apple-only dependencies, making portability continuously verified rather than aspirational (plan §3.3).
 
@@ -203,340 +203,58 @@ selected components can keep `required` running longer.
 ## Protected Prompt Delivery
 
 New Claude stage intents select `file_v8`, the only prompt delivery the daemon
-reads. The renderer accepts at most 1 MiB of complete UTF-8 input. Ward
-verifies its digest on a separate protected volume before writer creation,
-journals the volume binding with launch state, and supplies the root-opened
-file as Claude's user stdin. The launcher keeps its own files out of the
-workspace while the agent runs, and sends the CLI's stderr to a root-only file
-beside the in-flight transcript, so a CLI warning cannot break the
-transcript's JSONL at import. When the CLI exits nonzero, the launcher appends
-that file to the transcript, which a failed writer retains as plain text; a
-successful run's stderr is discarded with the container. On a specification
-run's stage the launch passes the specifier output schema with
-`--json-schema`: the model's decision arrives in the result record's
-`structured_output`, so a prose preamble no longer fails the stage, and the
-decoder still gates every byte of it.
+reads for Claude. The renderer accepts at most 1 MiB of complete UTF-8 input.
+The cordon keeps the prompt in the launch's `ctl/` directory, which the launch
+can neither read nor write, and its supervisor sends it to the CLI's stdin as
+the first streamed JSON message; an operator's message to a running writer
+follows the same way. The CLI's stderr goes to its own file beside the
+transcript, so a CLI warning cannot break the transcript's JSONL at import.
+When the CLI exits nonzero or stalls, the daemon scans both for credentials
+and keeps them as the failure evidence, or records the evidence as unavailable
+when the scan refuses them, they are too large, or they aren't UTF-8. On a specification run's stage the launch passes the specifier
+output schema with `--json-schema`: the model's decision arrives in the result
+record's `structured_output`, so a prose preamble no longer fails the stage,
+and the decoder still gates every byte of it. `internal/cordon/doc.go` holds
+the launch directory's layout, the token's pipe, and the input files.
 
-The launch passes one `--settings` value. It disables the pinned CLI's bundled
-`agents-md` plugin: `--safe-mode` leaves built-in plugins enabled, and this
-plugin can load repository instructions outside the daemon's instruction
-bundle. The conformance transcript must still report no plugins. From 2.1.319
-the agent image's managed settings disable every built-in plugin the pinned
-CLI registers, because the policy-only `cc-plugin-sec-default` ignores
-`--settings` (#2922; `images/agent-claude/README.md`). The plugin setting
-stays, now redundant, so the command stays byte-identical. The same value
+The cordon passes one `--settings` value (`cliSettings` in
+`internal/cordon/launch.go`), and the stage driver refuses a launch whose own
+arguments set another. It turns off the pinned CLI's built-in plugins by id:
+`--safe-mode` leaves them enabled, and `cc-plugin-agents-md` can load
+repository instructions outside the daemon's instruction bundle. It can't turn
+off `cc-plugin-sec-default`, which reads only managed settings. Every launch
+proof must still report no plugins, and `TestLiveCordonedClaudeSeverance`
+checks a new CLI build before you pin it (Cordoned Launches). The same value
 empties the CLI's commit and PR attribution
 (`"attribution":{"commit":"","pr":""}`): the CLI's default attribution tells
 the writer to add a `Co-Authored-By` trailer, which commit plans refuse
 (#3028).
 
 Off a specification run's stage the launch also asks the CLI for its usage
-answer after the turn (#2543). The root shell installs a small
-Node driver, `usage_driver.cjs`, in a root-owned, world-readable directory
-outside the workspace and the launch directory, and starts it under the same
-privilege drop in front of the CLI, which now takes `--input-format
-stream-json` and `CLAUDE_CODE_OAUTH_SCOPES='user:inference user:profile'`
-beside the unchanged token. The driver sends the prompt bytes as one user
-message, sends one `get_usage` after the turn's result, closes the CLI's stdin
-on the answer or after 15 seconds, and exits with the CLI's status; the CLI's
-stdout is the transcript, unchanged. The stage pipeline reads the answer from
-the transcript into the stage result's `claude_usage`, nil whenever any part
-of it is in doubt, and nothing about the stage's outcome depends on it.
-On a specification run's stage the command runs no driver. On every stage the
-launch declares one more reserved evidence source, the review guide at
-`.freeside-evidence/review-guide.json` (#2750). Conformance launches use
-`file_v8` too.
+answer after the turn (#2543). The CLI runs with
+`CLAUDE_CODE_OAUTH_SCOPES='user:inference user:profile'` beside the unchanged
+token. When the turn ends with no message waiting, the supervisor sends one
+`get_usage` and closes the CLI's stdin on the answer, on the CLI's exit, or
+after 15 seconds. The answer reaches the daemon in the transcript, unchanged.
+The stage pipeline reads it from there into the stage result's `claude_usage`,
+nil whenever any part of it is in doubt, and nothing about the stage's outcome
+depends on it. A specification run's stage sends no `get_usage`. Every stage
+also declares the review guide at `.freeside-evidence/review-guide.json` as a
+reserved evidence source (#2750). Conformance launches use `file_v8` too.
 
-Recovery rebuilds a running launch's command from its intent, and Ward refuses
-a rebuilt spec whose digest differs, so a changed launch command is a new
-`PromptDelivery` member, never a change to what `file_v8` builds. An intent
-file with no delivery, or one the daemon no longer launches, fails to decode,
-and restart recovery reports it as an intent it could not read (#3327).
-
-The optional `TestPinnedClaudePromptStdinLive` probe uses a cached, pinned
-Claude image, about 68 KiB of synthetic text, and a mock
-API on loopback inside a network-disabled container. It checks that the exact
-text reaches a user-message block after privilege drop, and that the dropped
-user cannot independently open the protected file. It uses no real provider
-credential. Set `FREESIDE_PROMPT_STDIN_LIVE=1` and `FREESIDE_PROMPT_IMAGE` to
-the digest-pinned image, then run:
-
-```sh
-go test ./internal/exec/claude -run '^TestPinnedClaudePromptStdinLive$' -count=1 -v
-```
-
-The probe creates one fresh container and verifies ownership before cleanup.
-
-`TestPinnedClaudeUsageDriverLive` runs the agent line new launches select,
-driver included, the same way and with the same image variable, with
-`FREESIDE_USAGE_DRIVER_LIVE=1` in place of `FREESIDE_PROMPT_STDIN_LIVE=1`. It
-checks the image's CLI is the pinned build, that the turn makes exactly one
-`POST /v1/messages` with the prompt as one exact user text block, that the
-`get_usage` request is answered, and that the driver exits 0 well before its
-answer timeout. It reports the routes the CLI tried besides inference:
-
-```sh
-go test ./internal/exec/claude -run '^TestPinnedClaudeUsageDriverLive$' -count=1 -v
-```
-
-`TestPinnedClaudeInitSeveranceLive` runs the agent line new launches select,
-for a specification and a non-specification stage, the same way and under
-the same variables, with `FREESIDE_INIT_SEVERANCE_LIVE=1`. It passes the
-launch's transcript to the conformance judge and fails unless the judge
-reports context severance: `plugins: []` and `mcp_servers: []` on the init
-event. The image's own managed settings seat `cc-plugin-sec-default` without
-a login, so this credential-free run loads the plugin that broke severance
-on 2.1.319 unless the image disables it (#2922). Run it after any change to
-the image's managed settings or CLI pin:
-
-```sh
-go test ./internal/exec/claude -run '^TestPinnedClaudeInitSeveranceLive$' -count=1 -v
-```
-
-`TestPinnedClaudeInputReadLive` runs the same lines, implementation
-and specification, with `FREESIDE_INPUT_READ_LIVE=1`. It places a synthetic
-PNG root-owned and read-only under Ward's input directory,
-`/var/lib/freeside/inputs`, outside the working directory, and has the mock API
-ask the CLI's Read tool for it. It passes when the image returns as an image
-block with identical bytes after privilege drop, which shows operator input
-files need no new launch flag or `PromptDelivery` member:
-
-```sh
-go test ./internal/exec/claude -run '^TestPinnedClaudeInputReadLive$' -count=1 -v
-```
-
-`TestExporterInputScriptsLive` proves Ward's input seeder and observer
-scripts against the exporter image's BusyBox tools. It cross-compiles the
-ward tests and runs the input script test as root inside the image, on a
-case-sensitive filesystem. Set `FREESIDE_INPUT_SCRIPT_LIVE=1` and
-`FREESIDE_WARD_EXPORTER_IMAGE`, and rerun it when the exporter image's base
-changes:
-
-```sh
-go test ./internal/ward -run '^TestExporterInputScriptsLive$' -count=1 -v
-```
-
-The writer's live view runs `freeside-export live-read` from the pinned
-exporter image (`images.exporter`), so a warded writer's live view needs an
-exporter image built at or after #4414. An older pinned exporter image fails
-the live transcript pull closed and shows no live transcript until the
-operator rebuilds and re-pins `images.exporter`.
-
-`TestLiveClaudeWriterUsage` makes one real writer turn, the conformance launch,
-under the setup token in `CLAUDE_CODE_OAUTH_TOKEN`, enrolled into
-a disposable credential volume as `TestLiveClaudeAdapterConformance` does. It
-spends real subscription usage, so run it only with the owner's consent. It
-fails unless the transcript yields a capture with a `seven_day` window, and
-unless the credential volume's tree digest is the same before and after the
-turn, which rules out an auth-store write and a refresh:
-
-```sh
-FREESIDE_CLAUDE_USAGE_LIVE=1 \
-FREESIDE_WARD_CLAUDE_AGENT_IMAGE='<registry>/freeside-agent-claude@sha256:<digest>' \
-FREESIDE_WARD_EXPORTER_IMAGE='<registry>/freeside-exporter@sha256:<digest>' \
-go -C daemon test ./internal/exec/claude -run '^TestLiveClaudeWriterUsage$' -count=1 -v
-```
+An intent file with no delivery, or one the daemon no longer launches, fails to
+decode, and restart recovery reports it as an intent it could not read (#3327).
 
 - **Toolchain:** Go (single static binary, supervised by launchd/systemd, dedicated user). Module `github.com/freeside-ai/freeside/daemon`, pinned in `go.mod`; build/test/run commands are in `AGENTS.md`.
 - **Scope boundary:** daemon-side code only. The daemon/client contract is defined in `api/`; server-side code implementing it lives here, never hand-authored to diverge from the spec.
 - **Status:** every lane in `internal/` holds real, tested Go code, not placeholders, and the daemon builds as `freesided` (`cmd/freesided`). Per-wave implementation progress lives in the open wave tracker (`Wave N: <Name>`), resolved by the plan's [wave-tracker rule](../docs/plan.md#implementation-coordination-building-freeside-with-agents).
-
-## Claude Subscription Usage Spike
-
-`TestLiveClaudeUsage` tests Claude **2.1.220** with only a setup token. It
-runs five separate, bounded variants, each in its own containers:
-
-| Variant | Path | What it does |
-| --- | --- | --- |
-| `idle` | 1 | `get_usage` after `initialize`, adding `--input-format stream-json`; no user message |
-| `idle_profile_scope` | 1 | As `idle`, with `CLAUDE_CODE_OAUTH_SCOPES='user:inference user:profile'` and nonessential traffic allowed, so the CLI sends its own usage read; no user message |
-| `turn` | 1 | One minimal inference turn in the writer's `-p --output-format stream-json --verbose` mode |
-| `turn_seeded` | 1 | Duplex: the scope override, one user turn, then `get_usage`, which the CLI may seed from the turn's rate-limit response headers |
-| `read` | 2 | One direct `GET https://api.anthropic.com/api/oauth/usage` with the setup token as bearer, outside the CLI |
-
-The scope override is a launch change, not a credential change: the token,
-its grant and its storage are unchanged. Only `turn` and `turn_seeded` may
-infer. This is test-only evidence for #1713 and #2389; synthetic fixtures are
-not evidence of provider support.
-
-Run the offline evidence checks first, from the repository root:
-
-```sh
-go -C daemon test ./internal/ward -run '^TestClaudeUsage' -count=1
-```
-
-The live test requires macOS, Apple `container`, its running service, a
-digest-pinned Claude 2.1.220 image in `FREESIDE_WARD_CLAUDE_AGENT_IMAGE`, and
-`CLAUDE_CODE_OAUTH_TOKEN` supplied through the existing private secret-input
-convention. If the local store no longer holds the image, rebuild it with
-`scripts/build-agent-claude-image.sh --claude-version 2.1.220
---local-registry-port PORT`; Apple `container` resolves a digest reference
-only after that seeding, and the new digest is what the test then pins. This standalone ephemeral probe starts no Freeside daemon and
-uses no GitHub App publication authority. Leave supervised production and dev
-instances alone.
-
-```sh
-FREESIDE_WARD_LIVE_TEST=1 go -C daemon test ./internal/ward \
-  -run '^TestLiveClaudeUsage$' -count=1 -v
-```
-
-The test skips unless opted in; missing inputs then fail. It creates fresh
-randomly named containers and host-only networks and checks labels and creation
-dates before cleanup. A private, non-secret recovery manifest survives failed
-cleanup. Each case logs its path before creating anything, because an
-interrupted run skips cleanup. Never delete a resource whose ownership cannot
-be proved. A networkless seeder populates a named snapshot volume, then stops
-before the probe mounts it read-only. Until seeding finishes the setup token
-also sits in a host temporary file; the manifest's `host_snapshot_copy` entry
-holds its path, and reads `removed` once the test deletes that file after
-seeding. From then on the snapshot holds the only stored copy, and the post-run
-auth check reads it back from the probe container through a private pipe. An
-empty, root-owned auth file and sticky parent directories prevent the dropped
-CLI identity from changing or replacing auth storage while allowing ordinary
-config writes. The driver tests both append and unlink rejection.
-A fresh environment excludes interactive login, API keys, refresh credentials
-and alternate backends. Ordinary scratch is disposable.
-
-A test-only TLS proxy observes method/path counters before forwarding to
-the provider. It verifies upstream TLS, blocks refresh requests and blocks
-inference outside the two turn variants. In `idle_profile_scope` it also
-blocks the CLI's named nonessential routes (bootstrap, penguin mode, MCP
-registry) without failing the run. In `read` it admits only
-`api.anthropic.com:443` and only the usage route, so the second holder of the
-token can reach nothing else. The read driver sends the headers the proxy
-observed on the CLI's own read of that route (`User-Agent: claude-cli/2.1.220
-(external, sdk-cli)`, `anthropic-beta: oauth-2025-04-20`, axios's default
-`Accept`) and never refreshes. One rule classifies both that read and the
-CLI's: a 401, or a refusal naming an expired, revoked or invalid token, is
-`failed:auth`; a remaining scope refusal is `unsupported`; any other refusal
-or throttle is `failed:unreviewed`. In `idle_profile_scope` the CLI folds a
-refused read into a null answer, so that variant counts only with exactly one
-classified read: a supported read keeps the CLI's answer unless the CLI
-dropped it, a scope refusal makes it `usage_refused`, and anything else is
-`probe_failed`. The isolated CLI trusts an ephemeral test CA;
-no host trust store changes. These are measurement deviations from the writer
-launch, alongside the fixed minimal prompt and session ID. The test fails if
-its observed topology differs from the declared host-only network and mounts.
-
-Each invocation has a 60-second deadline and a 1-MiB stdout bound. Raw stdout
-stays in the probe container and is read through a private bounded pipe; stderr
-is discarded. Successful cleanup deletes the snapshot and both containers.
-Failed cleanup can retain credentials or raw captures in those private runtime
-resources; use the manifest to recover them after proving ownership.
-Only reviewed usage fields and verdict metadata enter test output. Unknown
-usage fields fail capture instead of being silently discarded. Do not upload
-temporary captures or credentials. Review sanitized
-examples before committing them. No event in one successful turn means only
-`event_not_observed`; auth, transport, timeout and parsing failures mean
-`probe_failed`, never `unsupported`. A `get_usage` answer is
-`usage_unavailable` when the CLI reports allowance unavailable,
-`usage_withheld` when it reports it available but returns null, and
-`usage_observed` when it returns windows. The test then maps each window kind
-(`five_hour`; `weekly` from `seven_day`; `model_scoped` from
-`seven_day_opus` and `seven_day_sonnet`) to `share`, `status_and_reset` or
-`unsupported` over the variants that ran, and gives no window verdict when any
-of them failed.
-
-For private schema diagnosis, `FREESIDE_WARD_USAGE_PRIVATE_CAPTURE_DIR` may
-name a new, empty, owner-only directory. It receives bounded raw captures,
-including non-usage details, and deliberately survives the run. Keep it
-private and delete it after reviewing and extracting only the allowed fields.
-It is never a fixture or upload source without that review.
-
-The pinned experiment and collector limits are recorded in
-[`devlog/2026-10-02-2245-claude-usage-spike.md`](../devlog/2026-10-02-2245-claude-usage-spike.md).
-
-## Codex Account Probe Spike
-
-`TestLiveCodexAccountProbe` measures Codex **0.147.0** `app-server` startup,
-`initialize`, and `account/read`. It uses the production `CODEX_HOME/auth.json`
-symlink into a read-only snapshot volume. A host-only network and a test TLS
-proxy block every outbound request, counting only `POST /oauth/token` as a
-refresh attempt. The auth host alone is not a refresh signal. No provider
-request is forwarded. This is evidence for #866, not doctor
-integration or a usage observation.
-
-Offline tests need `jq` on `PATH` to exercise the same sanitizer as the image:
-
-```sh
-go -C daemon test ./internal/ward -run '^TestCodexAccount' -count=1
-```
-
-The live test needs macOS, a running Apple `container` service, and a cached
-digest-pinned Codex **0.147.0** image with `jq`, named by
-`FREESIDE_WARD_CODEX_AGENT_IMAGE`. The probe rejects any other CLI version,
-and `scripts/build-agent-codex-image.sh` now builds 0.162.1, so use the image
-from `devlog/2026-10-05-1011-codex-account-probe-spike.md`, tagged
-`127.0.0.1:5066/freeside-account-866:v1`. All three cases use synthetic
-access-only stores with made-up claims and an empty refresh token. No real
-credential or host auth store is read.
-
-```sh
-FREESIDE_WARD_LIVE_TEST=1 \
-FREESIDE_WARD_CODEX_AGENT_IMAGE=127.0.0.1:5066/freeside-account-866@sha256:396ff6ddddd32b274811875180d9fea131bb06b430dce58ae43844f3080fe1ed \
-  go -C daemon test ./internal/ward -run '^TestLiveCodexAccountProbe$' -count=1 -v
-```
-
-If the runtime can't resolve that digest reference although
-`container image list` shows the image (for example `Connection refused` on
-`127.0.0.1:5066`), re-seed its name@digest lookup. `container` 1.1.0 records
-that lookup only through a registry pull; the header of
-`scripts/build-agent-codex-image.sh` explains the bug. Start the pinned
-registry helper on the image's port, push the tag, pull the digest, and
-remove the registry:
-
-```sh
-container run --detach --name freeside-account-seed \
-  --publish 127.0.0.1:5066:5000 \
-  docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
-until curl -sf http://127.0.0.1:5066/v2/ >/dev/null; do sleep 1; done
-container image push --scheme http 127.0.0.1:5066/freeside-account-866:v1
-container image pull --scheme http \
-  127.0.0.1:5066/freeside-account-866@sha256:396ff6ddddd32b274811875180d9fea131bb06b430dce58ae43844f3080fe1ed
-container delete --force freeside-account-seed
-```
-
-The `fresh` and `near_expiry` cases send `refreshToken: false` with one hour
-and two minutes of token life, respectively; the `control` uses the two-minute
-store and sends `refreshToken: true`. The complete test skips unless opted in,
-then fails for missing runtime or image inputs. A case selector can run one
-case, but the overall verdict requires all three and a proven detector.
-
-Each invocation has a 60-second deadline and a 1-MiB stdout bound. Only fixed
-field names, JSON types, the reviewed plan enum, request labels, and measurement
-flags leave the container. Unknown fields fail capture; email, account ID,
-raw RPC errors, and tokens are never logged. The test checks hashes, symlink
-preservation, and append/unlink rejection. `pass`, `fail` (unsafe or unavailable
-probe), and `probe_failed` (broken measurement) are distinct; an unproven
-refresh detector always leaves the overall result `probe_failed`.
-A control pass proves detection only. Transport errors cannot erase a refresh
-that was observed, but they always prevent a safe read pass.
-The pinned CLI routinely hangs up during the TLS handshake. On `chatgpt.com`
-the proxy labels that `handshake_closed`, which is not a transport error; on
-`auth.openai.com` it is `auth_handshake_closed` and counts, because the
-abandoned request could have been a refresh. Every other handshake error stays
-`tls_failed` and counts
-(`devlog/2026-11-03-0829-codex-account-handshake-hangups.md`). An idle close
-after the handshake, with no request sent, follows the same split:
-`connection_closed` on `chatgpt.com` doesn't count, and
-`auth_connection_closed` on `auth.openai.com` counts for the same reason
-(`devlog/2026-11-04-0928-codex-account-auth-idle-close.md`).
-
-Fresh resources have random names and ownership labels. Cleanup verifies
-labels and creation dates. A private recovery manifest survives failed
-cleanup; retained containers or volumes may contain credentials or raw
-responses. Use the manifest to prove ownership before removing them. Each case
-logs its manifest path before creating anything, because an interrupted run
-skips cleanup. Until the volume is seeded the synthetic `auth.json` also sits
-in a host temporary file; the manifest's `host_snapshot_copy` entry holds its
-path, and reads `removed` once the test deletes that file after seeding.
 
 ## Read Codex Subscription Usage
 
 On macOS the daemon uses the host Codex executable and SHA-256 pin from
 the cordon settings and the review input root. It needs an enabled Codex
 OAuth enrollment with its current private store under that root. No review
-image, running reviewer, Ward, or model turn is needed. Open Usage and
+image, running reviewer, or model turn is needed. Open Usage and
 choose Refresh. Scheduled collection uses the same reader. Installed
 daemons can read the pin and input root from instance settings even
 with execution paused or no enabled project.
@@ -616,89 +334,6 @@ digests of credentials, account IDs, and raw responses out of reports.
    Stop on any renewal attempt or store change.
 3. Restart the test installation and verify that the saved times survive
    and another idle refresh succeeds. Do not redeem credits or start a turn.
-
-## Codex Usage Spike
-
-`TestLiveCodexUsage` measures Codex **0.147.0** `app-server`
-`account/rateLimits/read` and the `account/rateLimits/updated` notification
-over the same access-only, read-only snapshot. It is evidence for #1714, not
-a collector. Unlike the account probe, its proxy forwards: exactly
-`GET /backend-api/wham/usage`, and in the turn case
-`POST /backend-api/codex/responses`, to `chatgpt.com:443` with provider TLS
-verified normally. A query string or an escaped path is not the reviewed
-route. Everything else is answered 403 by the proxy itself, nothing is ever
-forwarded to `auth.openai.com`, and only `POST /oauth/token` counts as a
-refresh attempt.
-
-Offline tests need `jq` on `PATH`:
-
-```sh
-go -C daemon test ./internal/ward -run '^TestCodexUsage' -count=1
-```
-
-The live test has the account probe's requirements and runs four cases:
-
-| Case | Credential | What It Shows |
-| --- | --- | --- |
-| `synthetic_fresh` | Made-up store, one hour of life | The read completes with no refresh attempt |
-| `synthetic_near_expiry` | Made-up store, two minutes of life | The detector control: the CLI attempts a refresh and the proxy blocks it |
-| `real_idle` | Operator's subscription | The provider answers the read; the response's fields |
-| `real_turn` | Operator's subscription | The same read, then one minimal inference turn, counting `updated` notifications |
-
-The synthetic cases never reach the provider; the proxy answers their usage
-read with a canned body. The real cases need two operator inputs and skip
-without the first:
-
-- `FREESIDE_WARD_CODEX_AUTH_STORE`: the path to a subscription `auth.json`,
-  an owner-only, singly linked regular file in an owner-only directory. The
-  test only reads it, through the production private-file checks, derives the
-  access-only snapshot with the production derivation, and compares the
-  store's hash before and after. The refresh token never leaves the test
-  process.
-- Consent to one inference turn. `real_turn` sends a single low-effort
-  one-word prompt, which draws on the subscription's allowance. Select
-  `real_idle` alone to withhold it.
-
-```sh
-FREESIDE_WARD_LIVE_TEST=1 FREESIDE_WARD_CODEX_AUTH_STORE=<path-to-auth.json> \
-  go -C daemon test ./internal/ward -run '^TestLiveCodexUsage$' -count=1 -v \
-  -timeout 20m
-```
-
-A real case launches only when the snapshot's access token has at least seven
-minutes left: the CLI's five-minute proactive refresh window, the 60-second
-invocation deadline, and 60 seconds for clock skew and launch latency. The
-gate runs before any resource exists and again immediately before the driver
-starts. A refusal starts no app-server and is reported as `deferred`; a
-missing expiry always defers. The driver reports how long after the last gate
-check its session began, and a launch slower than the 60-second allowance is
-`probe_failed`.
-
-The CLI routinely abandons connections before sending a request. On
-`chatgpt.com` that is recorded and ignored, because a lost request there
-fails the read or the turn. On `auth.openai.com` the lost request could have
-been a refresh, so it counts against the measurement.
-
-Only fixed field names, JSON types, the bucket count, the reviewed plan enum,
-request labels, and measurement flags leave the container. Unknown fields and
-unreviewed enum values fail capture; usage values, limit names, account
-identifiers, RPC error text, and tokens are never logged. Verdicts are `pass`,
-`fail` (a refresh attempt outside the control, a lost protection, or a
-provider refusal), `probe_failed` (broken or incomplete measurement),
-`event_not_observed` (the turn completed without a notification), and
-`deferred`. The overall result needs all four cases.
-
-`FREESIDE_WARD_USAGE_PRIVATE_CAPTURE_DIR` optionally names an existing, empty,
-owner-only directory that receives each case's raw app-server stream for
-diagnosis. With a real credential those files hold account identifiers and
-usage values; never commit or paste them. Resource naming, cleanup, and the
-recovery manifest follow the account probe, including the logged manifest path
-and the `host_snapshot_copy` entry for the host copy of the access-only
-snapshot. An interrupted run can leave a volume holding that snapshot.
-
-The measured behavior and the constants later collectors inherit are recorded
-in
-[`devlog/2026-10-05-1743-codex-usage-spike.md`](../devlog/2026-10-05-1743-codex-usage-spike.md).
 
 ## Control Socket and Pairing Codes
 
@@ -2199,7 +1834,7 @@ publishes. Fakes stand in for everything that would leave the machine:
 
 - **Specifier and implementer:** the fake stage driver. The implementer's
   delivery is the scenario's files, exported, imported over the base, and
-  recorded the way the ward pipeline records an execution export.
+  recorded the way the stage driver records an execution export.
 - **Reviewer:** the fake review source, which completes with no findings
   for the head it was asked about.
 - **Verification:** the project image's recipe, `/usr/bin/true`, run as a
@@ -6819,21 +6454,6 @@ The daemon proves each cordoned Claude launch with an adapter contract run
 (Cordoned Launches). Records of the retired ward suite and its warded adapter
 proof remain in the database, and no daemon adds one.
 
-The opt-in live test requires Apple `container` running, the pinned Claude
-2.1.319 agent image, the exporter image, and an existing setup token supplied
-through `CLAUDE_CODE_OAUTH_TOKEN`. It fails on missing inputs once opted in:
-
-```sh
-FREESIDE_WARD_LIVE_TEST=1 \
-FREESIDE_WARD_CLAUDE_AGENT_IMAGE='<registry>/freeside-agent-claude@sha256:<digest>' \
-FREESIDE_WARD_EXPORTER_IMAGE='<registry>/freeside-exporter@sha256:<digest>' \
-go -C daemon test ./internal/exec/claude -run '^TestLiveClaudeAdapterConformance$' -v
-```
-
-The test writes the token to a disposable credential volume, then runs one conformance launch and checks all six
-capabilities. It removes its credential volume after verifying ownership.
-The default test run skips it.
-
 `freesided doctor -db <path> -backend-configuration-digest <digest>` reports
 that configuration's config-bound conformance and workspace-handoff
 declaration plus checkpoint encryption, checkpoint currency, artifact closure,
@@ -9263,13 +8883,12 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   passes over a host another run holds, and the admitting write refuses one
   there (`store.WriteTx.RequireSimulatorFree`). The wait is the hold above,
   with the host closed under `cordoned_count_full`, 1 of 1 running.
-- **A cordoned writer gets the instruction bundle a warded one gets.**
+- **A cordoned writer gets one composed instruction bundle.**
   After seeding and before any process starts, the cordon composes it on
-  the launching host with the composer the ward also uses
-  (`runnerio.ComposeClaudeInstructions`), from the `CLAUDE.md` files in the
-  worktree it just seeded and the operator's host instruction, so the same
-  base and host instruction give the same bytes in either room. A
-  Simulator run's bundle ends with the cordon's Simulator section. The
+  the launching host with `runnerio.ComposeClaudeInstructions`, from the
+  `CLAUDE.md` files in the worktree it just seeded and the operator's host
+  instruction, so the same base and host instruction give the same bytes on
+  any host. A Simulator run's bundle ends with the cordon's Simulator section. The
   cordon writes it to `given/CLAUDE.md` in the launch's directory, beside
   `run/` and outside the worktree, and starts the CLI with
   `--append-system-prompt-file` naming it. The rules let the launch read

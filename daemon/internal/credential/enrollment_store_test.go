@@ -409,6 +409,36 @@ func TestClaudeEnrollmentBeginRefusesEnablingAnEnrolledIdentity(t *testing.T) {
 	}
 }
 
+func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, adapters := openEnrollmentStore(t)
+	revision := func() int64 {
+		t.Helper()
+		state, err := st.ServerState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Revision
+	}
+	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
+	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := revision()
+	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+		EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "claude-main-auth",
+		StoreManifestDigest: bootstrap.Binding.StoreManifestDigest, LeaseFence: lease.Fence,
+		AccountBinding: identity.AccountBinding, RecordedAt: enrollmentTestAt,
+	}, enrollmentTestAt); err != nil {
+		t.Fatal(err)
+	}
+	if got := revision(); got != before {
+		t.Errorf("revision after AppendGeneration = %d, want %d", got, before)
+	}
+}
+
 func claudeEnrollmentFixture(id domain.AuthIdentityID, account string) (domain.AuthIdentity, runnerio.EnrollmentBootstrap) {
 	enrollmentID := domain.ClientEnrollmentID(string(id) + "/claude_code")
 	return domain.AuthIdentity{

@@ -290,8 +290,8 @@ else:
     # A live-suite variable keeps the caller's HOME and skips the sandbox.
     if sandbox_calls.exists():
         sandbox_calls.unlink()
-    result, _ = run(extra=dict(FREESIDE_WARD_LIVE_TEST="1"))
-    assert result.returncode == 0 and "FREESIDE_WARD_LIVE_TEST is set" in result.stderr, result.stderr
+    result, _ = run(extra=dict(FREESIDE_PUBLISH_LIVE_TEST="1"))
+    assert result.returncode == 0 and "FREESIDE_PUBLISH_LIVE_TEST is set" in result.stderr, result.stderr
     seen = json.loads(test_env.read_text())
     assert seen["HOME"] == str(caller_home) and seen["TMPDIR"] == slot_tmp and seen["go"] == [None] * 4
     assert seen["mise"] == [None, None]

@@ -70,6 +70,11 @@ func TestCodexReviewSourceOutcomeRejectsFindingCorruption(t *testing.T) {
 	if err := outcome.VerifyCompletionEvidence(CodexReviewReading{}); err != nil {
 		t.Fatal(err)
 	}
+	finding := outcome.Result.Findings[0]
+	outcome.Result.Findings = []domain.Finding{finding, finding}
+	if err := outcome.Validate(); !errors.Is(err, domain.ErrFindingsNotCanonical) {
+		t.Fatalf("outcome repeating a finding = %v, want ErrFindingsNotCanonical", err)
+	}
 	outcome.Result.Findings = nil
 	if err := outcome.VerifyCompletionEvidence(CodexReviewReading{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 		t.Fatalf("corrupted outcome validation = %v", err)
@@ -213,6 +218,63 @@ func TestCodexReviewRetainedCollectionStaysInsideTheBoundsCollectionAdmits(t *te
 			outcome.Collection = &retained
 			if err := outcome.Validate(); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 				t.Fatalf("Validate = %v, want ErrInvalidReviewCompletionEvidence", err)
+			}
+		})
+	}
+}
+
+func TestCodexReviewTerminalFailureOverridesEmptyFindings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, events string
+		status       int
+		failure      domain.ReviewFailureClass
+	}{
+		{"empty failure message", `{"type":"turn.failed","error":{"message":""}}`, 0, domain.ReviewFailureTransient},
+		{"unfinished turn", `{"type":"turn.started"}`, 0, domain.ReviewFailureTransient},
+		{"configuration failure", `{"type":"turn.failed","error":{"message":"configuration invalid"}}`, 0, domain.ReviewFailureConfiguration},
+		{"failure after completion", "{\"type\":\"turn.completed\"}\n{\"type\":\"turn.failed\"}", 0, domain.ReviewFailureTransient},
+		{"recovered failure", "{\"type\":\"turn.failed\"}\n{\"type\":\"turn.completed\"}", 0, ""},
+		{"recovered tool error", "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"exit_code\":128}}\n{\"type\":\"turn.completed\"}", 0, ""},
+		{"clean completion", `{"type":"turn.completed"}`, 0, ""},
+		{"nonzero beats completion", `{"type":"turn.completed"}`, 1, domain.ReviewFailureTransient},
+		{"workspace preflight failure", "fatal: cannot change to bound workspace: Permission denied\n", CodexReviewAccessFailureExitStatus, domain.ReviewFailureConfiguration},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := newFixedReviewSource()
+			req := exec.ReviewRequest{
+				Admission: testReviewAdmission("run-terminal"), RunID: "run-terminal",
+				BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40), Instructions: testReviewInstructionBinding(),
+			}
+			collection := CodexReviewCollection{
+				ExitStatus: tc.status, Result: []byte(`{"findings":[]}`), Events: []byte(tc.events),
+				ConfigurationDigest: source.configurationDigest,
+			}
+			outcome := source.normalizeCollection("review-terminal", req, collection)
+			if outcome.FailureClass != tc.failure || (outcome.Result == nil) != (tc.failure != "") {
+				t.Fatalf("failure=%q result present=%t", outcome.FailureClass, outcome.Result != nil)
+			}
+			if outcome.Result != nil && len(outcome.Result.Findings) != 0 {
+				t.Fatal("clean result invented findings")
+			}
+			body, err := json.Marshal(outcome)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var restored CodexReviewSourceOutcome
+			if err := json.Unmarshal(body, &restored); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(restored.Validate(), restored.VerifyCompletionEvidence(CodexReviewReading{})); err != nil {
+				t.Fatal(err)
+			}
+			if restored.Collection == nil || !bytes.Equal(restored.Collection.Events, collection.Events) ||
+				!bytes.Equal(restored.Collection.Result, collection.Result) || restored.Collection.ExitStatus != tc.status {
+				t.Fatal("persistence lost the authenticated completion bytes")
+			}
+			restored.Collection.Events = append(restored.Collection.Events, '\n')
+			if err := restored.VerifyCompletionEvidence(CodexReviewReading{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
+				t.Fatalf("changed failure/success bytes accepted: %v", err)
 			}
 		})
 	}

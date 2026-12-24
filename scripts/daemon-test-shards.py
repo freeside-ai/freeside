@@ -65,12 +65,6 @@ DARWIN_SELECTION = [
     {"package": "internal/runnerio", "families": [
         "TestComposeClaudeInstructionsUsesRootedPaths"],
      "reason": "filesystem (runtime.GOOS path branches)"},
-    {"package": "internal/ward", "families": [
-        "TestConnectProxyRegistryRequiresPublicAddresses", "TestPublicUnicast",
-        "TestConnectProxyClientSubnetAdmission",
-        "TestPromptScriptsHandleFreshVolumeAndRejectUnexpectedContents",
-        "TestStageSeedSourceUsesRootedPaths"],
-     "reason": "network (egress.go bind rules), filesystem (runtime.GOOS path branches)"},
     {"package": "internal/exec/claude", "families": [
         "TestRuntimeDependencyCleanupDoesNotFollowReplacementSymlink"],
      "reason": "filesystem: the non-Linux mv branch"},
@@ -84,7 +78,7 @@ DARWIN_PARALLEL = 16
 
 # The rest shard's heaviest packages, heaviest first, by their walls in the
 # rest shard of PR run 42279424310 (156.9, 120.1, 93.8, 63.4, 62.7, 27.5,
-# 20.8, and 19.6 s). `go test -p` starts packages in argument order, so
+# and 20.8 s). `go test -p` starts packages in argument order, so
 # passing these first keeps a long package from waiting for a slot behind
 # short ones. The list only orders the command's arguments; it selects
 # nothing, and an entry missing from the package list is skipped because it
@@ -97,7 +91,6 @@ REST_PACKAGE_ORDER = [
     "internal/signet",
     "internal/observe",
     "cmd/freeside-signet-dev",
-    "internal/ward",
 ]
 
 

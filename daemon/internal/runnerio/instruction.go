@@ -45,21 +45,6 @@ type HandoffJournalInstructions struct {
 	BundleDigest             string `json:"bundle_digest"`
 }
 
-func (i HandoffJournalInstructions) Validate() error {
-	if i.CompositionVersion != InstructionCompositionVersion {
-		return errors.New("handoff journal instruction composition version is invalid")
-	}
-	if i.HostDigest != InstructionSourceAbsent &&
-		!SHA256HexPattern.MatchString(i.HostDigest) {
-		return errors.New("handoff journal host-instruction digest is invalid")
-	}
-	if !SHA256HexPattern.MatchString(i.RepositoryManifestDigest) ||
-		!SHA256HexPattern.MatchString(i.BundleDigest) {
-		return errors.New("handoff journal instruction bundle digest is invalid")
-	}
-	return nil
-}
-
 func ValidateClaudeHostInstructions(host VendorInstructions) error {
 	if host.Vendor != domain.AgentVendorClaude {
 		return fmt.Errorf("%w: vendor instructions are for %q, not %q",

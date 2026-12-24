@@ -26,8 +26,6 @@ type AuthStoreLeaser interface {
 	Acquire(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 		now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
 	Get(ctx context.Context, id domain.AuthIdentityID) (domain.AuthStoreMutationLease, error)
-	Renew(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
-		fence int64, now, expiresAt time.Time) (domain.AuthStoreMutationLease, error)
 	Release(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 		fence int64, releasedAt time.Time) error
 }

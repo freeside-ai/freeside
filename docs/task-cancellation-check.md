@@ -100,7 +100,7 @@ before sharing it; private runtime files are not public PR attachments.
 From the repository root:
 
 ```sh
-go -C daemon test ./internal/engine ./internal/exec/stage ./internal/ward ./internal/publish ./internal/integration -run 'TestTaskCancellation|TestCancel'
+go -C daemon test ./internal/engine ./internal/exec/stage ./internal/publish ./internal/integration -run 'TestTaskCancellation|TestCancel'
 bash scripts/check.sh daemon
 bash scripts/check.sh docs
 ```

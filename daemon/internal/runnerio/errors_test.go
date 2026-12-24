@@ -96,3 +96,17 @@ func TestFailwTextMatchesFailf(t *testing.T) {
 		t.Errorf("failw Reason = %q, want %q", cf.Reason, "write journal: disk full")
 	}
 }
+
+func TestContentEvidenceIsReachableThroughAWrappedFailure(t *testing.T) {
+	t.Parallel()
+	for _, evidence := range []bool{true, false} {
+		err := fmt.Errorf("recover: %w", &ConformanceFailure{
+			Backend: BackendName, Check: CheckExportVerification, Reason: "digest mismatch",
+			ContentEvidence: evidence,
+		})
+		if !errors.Is(err, ErrConformance) || errors.Is(err, ErrContentEvidence) != evidence {
+			t.Errorf("content evidence %t: conformance %t, content evidence %t", evidence,
+				errors.Is(err, ErrConformance), errors.Is(err, ErrContentEvidence))
+		}
+	}
+}

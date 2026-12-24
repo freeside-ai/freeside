@@ -2,7 +2,6 @@ package runnerio
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 
@@ -10,8 +9,6 @@ import (
 )
 
 const InputFilesTarget = "/var/lib/freeside/inputs"
-
-var ErrInputBlobMismatch = errors.New("ward input bytes do not match the admitted manifest")
 
 type InputFile struct {
 	Name      domain.TaskAttachmentName

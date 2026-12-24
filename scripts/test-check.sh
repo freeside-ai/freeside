@@ -1224,7 +1224,7 @@ assert_rc 0
 [[ $(cat "$TMP/home.mise") == $'unset\nunset' ]] ||
   report_failure "a run without a slot got mise directories $(cat "$TMP/home.mise")"
 RUN=$TMP/home PATH=$decoy_path HOME=$TMP/caller-home DAEMON_TEST_MAX_RUNS=1 \
-  FREESIDE_WARD_LIVE_TEST=1 DAEMON_TEST_STATE_DIR=$TMP/home-live run_check daemon test
+  FREESIDE_PUBLISH_LIVE_TEST=1 DAEMON_TEST_STATE_DIR=$TMP/home-live run_check daemon test
 assert_rc 0
 [[ $(cat "$TMP/home.home") == "$TMP/caller-home" ]] ||
   report_failure "HOME under a live variable was $(cat "$TMP/home.home")"
@@ -1233,7 +1233,7 @@ assert_rc 0
 [[ $(cat "$TMP/home.mise") == $'unset\nunset' ]] ||
   report_failure "a live run got mise directories $(cat "$TMP/home.mise")"
 RUN=$TMP/home PATH=$decoy_path HOME=$TMP/caller-home DAEMON_TEST_MAX_RUNS=1 \
-  FREESIDE_WARD_LIVE_TEST='' DAEMON_TEST_STATE_DIR=$TMP/home-live run_check daemon test
+  FREESIDE_PUBLISH_LIVE_TEST='' DAEMON_TEST_STATE_DIR=$TMP/home-live run_check daemon test
 assert_rc 0
 [[ $(cat "$TMP/home.home") == "$TMP/home-live/slots/1.home.noindex" ]] ||
   report_failure "an empty live variable kept HOME $(cat "$TMP/home.home")"
