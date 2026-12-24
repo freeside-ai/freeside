@@ -629,6 +629,7 @@ type ClaudeComposition struct {
 	fetchTip                   func(ctx context.Context, repo, branch, tipSHA, dir string) (int64, error)
 	observePull                pullObserver
 	observeIssue               issueObserver
+	observeRepositoryID        repositoryIDObserver
 	mergeBase                  func(ctx context.Context, repo, baseRef, head string) (string, error)
 	handBackLabels             publish.HandBackLabelLookup
 	observeLabelIssues         labelIssueObserver
@@ -1028,7 +1029,8 @@ func composeClaudeDriver(
 		observeIssue: func(obsCtx context.Context, repo string, number int) (publish.IssueObservation, error) {
 			return reconciler.ReconcileIssue(obsCtx, repo, number)
 		},
-		mergeBase: reconciler.MergeBase, handBackLabels: handBackLabelLookup(projectAuthoritySource(cfg)),
+		observeRepositoryID: reconciler.RepositoryID,
+		mergeBase:           reconciler.MergeBase, handBackLabels: handBackLabelLookup(projectAuthoritySource(cfg)),
 		observeLabelIssues: func(obsCtx context.Context, repo, label string) (publish.LabelIssuesObservation, error) {
 			return reconciler.ReconcileLabelIssues(obsCtx, repo, label)
 		},

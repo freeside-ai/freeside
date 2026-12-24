@@ -82,6 +82,10 @@ var holdClasses = []holdClass{
 		reason: domain.HoldCordonedLaunchCap, clearsOnStart: true,
 	},
 	{
+		sentinel: domain.ErrPrerequisitesUnmerged, action: holdActionInvocation,
+		reason: domain.HoldPrerequisitesUnmerged, clearsOnStart: true,
+	},
+	{
 		sentinel: ErrQuotaWindowExhausted, action: holdActionInvocation,
 		reason: domain.HoldQuotaWindowExhausted, clearsOnStart: true,
 	},

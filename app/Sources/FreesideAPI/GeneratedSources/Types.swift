@@ -7254,7 +7254,56 @@ public enum Components {
             case machine_capacity = "machine_capacity"
             case update_drain = "update_drain"
             case cordoned_launch_cap = "cordoned_launch_cap"
+            case prerequisites_unmerged = "prerequisites_unmerged"
             case unknown = "unknown"
+        }
+        /// The typed fact beside a prerequisites_unmerged hold, mirrored from domain.PrerequisiteHold (plan §5.18): the issues the task still waits for. A cleared issue leaves the list, and the task launches by itself when none is left.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/PrerequisiteHold`.
+        public struct PrerequisiteHold: Codable, Hashable, Sendable {
+            /// Each unmerged issue, once each, in ascending number order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PrerequisiteHold/issues`.
+            public var issues: [Components.Schemas.UnmergedPrerequisite]
+            /// Creates a new `PrerequisiteHold`.
+            ///
+            /// - Parameters:
+            ///   - issues: Each unmerged issue, once each, in ascending number order.
+            public init(issues: [Components.Schemas.UnmergedPrerequisite]) {
+                self.issues = issues
+            }
+            public enum CodingKeys: String, CodingKey {
+                case issues
+            }
+        }
+        /// One issue, in the task's own repository, that a held task waits for.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UnmergedPrerequisite`.
+        public struct UnmergedPrerequisite: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UnmergedPrerequisite/issue_number`.
+            public var issue_number: Swift.Int
+            /// True when GitHub last showed the issue closed with no merged pull request or commit closing it. The task then can't start by itself unless the issue is reopened and merged; the operator can stop it and submit it again without that issue.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/UnmergedPrerequisite/closed_unmerged`.
+            public var closed_unmerged: Swift.Bool
+            /// Creates a new `UnmergedPrerequisite`.
+            ///
+            /// - Parameters:
+            ///   - issue_number:
+            ///   - closed_unmerged: True when GitHub last showed the issue closed with no merged pull request or commit closing it. The task then can't start by itself unless the issue is reopened and merged; the operator can stop it and submit it again without that issue.
+            public init(
+                issue_number: Swift.Int,
+                closed_unmerged: Swift.Bool
+            ) {
+                self.issue_number = issue_number
+                self.closed_unmerged = closed_unmerged
+            }
+            public enum CodingKeys: String, CodingKey {
+                case issue_number
+                case closed_unmerged
+            }
         }
         /// The typed fact beside a quota_window_exhausted hold, mirrored from domain.QuotaWindowHold: the pool and window a provider refused on and the mark that keeps the parked attempt waiting until its reset, and the agents the operator may move the task to instead.
         ///
@@ -8094,6 +8143,32 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunHold/cordoned_launch`.
             public var cordoned_launch: Components.Schemas.RunHold.cordoned_launchPayload?
+            /// The issues a prerequisites_unmerged hold waits for; present exactly beside that reason and null beside every other.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunHold/prerequisites`.
+            public struct prerequisitesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RunHold/prerequisites/value1`.
+                public var value1: Components.Schemas.PrerequisiteHold
+                /// Creates a new `prerequisitesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                public init(value1: Components.Schemas.PrerequisiteHold) {
+                    self.value1 = value1
+                }
+                public init(from decoder: any Swift.Decoder) throws {
+                    self.value1 = try .init(from: decoder)
+                }
+                public func encode(to encoder: any Swift.Encoder) throws {
+                    try self.value1.encode(to: encoder)
+                }
+            }
+            /// The issues a prerequisites_unmerged hold waits for; present exactly beside that reason and null beside every other.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunHold/prerequisites`.
+            public var prerequisites: Components.Schemas.RunHold.prerequisitesPayload?
             /// - Remark: Generated from `#/components/schemas/RunHold/first_observed_at`.
             public var first_observed_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/RunHold/last_observed_at`.
@@ -8109,6 +8184,7 @@ public enum Components {
             ///   - quota_window: The refused window a quota_window_exhausted hold waits on; present exactly beside that reason and null beside every other.
             ///   - machine_capacity: The memory a machine_capacity hold waits on; present exactly beside that reason and null beside every other.
             ///   - cordoned_launch: The hosts a cordoned_launch_cap hold waits on; null beside every other reason, and on a cordoned_launch_cap hold recorded before the fact existed.
+            ///   - prerequisites: The issues a prerequisites_unmerged hold waits for; present exactly beside that reason and null beside every other.
             ///   - first_observed_at:
             ///   - last_observed_at:
             public init(
@@ -8120,6 +8196,7 @@ public enum Components {
                 quota_window: Components.Schemas.RunHold.quota_windowPayload? = nil,
                 machine_capacity: Components.Schemas.RunHold.machine_capacityPayload? = nil,
                 cordoned_launch: Components.Schemas.RunHold.cordoned_launchPayload? = nil,
+                prerequisites: Components.Schemas.RunHold.prerequisitesPayload? = nil,
                 first_observed_at: Foundation.Date,
                 last_observed_at: Foundation.Date
             ) {
@@ -8131,6 +8208,7 @@ public enum Components {
                 self.quota_window = quota_window
                 self.machine_capacity = machine_capacity
                 self.cordoned_launch = cordoned_launch
+                self.prerequisites = prerequisites
                 self.first_observed_at = first_observed_at
                 self.last_observed_at = last_observed_at
             }
@@ -8143,6 +8221,7 @@ public enum Components {
                 case quota_window
                 case machine_capacity
                 case cordoned_launch
+                case prerequisites
                 case first_observed_at
                 case last_observed_at
             }
@@ -12299,7 +12378,7 @@ public enum Components {
                 ])
             }
         }
-        /// The payload of a submit_task command (plan §5.11): the project to submit into, the source text of the task, and an optional operator name. It binds to no attention item and to no other entity, so it carries no expected_entity_version and no expected_bindings. The command_id identifies one deliberate submission. Distinct command IDs create distinct tasks, specification runs and campaigns even with identical inputs. Manual Retry reuses the saved exact command and returns its original result and revision. New records reject changed device, project, source, submitted optional name, task lines, or attachments under the same ID; equivalent JSON formatting and a different order of the same task lines are allowed, but attachment order is part of the submission, so a reordered list is rejected. Historical records preserve their original name-insensitive replay checks. By default source content is provenance, never a duplicate-work key; refuse_unfinished_duplicate is the one exception.
+        /// The payload of a submit_task command (plan §5.11): the project to submit into, the source text of the task, and an optional operator name. It binds to no attention item and to no other entity, so it carries no expected_entity_version and no expected_bindings. The command_id identifies one deliberate submission. Distinct command IDs create distinct tasks, specification runs and campaigns even with identical inputs. Manual Retry reuses the saved exact command and returns its original result and revision. New records reject changed device, project, source, submitted optional name, task lines, attachments, or depends_on_issues under the same ID; equivalent JSON formatting and a different order of the same task lines are allowed, but attachment order is part of the submission, so a reordered list is rejected. Historical records preserve their original name-insensitive replay checks. By default source content is provenance, never a duplicate-work key; refuse_unfinished_duplicate is the one exception.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/SubmitTaskPayload`.
@@ -12338,6 +12417,11 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SubmitTaskPayload/refuse_unfinished_duplicate`.
             public var refuse_unfinished_duplicate: Swift.Bool?
+            /// Optional issue numbers, in the project's own repository, that must merge before the task starts. The daemon accepts the task at once and holds it under prerequisites_unmerged, with nothing launched and no issue text read, until each issue is merged: a Freeside task for it completed by a merge, or GitHub shows it closed by a merged pull request or commit. An empty list, a number below 1, a repeated number, the task's own issue, or a project with no bound repository is rejected with 400 and nothing is written. The list is part of the command's identity whatever its order: the same command_id with an issue added or removed is rejected with 400. Absent, the command behaves as if the field did not exist.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SubmitTaskPayload/depends_on_issues`.
+            public var depends_on_issues: [Swift.Int]?
             /// Creates a new `SubmitTaskPayload`.
             ///
             /// - Parameters:
@@ -12348,6 +12432,7 @@ public enum Components {
             ///   - task_lines: Optional per-role choices for the new task; at most one line per role. A role with no line takes its agent from the lineup. An empty list, a repeated role, or a malformed or unserved selection (TaskLineInput) is rejected with 400 and nothing is written. The lines are recorded when the command creates the task, and admission holds each role to its line.
             ///   - attachments: Optional files for the new task, in the order the operator gave them; upload each first through PUT /attachments/{digest}. The list is part of the command's identity: the same command_id with an entry changed, added, removed, or reordered is rejected with 400, and a historical record without a request digest rejects a retry that carries attachments. An absent field behaves as before the field existed. An empty list, a digest that is not stored, a name that breaks a rule or repeats, a malformed claim, or a breach of any size or count limit (TaskAttachment) is rejected with 400 and nothing is written. The daemon records each attachment with the media type it determines from the bytes and the stored size.
             ///   - refuse_unfinished_duplicate: When true, the daemon refuses the command with 409 (UnfinishedDuplicateRejection) if an unfinished task in the same project already holds the same source: byte-for-byte the same text, whichever way that task was submitted. A task is unfinished until it is finished, stopped, or abandoned. A refusal creates no task, run, campaign, or command record and saves no command result, so the same command_id may be sent again later. A command_id the daemon already accepted returns its original result before this check runs. The flag is part of the command's identity: the same command_id with the flag changed is rejected with 400. Absent or false, the command behaves as if the field did not exist.
+            ///   - depends_on_issues: Optional issue numbers, in the project's own repository, that must merge before the task starts. The daemon accepts the task at once and holds it under prerequisites_unmerged, with nothing launched and no issue text read, until each issue is merged: a Freeside task for it completed by a merge, or GitHub shows it closed by a merged pull request or commit. An empty list, a number below 1, a repeated number, the task's own issue, or a project with no bound repository is rejected with 400 and nothing is written. The list is part of the command's identity whatever its order: the same command_id with an issue added or removed is rejected with 400. Absent, the command behaves as if the field did not exist.
             public init(
                 kind: Components.Schemas.SubmitTaskPayload.kindPayload,
                 project_id: Swift.String,
@@ -12355,7 +12440,8 @@ public enum Components {
                 name: Swift.String? = nil,
                 task_lines: [Components.Schemas.TaskLineInput]? = nil,
                 attachments: [Components.Schemas.TaskAttachmentInput]? = nil,
-                refuse_unfinished_duplicate: Swift.Bool? = nil
+                refuse_unfinished_duplicate: Swift.Bool? = nil,
+                depends_on_issues: [Swift.Int]? = nil
             ) {
                 self.kind = kind
                 self.project_id = project_id
@@ -12364,6 +12450,7 @@ public enum Components {
                 self.task_lines = task_lines
                 self.attachments = attachments
                 self.refuse_unfinished_duplicate = refuse_unfinished_duplicate
+                self.depends_on_issues = depends_on_issues
             }
             public enum CodingKeys: String, CodingKey {
                 case kind
@@ -12373,6 +12460,7 @@ public enum Components {
                 case task_lines
                 case attachments
                 case refuse_unfinished_duplicate
+                case depends_on_issues
             }
             public init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -12404,6 +12492,10 @@ public enum Components {
                     Swift.Bool.self,
                     forKey: .refuse_unfinished_duplicate
                 )
+                self.depends_on_issues = try container.decodeIfPresent(
+                    [Swift.Int].self,
+                    forKey: .depends_on_issues
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "kind",
                     "project_id",
@@ -12411,7 +12503,8 @@ public enum Components {
                     "name",
                     "task_lines",
                     "attachments",
-                    "refuse_unfinished_duplicate"
+                    "refuse_unfinished_duplicate",
+                    "depends_on_issues"
                 ])
             }
         }

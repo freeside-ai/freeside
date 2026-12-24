@@ -389,7 +389,7 @@ struct RunTimelineView: View {
     }
 
     static func holdSentence(_ hold: Components.Schemas.RunHold, run: Components.Schemas.Run) -> String {
-        "\(run.lifecycle == .finished ? "Recorded hold" : "Hold"): \(RunDisplay.label(hold.reason))"
+        "\(run.lifecycle == .finished ? "Recorded hold" : "Hold"): \(RunDisplay.label(hold))"
     }
 
     private func milestoneRows(_ timeline: Components.Schemas.RunTimeline) -> [TimelineRail.Row] {

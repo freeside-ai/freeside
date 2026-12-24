@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -57,6 +58,19 @@ const (
 		FROM work_unit_completions WHERE unit_id = ?`
 	listWorkUnitCompletionsSQL = `SELECT unit_id, body
 		FROM work_unit_completions ORDER BY recorded_at, unit_id`
+	completedUnitsForIssueSQL = `SELECT c.unit_id
+		FROM work_unit_completions c
+		JOIN work_unit_pr_bindings b ON b.unit_id = c.unit_id
+		JOIN work_unit_declarations d ON d.unit_id = c.unit_id
+		JOIN runs r ON r.id = d.run_id
+		LEFT JOIN tasks t ON t.id = r.task_id
+		WHERE b.repository_id = ?1 AND (
+			json_extract(d.body, '$.bound_issue') = ?2
+			OR (json_extract(t.body, '$.source.issue_subject.repository_id') = ?1
+				AND json_extract(t.body, '$.source.issue_subject.issue_number') = ?2)
+			OR (json_extract(t.body, '$.submitted_issue.repository_id') = ?1
+				AND json_extract(t.body, '$.submitted_issue.issue_number') = ?2))
+		ORDER BY c.unit_id`
 	insertWorkUnitRebaseProofSQL = `INSERT INTO work_unit_rebase_proofs
 		(unit_id, proven_head_sha, body, recorded_at)
 		VALUES (?, ?, ?, ?)
@@ -251,6 +265,12 @@ func (tx *ReadTx) ListPullMergeFacts(ctx context.Context, repositoryID int64, pr
 }
 
 func (tx *InternalTx) AppendIssueStateFact(ctx context.Context, f domain.IssueStateFact) (bool, error) {
+	return tx.RefreshIssueStateFact(ctx, f, time.Time{})
+}
+
+func (tx *InternalTx) RefreshIssueStateFact(
+	ctx context.Context, f domain.IssueStateFact, notBefore time.Time,
+) (bool, error) {
 	body, err := encode(f)
 	if err != nil {
 		return false, fmt.Errorf("append issue state fact: %w", err)
@@ -261,7 +281,7 @@ func (tx *InternalTx) AppendIssueStateFact(ctx context.Context, f domain.IssueSt
 	case err != nil:
 		return false, fmt.Errorf("append issue state fact %s#%d: %w", f.Repo, f.IssueNumber, err)
 	default:
-		if !f.MaterialChangeFrom(latest) {
+		if !f.MaterialChangeFrom(latest) && !latest.ObservedAt.Before(notBefore) {
 			return false, nil
 		}
 	}
@@ -461,6 +481,66 @@ func (tx *ReadTx) completionSupported(ctx context.Context, c domain.WorkUnitComp
 		}
 	}
 	return false, nil
+}
+
+func (tx *ReadTx) UnmergedPrerequisites(
+	ctx context.Context, repositoryID int64, issues []int, observedSince time.Time,
+) ([]domain.UnmergedPrerequisite, error) {
+	var unmerged []domain.UnmergedPrerequisite
+	for _, number := range issues {
+		fact, err := tx.LatestIssueStateFact(ctx, repositoryID, number)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("unmerged prerequisites: %w", err)
+		}
+		closed := err == nil && fact.State == domain.IssueClosed && !fact.ObservedAt.Before(observedSince)
+		if closed && fact.ClosedByCommitSHA != "" {
+			continue
+		}
+		merged, err := tx.issueWorkUnitMerged(ctx, repositoryID, number)
+		if err != nil {
+			return nil, fmt.Errorf("unmerged prerequisites %d#%d: %w", repositoryID, number, err)
+		}
+		if !merged {
+			unmerged = append(unmerged, domain.UnmergedPrerequisite{IssueNumber: number, ClosedUnmerged: closed})
+		}
+	}
+	return unmerged, nil
+}
+
+func (tx *ReadTx) issueWorkUnitMerged(ctx context.Context, repositoryID int64, issueNumber int) (bool, error) {
+	units, err := tx.completedUnitsForIssue(ctx, repositoryID, issueNumber)
+	if err != nil {
+		return false, err
+	}
+	for _, unit := range units {
+		_, err := tx.GetWorkUnitCompletion(ctx, unit)
+		if err == nil {
+			return true, nil
+		}
+		if !IsRowVerdict(err) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+func (tx *ReadTx) completedUnitsForIssue(
+	ctx context.Context, repositoryID int64, issueNumber int,
+) ([]domain.WorkUnitID, error) {
+	rows, err := tx.tx.QueryContext(ctx, completedUnitsForIssueSQL, repositoryID, issueNumber)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var units []domain.WorkUnitID
+	for rows.Next() {
+		var unit domain.WorkUnitID
+		if err := rows.Scan(&unit); err != nil {
+			return nil, err
+		}
+		units = append(units, unit)
+	}
+	return units, rows.Err()
 }
 
 func (tx *InternalTx) RecordWorkUnitRebaseProof(ctx context.Context, p domain.WorkUnitRebaseProof) error {

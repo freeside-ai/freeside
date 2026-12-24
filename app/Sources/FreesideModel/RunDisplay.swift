@@ -545,8 +545,39 @@ package enum RunDisplay {
         case .machine_capacity: "Waiting for machine capacity"
         case .update_drain: "Waiting for an update"
         case .cordoned_launch_cap: "Waiting for cordoned launch capacity"
+        case .prerequisites_unmerged: "Waiting for other issues to merge"
         case .unknown: "Held for a reason this app doesn't recognize"
         }
+    }
+
+    package static func label(_ hold: Components.Schemas.RunHold) -> String {
+        guard let issues = prerequisites(hold), !issues.isEmpty else { return label(hold.reason) }
+        return "Waiting for \(issueList(issues)) to merge"
+    }
+
+    private static func prerequisites(
+        _ hold: Components.Schemas.RunHold
+    ) -> [Components.Schemas.UnmergedPrerequisite]? {
+        hold.reason == .prerequisites_unmerged ? hold.prerequisites?.value1.issues : nil
+    }
+
+    private static func issueList(_ issues: [Components.Schemas.UnmergedPrerequisite]) -> String {
+        issues.map { "#\($0.issue_number)" }
+            .formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+    }
+
+    private static func closedUnmerged(_ hold: Components.Schemas.RunHold) -> String? {
+        let closed = prerequisites(hold)?.filter(\.closed_unmerged) ?? []
+        return closed.isEmpty ? nil : issueList(closed)
+    }
+
+    package static func prerequisitesGuidance(_ hold: Components.Schemas.RunHold?) -> String {
+        guard let closed = hold.flatMap(closedUnmerged) else {
+            let issues = hold.flatMap(prerequisites).map(issueList) ?? "the issues it waits for"
+            return "This task starts by itself once \(issues) merge; no action is needed for this wait."
+        }
+        return "\(closed) closed without a merge, so this task won't start by itself. "
+            + "To run it anyway, stop it and submit it again without \(closed)."
     }
 
     package static func holdFact(
@@ -576,6 +607,8 @@ package enum RunDisplay {
                     ? "\(launch.ahead) older \(launch.ahead == 1 ? "launch" : "launches") ahead" : nil,
             ].compactMap(\.self)
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        case .prerequisites_unmerged:
+            return closedUnmerged(hold).map { "\($0) closed without a merge" }
         default:
             return nil
         }

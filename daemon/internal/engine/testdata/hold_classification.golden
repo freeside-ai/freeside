@@ -110,6 +110,17 @@
     "refusal_hold_reason": false
   },
   {
+    "case": "an issue this task waits for has not merged",
+    "hold_reason": "prerequisites_unmerged",
+    "admission_refusal": null,
+    "invocation_dispatch_hold": true,
+    "unattended_dispatch_refusal": false,
+    "mutable_admission_policy_refusal": false,
+    "operating_gate_hold": "",
+    "cleared_on_start": true,
+    "refusal_hold_reason": false
+  },
+  {
     "case": "the refused quota window has not reset",
     "hold_reason": "quota_window_exhausted",
     "admission_refusal": null,

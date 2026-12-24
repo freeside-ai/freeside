@@ -100,6 +100,7 @@ type holdDetail struct {
 	quotaWindow     *domain.QuotaWindowHold
 	machineCapacity *domain.MachineCapacityHold
 	cordonedLaunch  *domain.CordonedLaunchHold
+	prerequisites   *domain.PrerequisiteHold
 }
 
 func holdDetailFor(err error) holdDetail {
@@ -123,6 +124,11 @@ func holdDetailFor(err error) holdDetail {
 	if errors.As(err, &cordoned) {
 		hold := cordoned.Hold
 		detail.cordonedLaunch = &hold
+	}
+	var unmerged *domain.PrerequisitesUnmergedError
+	if errors.As(err, &unmerged) {
+		hold := unmerged.Hold
+		detail.prerequisites = &hold
 	}
 	return detail
 }
@@ -204,6 +210,9 @@ func (e *Engine) observeRunHold(
 		if cordoned := detail.cordonedLaunch; cordoned != nil {
 			attrs = append(attrs, "cordoned_launch", *cordoned)
 		}
+		if prerequisites := detail.prerequisites; prerequisites != nil {
+			attrs = append(attrs, "prerequisites", *prerequisites)
+		}
 		e.logger.Info("run hold recorded", attrs...)
 	}
 	return nil
@@ -240,6 +249,11 @@ func holdPaceState(reason domain.RunHoldReason, detail holdDetail) string {
 		body, _ := json.Marshal(cordoned)
 		state += "+" + string(body)
 	}
+	if prerequisites := detail.prerequisites; prerequisites != nil {
+		for _, issue := range prerequisites.Issues {
+			state += fmt.Sprintf("+%d:%t", issue.IssueNumber, issue.ClosedUnmerged)
+		}
+	}
 	return state
 }
 
@@ -251,7 +265,8 @@ func recordRunHold(
 	hold := domain.RunHoldObservation{
 		RunID: runID, Reason: reason, Detail: detail.refusal,
 		UsagePool: detail.usagePool, QuotaWindow: detail.quotaWindow, MachineCapacity: detail.machineCapacity,
-		CordonedLaunch: detail.cordonedLaunch, FirstObservedAt: now, LastObservedAt: now,
+		CordonedLaunch: detail.cordonedLaunch, Prerequisites: detail.prerequisites,
+		FirstObservedAt: now, LastObservedAt: now,
 	}
 	if invocationID != "" {
 		hold.InvocationID = &invocationID

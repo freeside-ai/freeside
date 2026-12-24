@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -895,4 +896,75 @@ func TestEffectiveWorkUnitHeadMovesOnlyOnAProvenRowAtTheLatestReviewsHead(t *tes
 			t.Fatalf("head = %q, want the published %q", got, binding.HeadSHA)
 		}
 	})
+}
+
+func TestUnmergedPrerequisitesClearOnlyOnAMerge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openCaptureStore(t)
+	decl, binding, pull, issue := captureFixture(t)
+	decl.CompletionCriterion = domain.CompletionBoundPRMerged
+	completion, ok := domain.EvaluateWorkUnitCompletion(decl, binding, pull, nil)
+	if !ok {
+		t.Fatal("fixture did not evaluate as completed")
+	}
+	var since time.Time
+	require := func(when string, repositoryID int64, want ...domain.UnmergedPrerequisite) {
+		t.Helper()
+		if err := s.Read(ctx, func(tx *store.ReadTx) error {
+			got, err := tx.UnmergedPrerequisites(ctx, repositoryID, []int{443}, since)
+			if err == nil && !slices.Equal(got, want) {
+				t.Fatalf("%s: unmerged = %+v, want %+v", when, got, want)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe := func(state domain.IssueState, commit string, after time.Duration) {
+		t.Helper()
+		fact := issue
+		fact.State, fact.ClosedByCommitSHA, fact.ObservedAt = state, commit, issue.ObservedAt.Add(after)
+		if err := writeInternal(t, s, func(tx *store.InternalTx) error {
+			_, err := tx.AppendIssueStateFact(ctx, fact)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := domain.UnmergedPrerequisite{IssueNumber: 443}
+	closedUnmerged := domain.UnmergedPrerequisite{IssueNumber: 443, ClosedUnmerged: true}
+
+	require("never observed", issue.RepositoryID, open)
+	observe(domain.IssueClosed, "deadbeef", 0)
+	require("closed by a commit", issue.RepositoryID)
+	since = issue.ObservedAt.Add(time.Second)
+	require("closed by a commit before the submission", issue.RepositoryID, open)
+	since = time.Time{}
+	require("another repository's issue", issue.RepositoryID+1, open)
+	observe(domain.IssueOpen, "", time.Minute)
+	require("reopened", issue.RepositoryID, open)
+	observe(domain.IssueClosed, "", 2*time.Minute)
+	require("closed by hand", issue.RepositoryID, closedUnmerged)
+
+	if err := writeInternal(t, s, func(tx *store.InternalTx) error {
+		if err := tx.RecordWorkUnitDeclaration(ctx, decl); err != nil {
+			return err
+		}
+		if err := tx.RecordWorkUnitPRBinding(ctx, binding); err != nil {
+			return err
+		}
+		return tx.RecordWorkUnitCompletion(ctx, completion)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	require("a completion no merge supports", issue.RepositoryID, closedUnmerged)
+	if err := writeInternal(t, s, func(tx *store.InternalTx) error {
+		_, err := tx.AppendPullMergeFact(ctx, pull)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	require("a task's merged pull request", issue.RepositoryID)
+	require("another repository's task", issue.RepositoryID+1, open)
 }

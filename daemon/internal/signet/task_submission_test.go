@@ -234,6 +234,13 @@ func TestSubmitTaskCommandRejectsReusedCommandID(t *testing.T) {
 				RefuseUnfinishedDuplicate: true,
 			},
 		}},
+		{"prerequisites added", signet.ClientCommand{
+			CommandID: "cmd-1", DeviceID: "device-1", Kind: domain.CommandKindSubmitTask,
+			SubmitTask: signet.SubmitTaskPayload{
+				ProjectID: "project-1", Source: "Add a health endpoint.", Name: "Health endpoint",
+				DependsOnIssues: []int{12},
+			},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := service.Submit(ctx, tc.cmd); !errors.Is(err, store.ErrImmutableConflict) {
@@ -528,5 +535,42 @@ func TestSubmitTaskCommandHTTPRefusesExpectedBindingsAlone(t *testing.T) {
 	resp := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader([]byte(body)))
 	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "must not carry") {
 		t.Fatalf("submit_task with expected_bindings = %d %s, want the envelope 400", resp.Code, resp.Body.String())
+	}
+}
+
+func TestSubmitTaskCommandHTTPRejectsUnusablePrerequisites(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		issues    string
+		submitter fakeTaskSubmitter
+		wantCalls int
+	}{
+		"empty list":      {issues: `[]`},
+		"zero":            {issues: `[12,0]`},
+		"repeated number": {issues: `[15,12,15]`},
+		"own issue":       {issues: `[12]`, submitter: fakeTaskSubmitter{err: domain.ErrPrerequisiteOwnIssue}, wantCalls: 1},
+		"no repository":   {issues: `[12]`, submitter: fakeTaskSubmitter{err: domain.ErrPrerequisiteRepositoryUnbound}, wantCalls: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			submitter := tc.submitter
+			service, s := newSubmitTaskService(t, &submitter, domain.DeviceActive)
+			response := authenticatedRequest(t, signet.NewHTTPHandler(service, testAuthorizer), http.MethodPost, "/commands",
+				bytes.NewReader([]byte(`{"command_id":"cmd-1","device_id":"device-1","payload":{"kind":"submit_task","project_id":"project-1","source":"Work.","depends_on_issues":`+tc.issues+`}}`)))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body=%s, want 400", response.Code, response.Body.String())
+			}
+			if submitter.calls != tc.wantCalls {
+				t.Fatalf("submitter calls = %d, want %d", submitter.calls, tc.wantCalls)
+			}
+			if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
+				if _, err := tx.GetTaskSubmission(t.Context(), "cmd-1"); !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("refused submission record = %v, want ErrNotFound", err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -833,4 +834,63 @@ func TestSubmitTaskConcurrentFlaggedDuplicatesAcceptOne(t *testing.T) {
 	if got := taskCount(t, s); got != 1 {
 		t.Fatalf("tasks = %d, want 1", got)
 	}
+}
+
+func dependentSubmitCmd(commandID, source string, issues ...int) signet.ClientCommand {
+	command := submitCmd(commandID, "project-1", source, "")
+	command.SubmitTask.DependsOnIssues = issues
+	return command
+}
+
+func TestSubmitTaskDeclaresOrRefusesPrerequisites(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service, s, _ := newSubmitTaskHarness(t)
+	const ownIssue = "https://github.com/owner/repo/issues/7"
+
+	refuse := func(name string, command signet.ClientCommand, want error) {
+		t.Helper()
+		before := taskCount(t, s)
+		if _, err := service.Submit(ctx, command); !errors.Is(err, want) {
+			t.Fatalf("%s = %v, want %v", name, err, want)
+		}
+		if after := taskCount(t, s); after != before {
+			t.Fatalf("%s wrote a task", name)
+		}
+	}
+	refuse("a project with no bound repository", dependentSubmitCmd("cmd-unbound", "Work.", 12),
+		domain.ErrPrerequisiteRepositoryUnbound)
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RegisterProject(ctx, domain.Project{ID: "project-1", Repo: "owner/repo", RepositoryID: 1})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refuse("the task's own issue", dependentSubmitCmd("cmd-own", ownIssue, 7, 12), domain.ErrPrerequisiteOwnIssue)
+
+	accepted, err := service.Submit(ctx, dependentSubmitCmd("cmd-1", ownIssue, 15, 12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		WorkUnit domain.WorkUnitDeclarationInput `json:"work_unit"`
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		entry, err := tx.GetOutbox(ctx, string(domain.SpecificationInvocationID(accepted.Submission.SpecificationRunID, 1)))
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(entry.Payload, &request)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(request.WorkUnit.DependsOnIssues, []int{12, 15}) {
+		t.Fatalf("declared prerequisites = %v, want 12 and 15", request.WorkUnit.DependsOnIssues)
+	}
+
+	replay, err := service.Submit(ctx, dependentSubmitCmd("cmd-1", ownIssue, 12, 15))
+	if err != nil || replay.Submission.TaskID != accepted.Submission.TaskID {
+		t.Fatalf("reordered replay = %+v, %v; want the recorded task", replay.Submission, err)
+	}
+	refuse("a changed list", dependentSubmitCmd("cmd-1", ownIssue, 12), store.ErrImmutableConflict)
+	refuse("a dropped list", dependentSubmitCmd("cmd-1", ownIssue), store.ErrImmutableConflict)
 }

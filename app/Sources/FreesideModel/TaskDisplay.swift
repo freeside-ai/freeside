@@ -26,7 +26,7 @@ package enum TaskDisplay {
         let heading: Heading?
         let rail: DecisionStageRailPresentation
         let holdReason: Components.Schemas.RunHoldReason?
-        package var hold: String? { holdReason.map(RunDisplay.label) }
+        package var hold: String? { holdFacts.map(RunDisplay.label) ?? holdReason.map(RunDisplay.label) }
         var holdFacts: Components.Schemas.RunHold? = nil
         var qualification: String? = nil
         package var status: String? = nil
@@ -277,6 +277,9 @@ package enum TaskDisplay {
                             ?? "The configured agent account is busy.") + " \(queued)"
                     }
             }
+            if position.holdReason == .prerequisites_unmerged {
+                position.guidance = RunDisplay.prerequisitesGuidance(position.holdFacts)
+            }
             if let change = requiredAgentChange(task, run: run, history: history) {
                 position.guidance = "\(RunDisplay.unservedFact(change.unserved)). Change the task's agent."
             }
@@ -437,6 +440,7 @@ package enum TaskDisplay {
         if run?.lifecycle == .finished { return "Run Finished · See Recorded Outcome" }
         let hold = holdReason(task, run: run)
         if isCapacityWait(hold) { return queued }
+        if hold == .prerequisites_unmerged { return waiting }
         if hold != nil { return onHold }
         if run?.outcome == .blocked { return "Publication Blocked" }
         if run?.outcome == .unobserved { return "Execution Status Unavailable" }
@@ -448,6 +452,7 @@ package enum TaskDisplay {
     static let inProgress = "In Progress"
     private static let queued = "Queued"
     private static let onHold = "On Hold"
+    private static let waiting = "Waiting"
 
     package static func detailStatus(_ status: String, stage: Components.Schemas.StageName?) -> String {
         guard status == inProgress, let stage else { return status }
@@ -779,7 +784,7 @@ package enum TaskDisplay {
         let context = rowContext(task, position: position, pullRequest: pullRequest)
         let cut = statusCut(task, position: position)
         switch status {
-        case queued, onHold:
+        case queued, onHold, waiting:
             let identity = contextLine(task, pullRequest: pullRequest)
             return SectionRow(
                 keyword: parked, context: (position?.hold).map(identity.followed) ?? identity, cut: cut)

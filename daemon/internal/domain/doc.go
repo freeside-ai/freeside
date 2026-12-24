@@ -99,6 +99,7 @@
 //   - run.go run/stage/attempt and invocation identities (§5.3)
 //   - observation.go run observations: milestones, holds, invocation
 //     liveness, and outcomes
+//   - prerequisite_hold.go the issues a held task waits for (§5.18)
 //   - run_clocks.go a run's elapsed and active time, derived from its
 //     milestones at each read
 //   - work_hours.go how runs' time divides into classes over the days of a

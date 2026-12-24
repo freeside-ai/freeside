@@ -1528,7 +1528,7 @@ struct TaskPageView: View {
                 runFact("Superseded By", runID: successor, in: timeline)
             }
             if let hold = run.hold?.value1 {
-                FactRow(label: "Recorded Hold", value: RunDisplay.label(hold.reason))
+                FactRow(label: "Recorded Hold", value: RunDisplay.label(hold))
                 if let fact = RunDisplay.holdFact(hold, runID: run.run_id, hosts: hosts) {
                     FactRow(label: "Hold Detail", value: fact)
                 }
@@ -2760,7 +2760,7 @@ enum TaskTimelinePresentation {
     static func runDetailsSummary(_ run: Components.Schemas.TaskTimelineRun) -> String? {
         let parts = [
             run.role.map { label($0.value1) }, run.attempt_reason,
-            run.hold.map { "hold: \(RunDisplay.label($0.value1.reason))" },
+            run.hold.map { "hold: \(RunDisplay.label($0.value1))" },
         ]
         let present = parts.compactMap { $0 }
         return present.isEmpty ? nil : present.joined(separator: " · ")
