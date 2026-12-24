@@ -25,7 +25,6 @@ var (
 	RunIDPattern             = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	DigestPinnedImagePattern = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
 	CommitSHAPattern         = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	SHA256HexPattern         = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type CredentialMount struct {
