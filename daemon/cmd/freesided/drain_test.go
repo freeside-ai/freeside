@@ -19,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -96,7 +97,7 @@ func TestUpdateKeepsCordonedLaunchOnlyWhenBothStampsMatch(t *testing.T) {
 	}
 	daemon := func(running updateStamps) *controlClient {
 		mux := http.NewServeMux()
-		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(mux, attention, running, runningHandoverCapabilities{})
+		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(mux, attention, nil, running, runningHandoverCapabilities{})
 		return muxControlClient(mux, "/state/freeside.db", nil)
 	}
 	requireBlocked := func(t *testing.T, readiness updateReadinessResponse) {
@@ -414,7 +415,7 @@ func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
 	baseCaps.LauncherBuild = "sha256:build-n"
 	mux := http.NewServeMux()
 	(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(
-		mux, attention, updateStamps{LauncherBuild: "sha256:build-n", IntentFormat: "sha256:old"}, baseCaps)
+		mux, attention, nil, updateStamps{LauncherBuild: "sha256:build-n", IntentFormat: "sha256:old"}, baseCaps)
 	client := muxControlClient(mux, "/state/freeside.db", nil)
 
 	t.Run("compatible formats with different launcher build keep local writer and accept unknown members", func(t *testing.T) {
@@ -550,8 +551,9 @@ func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
 			t.Fatal(err)
 		}
 		reviewMux := http.NewServeMux()
+		runningWork := engine.NewRunningWork()
 		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(
-			reviewMux, signet.NewService(withReview),
+			reviewMux, signet.NewService(withReview), runningWork,
 			updateStamps{LauncherBuild: "sha256:build-n", IntentFormat: "sha256:old"}, baseCaps)
 		reviewClient := muxControlClient(reviewMux, "/state/freeside.db", nil)
 
@@ -563,6 +565,9 @@ func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
 		}
 		if !status.Ready || status.CordonedLaunchesKept != 1 || status.CordonedReviewsKept != 1 || len(status.Blockers) != 0 {
 			t.Fatalf("compatible v3 status = %+v, want ready with 1 launch and 1 review kept", status)
+		}
+		if !runningWork.KeepReviews() {
+			t.Fatal("compatible v3 poll under drain did not record KeepReviews")
 		}
 
 		noReviewFormatReq := baseCaps.request()
@@ -578,6 +583,9 @@ func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
 		if status.Ready || status.CordonedLaunchesKept != 1 || status.CordonedReviewsKept != 0 ||
 			!slices.Equal(status.Blockers, wantReviewBlocker) {
 			t.Fatalf("5028-shaped v3 status = %+v, want 1 launch kept and blocked on review", status)
+		}
+		if runningWork.KeepReviews() {
+			t.Fatal("incompatible v3 poll under drain left KeepReviews true")
 		}
 
 		incompatibleReviewReq := baseCaps.request()
@@ -605,6 +613,47 @@ func TestUpdateDrainStatusV3NegotiatesHandoverCapabilities(t *testing.T) {
 		if plainStatus.Ready || plainStatus.CordonedLaunchesKept != 0 || plainStatus.CordonedReviewsKept != 0 ||
 			len(plainStatus.Blockers) != 2 {
 			t.Fatalf("plain status = %+v, want both launch and review counted as blockers", plainStatus)
+		}
+
+		drain := engine.UpdateDrain{
+			Store: withReview,
+			Build: domain.Digest(contentaddr.Sum([]byte("build"))),
+			Now:   func() time.Time { return time.Now().UTC() },
+		}
+		workCtx, endWork := runningWork.BeginInterruptible(t.Context(), domain.RestartBlockerProbe, engine.OperationWork("probe"))
+		defer endWork()
+		runningWork.SetKeepReviews(true)
+		if _, err := updateDrainInDaemon(t.Context(), drain, nil, signet.NewService(withReview), runningWork, drainRequest); err != nil {
+			t.Fatalf("drainRequest: %v", err)
+		}
+		if !errors.Is(context.Cause(workCtx), engine.ErrWorkInterrupted) || runningWork.KeepReviews() || !runningWork.Interrupted() {
+			t.Fatalf("after drainRequest: cause=%v keepReviews=%t interrupted=%t",
+				context.Cause(workCtx), runningWork.KeepReviews(), runningWork.Interrupted())
+		}
+		runningWork.SetKeepReviews(true)
+		if _, err := updateDrainInDaemon(t.Context(), drain, func(context.Context) error { return nil }, signet.NewService(withReview), runningWork, drainForce); err != nil {
+			t.Fatalf("drainForce: %v", err)
+		}
+		if runningWork.KeepReviews() || !runningWork.Interrupted() {
+			t.Fatalf("after drainForce: keepReviews=%t interrupted=%t", runningWork.KeepReviews(), runningWork.Interrupted())
+		}
+		runningWork.ClearInterrupt()
+		runningWork.SetKeepReviews(true)
+		workCtx2, endWork2 := runningWork.BeginInterruptible(t.Context(), domain.RestartBlockerProbe, engine.OperationWork("probe-force-err"))
+		defer endWork2()
+		if _, err := updateDrainInDaemon(t.Context(), drain, func(context.Context) error { return errors.New("cancel failed") }, signet.NewService(withReview), runningWork, drainForce); err == nil {
+			t.Fatal("drainForce with failing cancelRoots succeeded")
+		}
+		if !errors.Is(context.Cause(workCtx2), engine.ErrWorkInterrupted) || runningWork.KeepReviews() || !runningWork.Interrupted() {
+			t.Fatalf("after failed drainForce: cause=%v keepReviews=%t interrupted=%t",
+				context.Cause(workCtx2), runningWork.KeepReviews(), runningWork.Interrupted())
+		}
+		runningWork.SetKeepReviews(true)
+		if _, err := updateDrainInDaemon(t.Context(), drain, nil, signet.NewService(withReview), runningWork, drainCancel); err != nil {
+			t.Fatalf("drainCancel: %v", err)
+		}
+		if runningWork.KeepReviews() || runningWork.Interrupted() {
+			t.Fatalf("after drainCancel: keepReviews=%t interrupted=%t", runningWork.KeepReviews(), runningWork.Interrupted())
 		}
 	})
 }

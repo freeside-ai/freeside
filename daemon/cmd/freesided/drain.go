@@ -411,23 +411,47 @@ func drainStatusInDaemon(
 
 func updateDrainInDaemon(
 	ctx context.Context, drain engine.UpdateDrain, cancelRoots func(context.Context) error,
-	attention *signet.Service, action drainAction,
+	attention *signet.Service, running *engine.RunningWork, action drainAction,
 ) (signet.RestartReadinessResponse, error) {
 	if !action.valid() {
 		return signet.RestartReadinessResponse{}, fmt.Errorf("drain: unknown action %q", action)
 	}
 	switch action {
 	case drainRequest:
-		if _, err := drain.Request(ctx); err != nil {
-			return signet.RestartReadinessResponse{}, fmt.Errorf("drain: %w", err)
+		if err := running.WithDrainLock(func() error {
+			if _, err := drain.Request(ctx); err != nil {
+				return fmt.Errorf("drain: %w", err)
+			}
+			running.Interrupt()
+			return nil
+		}); err != nil {
+			return signet.RestartReadinessResponse{}, err
 		}
 	case drainForce:
-		if _, err := drain.Force(ctx, cancelRoots); err != nil {
-			return signet.RestartReadinessResponse{}, fmt.Errorf("drain: force: %w", err)
+		if err := running.WithDrainLock(func() error {
+			cancelAndInterrupt := func(callCtx context.Context) error {
+				running.Interrupt()
+				if cancelRoots == nil {
+					return nil
+				}
+				return cancelRoots(callCtx)
+			}
+			if _, err := drain.Force(ctx, cancelAndInterrupt); err != nil {
+				return fmt.Errorf("drain: force: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return signet.RestartReadinessResponse{}, err
 		}
 	case drainCancel:
-		if _, err := drain.Cancel(ctx); err != nil {
-			return signet.RestartReadinessResponse{}, fmt.Errorf("drain: cancel: %w", err)
+		if err := running.WithDrainLock(func() error {
+			if _, err := drain.Cancel(ctx); err != nil {
+				return fmt.Errorf("drain: cancel: %w", err)
+			}
+			running.ClearInterrupt()
+			return nil
+		}); err != nil {
+			return signet.RestartReadinessResponse{}, err
 		}
 	case drainStatus:
 	}

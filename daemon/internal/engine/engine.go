@@ -409,7 +409,11 @@ func (e *Engine) beginPublicationPass(ctx context.Context) (end func(), run bool
 		} else if errors.Is(err, store.ErrCrashLoopHoldInForce) {
 			return nil
 		}
-		held, err := tx.ReviewLaunchesHeld(ctx)
+		drain, drainErr := tx.UpdateDrainInForce(ctx)
+		if drainErr != nil {
+			return drainErr
+		}
+		held, err := tx.UnkeptReviewLaunchesHeld(ctx, drain != nil && e.running.KeepReviews())
 		run = err == nil && held > 0
 		return err
 	})

@@ -168,8 +168,25 @@ func (tx *ReadTx) runningCordonedLaunch(
 }
 
 func (tx *ReadTx) ReviewLaunchesHeld(ctx context.Context) (int, error) {
+	return tx.UnkeptReviewLaunchesHeld(ctx, false)
+}
+
+func (tx *ReadTx) UnkeptReviewLaunchesHeld(ctx context.Context, keepReviews bool) (int, error) {
 	held, err := tx.reviewSlotsHeld(ctx)
-	return len(held), err
+	if err != nil || !keepReviews {
+		return len(held), err
+	}
+	unkept := 0
+	for _, id := range held {
+		keep, err := tx.runningCordonedReview(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if !keep {
+			unkept++
+		}
+	}
+	return unkept, nil
 }
 
 func (tx *ReadTx) reviewSlotsHeld(ctx context.Context) ([]domain.InvocationID, error) {
