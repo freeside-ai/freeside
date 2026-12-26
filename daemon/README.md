@@ -248,6 +248,10 @@ python3 scripts/daemon-test-shards.py weights /tmp/weights/*/tests.jsonl \
   >/tmp/weights.json && mv /tmp/weights.json scripts/daemon-test-shards.json
 ```
 
+One run's weights also carry the speed differences between its runners. When a
+kind's shards stay uneven over several runs, average each family's weight over
+the files from two runs that split the kind differently.
+
 Review coverage, cache hit/miss/size evidence, and timing together. Other
 selected components can keep `required` running longer.
 
