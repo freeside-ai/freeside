@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -20,8 +21,8 @@ import (
 )
 
 type supervisionJanitorPorts struct {
-	mu    sync.Mutex
-	holds map[int64]publish.InstallationMintHold
+	mu      sync.Mutex
+	strikes []publish.InstallationMintStrike
 }
 
 func (*supervisionJanitorPorts) InstallationAuthority(context.Context, int64) (publish.InstallationAuthority, error) {
@@ -43,28 +44,26 @@ func (*supervisionJanitorPorts) RecordInstallationMint(publish.InstallationMintR
 	return nil
 }
 
-func (p *supervisionJanitorPorts) RecordInstallationMintHold(hold publish.InstallationMintHold) error {
+func (p *supervisionJanitorPorts) RecordInstallationMintStrike(strike publish.InstallationMintStrike, limit int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.holds == nil {
-		p.holds = map[int64]publish.InstallationMintHold{}
+	p.strikes = slices.DeleteFunc(p.strikes, func(prior publish.InstallationMintStrike) bool {
+		return !prior.HeldUntil.After(strike.RequestedAt)
+	})
+	if len(p.strikes) >= limit {
+		return &publish.JanitorMintHeldError{InstallationID: strike.InstallationID, HeldUntil: p.strikes[0].HeldUntil}
 	}
-	p.holds[hold.InstallationID] = hold
+	p.strikes = append(p.strikes, strike)
 	return nil
 }
 
-func (p *supervisionJanitorPorts) ReleaseInstallationMintHold(installationID int64) error {
+func (p *supervisionJanitorPorts) ReleaseInstallationMintStrike(_ int64, requestedAt time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.holds, installationID)
+	p.strikes = slices.DeleteFunc(p.strikes, func(prior publish.InstallationMintStrike) bool {
+		return prior.RequestedAt.Equal(requestedAt)
+	})
 	return nil
-}
-
-func (p *supervisionJanitorPorts) InstallationMintHold(installationID int64) (publish.InstallationMintHold, bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	hold, found := p.holds[installationID]
-	return hold, found, nil
 }
 
 func TestScheduledJanitorCredentialFailures(t *testing.T) {
@@ -140,18 +139,20 @@ func TestScheduledJanitorCredentialFailures(t *testing.T) {
 				if err != nil || consumption.Outcome != domain.OutcomeObserveFailed {
 					t.Fatalf("attempt %d: %v, %v", attempt, consumption, err)
 				}
-				if failure == "mint" {
-					for holdPass := 0; holdPass < 138; holdPass++ {
-						if err := j.RunScheduledPass(t.Context()); err != nil {
-							t.Fatal(err)
-						}
-						held := janitorRegistrationFailures(j.RegistrationFaults())
-						got, err := tracker.consumption(domain.ScheduleJanitor, fmt.Errorf("janitor: %w", held))
-						if err != nil || got.Outcome != domain.OutcomeObserveFailed {
-							t.Fatalf("hold pass: %v, %v", got, err)
-						}
-					}
-					now = now.Add(69 * time.Minute)
+				now = now.Add(30 * time.Second)
+			}
+			if failure != "mint" {
+				return
+			}
+			held := newScheduledFailureTracker(func() time.Time { return now }, nil)
+			for range 2 * scheduledFailureThreshold {
+				if err := j.RunScheduledPass(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				refusal := janitorRegistrationFailures(j.RegistrationFaults())
+				got, err := held.consumption(domain.ScheduleJanitor, fmt.Errorf("janitor: %w", refusal))
+				if err != nil || got.Outcome != domain.OutcomeObserveFailed {
+					t.Fatalf("held pass: %v, %v", got, err)
 				}
 			}
 		})

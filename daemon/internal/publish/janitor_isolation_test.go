@@ -1335,7 +1335,7 @@ func newClockedJanitor(
 		publicAuthority(),
 		recorder,
 		&captureMintRecorder{},
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		clock.read,
 		maxRemovals,
 	)

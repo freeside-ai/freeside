@@ -686,7 +686,7 @@ func TestPendingExpansionPreservesOnlyCurrentMintAuthority(t *testing.T) {
 				authority,
 				&removalRecorder{},
 				&captureMintRecorder{},
-				newMemoryMintHolds(),
+				newMemoryMintStrikes(),
 				fixedNow,
 				1,
 			)
@@ -828,7 +828,7 @@ func TestPendingEnvelopeNeverAuthorizesMint(t *testing.T) {
 		authority,
 		&removalRecorder{},
 		&captureMintRecorder{},
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		fixedNow,
 		1,
 	)

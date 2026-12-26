@@ -113,7 +113,7 @@ type InstallationJanitor struct {
 	authority    InstallationAuthoritySource
 	recorder     JanitorRecorder
 	mintRecorder InstallationMintRecorder
-	holds        InstallationMintHoldStore
+	strikes      InstallationMintStrikeStore
 	now          func() time.Time
 	maxRemovals  int
 
@@ -126,7 +126,7 @@ type InstallationJanitor struct {
 	churn          []JanitorRegistrationChurn
 	incomplete     []JanitorRegistrationIncomplete
 	listed         map[int64][]JanitorObservedInstallation
-	retained       map[int64]Secret
+	held           []*grantReadToken
 	removalRetries map[removalRetryKey]removalBackoff
 }
 
@@ -164,12 +164,12 @@ func NewInstallationJanitor(
 	authority InstallationAuthoritySource,
 	recorder JanitorRecorder,
 	mintRecorder InstallationMintRecorder,
-	holds InstallationMintHoldStore,
+	strikes InstallationMintStrikeStore,
 	now func() time.Time,
 	maxRemovals int,
 ) (*InstallationJanitor, error) {
 	if ks == nil || client == nil || authority == nil || recorder == nil ||
-		mintRecorder == nil || holds == nil || now == nil {
+		mintRecorder == nil || strikes == nil || now == nil {
 		return nil, errors.New("installation janitor: nil dependency")
 	}
 	if baseURL == "" {
@@ -185,7 +185,7 @@ func NewInstallationJanitor(
 		authority:    authority,
 		recorder:     recorder,
 		mintRecorder: mintRecorder,
-		holds:        holds,
+		strikes:      strikes,
 		now:          now,
 		maxRemovals:  maxRemovals,
 		covered:      map[int64]registrationCoverage{},
@@ -474,6 +474,9 @@ func (j *InstallationJanitor) runCycle(
 	if j == nil || j.keystore == nil || j.client == nil || j.authority == nil ||
 		j.recorder == nil || j.now == nil || j.maxRemovals <= 0 {
 		return JanitorCycle{}, janitorPass{}, errors.New("installation janitor: nil or invalid dependency")
+	}
+	if err := j.retryFailedRevokes(ctx); err != nil {
+		return JanitorCycle{}, janitorPass{}, err
 	}
 	apps, err := j.keystore.ListApps()
 	if err != nil {
@@ -947,115 +950,6 @@ type installationRepositoriesPage struct {
 	Repositories []struct {
 		ID int64 `json:"id"`
 	} `json:"repositories"`
-}
-
-const janitorMintTimeout = 30 * time.Second
-
-func (j *InstallationJanitor) enumerateRepositoryGrants(
-	ctx context.Context,
-	jwt Secret,
-	registrationID int64,
-	installationID int64,
-) ([]int64, error) {
-	if err := j.checkMintHold(ctx, installationID); err != nil {
-		return nil, err
-	}
-	requestedAt := j.now()
-	if err := j.holds.RecordInstallationMintHold(InstallationMintHold{
-		InstallationID: installationID,
-		RegistrationID: registrationID,
-		RequestedAt:    requestedAt.UTC(),
-		HeldUntil:      requestedAt.Add(installationTokenLifetime + installationTokenSkew).UTC(),
-	}); err != nil {
-		return nil, fmt.Errorf("mint grant-read token: %w: %w", errJanitorUnsafe, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(err, j.releaseMintHold(installationID))
-	}
-	mintCtx, cancelMint := context.WithTimeout(context.WithoutCancel(ctx), janitorMintTimeout)
-	token, mintErr := j.mintGrantReadToken(mintCtx, jwt, registrationID, installationID)
-	cancelMint()
-	if token.Reveal() == "" {
-		if errors.Is(mintErr, errJanitorUnsafe) {
-			return nil, mintErr
-		}
-		if err := j.releaseMintHold(installationID); err != nil {
-			return nil, errors.Join(mintErr, err)
-		}
-		return nil, mintErr
-	}
-	var repositoryIDs []int64
-	if mintErr == nil {
-		repositoryIDs, mintErr = j.listInstallationRepositories(ctx, token)
-	}
-
-	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	var holdErr error
-	if err := j.revokeInstallationToken(revokeCtx, token); err != nil {
-		j.retainToken(installationID, token)
-		holdErr = &janitorCredentialError{cause: err}
-	} else {
-		holdErr = j.releaseMintHold(installationID)
-	}
-	if mintErr != nil {
-		if holdErr != nil {
-			return nil, errors.Join(mintErr, holdErr)
-		}
-		return nil, mintErr
-	}
-	if holdErr != nil {
-		return nil, holdErr
-	}
-	return repositoryIDs, nil
-}
-
-func (j *InstallationJanitor) retainToken(installationID int64, token Secret) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.retained == nil {
-		j.retained = make(map[int64]Secret)
-	}
-	j.retained[installationID] = token
-}
-
-func (j *InstallationJanitor) dropToken(installationID int64) {
-	j.mu.Lock()
-	delete(j.retained, installationID)
-	j.mu.Unlock()
-}
-
-func (j *InstallationJanitor) releaseMintHold(installationID int64) error {
-	if err := j.holds.ReleaseInstallationMintHold(installationID); err != nil {
-		return fmt.Errorf("release mint hold: %w: %w", errJanitorUnsafe, err)
-	}
-	return nil
-}
-
-func (j *InstallationJanitor) checkMintHold(ctx context.Context, installationID int64) error {
-	hold, held, err := j.holds.InstallationMintHold(installationID)
-	if err != nil {
-		return fmt.Errorf("check mint hold: %w: %w", errJanitorUnsafe, err)
-	}
-	j.mu.RLock()
-	token := j.retained[installationID]
-	j.mu.RUnlock()
-	if !held {
-		j.dropToken(installationID)
-		return nil
-	}
-	if j.now().Before(hold.HeldUntil) {
-		if token.Reveal() == "" {
-			return &JanitorMintHeldError{InstallationID: installationID, HeldUntil: hold.HeldUntil}
-		}
-		revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if err := j.revokeInstallationToken(revokeCtx, token); err != nil {
-			return err
-		}
-	}
-	j.dropToken(installationID)
-	return j.releaseMintHold(installationID)
 }
 
 func (j *InstallationJanitor) mintGrantReadToken(

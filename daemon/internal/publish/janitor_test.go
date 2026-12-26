@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,44 +54,61 @@ func (r *captureMintRecorder) RecordInstallationMint(rec publish.InstallationMin
 	return nil
 }
 
-type memoryMintHolds struct {
-	mu                             sync.Mutex
-	holds                          map[int64]publish.InstallationMintHold
-	recordErr, readErr, releaseErr error
+type memoryMintStrikes struct {
+	mu                    sync.Mutex
+	strikes               []publish.InstallationMintStrike
+	recordErr, releaseErr error
 }
 
-func newMemoryMintHolds() *memoryMintHolds {
-	return &memoryMintHolds{holds: map[int64]publish.InstallationMintHold{}}
-}
+func newMemoryMintStrikes() *memoryMintStrikes { return &memoryMintStrikes{} }
 
-func (m *memoryMintHolds) RecordInstallationMintHold(hold publish.InstallationMintHold) error {
+func (m *memoryMintStrikes) RecordInstallationMintStrike(strike publish.InstallationMintStrike, limit int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.recordErr != nil {
 		return m.recordErr
 	}
-	m.holds[hold.InstallationID] = hold
+	m.strikes = slices.DeleteFunc(m.strikes, func(prior publish.InstallationMintStrike) bool {
+		return prior.InstallationID == strike.InstallationID && !prior.HeldUntil.After(strike.RequestedAt)
+	})
+	var unexpired []time.Time
+	for _, prior := range m.strikes {
+		if prior.InstallationID == strike.InstallationID {
+			unexpired = append(unexpired, prior.HeldUntil)
+		}
+	}
+	if len(unexpired) >= limit {
+		return &publish.JanitorMintHeldError{
+			InstallationID: strike.InstallationID,
+			HeldUntil:      slices.MinFunc(unexpired, time.Time.Compare),
+		}
+	}
+	m.strikes = append(m.strikes, strike)
 	return nil
 }
 
-func (m *memoryMintHolds) ReleaseInstallationMintHold(installationID int64) error {
+func (m *memoryMintStrikes) ReleaseInstallationMintStrike(installationID int64, requestedAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.releaseErr != nil {
 		return m.releaseErr
 	}
-	delete(m.holds, installationID)
+	m.strikes = slices.DeleteFunc(m.strikes, func(prior publish.InstallationMintStrike) bool {
+		return prior.InstallationID == installationID && prior.RequestedAt.Equal(requestedAt)
+	})
 	return nil
 }
 
-func (m *memoryMintHolds) InstallationMintHold(installationID int64) (publish.InstallationMintHold, bool, error) {
+func (m *memoryMintStrikes) count(installationID int64) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.readErr != nil {
-		return publish.InstallationMintHold{}, false, m.readErr
+	count := 0
+	for _, strike := range m.strikes {
+		if strike.InstallationID == installationID {
+			count++
+		}
 	}
-	hold, found := m.holds[installationID]
-	return hold, found, nil
+	return count
 }
 
 func (r *captureMintRecorder) snapshot() []publish.InstallationMintRecord {
@@ -187,7 +205,7 @@ func newJanitor(
 		authority,
 		recorder,
 		&captureMintRecorder{},
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		fixedNow,
 		maxRemovals,
 	)
@@ -588,7 +606,7 @@ func TestInstallationJanitorRequiresRegistrationOwner(t *testing.T) {
 		installationAuthoritySource{},
 		&removalRecorder{},
 		&captureMintRecorder{},
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		fixedNow,
 		1,
 	)
@@ -698,7 +716,7 @@ func TestInstallationJanitorRunActivatesOnlyAfterCleanPass(t *testing.T) {
 				Account:        "operator",
 				AccountID:      101,
 				RepositoryIDs:  []int64{fixtureRepositoryID},
-			}), &removalRecorder{}, &captureMintRecorder{}, newMemoryMintHolds(), fixedNow, 1)
+			}), &removalRecorder{}, &captureMintRecorder{}, newMemoryMintStrikes(), fixedNow, 1)
 		if err != nil {
 			t.Fatalf("NewInstallationJanitor: %v", err)
 		}

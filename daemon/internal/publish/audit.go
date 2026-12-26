@@ -66,17 +66,16 @@ type InstallationMintRecorder interface {
 	RecordInstallationMint(InstallationMintRecord) error
 }
 
-type InstallationMintHold struct {
+type InstallationMintStrike struct {
 	InstallationID int64
 	RegistrationID int64
 	RequestedAt    time.Time
 	HeldUntil      time.Time
 }
 
-type InstallationMintHoldStore interface {
-	RecordInstallationMintHold(InstallationMintHold) error
-	ReleaseInstallationMintHold(installationID int64) error
-	InstallationMintHold(installationID int64) (InstallationMintHold, bool, error)
+type InstallationMintStrikeStore interface {
+	RecordInstallationMintStrike(strike InstallationMintStrike, limit int) error
+	ReleaseInstallationMintStrike(installationID int64, requestedAt time.Time) error
 }
 
 type StoreRecorder struct {
@@ -158,56 +157,35 @@ func (r *StoreRecorder) RecordInstallationMint(rec InstallationMintRecord) error
 	return nil
 }
 
-var _ InstallationMintHoldStore = (*StoreRecorder)(nil)
+var _ InstallationMintStrikeStore = (*StoreRecorder)(nil)
 
-func (r *StoreRecorder) RecordInstallationMintHold(hold InstallationMintHold) error {
+func (r *StoreRecorder) RecordInstallationMintStrike(strike InstallationMintStrike, limit int) error {
 	ctx := context.Background()
 	err := r.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordInstallationMintHold(ctx, store.InstallationMintHold{
-			InstallationID: hold.InstallationID,
-			RegistrationID: hold.RegistrationID,
-			RequestedAt:    hold.RequestedAt,
-			HeldUntil:      hold.HeldUntil,
-		})
+		return tx.RecordInstallationMintStrike(ctx, store.InstallationMintStrike{
+			InstallationID: strike.InstallationID,
+			RegistrationID: strike.RegistrationID,
+			RequestedAt:    strike.RequestedAt,
+			HeldUntil:      strike.HeldUntil,
+		}, limit)
 	})
+	var atLimit *store.InstallationMintStrikeLimitError
+	if errors.As(err, &atLimit) {
+		return &JanitorMintHeldError{InstallationID: atLimit.InstallationID, HeldUntil: atLimit.HeldUntil}
+	}
 	if err != nil {
-		return fmt.Errorf("audit: record installation mint hold: %w", err)
+		return fmt.Errorf("audit: record installation mint strike: %w", err)
 	}
 	return nil
 }
 
-func (r *StoreRecorder) ReleaseInstallationMintHold(installationID int64) error {
+func (r *StoreRecorder) ReleaseInstallationMintStrike(installationID int64, requestedAt time.Time) error {
 	ctx := context.Background()
 	err := r.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.ReleaseInstallationMintHold(ctx, installationID)
+		return tx.ReleaseInstallationMintStrike(ctx, installationID, requestedAt)
 	})
 	if err != nil {
-		return fmt.Errorf("audit: release installation mint hold: %w", err)
+		return fmt.Errorf("audit: release installation mint strike: %w", err)
 	}
 	return nil
-}
-
-func (r *StoreRecorder) InstallationMintHold(installationID int64) (InstallationMintHold, bool, error) {
-	ctx := context.Background()
-	var (
-		row   store.InstallationMintHold
-		found bool
-	)
-	err := r.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		row, found, err = tx.InstallationMintHold(ctx, installationID)
-		return err
-	})
-	if err != nil {
-		return InstallationMintHold{}, false, fmt.Errorf("audit: read installation mint hold: %w", err)
-	}
-	if !found {
-		return InstallationMintHold{}, false, nil
-	}
-	return InstallationMintHold{
-		InstallationID: row.InstallationID,
-		RegistrationID: row.RegistrationID,
-		RequestedAt:    row.RequestedAt,
-		HeldUntil:      row.HeldUntil,
-	}, true, nil
 }

@@ -265,9 +265,9 @@ var storedRowKinds = []storedRowKind{
 	{"installation mint audit", []string{"publish_installation_mint_audits"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.ListInstallationMintAudits(ctx))
 	})},
-	{"installation mint hold", []string{"publish_installation_mint_holds"}, eachKey(`SELECT installation_id FROM publish_installation_mint_holds`, "n",
+	{"installation mint strike", []string{"publish_installation_mint_strikes"}, eachKey(`SELECT DISTINCT installation_id FROM publish_installation_mint_strikes`, "n",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
-			return discard2(tx.InstallationMintHold(ctx, k.n[0]))
+			return discard(tx.InstallationMintStrikes(ctx, k.n[0]))
 		})},
 
 	{"adapter conformance", []string{"adapter_conformance_records"}, eachKey(`SELECT DISTINCT adapter_digest, runner_class, launch_stage FROM adapter_conformance_records`, "sss",

@@ -427,7 +427,7 @@ func newStoreJanitor(
 	maxRemovals int,
 ) *publish.InstallationJanitor {
 	t.Helper()
-	janitor, err := publish.NewInstallationJanitor(ks, srv.Client(), srv.URL, store, store, &captureMintRecorder{}, newMemoryMintHolds(), fixedNow, maxRemovals)
+	janitor, err := publish.NewInstallationJanitor(ks, srv.Client(), srv.URL, store, store, &captureMintRecorder{}, newMemoryMintStrikes(), fixedNow, maxRemovals)
 	if err != nil {
 		t.Fatalf("NewInstallationJanitor: %v", err)
 	}

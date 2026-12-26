@@ -3047,10 +3047,13 @@ never lifted the drain the checkpoint was taken under:
   that never reopened cannot explain it.
 
 It copies the restore source beside the live file (`<db>.update-restore`),
-gives the copy a new `sync_epoch` as `freesided restore` does, preserves any
-unresolved `publish_installation_mint_holds` rows recorded by the failed
-candidate (keeping the longer `held_until` per installation and refusing if
-the candidate added columns the restored schema cannot represent), moves the
+gives the copy a new `sync_epoch` as `freesided restore` does, carries over
+every unresolved mint strike the failed candidate recorded without erasing or
+shortening one (one row per strike in `publish_installation_mint_strikes`, or
+the latest deadline per installation in the older
+`publish_installation_mint_holds` when the restored build predates strikes;
+it refuses if the candidate added columns the restored schema cannot
+represent), moves the
 live file and its `-wal`, `-shm`, and `-journal` aside to
 `<db>.update-failed`, and renames the copy into place. Under a v2 checkpoint,
 the restore source is the final pre-migration copy (`final.db` sealed by the
@@ -3070,7 +3073,7 @@ over; the restored build writes a fresh one when it starts. A run killed at
 any step resumes from those files on the next run with the same flags and
 never repeats a finished swap. With both the live file and the set-aside one
 present, it finishes only when the live file is the copy it staged (the
-checkpoint's drain log, schema version, and preserved mint holds under a new
+checkpoint's drain log, schema version, and preserved mint strikes under a new
 `sync_epoch`); otherwise, such as when a daemon created an empty database at
 the live path mid-swap, it refuses and keeps both. It prints the checkpoint's
 time and the restored schema version, never row content. The restored database

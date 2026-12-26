@@ -364,12 +364,14 @@
 // drain. Under v2, it restores final.db when sealed, or proves the live
 // database untouched (same schema, drain lineage, and no daemon_starts row for
 // NEW_DAEMON_BUILD) and preserves it in place under a fresh sync_epoch when no
-// candidate ever sealed it. Any unresolved publish_installation_mint_holds rows
-// recorded by a failed candidate are preserved into the restored database with
-// the later expiry per installation, refusing if the candidate added columns
-// the restored schema cannot represent. UpdateRecoveryPending reports pending
-// rollback state so stopped-daemon commands refuse direct database access while
-// an undo is pending.
+// candidate ever sealed it. Any unresolved mint strikes recorded by a failed
+// candidate are carried into the restored database without erasing or
+// shortening one: one row per strike in publish_installation_mint_strikes, or,
+// when the restored schema predates that table, one row per installation with
+// the latest deadline in publish_installation_mint_holds. The undo refuses when
+// the candidate added columns the restored schema cannot represent.
+// UpdateRecoveryPending reports pending rollback state so stopped-daemon
+// commands refuse direct database access while an undo is pending.
 //
 // # Internal Records and Work Units
 //

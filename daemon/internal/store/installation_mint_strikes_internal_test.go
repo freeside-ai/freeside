@@ -9,12 +9,12 @@ import (
 	"time"
 )
 
-func TestInstallationMintHoldColumns(t *testing.T) {
+func TestInstallationMintStrikeColumns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openRawTemplate(t)
 	rows, err := db.QueryContext(ctx,
-		`SELECT name FROM pragma_table_info('publish_installation_mint_holds') ORDER BY cid`)
+		`SELECT name FROM pragma_table_info('publish_installation_mint_strikes') ORDER BY cid`)
 	if err != nil {
 		t.Fatalf("table info: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestInstallationMintHoldColumns(t *testing.T) {
 	}
 }
 
-func TestInstallationMintHoldReadRejectsInconsistentRow(t *testing.T) {
+func TestInstallationMintStrikeReadRejectsInconsistentRow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -46,17 +46,17 @@ func TestInstallationMintHoldReadRejectsInconsistentRow(t *testing.T) {
 	}{
 		{
 			"deadline equal to the request",
-			`UPDATE publish_installation_mint_holds SET held_until = requested_at`,
+			`UPDATE publish_installation_mint_strikes SET held_until = requested_at`,
 			"deadline is not after the request",
 		},
 		{
 			"deadline before the request",
-			`UPDATE publish_installation_mint_holds SET held_until = '2026-10-14T11:00:00Z'`,
+			`UPDATE publish_installation_mint_strikes SET held_until = '2026-10-14T11:00:00Z'`,
 			"deadline is not after the request",
 		},
 		{
 			"zero request time",
-			`UPDATE publish_installation_mint_holds SET requested_at = '0001-01-01T00:00:00Z'`,
+			`UPDATE publish_installation_mint_strikes SET requested_at = '0001-01-01T00:00:00Z'`,
 			"zero time",
 		},
 	} {
@@ -65,10 +65,10 @@ func TestInstallationMintHoldReadRejectsInconsistentRow(t *testing.T) {
 			s := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
 			requestedAt := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 			if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
-				return tx.RecordInstallationMintHold(ctx, InstallationMintHold{
+				return tx.RecordInstallationMintStrike(ctx, InstallationMintStrike{
 					InstallationID: 424242, RegistrationID: 4365457,
 					RequestedAt: requestedAt, HeldUntil: requestedAt.Add(69 * time.Minute),
-				})
+				}, 3)
 			}); err != nil {
 				t.Fatalf("record: %v", err)
 			}
@@ -76,14 +76,14 @@ func TestInstallationMintHoldReadRejectsInconsistentRow(t *testing.T) {
 				t.Fatalf("tamper: %v", err)
 			}
 			err := s.Read(ctx, func(tx *ReadTx) error {
-				_, found, err := tx.InstallationMintHold(ctx, 424242)
-				if found {
+				strikes, err := tx.InstallationMintStrikes(ctx, 424242)
+				if len(strikes) != 0 {
 					t.Error("inconsistent row read as found")
 				}
 				return err
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("read of an inconsistent hold = %v, want %q", err, tc.want)
+				t.Fatalf("read of an inconsistent strike = %v, want %q", err, tc.want)
 			}
 		})
 	}

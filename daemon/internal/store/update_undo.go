@@ -264,7 +264,7 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 		}
 	}
 
-	sourceHolds, sourceCols, err := readMintHoldsSchemaAgnostic(ctx, sourcePath)
+	sourceStrikes, err := readMintStrikesSchemaAgnostic(ctx, sourcePath)
 	if err != nil {
 		return UpdateUndoResult{}, err
 	}
@@ -285,11 +285,11 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 		if err := checkUndoLogs(ctx, sourcePath, dbPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		failedHolds, failedCols, err := readMintHoldsSchemaAgnostic(ctx, dbPath)
+		failedStrikes, err := readMintStrikesSchemaAgnostic(ctx, dbPath)
 		if err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := checkMintHoldSchemaRepresentable(sourceCols, failedCols, failedHolds); err != nil {
+		if err := checkMintStrikesRepresentable(sourceStrikes, failedStrikes); err != nil {
 			return UpdateUndoResult{}, err
 		}
 		cleanupStaged := append(sideFiles(failedPath), stagedPath)
@@ -297,7 +297,7 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 		if err := removeFiles(cleanupStaged...); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := stageUpdateRestore(ctx, sourcePath, stagedPath, sourceSchema, sourceLog, sourceHolds, failedHolds); err != nil {
+		if err := stageUpdateRestore(ctx, sourcePath, stagedPath, sourceSchema, sourceLog, sourceStrikes, failedStrikes); err != nil {
 			return UpdateUndoResult{}, err
 		}
 		if err := swapInUpdateRestore(dbPath, failedPath, stagedPath); err != nil {
@@ -310,17 +310,17 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 		if err := checkUndoLogs(ctx, sourcePath, failedPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		failedHolds, failedCols, err := readMintHoldsSchemaAgnostic(ctx, failedPath)
+		failedStrikes, err := readMintStrikesSchemaAgnostic(ctx, failedPath)
 		if err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := checkMintHoldSchemaRepresentable(sourceCols, failedCols, failedHolds); err != nil {
+		if err := checkMintStrikesRepresentable(sourceStrikes, failedStrikes); err != nil {
 			return UpdateUndoResult{}, err
 		}
 		if err := removeFiles(append([]string{stagedPath}, sideFiles(stagedPath)...)...); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := stageUpdateRestore(ctx, sourcePath, stagedPath, sourceSchema, sourceLog, sourceHolds, failedHolds); err != nil {
+		if err := stageUpdateRestore(ctx, sourcePath, stagedPath, sourceSchema, sourceLog, sourceStrikes, failedStrikes); err != nil {
 			return UpdateUndoResult{}, err
 		}
 		if err := swapInUpdateRestore(dbPath, failedPath, stagedPath); err != nil {
@@ -335,15 +335,15 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 			return UpdateUndoResult{}, fmt.Errorf("%s exists but %s was not restored from the checkpoint, so it is not this undo's; inspect it",
 				failedPath, dbPath)
 		}
-		failedHolds, failedCols, err := readMintHoldsSchemaAgnostic(ctx, failedPath)
+		failedStrikes, err := readMintStrikesSchemaAgnostic(ctx, failedPath)
 		if err != nil {
-			return UpdateUndoResult{}, fmt.Errorf("verify preserved mint holds from %s: %w", failedPath, err)
+			return UpdateUndoResult{}, fmt.Errorf("verify preserved mint strikes from %s: %w", failedPath, err)
 		}
-		if err := checkMintHoldSchemaRepresentable(sourceCols, failedCols, failedHolds); err != nil {
+		if err := checkMintStrikesRepresentable(sourceStrikes, failedStrikes); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		if err := verifyMintHoldsPreserved(ctx, dbPath, sourceHolds, failedHolds); err != nil {
-			return UpdateUndoResult{}, fmt.Errorf("verify restored database mint holds: %w", err)
+		if err := verifyMintStrikesPreserved(ctx, dbPath, sourceStrikes, failedStrikes); err != nil {
+			return UpdateUndoResult{}, fmt.Errorf("verify restored database mint strikes: %w", err)
 		}
 	}
 
@@ -400,7 +400,7 @@ func stageUpdateRestore(
 	sourcePath, stagedPath string,
 	sourceSchema int,
 	sourceLog []UpdateDrainLogEntry,
-	sourceHolds, failedHolds []InstallationMintHold,
+	sourceStrikes, failedStrikes mintStrikeRows,
 ) error {
 	if err := removeStagedRestore(stagedPath); err != nil {
 		return fmt.Errorf("clear stale staged checkpoint: %w", err)
@@ -408,7 +408,7 @@ func stageUpdateRestore(
 	if err := CopyDatabaseFile(ctx, sourcePath, stagedPath); err != nil {
 		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
 	}
-	if err := mergeMintHolds(ctx, stagedPath, failedHolds); err != nil {
+	if err := mergeMintStrikes(ctx, stagedPath, sourceStrikes.table, failedStrikes.strikes); err != nil {
 		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
 	}
 	epoch, err := randomEpoch()
@@ -418,7 +418,7 @@ func stageUpdateRestore(
 	if err := setSyncEpoch(ctx, stagedPath, epoch); err != nil {
 		return errors.Join(fmt.Errorf("stage the checkpoint: %w", err), removeStagedRestore(stagedPath))
 	}
-	if err := verifyStagedRestore(ctx, stagedPath, sourceSchema, sourceLog, epoch, sourceHolds, failedHolds); err != nil {
+	if err := verifyStagedRestore(ctx, stagedPath, sourceSchema, sourceLog, epoch, sourceStrikes, failedStrikes); err != nil {
 		return errors.Join(fmt.Errorf("verify the staged checkpoint: %w", err), removeStagedRestore(stagedPath))
 	}
 	if err := syncFile(stagedPath); err != nil {
@@ -433,7 +433,7 @@ func verifyStagedRestore(
 	sourceSchema int,
 	sourceLog []UpdateDrainLogEntry,
 	wantEpoch string,
-	sourceHolds, failedHolds []InstallationMintHold,
+	sourceStrikes, failedStrikes mintStrikeRows,
 ) error {
 	stagedSchema, err := ReadSchemaVersion(ctx, stagedPath)
 	if err != nil {
@@ -456,56 +456,128 @@ func verifyStagedRestore(
 	if !sameDrainLog(sourceLog, stagedLog) {
 		return errors.New("staged update drain log differs from checkpoint")
 	}
-	return verifyMintHoldsPreserved(ctx, stagedPath, sourceHolds, failedHolds)
+	return verifyMintStrikesPreserved(ctx, stagedPath, sourceStrikes, failedStrikes)
 }
 
-var requiredMintHoldColumns = []string{"installation_id", "registration_id", "requested_at", "held_until"}
+type mintStrikeTable struct {
+	name            string
+	oneRowPerStrike bool
+	readAll         string
+	readDeadline    string
+	upsert          string
+}
 
-func readMintHoldsSchemaAgnostic(ctx context.Context, path string) ([]InstallationMintHold, []string, error) {
+var (
+	mintStrikesTable = mintStrikeTable{
+		name:            "publish_installation_mint_strikes",
+		oneRowPerStrike: true,
+		readAll: `
+SELECT installation_id, registration_id, requested_at, held_until
+FROM publish_installation_mint_strikes ORDER BY installation_id, requested_at`,
+		readDeadline: `
+SELECT held_until FROM publish_installation_mint_strikes WHERE installation_id = ? AND requested_at = ?`,
+		upsert: `
+INSERT INTO publish_installation_mint_strikes (installation_id, registration_id, requested_at, held_until)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (installation_id, requested_at) DO UPDATE SET
+    registration_id = excluded.registration_id,
+    held_until      = excluded.held_until`,
+	}
+	priorMintHoldsTable = mintStrikeTable{
+		name: "publish_installation_mint_holds",
+		readAll: `
+SELECT installation_id, registration_id, requested_at, held_until
+FROM publish_installation_mint_holds ORDER BY installation_id`,
+		readDeadline: `
+SELECT held_until FROM publish_installation_mint_holds WHERE installation_id = ?`,
+		upsert: `
+INSERT INTO publish_installation_mint_holds (installation_id, registration_id, requested_at, held_until)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (installation_id) DO UPDATE SET
+    registration_id = excluded.registration_id,
+    requested_at    = excluded.requested_at,
+    held_until      = excluded.held_until`,
+	}
+)
+
+var requiredMintStrikeColumns = []string{"installation_id", "registration_id", "requested_at", "held_until"}
+
+type mintStrikeRows struct {
+	table   mintStrikeTable
+	columns []string
+	strikes []InstallationMintStrike
+}
+
+type mintStrikeKey struct {
+	installationID int64
+	requestedAt    string
+}
+
+func (table mintStrikeTable) key(strike InstallationMintStrike) mintStrikeKey {
+	key := mintStrikeKey{installationID: strike.InstallationID}
+	if table.oneRowPerStrike {
+		key.requestedAt = formatTime(strike.RequestedAt)
+	}
+	return key
+}
+
+func readMintStrikesSchemaAgnostic(ctx context.Context, path string) (mintStrikeRows, error) {
 	db, err := openSchemaAgnostic(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+		return mintStrikeRows{}, fmt.Errorf("read installation mint strikes of %s: %w", path, err)
 	}
 	defer func() { _ = db.Close() }()
-	cols, err := tableColumnNames(ctx, db, "publish_installation_mint_holds")
-	if err != nil {
-		return nil, nil, fmt.Errorf("read installation mint holds schema of %s: %w", path, err)
+	var got mintStrikeRows
+	for _, table := range []mintStrikeTable{mintStrikesTable, priorMintHoldsTable} {
+		cols, err := tableColumnNames(ctx, db, table.name)
+		if err != nil {
+			return mintStrikeRows{}, fmt.Errorf("read %s schema of %s: %w", table.name, path, err)
+		}
+		if len(cols) == 0 {
+			continue
+		}
+		if got.table.name != "" {
+			return mintStrikeRows{}, fmt.Errorf("read installation mint strikes of %s: both %s and %s exist", path, got.table.name, table.name)
+		}
+		got.table, got.columns = table, cols
 	}
-	for _, req := range requiredMintHoldColumns {
-		if !slices.Contains(cols, req) {
-			return nil, nil, fmt.Errorf("read installation mint holds of %s: table lacks required column %q", path, req)
+	if got.table.name == "" {
+		return mintStrikeRows{}, fmt.Errorf("read installation mint strikes of %s: neither %s nor %s exists",
+			path, mintStrikesTable.name, priorMintHoldsTable.name)
+	}
+	for _, req := range requiredMintStrikeColumns {
+		if !slices.Contains(got.columns, req) {
+			return mintStrikeRows{}, fmt.Errorf("read %s of %s: table lacks required column %q", got.table.name, path, req)
 		}
 	}
-	rows, err := db.QueryContext(ctx,
-		`SELECT installation_id, registration_id, requested_at, held_until FROM publish_installation_mint_holds ORDER BY installation_id`)
+	rows, err := db.QueryContext(ctx, got.table.readAll)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+		return mintStrikeRows{}, fmt.Errorf("read %s of %s: %w", got.table.name, path, err)
 	}
 	defer func() { _ = rows.Close() }()
-	var holds []InstallationMintHold
 	for rows.Next() {
 		var (
-			hold                   InstallationMintHold
+			strike                 InstallationMintStrike
 			requestedAt, heldUntil string
 		)
-		if err := rows.Scan(&hold.InstallationID, &hold.RegistrationID, &requestedAt, &heldUntil); err != nil {
-			return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+		if err := rows.Scan(&strike.InstallationID, &strike.RegistrationID, &requestedAt, &heldUntil); err != nil {
+			return mintStrikeRows{}, fmt.Errorf("read %s of %s: %w", got.table.name, path, err)
 		}
-		if hold.RequestedAt, err = parseTime(requestedAt); err != nil {
-			return nil, nil, fmt.Errorf("installation mint hold %d of %s: requested_at: %w", hold.InstallationID, path, err)
+		if strike.RequestedAt, err = parseTime(requestedAt); err != nil {
+			return mintStrikeRows{}, fmt.Errorf("installation %d in %s of %s: requested_at: %w", strike.InstallationID, got.table.name, path, err)
 		}
-		if hold.HeldUntil, err = parseTime(heldUntil); err != nil {
-			return nil, nil, fmt.Errorf("installation mint hold %d of %s: held_until: %w", hold.InstallationID, path, err)
+		if strike.HeldUntil, err = parseTime(heldUntil); err != nil {
+			return mintStrikeRows{}, fmt.Errorf("installation %d in %s of %s: held_until: %w", strike.InstallationID, got.table.name, path, err)
 		}
-		if err := hold.validate(); err != nil {
-			return nil, nil, fmt.Errorf("installation mint hold %d of %s: %w", hold.InstallationID, path, err)
+		if err := strike.validate(); err != nil {
+			return mintStrikeRows{}, fmt.Errorf("installation %d in %s of %s: %w", strike.InstallationID, got.table.name, path, err)
 		}
-		holds = append(holds, hold)
+		got.strikes = append(got.strikes, strike)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("read installation mint holds of %s: %w", path, err)
+		return mintStrikeRows{}, fmt.Errorf("read %s of %s: %w", got.table.name, path, err)
 	}
-	return holds, cols, nil
+	return got, nil
 }
 
 func tableColumnNames(ctx context.Context, db *sql.DB, table string) ([]string, error) {
@@ -531,90 +603,86 @@ func tableColumnNames(ctx context.Context, db *sql.DB, table string) ([]string, 
 	return cols, rows.Err()
 }
 
-func checkMintHoldSchemaRepresentable(sourceCols, failedCols []string, failedHolds []InstallationMintHold) error {
-	if len(failedHolds) == 0 {
+func checkMintStrikesRepresentable(source, failed mintStrikeRows) error {
+	if len(failed.strikes) == 0 {
 		return nil
 	}
-	for _, col := range failedCols {
-		if !slices.Contains(sourceCols, col) || !slices.Contains(requiredMintHoldColumns, col) {
-			return fmt.Errorf("restored schema cannot preserve publish_installation_mint_holds column %q for %d unresolved mint holds",
-				col, len(failedHolds))
+	for _, col := range failed.columns {
+		if !slices.Contains(source.columns, col) || !slices.Contains(requiredMintStrikeColumns, col) {
+			return fmt.Errorf("restored schema cannot preserve %s column %q for %d unresolved mint strikes",
+				failed.table.name, col, len(failed.strikes))
 		}
 	}
 	return nil
 }
 
-func mergeMintHolds(ctx context.Context, stagedPath string, failedHolds []InstallationMintHold) error {
-	if len(failedHolds) == 0 {
+func mergeMintStrikes(ctx context.Context, stagedPath string, table mintStrikeTable, failed []InstallationMintStrike) error {
+	if len(failed) == 0 {
 		return nil
 	}
 	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: stagedPath}).EscapedPath()+
 		"?mode=rw&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)")
 	if err != nil {
-		return fmt.Errorf("open %s for mint holds: %w", stagedPath, err)
+		return fmt.Errorf("open %s for mint strikes: %w", stagedPath, err)
 	}
 	db.SetMaxOpenConns(1)
 	defer func() { _ = db.Close() }()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin mint hold carry transaction: %w", err)
+		return fmt.Errorf("begin mint strike carry transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, hold := range failedHolds {
-		var existingHeldUntilRaw string
-		err := tx.QueryRowContext(ctx,
-			`SELECT held_until FROM publish_installation_mint_holds WHERE installation_id = ?`,
-			hold.InstallationID).Scan(&existingHeldUntilRaw)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if _, err := tx.ExecContext(ctx, recordInstallationMintHoldSQL,
-				hold.InstallationID, hold.RegistrationID,
-				formatTime(hold.RequestedAt), formatTime(hold.HeldUntil)); err != nil {
-				return fmt.Errorf("carry mint hold %d: %w", hold.InstallationID, err)
-			}
-		case err != nil:
-			return fmt.Errorf("read staged mint hold %d: %w", hold.InstallationID, err)
-		default:
-			existingHeldUntil, err := parseTime(existingHeldUntilRaw)
+	for _, strike := range failed {
+		key := []any{strike.InstallationID}
+		if table.oneRowPerStrike {
+			key = append(key, formatTime(strike.RequestedAt))
+		}
+		var stagedHeldUntil string
+		err := tx.QueryRowContext(ctx, table.readDeadline, key...).Scan(&stagedHeldUntil)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read staged mint strike of installation %d: %w", strike.InstallationID, err)
+		}
+		if err == nil {
+			staged, err := parseTime(stagedHeldUntil)
 			if err != nil {
-				return fmt.Errorf("parse staged mint hold %d held_until: %w", hold.InstallationID, err)
+				return fmt.Errorf("parse staged mint strike of installation %d held_until: %w", strike.InstallationID, err)
 			}
-			if hold.HeldUntil.After(existingHeldUntil) {
-				if _, err := tx.ExecContext(ctx, recordInstallationMintHoldSQL,
-					hold.InstallationID, hold.RegistrationID,
-					formatTime(hold.RequestedAt), formatTime(hold.HeldUntil)); err != nil {
-					return fmt.Errorf("extend mint hold %d: %w", hold.InstallationID, err)
-				}
+			if !strike.HeldUntil.After(staged) {
+				continue
 			}
+		}
+		if _, err := tx.ExecContext(ctx, table.upsert,
+			strike.InstallationID, strike.RegistrationID,
+			formatTime(strike.RequestedAt), formatTime(strike.HeldUntil)); err != nil {
+			return fmt.Errorf("carry mint strike of installation %d: %w", strike.InstallationID, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit carried mint holds: %w", err)
+		return fmt.Errorf("commit carried mint strikes: %w", err)
 	}
 	return db.Close()
 }
 
-func verifyMintHoldsPreserved(
-	ctx context.Context, path string, sourceHolds, failedHolds []InstallationMintHold,
-) error {
-	if len(sourceHolds) == 0 && len(failedHolds) == 0 {
-		return nil
-	}
-	got, _, err := readMintHoldsSchemaAgnostic(ctx, path)
+func verifyMintStrikesPreserved(ctx context.Context, path string, source, failed mintStrikeRows) error {
+	got, err := readMintStrikesSchemaAgnostic(ctx, path)
 	if err != nil {
 		return err
 	}
-	byID := make(map[int64]InstallationMintHold, len(got))
-	for _, hold := range got {
-		byID[hold.InstallationID] = hold
+	if got.table.name != source.table.name {
+		return fmt.Errorf("restored database has %s, but the checkpoint has %s", got.table.name, source.table.name)
 	}
-	for _, want := range append(slices.Clone(sourceHolds), failedHolds...) {
-		have, ok := byID[want.InstallationID]
+	restored := make(map[mintStrikeKey]InstallationMintStrike, len(got.strikes))
+	for _, strike := range got.strikes {
+		restored[got.table.key(strike)] = strike
+	}
+	for _, want := range slices.Concat(source.strikes, failed.strikes) {
+		have, ok := restored[got.table.key(want)]
 		if !ok {
-			return fmt.Errorf("installation %d mint hold was not preserved", want.InstallationID)
+			return fmt.Errorf("installation %d mint strike requested at %s was not preserved",
+				want.InstallationID, formatTime(want.RequestedAt))
 		}
 		if have.HeldUntil.Before(want.HeldUntil) {
-			return fmt.Errorf("installation %d mint hold was shortened from %s to %s",
+			return fmt.Errorf("installation %d mint strike was shortened from %s to %s",
 				want.InstallationID, formatTime(want.HeldUntil), formatTime(have.HeldUntil))
 		}
 	}
