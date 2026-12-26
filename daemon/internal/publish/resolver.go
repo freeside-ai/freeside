@@ -201,7 +201,7 @@ func (r *InstallationResolver) resolve(
 		for i, app := range apps {
 			registrationIDs[i] = app.AppID
 		}
-		return InstallationBinding{}, janitorInactiveError(r.janitor, registrationIDs...)
+		return InstallationBinding{}, &uncoveredRegistrationError{janitorInactiveError(r.janitor, registrationIDs...)}
 	}
 
 	var matches []InstallationBinding
@@ -268,7 +268,7 @@ func (r *InstallationResolver) resolve(
 
 	for _, match := range matches {
 		if !janitorActiveFor(r.janitor, match.RegistrationID) {
-			return InstallationBinding{}, janitorInactiveError(r.janitor, match.RegistrationID)
+			return InstallationBinding{}, &uncoveredRegistrationError{janitorInactiveError(r.janitor, match.RegistrationID)}
 		}
 	}
 
@@ -291,6 +291,24 @@ func janitorActiveFor(status JanitorStatus, registrationID int64) bool {
 		return awaiter.AwaitActiveFor(registrationID)
 	}
 	return status.ActiveFor(registrationID)
+}
+
+type uncoveredRegistrationError struct{ cause error }
+
+func (e *uncoveredRegistrationError) Error() string { return e.cause.Error() }
+
+func (e *uncoveredRegistrationError) Unwrap() error { return e.cause }
+
+func refusedForMissingCoverage(err error) bool {
+	var uncovered *uncoveredRegistrationError
+	return errors.As(err, &uncovered)
+}
+
+func opaqueUnlessUncovered(err error, message string) error {
+	if refusedForMissingCoverage(err) {
+		return err
+	}
+	return errors.New(message)
 }
 
 func janitorInactiveError(status JanitorStatus, registrationIDs ...int64) error {

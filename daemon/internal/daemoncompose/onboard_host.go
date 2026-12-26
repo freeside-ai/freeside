@@ -66,7 +66,7 @@ func composeOnboardSessions(
 		return nil, wiring.Closer
 	}
 	host := newOnboardHost(parent, st, wiring, now)
-	return host, sessionGroup{host, wiring.Closer}
+	return host, sessionGroup{wiring.janitor, host, wiring.Closer}
 }
 
 func newOnboardHost(
@@ -224,9 +224,11 @@ func (h *OnboardHost) RequestJanitorPass(ctx context.Context, minInterval time.D
 
 	go func() {
 		defer h.wg.Done()
-		flight.err = h.Janitor.RunScheduledPass(daemonCtx)
+		flight.err = runPassUnlessQuiesced(daemonCtx, h.Store, h.Janitor)
 		h.passMu.Lock()
-		h.lastPassAt = h.Now()
+		if !errors.Is(flight.err, publish.ErrJanitorQuiesced) {
+			h.lastPassAt = h.Now()
+		}
 		h.passInFlight = nil
 		h.passMu.Unlock()
 		close(flight.done)

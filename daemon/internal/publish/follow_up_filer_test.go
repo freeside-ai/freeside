@@ -472,6 +472,26 @@ func TestFollowUpFilerBoundsAnIncompleteListing(t *testing.T) {
 		h.mustPass()
 		h.assertTerminal(instance.ID, domain.FollowUpFilingAmbiguous, "", "follow_up_filing_ambiguous")
 	})
+	for name, listStatus := range quiescedJanitorListings {
+		t.Run("waits out a quiesced janitor "+name, func(t *testing.T) {
+			t.Parallel()
+			h := newFilingHarness(t)
+			instance := h.approve(h.seedRun("run-a", nil, nil), 0)
+			h.respond(unprovenCommitted)
+			h.mustPass()
+			h.advance(pastSettle)
+			covered := h.tokens
+			h.tokens = quiescedTokenSource(t, listStatus)
+			for range 4 {
+				if err := h.pass(); err == nil {
+					t.Fatal("a pass without coverage reported no error")
+				}
+			}
+			h.tokens = covered
+			h.mustPass()
+			h.assertLedgered(instance.ID, h.forgeIssues()[0].Number)
+		})
+	}
 	t.Run("a repository that now resolves elsewhere", func(t *testing.T) {
 		t.Parallel()
 		h := newFilingHarness(t)
@@ -488,6 +508,41 @@ func TestFollowUpFilerBoundsAnIncompleteListing(t *testing.T) {
 		h.mustPass()
 		h.assertTerminal(instance.ID, domain.FollowUpFilingAmbiguous, "", "follow_up_filing_ambiguous")
 	})
+}
+
+var quiescedJanitorListings = map[string]int{
+	"after a covering pass":                    http.StatusOK,
+	"after a pass GitHub failed":               http.StatusBadGateway,
+	"after a pass that found the listing gone": http.StatusNotFound,
+}
+
+type resolvedTokenSource struct {
+	resolver *publish.InstallationResolver
+	covered  publish.TokenSource
+}
+
+func (s resolvedTokenSource) Token(ctx context.Context, repo string) (publish.InstallationToken, error) {
+	if _, err := s.resolver.ResolveRegistration(ctx, "operator", 501); err != nil {
+		return publish.InstallationToken{}, fmt.Errorf("resolve: %w", err)
+	}
+	return s.covered.Token(ctx, repo)
+}
+
+func quiescedTokenSource(t *testing.T, listStatus int) publish.TokenSource {
+	t.Helper()
+	h := newStrikeFixture(t, &heldTokenForge{now: fixedNow()})
+	if listStatus != http.StatusOK {
+		h.forge.listStatuses = []int{listStatus}
+	}
+	j, _ := h.start(t)
+	if err := errors.Join(j.RunScheduledPass(t.Context()), j.Quiesce(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	h.forge.advance(time.Minute)
+	return resolvedTokenSource{
+		resolver: publish.NewInstallationResolverWithJanitor(h.ks, h.srv.Client(), h.srv.URL, h.forge.clock, j),
+		covered:  testTokenSource(),
+	}
 }
 
 func TestFollowUpFilerRequiresRepositoryMembership(t *testing.T) {

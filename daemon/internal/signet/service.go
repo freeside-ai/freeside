@@ -42,6 +42,7 @@ type Service struct {
 	liveTranscripts          func() LiveTranscriptReader
 	writerMessages           func() WriterMessageSender
 	runningWork              func() []store.RestartBlockerDetail
+	janitorQuiesced          func() bool
 	verificationProgress     func(domain.RunID) *CurrentVerificationStep
 	closing                  chan struct{}
 	closeOnce                sync.Once
@@ -88,6 +89,10 @@ func WithLiveTranscripts(reader func() LiveTranscriptReader) Option {
 
 func WithRunningWork(details func() []store.RestartBlockerDetail) Option {
 	return func(s *Service) { s.runningWork = details }
+}
+
+func WithJanitorQuiesce(quiescedOrBegun func() bool) Option {
+	return func(s *Service) { s.janitorQuiesced = quiescedOrBegun }
 }
 
 func WithVerificationProgress(current func(domain.RunID) *CurrentVerificationStep) Option {

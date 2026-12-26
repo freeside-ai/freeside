@@ -625,7 +625,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	)
 	hostChecks := composeHostChecks(ctx, st, execution, claudeWiring, workflow)
 	if hostChecks != nil {
-		sessions = sessionGroup{hostChecks, sessions}
+		sessions = sessionGroup{claudeWiring.janitor, hostChecks, sessions}
 	}
 	if sessions != nil {
 		startupSessionCloser = sessions
@@ -886,6 +886,7 @@ func newAttentionService(
 		signet.WithHostFacts(signet.HostFacts{DisplayName: hostName, ConnectionMode: connectionMode}),
 		signet.WithClock(cfg.Now),
 		signet.WithRunningWork(running.Details),
+		signet.WithJanitorQuiesce(late.janitorQuiesced),
 		signet.WithVerificationProgress(currentVerificationStep(verificationProgress)),
 		signet.WithLogger(cfg.Logger),
 		signet.WithDoctorSchedule(DoctorScheduleID, doctorAvailable.Load),

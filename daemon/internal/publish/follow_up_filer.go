@@ -827,6 +827,9 @@ type filingPreconditionError struct{ reason string }
 func (e *filingPreconditionError) Error() string { return e.reason }
 
 func classifyTargetError(err error) error {
+	if refusedForMissingCoverage(err) {
+		return err
+	}
 	var api *APIError
 	switch {
 	case errors.Is(err, ErrGrantMismatch),
@@ -1112,7 +1115,8 @@ func (f *FollowUpFiler) settle(ctx context.Context, filing approvedFiling, view 
 		candidates, err = f.candidates(ctx, view, target)
 	}
 	if err != nil {
-		if f.failures.listingFailed(filing.instanceID) < followUpFilingListingBound {
+		if refusedForMissingCoverage(err) ||
+			f.failures.listingFailed(filing.instanceID) < followUpFilingListingBound {
 			return err
 		}
 		f.failures.listingSettled(filing.instanceID)

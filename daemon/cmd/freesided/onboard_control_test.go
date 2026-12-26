@@ -1022,7 +1022,7 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: []string{"stop-and-start"},
+			want: []string{store.ErrUpdateDrainInForce.Error(), "finish or cancel the update"},
 		},
 		{
 			name:      "no-image project bound to another repository",

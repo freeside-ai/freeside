@@ -187,17 +187,7 @@ func newClaudeScheduler(
 		domain.ScheduleJanitor: {Handle: func(
 			ctx context.Context, _ domain.ScheduleEvent, _ domain.Schedule,
 		) (scheduler.Consumption, error) {
-			err := wiring.janitor.RunScheduledPass(ctx)
-			if unrevoked := wiring.janitor.UnrevokedTokens(); unrevoked != nil {
-				logger.Warn("a grant-read token could not be revoked; the next pass retries", "error", unrevoked)
-			}
-			if err == nil {
-				err = janitorRegistrationFailures(wiring.janitor.RegistrationFaults())
-			}
-			if err != nil {
-				err = fmt.Errorf("installation janitor: %w", err)
-			}
-			return failures.consumption(domain.ScheduleJanitor, err)
+			return scheduledJanitorPass(ctx, st, wiring.janitor, failures)
 		}},
 	}
 	kinds[domain.ScheduleInstallationPoll] = InstallPollRegistration(wiring.authority, wiring.janitor)

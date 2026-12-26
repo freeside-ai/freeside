@@ -953,6 +953,13 @@ func removedInstallationError(
 	)
 }
 
+func refuseJanitorUnderDrain(ctx context.Context, st *store.Store) error {
+	if err := st.Read(ctx, func(tx *store.ReadTx) error { return tx.RequireNoUpdateDrain(ctx) }); err != nil {
+		return fmt.Errorf("onboard: %w; finish or cancel the update, then rerun", err)
+	}
+	return nil
+}
+
 func withDurableInstallationPoll(
 	ctx context.Context,
 	st *store.Store,
@@ -964,6 +971,9 @@ func withDurableInstallationPoll(
 	stderr io.Writer,
 	run func(*publish.InstallationJanitor) error,
 ) error {
+	if err := refuseJanitorUnderDrain(ctx, st); err != nil {
+		return err
+	}
 	started := time.Now().UTC()
 	recorder, err := publish.NewStoreRecorder(st)
 	if err != nil {
@@ -1186,6 +1196,9 @@ func withInstallationJanitor(
 ) error {
 	if wait <= 0 {
 		return errors.New("-install-wait must be positive")
+	}
+	if err := refuseJanitorUnderDrain(ctx, st); err != nil {
+		return err
 	}
 	recorder, err := publish.NewStoreRecorder(st)
 	if err != nil {

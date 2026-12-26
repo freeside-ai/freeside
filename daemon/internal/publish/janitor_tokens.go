@@ -120,26 +120,31 @@ func (j *InstallationJanitor) mintHeldGrantReadToken(
 	}
 	j.holdToken(token)
 	if mintErr != nil {
-		return nil, errors.Join(mintErr, j.revokeHeldTokens(ctx, token))
+		return nil, j.giveUpToken(ctx, token, mintErr)
 	}
 	return token, nil
 }
 
 func (j *InstallationJanitor) replaceUnusableTokens(ctx context.Context) error {
+	if err := j.settleExpiredTokens(); err != nil {
+		return err
+	}
 	now := j.now()
-	var unusable []*grantReadToken
+	unusable := slices.DeleteFunc(j.heldTokens(), func(token *grantReadToken) bool { return token.reusable(now) })
+	return storeFailure(j.revokeHeldTokens(ctx, unusable...))
+}
+
+func (j *InstallationJanitor) settleExpiredTokens() error {
+	now := j.now()
 	for _, token := range j.heldTokens() {
-		if !now.Before(token.heldUntil) {
-			if err := j.settleToken(token); err != nil {
-				return err
-			}
+		if now.Before(token.heldUntil) {
 			continue
 		}
-		if !token.reusable(now) {
-			unusable = append(unusable, token)
+		if err := j.settleToken(token); err != nil {
+			return err
 		}
 	}
-	return storeFailure(j.revokeHeldTokens(ctx, unusable...))
+	return nil
 }
 
 func (j *InstallationJanitor) revokeHeldTokens(ctx context.Context, tokens ...*grantReadToken) error {

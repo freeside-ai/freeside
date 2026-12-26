@@ -268,8 +268,8 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 			t.Fatal("onboarding guard dropped a repository the daemon serves or began serving")
 		}
 		group, ok := sessions.(sessionGroup)
-		if !ok || len(group) != 2 || group[0] != host {
-			t.Fatalf("sessions = %#v, want sessionGroup with host first", sessions)
+		if !ok || len(group) != 3 || group[0] != SessionCloser(wiring.janitor) || group[1] != host {
+			t.Fatalf("sessions = %#v, want the janitor's token revoke first, then the host", sessions)
 		}
 
 		cmdCtx, done, err := host.Begin(t.Context())

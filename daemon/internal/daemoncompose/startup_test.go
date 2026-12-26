@@ -296,6 +296,14 @@ func (j *stubJanitorRunner) RunStartupPass(ctx context.Context) error { return j
 
 func (j *stubJanitorRunner) UnrevokedTokens() error { return nil }
 
+func (j *stubJanitorRunner) ResumeUnless(func() (bool, error)) error { return nil }
+
+func (j *stubJanitorRunner) Quiesce(context.Context) error { return nil }
+
+func (j *stubJanitorRunner) QuiesceSettled() bool { return true }
+
+func (j *stubJanitorRunner) Close(context.Context) error { return nil }
+
 func (j *stubJanitorRunner) RunScheduledPass(context.Context) error {
 	if j.runErr != nil {
 		return j.runErr
@@ -333,7 +341,7 @@ func TestJanitorSessionPrimesCoverageSynchronously(t *testing.T) {
 	if janitor.passes != 1 || !janitor.ActiveFor(4385298) {
 		t.Fatalf("startup pass = %d, active = %v", janitor.passes, janitor.active)
 	}
-	if err := session.RunScheduledPass(t.Context()); err != nil {
+	if err := session.RunPass(t.Context(), nil); err != nil {
 		t.Fatalf("RunScheduledPass: %v", err)
 	}
 	if janitor.passes != 2 {

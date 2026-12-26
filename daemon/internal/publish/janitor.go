@@ -117,9 +117,15 @@ type InstallationJanitor struct {
 	now          func() time.Time
 	maxRemovals  int
 
-	cycleMu        sync.Mutex
+	lifetime    context.Context
+	endLifetime context.CancelFunc
+
+	quiesceMu      sync.Mutex
+	cycleMu        passGate
 	mu             sync.RWMutex
 	running        bool
+	quiesced       bool
+	coverageEndsAt time.Time
 	passDone       chan struct{}
 	covered        map[int64]registrationCoverage
 	faults         []JanitorRegistrationFault
@@ -178,7 +184,11 @@ func NewInstallationJanitor(
 	if maxRemovals <= 0 {
 		return nil, errors.New("installation janitor: removal bound must be positive")
 	}
+	lifetime, endLifetime := context.WithCancel(context.Background())
 	return &InstallationJanitor{
+		lifetime:     lifetime,
+		endLifetime:  endLifetime,
+		cycleMu:      make(passGate, 1),
 		keystore:     ks,
 		client:       noRedirect(client),
 		baseURL:      baseURL,
@@ -198,7 +208,7 @@ func (j *InstallationJanitor) ActiveFor(registrationID int64) bool {
 	}
 	j.mu.RLock()
 	defer j.mu.RUnlock()
-	_, ok := j.covered[registrationID]
+	_, ok := j.unexpiredCoverage()[registrationID]
 	return ok
 }
 
@@ -207,7 +217,7 @@ func (j *InstallationJanitor) AwaitActiveFor(registrationID int64) bool {
 		return false
 	}
 	return j.awaitCovered(func() bool {
-		_, ok := j.covered[registrationID]
+		_, ok := j.unexpiredCoverage()[registrationID]
 		return ok
 	})
 }
@@ -234,7 +244,7 @@ func (j *InstallationJanitor) AllowsRepository(registrationID, installationID, r
 	}
 	j.mu.RLock()
 	defer j.mu.RUnlock()
-	coverage, ok := j.covered[registrationID]
+	coverage, ok := j.unexpiredCoverage()[registrationID]
 	if !ok {
 		return false
 	}
@@ -253,7 +263,7 @@ func (j *InstallationJanitor) AwaitAllowsRepository(
 		return false
 	}
 	return j.awaitCovered(func() bool {
-		repositories, ok := j.covered[registrationID].repositories[installationID]
+		repositories, ok := j.unexpiredCoverage()[registrationID].repositories[installationID]
 		if !ok {
 			return false
 		}
@@ -276,7 +286,7 @@ func (j *InstallationJanitor) PendingReady(
 }
 
 func (j *InstallationJanitor) pendingReadyLocked(envelope PendingInstallationEnvelope) (int64, bool) {
-	coverage, ok := j.covered[envelope.RegistrationID]
+	coverage, ok := j.unexpiredCoverage()[envelope.RegistrationID]
 	if !ok || coverage.pendingReady == nil ||
 		(envelope.InstallationID > 0 &&
 			coverage.pendingReady.installationID != envelope.InstallationID) ||
@@ -368,6 +378,8 @@ func (j *InstallationJanitor) Run(ctx context.Context, interval time.Duration) e
 		return errors.New("installation janitor: already running")
 	}
 	defer j.finishRun()
+	ctx, release := j.untilClosed(ctx)
+	defer release()
 
 	loopErr := j.runLoop(ctx, interval)
 	j.cycleMu.Lock()
@@ -404,19 +416,32 @@ func (j *InstallationJanitor) runLoop(ctx context.Context, interval time.Duratio
 }
 
 func (j *InstallationJanitor) RunScheduledPass(ctx context.Context) error {
-	return j.runPublishedPass(ctx, func() error { return nil })
-}
-
-func (j *InstallationJanitor) RunStartupPass(ctx context.Context) error {
-	return j.runPublishedPass(ctx, func() error { return j.revokeHeldTokens(ctx, j.heldTokens()...) })
-}
-
-func (j *InstallationJanitor) runPublishedPass(ctx context.Context, finish func() error) error {
 	if j == nil {
 		return errors.New("installation janitor: nil janitor")
 	}
 	j.cycleMu.Lock()
 	defer j.cycleMu.Unlock()
+	if j.isQuiesced() {
+		return ErrJanitorQuiesced
+	}
+	return j.runPublishedPass(ctx, func() error { return nil })
+}
+
+func (j *InstallationJanitor) RunStartupPass(ctx context.Context) error {
+	if j == nil {
+		return errors.New("installation janitor: nil janitor")
+	}
+	j.cycleMu.Lock()
+	defer j.cycleMu.Unlock()
+	return j.runPublishedPass(ctx, func() error { return j.revokeHeldTokens(ctx, j.heldTokens()...) })
+}
+
+func (j *InstallationJanitor) runPublishedPass(ctx context.Context, finish func() error) error {
+	if j.lifetime.Err() != nil {
+		return errJanitorClosed
+	}
+	ctx, release := j.untilClosed(ctx)
+	defer release()
 	j.mu.RLock()
 	running := j.running
 	j.mu.RUnlock()
@@ -497,6 +522,9 @@ func (j *InstallationJanitor) runCycle(
 		return JanitorCycle{}, janitorPass{}, errors.New("installation janitor: nil or invalid dependency")
 	}
 	if err := j.replaceUnusableTokens(ctx); err != nil {
+		return JanitorCycle{}, janitorPass{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return JanitorCycle{}, janitorPass{}, err
 	}
 	apps, err := j.keystore.ListApps()
@@ -847,6 +875,9 @@ func (j *InstallationJanitor) reconcileRegistration(
 	}
 	var removalErrs []error
 	for _, installation := range actions {
+		if err := ctx.Err(); err != nil {
+			return false, registrationCoverage{}, errors.Join(append(removalErrs, err)...)
+		}
 		retryKey := removalRetryKey{registrationID: app.AppID, installationID: installation.installationID}
 		if backoff, ok := j.removalRetries[retryKey]; ok && j.now().Before(backoff.nextAttempt) {
 			removalErrs = append(removalErrs, fmt.Errorf(
@@ -1261,6 +1292,9 @@ func (j *InstallationJanitor) publishPass(pass janitorPass) {
 		})
 	}
 	j.covered = covered
+	if !j.quiesced {
+		j.coverageEndsAt = time.Time{}
+	}
 	j.faults = slices.Clone(pass.faults)
 	j.churn = nextChurn
 	j.incomplete = nextIncomplete
