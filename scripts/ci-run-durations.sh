@@ -281,11 +281,16 @@ trap 'rm -rf "$scratch"' EXIT
 gh run list --workflow "$workflow" ${filters[@]+"${filters[@]}"} --limit "$limit" \
   --json databaseId,headSha,createdAt >"$scratch/runs.json"
 jq -r '.[].databaseId' "$scratch/runs.json" >"$scratch/ids"
-while IFS= read -r run_id; do
-  gh api --paginate "repos/{owner}/{repo}/actions/runs/$run_id/jobs?per_page=100" \
-    | jq -c '.jobs[]' >>"$scratch/jobs.jsonl"
-done <"$scratch/ids"
+fetch_jobs() {
+  gh api --paginate "repos/{owner}/{repo}/actions/runs/$2/jobs?per_page=100" | jq -c '.jobs[]' >"$1/$2.jsonl"
+}
+export -f fetch_jobs
+[[ ! -s $scratch/ids ]] ||
+  xargs -n 1 -P 8 bash -euo pipefail -c 'fetch_jobs "$@"' fetch_jobs "$scratch" <"$scratch/ids"
 touch "$scratch/jobs.jsonl"
+while IFS= read -r run_id; do
+  cat "$scratch/$run_id.jsonl" >>"$scratch/jobs.jsonl"
+done <"$scratch/ids"
 
 jq -rs --slurpfile runs "$scratch/runs.json" '
   def seconds:

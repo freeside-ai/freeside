@@ -344,9 +344,10 @@ with open(fixtures / 'calls', 'a') as calls:
     calls.write(json.dumps(sys.argv[1:]) + '\\n')
 args = sys.argv[1:]
 if args[:2] == ['run', 'list']:
-    print(json.dumps([{'databaseId': 7, 'headSha': 'abc', 'createdAt': '2026-11-12T00:00:00Z'}]))
+    print((fixtures / 'runs.json').read_text())
 elif args[0] == 'api':
-    print((fixtures / 'jobs.json').read_text())
+    run = next(a for a in args if '/runs/' in a).split('/runs/')[1].split('/')[0]
+    print((fixtures / f'jobs-{run}.json').read_text())
 elif args[:2] == ['run', 'view']:
     sys.stdout.write((fixtures / ('log-' + args[args.index('--job') + 1])).read_text())
 else:
@@ -374,7 +375,8 @@ class WithStandInGh(unittest.TestCase):
         fake = self.directory / 'gh'
         fake.write_text(FAKE_GH)
         fake.chmod(0o755)
-        (self.directory / 'jobs.json').write_text(json.dumps({'jobs': [api_job(99), api_job(98, app='skipped', label='fleet-mini')]}))
+        self.list_runs(7)
+        (self.directory / 'jobs-7.json').write_text(json.dumps({'jobs': [api_job(99), api_job(98, app='skipped', label='fleet-mini')]}))
         (self.directory / 'log-99').write_text(as_gh_log(TWO_SLICES))
         self.env = dict(os.environ, PATH=str(self.directory) + os.pathsep + os.environ['PATH'],
                         FAKE_GH_DIR=str(self.directory))
@@ -387,6 +389,10 @@ class WithStandInGh(unittest.TestCase):
         result = subprocess.run(list(command), cwd=root, env=self.env, capture_output=True, text=True)
         calls = [json.loads(line) for line in (self.directory / 'calls').read_text().splitlines()]
         return result, calls
+
+    def list_runs(self, *runs):
+        (self.directory / 'runs.json').write_text(json.dumps(
+            [{'databaseId': run, 'headSha': 'abc', 'createdAt': '2026-11-12T00:00:00Z'} for run in runs]))
 
     def durations(self, *options):
         return self.run_in_root('bash', 'scripts/ci-run-durations.sh', 'pull request', *options)
@@ -433,6 +439,28 @@ class WithStandInGh(unittest.TestCase):
                                    '163.5', '288.3', '98.1'])
         summary = {row[0]: row[1:] for row in rows[3:]}
         self.assertEqual(summary['build'], ['305.1', '305.1', '305.1', '1'])
+
+    def test_jobs_follow_the_run_list_order(self):
+        runs = list(range(30, 10, -1))
+        self.list_runs(*runs)
+        for run in runs:
+            (self.directory / f'jobs-{run}.json').write_text(json.dumps({'jobs': [dict(api_job(run), run_id=run)]}))
+        result, _ = self.durations()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [line.split('\t') for line in result.stdout.splitlines()]
+        self.assertEqual([row[1] for row in rows if row[0] == 'job'], [str(run) for run in runs])
+
+    def test_an_unread_run_fails_the_report(self):
+        self.list_runs(7, 8)
+        result, _ = self.durations()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+
+    def test_no_runs_prints_only_the_header(self):
+        self.list_runs()
+        result, _ = self.durations()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
 
     def test_runner_column_holds_the_job_labels(self):
         result, _ = self.durations('--all-branches')
