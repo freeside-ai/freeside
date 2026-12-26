@@ -1106,7 +1106,9 @@ and ranges. It looks through the newest M pull request runs (default 200).
 - **Daemon-only PRs, with `--daemon-only`:** first-attempt jobs that ran the
   daemon's darwin shard without the app suites, a much shorter job. It prints
   the total, setup, daemon build, harness, loading, `swift build`, the
-  convergence tests, the ephemeral client suite, and the darwin shard. A job
+  convergence tests, the ephemeral client suite, and the darwin shard. The
+  daemon build and the darwin shard run beside the Swift steps while the
+  workflow's `OVERLAP` is set, so the phases don't add up to the total. A job
   that restored an exact Swift build has empty loading and build cells.
 
 One CI run proves nothing, because runner speed alone moved the same build

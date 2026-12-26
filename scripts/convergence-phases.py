@@ -49,14 +49,18 @@ are print times. Main and slice I are each the sum of that log's
 `Test run with ... passed after S seconds.` lines. They leave out `swift test`
 startup, so they don't sum to the test phase, which is wall time.
 
-`--daemon-only` measures the other kind: a successful first-attempt job whose
-`Test daemon darwin 1/1 (scripts/check.sh)` step succeeded and whose
-swift-format step was skipped. `daemon build`, `ephemeral`, and `darwin` are
-their steps' seconds, and setup leaves `daemon build` out. Harness, loading,
-and build keep the boundaries above, and tests runs from
-`running: swift test ` to `PASS: convergence run`. A job that restored an exact
-Swift build runs no `swift build`, so its loading and build stay empty and
-count in no median. A run whose later attempt is the latest has no
+`--daemon-only` measures the other kind: a successful first-attempt job that
+ran the darwin shard and whose swift-format step was skipped. Since #5053 one
+step starts the daemon build and the darwin shard, so `daemon build` and
+`darwin` are the seconds that `Collect the daemon checks` prints for them.
+While that workflow's OVERLAP is set they run beside the Swift steps, and the
+phases don't add up to the total. An older job ran each as its own step
+(`Test daemon darwin 1/1 (scripts/check.sh)`), so they are those steps'
+seconds. Setup leaves the daemon steps out, and `ephemeral` is its step's
+seconds, in both. Harness, loading, and build keep the boundaries above, and
+tests runs from `running: swift test ` to `PASS: convergence run`. A job that
+restored an exact Swift build runs no `swift build`, so its loading and build
+stay empty and count in no median. A run whose later attempt is the latest has no
 first-attempt rows, so it isn't measured.
 
 Fails loudly, exit 1: fewer than N qualifying jobs, a missing or repeated
@@ -78,9 +82,14 @@ REPOSITORY = 'freeside-ai/freeside'
 JOB = 'convergence / convergence (real daemon + Swift client)'
 APP_STEP = 'Verify pinned swift-format version'
 PASS_STEP = 'Run the convergence pass (scripts/check.sh)'
-STEP_PHASES = {'daemon build': 'Build daemon (scripts/check.sh)',
-               'ephemeral': 'Run the ephemeral client suite (scripts/check.sh)',
-               'darwin': 'Test daemon darwin 1/1 (scripts/check.sh)'}
+OVERLAPPED_STEP_PHASES = {'ephemeral': 'Run the ephemeral client suite (scripts/check.sh)'}
+SEQUENTIAL_STEP_PHASES = {'daemon build': 'Build daemon (scripts/check.sh)',
+                          **OVERLAPPED_STEP_PHASES,
+                          'darwin': 'Test daemon darwin 1/1 (scripts/check.sh)'}
+START_STEP = 'Start the daemon checks (scripts/check.sh)'
+COLLECT_STEP = 'Collect the daemon checks'
+BACKGROUND_SECONDS = {'daemon build': re.compile(r'daemon build: (\d+) s$'),
+                      'darwin': re.compile(r'daemon test: (\d+) s$')}
 POOLS = ('fleet-mini', 'xcode-27')
 
 HARNESS_AND_BUILD = [
@@ -174,7 +183,17 @@ def span(found, start, end):
     return sum(last[0] - first[0] for first, last in zip(found[start], found[end]))
 
 
-def parse_daemon_log(lines):
+def background_phases(texts):
+    phases = {}
+    for phase, pattern in BACKGROUND_SECONDS.items():
+        seconds = {match.group(1) for match in map(pattern.match, texts) if match}
+        if len(seconds) != 1:
+            raise LogError(f'phase {phase!r}: printed seconds are {sorted(seconds)}, need one value')
+        phases[phase] = float(seconds.pop())
+    return phases
+
+
+def parse_daemon_log(lines, overlapped=False):
     entries = stamped_entries(lines)
     texts = [text for _, text in entries]
     (_, step), (_, passed) = HARNESS_AND_BUILD[0], DAEMON_MARKERS[-1]
@@ -187,6 +206,8 @@ def parse_daemon_log(lines):
     result = {'harness': span(found, 'step', 'ready'), 'tests': span(found, 'testing', 'passed')}
     if found['build_command']:
         result.update(loading=span(found, 'build_command', 'compiling'), build=span(found, 'compiling', 'built'))
+    if overlapped:
+        result.update(background_phases(texts))
     return result
 
 
@@ -250,12 +271,12 @@ def select_jobs(tsv, count, daemon_only=False, pool=None):
         if job['conclusion'] != 'success' or (pool and pool not in job['runner'].split(',')):
             return False
         if daemon_only:
-            return (job['attempt'] == '1' and conclusions.get(STEP_PHASES['darwin']) == 'success'
-                    and conclusions.get(APP_STEP) == 'skipped')
+            ran_darwin = 'success' in (conclusions.get(COLLECT_STEP),
+                                       conclusions.get(SEQUENTIAL_STEP_PHASES['darwin']))
+            return job['attempt'] == '1' and ran_darwin and conclusions.get(APP_STEP) == 'skipped'
         return conclusions.get(APP_STEP) == 'success'
 
     kind = 'daemon-only' if daemon_only else 'app'
-    step_phases = STEP_PHASES if daemon_only else {}
     chosen = []
     for job in jobs:
         own = steps.get(job['job_id'], [])
@@ -263,11 +284,15 @@ def select_jobs(tsv, count, daemon_only=False, pool=None):
             continue
         where = f"run {job['run']} job {job['job_id']}"
         names = [s['step'] for s in own]
+        step_phases = {}
+        if daemon_only:
+            step_phases = OVERLAPPED_STEP_PHASES if COLLECT_STEP in names else SEQUENTIAL_STEP_PHASES
         for name in (PASS_STEP, *step_phases.values()):
             if name not in names:
                 raise ValueError(f'{where}: no step {name!r}')
+        outside_setup = {START_STEP, *step_phases.values()} if daemon_only else set()
         before = [s for s in own[:names.index(PASS_STEP)]
-                  if s['conclusion'] != 'skipped' and s['step'] not in step_phases.values()]
+                  if s['conclusion'] != 'skipped' and s['step'] not in outside_setup]
         if not job['seconds'] or any(not s['seconds'] for s in before):
             raise ValueError(f"{where}: phase 'setup' has an unfinished step")
         phases = {phase: own[names.index(name)]['seconds'] for phase, name in step_phases.items()}
@@ -316,13 +341,15 @@ def main(argv):
         parser.error('--jobs and --scan must be positive')
     command = ['bash', 'scripts/ci-run-durations.sh', 'pull request', '--all-branches',
                '--limit', str(args.scan)] + (['--created', args.created] if args.created else [])
-    parse = parse_daemon_log if args.daemon_only else parse_log
+
+    def parse(job, lines):
+        return parse_daemon_log(lines, overlapped='darwin' not in job) if args.daemon_only else parse_log(lines)
 
     def measure(job):
         raw = subprocess.check_output(['gh', 'run', 'view', '--repo', REPOSITORY,
                                        '--job', job['job_id'], '--log'], text=True)
         try:
-            return dict(job, **parse(log_text(raw)))
+            return dict(job, **parse(job, log_text(raw)))
         except LogError as error:
             raise ValueError(f"run {job['run']} job {job['job_id']}: {error}") from None
 
