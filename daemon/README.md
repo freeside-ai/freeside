@@ -142,30 +142,58 @@ The comparison checks the independent compiled inventory and the full case
 union, including nested cases, fuzz seeds, and default skips. A truncated or
 failed baseline cannot establish coverage.
 
-Timing reports accept an explicit JSON array of run/attempt identities:
-
-```json
-[
-  {"cohort": "baseline", "run": 12345, "attempt": 1},
-  {"cohort": "candidate", "run": 12346, "attempt": 1, "integration_shards": 3}
-]
-```
-
-Replace the example IDs with actual runs, include every failed or cancelled
-attempt, and keep the full matched cohort in that file. For a rerun, include
-`triggered_at` (UTC) and `trigger_source`, identifying the separately recorded
-rerun request. The original run's creation time is never a rerun trigger.
-An `excluded_reason` retains incident-affected samples without counting them
-in successful medians.
+Timing reports read a JSON array of run and attempt pairs. This writes one for
+every first attempt of a pull request run in a window:
 
 ```sh
+gh run list --repo freeside-ai/freeside --workflow pull-request.yml \
+  --created '2026-12-20T00:00:00Z..2026-12-26T04:00:00Z' --limit 1000 \
+  --json databaseId --jq '[.[] | {cohort: "baseline", run: .databaseId, attempt: 1}]' \
+  > samples.json
 bash scripts/ci-run-durations.sh --cohort samples.json --out evidence/timing
 ```
 
-The report retains raw API responses and reports trigger-to-both-daemon-gates,
-each platform, `required`, initial/internal queues, job/step durations, and
-runner-seconds. Missing children or timestamps make a sample incomplete. The
-existing workflow/branch/limit report remains available.
+For runs on `main`, add `--event push` and name `daemon-ci.yml`, `app-ci.yml`,
+or `scripts-ci.yml`. `jq -s add` joins the arrays, and `cohort` is `baseline`
+or `candidate`.
+
+- **Keep the full window.** Include every failed and cancelled run. An
+  `excluded_reason` keeps an incident-affected sample out of the medians
+  without hiding it.
+- **Keep attempts apart.** One cohort holds one attempt number, so later
+  attempts go in a cohort file of their own. Each needs `triggered_at` (UTC)
+  and `trigger_source`, naming the separately recorded rerun request. The
+  original run's creation time is never a rerun trigger. A rerun of only the
+  failed jobs is always incomplete, because GitHub copies the other jobs into
+  it with their old times. Those copies add no `fleet-mini` seconds.
+
+The table has one row per class, then the cohort's total. `report.json` adds
+each run's critical path, jobs, steps, and reason when it's incomplete, and
+the raw API responses sit beside it. Only complete, successful runs enter a
+median.
+
+- **Class:** for a pull request, `<pool>:app+daemon`, `<pool>:app`, or
+  `<pool>:daemon`, by which of the two components ran, with or without the
+  scripts jobs. With neither, `<pool>:scripts` when a macOS job ran,
+  `scripts-only` when the scripts jobs ran on Linux alone, and
+  `docs-or-tiny` otherwise. For a push, `main:<workflow>`.
+- **Wall time:** run creation to the end of `required`, or to the last job's
+  end on a push.
+- **Critical path:** the chain found by walking back from the last job to the
+  job that finished last before each one was created. Its execution, queue
+  wait, and handoff gaps add up to wall time. `macos-main queue wait` only
+  waits, so its time counts as queue wait.
+- **Longest job:** the longest single job execution in the run.
+- **Acquisition loss:** a failed first attempt of a pull request run in which
+  GitHub cancelled a job that never got a runner. A run cancelled as a whole
+  was superseded, not lost.
+- **`fleet-mini` seconds:** runner time on that pool over every run, whatever
+  its outcome. It's blank when a run's time can't be read in full.
+
+A run is incomplete when a job belongs to another run or attempt, the job
+list is short, a job name repeats, a sharded test family has a gap, or a job
+or step has missing or reversed timestamps. The workflow, branch, and limit
+report remains available.
 
 **The owner accepted sharding as an incremental speed and reliability
 improvement on October 19, 2026.** Complete coverage is verified; a consistent
