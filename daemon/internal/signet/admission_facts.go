@@ -90,3 +90,5 @@ func admittedWriterRole(
 	}
 	return "", nil
 }
+
+const timingProbe5053 = 5053

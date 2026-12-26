@@ -45,7 +45,12 @@ concurrency:
 
 jobs:
   convergence:
-    name: convergence (real daemon + Swift client)
+    name: convergence probe ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        arm: [sequential-1, overlap-1, sequential-2, overlap-2, sequential-3, overlap-3, sequential-4, overlap-4]
     runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     # The worst passing job in the 2026-11-10 to 11-17 sample took 17 minutes,
     # and run-convergence.sh bounds its own concurrent test phase at 20. This
@@ -207,7 +212,7 @@ jobs:
         id: daemon-checks
         if: inputs.daemon_darwin
         env:
-          OVERLAP: ${{ runner.environment == 'self-hosted' && '1' || '' }}
+          OVERLAP: ${{ startsWith(matrix.arm, 'overlap') && '1' || '' }}
           DAEMON_BUILD_NATIVE_ONLY: '1'
           DAEMON_TEST_SHARD_KIND: darwin
           DAEMON_TEST_SHARD_INDEX: 1
@@ -305,7 +310,7 @@ jobs:
         if: always() && inputs.daemon_darwin
         uses: actions/upload-artifact@v4
         with:
-          name: convergence-daemon-darwin-1-${{ github.run_id }}-${{ github.run_attempt }}
+          name: convergence-daemon-darwin-1-${{ matrix.arm }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: evidence/
           if-no-files-found: error
       # Runs whenever the gate started and the job wasn't cancelled, so a
