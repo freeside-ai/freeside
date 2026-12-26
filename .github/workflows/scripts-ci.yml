@@ -117,7 +117,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: bash syntax check
         run: bash -n scripts/test-install-mac-app.sh app/scripts/install-mac-app.sh scripts/test-install-ios-app.sh app/scripts/install-ios-app.sh
-      - name: Installer matrix with real exclusive rename
-        run: FREESIDE_TEST_REAL_RENAME=true bash scripts/test-install-mac-app.sh
-      - name: iOS installer suite with the real URL validator
-        run: bash scripts/test-install-ios-app.sh
+      - name: Mac installer matrix with real exclusive rename, iOS suite with the real URL validator
+        run: |
+          set -uo pipefail
+          logs=$(mktemp -d)
+          FREESIDE_SUITE_WORKERS=6 FREESIDE_TEST_REAL_RENAME=true bash scripts/test-install-mac-app.sh >"$logs/mac" 2>&1 &
+          mac=$!
+          bash scripts/test-install-ios-app.sh >"$logs/ios" 2>&1 &
+          ios=$!
+          failed=0
+          wait "$mac" || { echo "::error::test-install-mac-app.sh failed"; failed=1; }
+          wait "$ios" || { echo "::error::test-install-ios-app.sh failed"; failed=1; }
+          cat "$logs/mac" "$logs/ios"
+          exit "$failed"

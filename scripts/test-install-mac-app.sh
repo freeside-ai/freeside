@@ -12,7 +12,16 @@
 # mutation cases, which prove the suite catches a broken installer, run only
 # without it.
 #
-# Exit code: 0 when every assertion passes, 1 otherwise.
+# The cases run in groups, up to FREESIDE_SUITE_WORKERS groups at once (default:
+# the core count, at most 4; 1 runs them one after another). A group is a
+# function whose cases may share state; no case depends on another group's. Each
+# group's output prints whole, in source order, followed by the seconds it took,
+# and a group that ends before it reports its counts fails the suite.
+# CASE_GROUP_SECONDS lists every group with its rough time, which orders the
+# groups, longest first.
+#
+# Exit code: 0 when every assertion passes, 1 otherwise, 2 for a malformed
+# FREESIDE_SUITE_WORKERS.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -27,8 +36,30 @@ export STUB_REAL_OPENSSL=$REAL_OPENSSL
 STUB_REAL_DATE=$(command -v date)
 export STUB_REAL_DATE
 
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || cores=1
+workers=${FREESIDE_SUITE_WORKERS-$((cores < 4 ? cores : 4))}
+if [[ ! $workers =~ ^[1-9][0-9]{0,2}$ ]]; then
+    echo "FREESIDE_SUITE_WORKERS must be a whole number from 1 to 999, got '$workers'" >&2
+    exit 2
+fi
+
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+lane_pids=()
+stop_lanes() {
+    local pid tries=0
+    [[ ${#lane_pids[@]} -gt 0 ]] || return 0
+    for pid in "${lane_pids[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || :; done
+    for pid in "${lane_pids[@]}"; do
+        while kill -0 -- "-$pid" 2>/dev/null; do
+            if [[ $((tries += 1)) -gt 50 ]]; then
+                kill -KILL -- "-$pid" 2>/dev/null || :
+                break
+            fi
+            sleep 0.1
+        done
+    done
+}
+trap 'stop_lanes; rm -rf "$TMP"' EXIT
 
 STUB_BIN=$TMP/bin
 mkdir -p "$STUB_BIN"
@@ -1170,6 +1201,246 @@ assert_inode() {
     fi
 }
 
+run_update_verification_rollback_case() {
+    begin_case "update verification failure restores the previous inode" "$1"
+    destination=$CASE_DIR/Applications/Freeside.app
+    superseded=$destination.install-superseded
+    make_recovery_app "$destination"
+    old_inode=$(inode "$destination")
+    export STUB_BUILD_SUCCEEDS=true
+    export STUB_FAIL_VERIFY_CALL=4
+    run_installer
+    assert_rc 1
+    assert_contains "the app failed signature verification: $destination"
+    assert_contains "restored the previous install"
+    assert_exists "$destination/Contents/marker"
+    assert_absent "$superseded"
+    assert_inode "$destination" "$old_inode" \
+        "verification rollback did not preserve the previous install inode"
+}
+
+# Forget what one install run recorded, so a case can install twice and
+# assert on the second run alone.
+reset_case_records() {
+    rm -rf "$CASE_DIR/Build"
+    rm -f "$CASE_DIR/install-steps" "$CASE_DIR/defaults-calls" \
+        "$CASE_DIR/go-args" "$CASE_DIR/go-goflags" "$CASE_DIR/go-gowork" \
+        "$CASE_DIR/xcodebuild-called" \
+        "$CASE_DIR/codesign-verify-count" "$CASE_DIR/drain-calls" \
+        "$CASE_DIR/drain-status-count" "$CASE_DIR/undo-calls" \
+        "$CASE_DIR/new-daemon-started" "$CASE_DIR/lsof-calls" \
+        "$CASE_DIR/sleep-args" "$CASE_DIR/sleep-count" \
+        "$CASE_DIR/sim-clock-ms" \
+        "$CASE_DIR/reopen-status-count"
+}
+
+# Install once with the case's daemon, then mark the installed helper as a
+# signed copy: signing changes the bytes, so a reinstall that reuses the
+# installed helper keeps this line and one that ships a fresh copy loses it.
+install_first_generation() {
+    run_built_installer
+    [[ "$RC" -eq 0 ]] || report_failure "the first install failed"
+    printf '# installed signature\n' >>"$destination/Contents/Resources/freesided"
+    cp "$destination/Contents/Resources/freesided" "$CASE_DIR/installed-freesided"
+    reset_case_records
+}
+
+assert_marker_not_deleted() {
+    if [[ -f "$CASE_DIR/defaults-calls" ]] &&
+        grep -Fq "delete" "$CASE_DIR/defaults-calls"; then
+        report_failure "the registration marker was deleted: $(cat "$CASE_DIR/defaults-calls")"
+    else
+        pass=$((pass + 1))
+    fi
+}
+
+# Readiness as freesided drain -status prints it. not_ready takes count and
+# kind pairs.
+not_ready() {
+    local blockers='' separator=''
+    while [[ $# -gt 0 ]]; do
+        blockers+="$separator{\"kind\":\"$2\",\"count\":$1}"
+        separator=,
+        shift 2
+    done
+    printf '{"ready":false,"drain":{"since":"2026-11-12T00:00:00Z","forced":false},"blockers":[%s],"as_of":"2026-11-12T00:00:00Z"}' \
+        "$blockers"
+}
+
+READY='{"ready":true,"drain":{"since":"2026-11-12T00:00:00Z","forced":false},"blockers":[],"as_of":"2026-11-12T00:00:01Z"}'
+# The new build's answer once it has started and lifted the drain.
+LIFTED='{"ready":true,"drain":null,"blockers":[],"as_of":"2026-11-12T00:01:00Z"}'
+
+drain_statuses() {
+    printf '%s\n' "$@" >"$CASE_DIR/drain-statuses"
+}
+
+assert_first_drain_call() {
+    if [[ "$(head -1 "$CASE_DIR/drain-calls" 2>/dev/null)" == "$1" ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "first drain call: $(head -1 "$CASE_DIR/drain-calls" 2>/dev/null), want: $1"
+    fi
+}
+
+assert_sleep_args() {
+    local expected actual
+    expected=$(printf '%s\n' "$@")
+    actual=$(cat "$CASE_DIR/sleep-args" 2>/dev/null || true)
+    if [[ "$actual" == "$expected" ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "sleep args:"$'\n'"$actual"$'\n'"want:"$'\n'"$expected"
+    fi
+}
+
+# Readiness that names its blockers: not_ready's arguments, then
+# blocker_details from kind and id pairs in $DETAILS.
+with_details() {
+    local readiness entries='' separator='' pair
+    readiness=$(not_ready "$@")
+    for pair in $DETAILS; do
+        entries+="$separator{\"kind\":\"${pair%%=*}\",\"id\":\"${pair#*=}\"}"
+        separator=,
+    done
+    printf '%s,"blocker_details":[%s]}' "${readiness%\}}" "$entries"
+}
+
+clock() {
+    printf '%s\n' "$@" >"$CASE_DIR/clock"
+}
+
+# The update undo (#3108). A changed daemon that drained is checkpointed
+# before the swap, and the installer waits a bound for the new build to
+# lift the drain. Each case starts from an installed old app and a running
+# daemon that drains at once.
+begin_update_case() {
+    begin_case "$1" "$2"
+    destination=$CASE_DIR/Applications/Freeside.app
+    state_dir="$CASE_DIR/home/Library/Application Support/Freeside/daemon"
+    prod_db=$state_dir/freeside.db
+    checkpoint_dir=$state_dir/update-checkpoint
+    make_recovery_app "$destination"
+    export STUB_BUILD_SUCCEEDS=true
+    export STUB_DRAIN=running
+    export FREESIDE_MAC_REOPEN_TIMEOUT=10
+}
+
+assert_app_is() {
+    if [[ "$(cat "$destination/Contents/marker" 2>/dev/null)" == "$1 client" ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "the app at $destination is not the $1 client"
+    fi
+}
+
+assert_mode() {
+    local mode
+    # GNU stat first: its -f reads the file system and succeeds with other
+    # output, while BSD stat rejects -c and falls through.
+    mode=$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null)
+    if [[ "$mode" == "$2" ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "$1 has mode ${mode:-unknown}, want $2"
+    fi
+}
+
+checkpoint_sha=$(printf 'checkpoint\n' | if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256
+else
+    sha256sum
+fi | awk '{ print $1 }')
+
+daemon_pids_seen() {
+    printf '%s\n' "$@" >"$CASE_DIR/daemon-pids"
+}
+
+assert_lifted_update_failed() {
+    assert_rc 1
+    assert_contains "the new build had already lifted the update drain, so
+  nothing was restored"
+    assert_exists "$CASE_DIR/undo-calls"
+    assert_app_is new
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
+
+daemon_pids_at() {
+    printf '%s\n' "$@" >"$CASE_DIR/daemon-pids-at"
+}
+
+assert_update_undone() {
+    assert_rc 1
+    assert_contains "undid the update: $1"
+    assert_app_is old
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
+
+limit_reached="the new freesided did not start and lift the drain within 10 seconds"
+
+begin_interrupted_lifted_update() {
+    begin_update_case "$1" "$2"
+    export STUB_LIFTS_ON_OPEN=true
+    export STUB_TERM_ON_SLEEP=true
+    drain_statuses "$READY" unanswered
+    daemon_pids_seen 4101
+    run_built_installer
+    assert_rc 130
+    assert_exists "$checkpoint_dir/freeside.db"
+    assert_exists "$destination.install-superseded"
+    unset STUB_TERM_ON_SLEEP
+    reset_case_records
+    drain_statuses unanswered
+}
+
+stopped_earlier="a previous install stopped before the new freesided reopened"
+
+# A legacy v1 checkpoint (no CHECKPOINT_VERSION or v2 keys) preserves the
+# previous still-checking resume path for an update started by an older installer.
+begin_interrupted_legacy_update() {
+    begin_interrupted_lifted_update "$1" "$2"
+    grep -Ev '^(CHECKPOINT_VERSION|NEW_DAEMON_BUILD|REQUIRE_EXECUTION|DATABASE_PATH)=' "$checkpoint_dir/update.env" >"$CASE_DIR/legacy-update.env"
+    cp "$CASE_DIR/legacy-update.env" "$checkpoint_dir/update.env"
+    export STUB_UNDO_RC=3
+}
+
+assert_legacy_update_left_checking() {
+    assert_rc 1
+    assert_contains "the previous update is installed, and its freesided is still running its
+  start checks. Leave it running. This run installed nothing; re-run the installer
+  once they finish."
+    assert_file_omits "$CASE_DIR/install-steps" "go build"
+    assert_file_omits "$CASE_DIR/install-steps" "app daemon"
+    assert_absent "$CASE_DIR/undo-calls"
+    assert_app_is new
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
+
+assert_extension_ran_to_its_limit() {
+    if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "expected the extension message once"
+    fi
+    if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1120000 ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "expected watch_update to stop at outer deadline 1120000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
+    fi
+}
+
+EXECUTES='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":true,"checking":false,"restarting":false}'
+SERVES_ONLY='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"checking":false,"restarting":false}'
+CHECKING='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"checking":true,"restarting":false}'
+
+execution_statuses() {
+    printf '%s\n' "$@" >"$CASE_DIR/execution-statuses"
+}
+
+interrupted_installs_cases() {
 # The pre-fix installer fails this case: the later build failure leaves the
 # valid app stranded under `.install-superseded` instead of restoring it.
 begin_case "valid interrupted install is restored before a later build failure" 1
@@ -1425,24 +1696,6 @@ assert_absent "$destination"
 assert_absent "$destination.install-superseded"
 assert_absent "$destination.install-staging"
 
-run_update_verification_rollback_case() {
-    begin_case "update verification failure restores the previous inode" "$1"
-    destination=$CASE_DIR/Applications/Freeside.app
-    superseded=$destination.install-superseded
-    make_recovery_app "$destination"
-    old_inode=$(inode "$destination")
-    export STUB_BUILD_SUCCEEDS=true
-    export STUB_FAIL_VERIFY_CALL=4
-    run_installer
-    assert_rc 1
-    assert_contains "the app failed signature verification: $destination"
-    assert_contains "restored the previous install"
-    assert_exists "$destination/Contents/marker"
-    assert_absent "$superseded"
-    assert_inode "$destination" "$old_inode" \
-        "verification rollback did not preserve the previous install inode"
-}
-
 run_update_verification_rollback_case 15
 
 begin_case "signal between update renames restores the previous inode" 16
@@ -1549,7 +1802,9 @@ assert_contains "holds bundle id 'example.foreign.app'"
 assert_absent "$CASE_DIR/xcodebuild-called"
 assert_inode "$destination" "$entry_inode" \
     "foreign bundle destination changed"
+}
 
+daemon_builds_cases() {
 begin_case "without a daemon path the installer builds freesided reproducibly" 26
 destination=$CASE_DIR/Applications/Freeside.app
 export STUB_BUILD_SUCCEEDS=true
@@ -1902,42 +2157,9 @@ assert_absent "$destination.install-staging"
 assert_absent "$destination.install-superseded"
 assert_file_omits "$CASE_DIR/install-steps" "pgrep"
 assert_file_omits "$CASE_DIR/install-steps" "drain"
-
-# Forget what one install run recorded, so a case can install twice and
-# assert on the second run alone.
-reset_case_records() {
-    rm -rf "$CASE_DIR/Build"
-    rm -f "$CASE_DIR/install-steps" "$CASE_DIR/defaults-calls" \
-        "$CASE_DIR/go-args" "$CASE_DIR/go-goflags" "$CASE_DIR/go-gowork" \
-        "$CASE_DIR/xcodebuild-called" \
-        "$CASE_DIR/codesign-verify-count" "$CASE_DIR/drain-calls" \
-        "$CASE_DIR/drain-status-count" "$CASE_DIR/undo-calls" \
-        "$CASE_DIR/new-daemon-started" "$CASE_DIR/lsof-calls" \
-        "$CASE_DIR/sleep-args" "$CASE_DIR/sleep-count" \
-        "$CASE_DIR/sim-clock-ms" \
-        "$CASE_DIR/reopen-status-count"
 }
 
-# Install once with the case's daemon, then mark the installed helper as a
-# signed copy: signing changes the bytes, so a reinstall that reuses the
-# installed helper keeps this line and one that ships a fresh copy loses it.
-install_first_generation() {
-    run_built_installer
-    [[ "$RC" -eq 0 ]] || report_failure "the first install failed"
-    printf '# installed signature\n' >>"$destination/Contents/Resources/freesided"
-    cp "$destination/Contents/Resources/freesided" "$CASE_DIR/installed-freesided"
-    reset_case_records
-}
-
-assert_marker_not_deleted() {
-    if [[ -f "$CASE_DIR/defaults-calls" ]] &&
-        grep -Fq "delete" "$CASE_DIR/defaults-calls"; then
-        report_failure "the registration marker was deleted: $(cat "$CASE_DIR/defaults-calls")"
-    else
-        pass=$((pass + 1))
-    fi
-}
-
+unchanged_daemon_cases() {
 begin_case "an unchanged daemon keeps its registration and signed bytes" daemon-unchanged
 destination=$CASE_DIR/Applications/Freeside.app
 export STUB_BUILD_SUCCEEDS=true
@@ -2042,36 +2264,11 @@ for mismatch in digest launch-agent requirement no-key; do
     fi
 done
 
-# Readiness as freesided drain -status prints it. not_ready takes count and
-# kind pairs.
-not_ready() {
-    local blockers='' separator=''
-    while [[ $# -gt 0 ]]; do
-        blockers+="$separator{\"kind\":\"$2\",\"count\":$1}"
-        separator=,
-        shift 2
-    done
-    printf '{"ready":false,"drain":{"since":"2026-11-12T00:00:00Z","forced":false},"blockers":[%s],"as_of":"2026-11-12T00:00:00Z"}' \
-        "$blockers"
-}
-READY='{"ready":true,"drain":{"since":"2026-11-12T00:00:00Z","forced":false},"blockers":[],"as_of":"2026-11-12T00:00:01Z"}'
-# The new build's answer once it has started and lifted the drain.
-LIFTED='{"ready":true,"drain":null,"blockers":[],"as_of":"2026-11-12T00:01:00Z"}'
-
-drain_statuses() {
-    printf '%s\n' "$@" >"$CASE_DIR/drain-statuses"
-}
-
-assert_first_drain_call() {
-    if [[ "$(head -1 "$CASE_DIR/drain-calls" 2>/dev/null)" == "$1" ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "first drain call: $(head -1 "$CASE_DIR/drain-calls" 2>/dev/null), want: $1"
-    fi
-}
 
 prod_db="$CASE_DIR/home/Library/Application Support/Freeside/daemon/freeside.db"
+}
 
+drain_waits_cases() {
 # A changed daemon drains before anything running is touched: the commits
 # print first, the wait names each new set of blockers once, and the
 # marker, the quit, and the swap all follow ready. The new app opens even
@@ -2124,17 +2321,6 @@ else
     report_failure "the drained install did not ship the new freesided"
 fi
 
-assert_sleep_args() {
-    local expected actual
-    expected=$(printf '%s\n' "$@")
-    actual=$(cat "$CASE_DIR/sleep-args" 2>/dev/null || true)
-    if [[ "$actual" == "$expected" ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "sleep args:"$'\n'"$actual"$'\n'"want:"$'\n'"$expected"
-    fi
-}
-
 begin_case "a quick drain clears on the first retry well under five seconds" drain-fast-initial
 destination=$CASE_DIR/Applications/Freeside.app
 make_recovery_app "$destination"
@@ -2162,22 +2348,6 @@ drain_statuses \
 run_built_installer
 assert_rc 0
 assert_sleep_args 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 5 5
-
-# Readiness that names its blockers: not_ready's arguments, then
-# blocker_details from kind and id pairs in $DETAILS.
-with_details() {
-    local readiness entries='' separator='' pair
-    readiness=$(not_ready "$@")
-    for pair in $DETAILS; do
-        entries+="$separator{\"kind\":\"${pair%%=*}\",\"id\":\"${pair#*=}\"}"
-        separator=,
-    done
-    printf '%s,"blocker_details":[%s]}' "${readiness%\}}" "$entries"
-}
-
-clock() {
-    printf '%s\n' "$@" >"$CASE_DIR/clock"
-}
 
 # The 2026-12-15 cutover waited over an hour on one launch the installed
 # daemon could never release, and the installer only repeated its count.
@@ -2348,7 +2518,9 @@ assert_file_contains "$CASE_DIR/drain-calls" "-status -update-target"
 assert_contains "2 cordoned launches keep running across the update"
 assert_omits "0 cordoned launches keep running"
 assert_contains "the daemon is drained and ready to restart"
+}
 
+absent_daemon_cases() {
 # freesided drain refuses when no daemon holds the database; there is then
 # nothing to drain, and the install goes on, starts the new daemon, and waits
 # for it to serve (#3707).
@@ -2630,49 +2802,9 @@ else
     report_failure "the rollback must cancel the drain before it restores the bundle"
 fi
 assert_inode "$destination" "$old_inode" "a rolled-back swap did not restore the installed app"
-
-# The update undo (#3108). A changed daemon that drained is checkpointed
-# before the swap, and the installer waits a bound for the new build to
-# lift the drain. Each case starts from an installed old app and a running
-# daemon that drains at once.
-begin_update_case() {
-    begin_case "$1" "$2"
-    destination=$CASE_DIR/Applications/Freeside.app
-    state_dir="$CASE_DIR/home/Library/Application Support/Freeside/daemon"
-    prod_db=$state_dir/freeside.db
-    checkpoint_dir=$state_dir/update-checkpoint
-    make_recovery_app "$destination"
-    export STUB_BUILD_SUCCEEDS=true
-    export STUB_DRAIN=running
-    export FREESIDE_MAC_REOPEN_TIMEOUT=10
 }
 
-assert_app_is() {
-    if [[ "$(cat "$destination/Contents/marker" 2>/dev/null)" == "$1 client" ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "the app at $destination is not the $1 client"
-    fi
-}
-
-assert_mode() {
-    local mode
-    # GNU stat first: its -f reads the file system and succeeds with other
-    # output, while BSD stat rejects -c and falls through.
-    mode=$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null)
-    if [[ "$mode" == "$2" ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "$1 has mode ${mode:-unknown}, want $2"
-    fi
-}
-
-checkpoint_sha=$(printf 'checkpoint\n' | if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256
-else
-    sha256sum
-fi | awk '{ print $1 }')
-
+update_undo_cases() {
 # The old daemon stays drained and no new build ever lifts the drain: after
 # the bound (10 seconds, three polls), the installer stops the daemon
 # through the new app, puts the checkpoint back (retrying once while the
@@ -2714,34 +2846,6 @@ fi
 assert_app_is new
 assert_absent "$destination.install-superseded"
 assert_absent "$checkpoint_dir"
-
-daemon_pids_seen() {
-    printf '%s\n' "$@" >"$CASE_DIR/daemon-pids"
-}
-
-assert_lifted_update_failed() {
-    assert_rc 1
-    assert_contains "the new build had already lifted the update drain, so
-  nothing was restored"
-    assert_exists "$CASE_DIR/undo-calls"
-    assert_app_is new
-    assert_absent "$destination.install-superseded"
-    assert_absent "$checkpoint_dir"
-}
-
-daemon_pids_at() {
-    printf '%s\n' "$@" >"$CASE_DIR/daemon-pids-at"
-}
-
-assert_update_undone() {
-    assert_rc 1
-    assert_contains "undid the update: $1"
-    assert_app_is old
-    assert_absent "$destination.install-superseded"
-    assert_absent "$checkpoint_dir"
-}
-
-limit_reached="the new freesided did not start and lift the drain within 10 seconds"
 
 # Under v2 checkpoints (#5017), logs and PIDs never authorize or skip undo:
 # if the new daemon has not established readiness by the limit, locked
@@ -2824,58 +2928,9 @@ assert_contains "is running but hasn't answered yet. Wait until it answers, then
 assert_omits "from the Freeside menu"
 assert_app_is old
 assert_exists "$checkpoint_dir/swapped"
-
-begin_interrupted_lifted_update() {
-    begin_update_case "$1" "$2"
-    export STUB_LIFTS_ON_OPEN=true
-    export STUB_TERM_ON_SLEEP=true
-    drain_statuses "$READY" unanswered
-    daemon_pids_seen 4101
-    run_built_installer
-    assert_rc 130
-    assert_exists "$checkpoint_dir/freeside.db"
-    assert_exists "$destination.install-superseded"
-    unset STUB_TERM_ON_SLEEP
-    reset_case_records
-    drain_statuses unanswered
-}
-stopped_earlier="a previous install stopped before the new freesided reopened"
-
-# A legacy v1 checkpoint (no CHECKPOINT_VERSION or v2 keys) preserves the
-# previous still-checking resume path for an update started by an older installer.
-begin_interrupted_legacy_update() {
-    begin_interrupted_lifted_update "$1" "$2"
-    grep -Ev '^(CHECKPOINT_VERSION|NEW_DAEMON_BUILD|REQUIRE_EXECUTION|DATABASE_PATH)=' "$checkpoint_dir/update.env" >"$CASE_DIR/legacy-update.env"
-    cp "$CASE_DIR/legacy-update.env" "$checkpoint_dir/update.env"
-    export STUB_UNDO_RC=3
 }
 
-assert_legacy_update_left_checking() {
-    assert_rc 1
-    assert_contains "the previous update is installed, and its freesided is still running its
-  start checks. Leave it running. This run installed nothing; re-run the installer
-  once they finish."
-    assert_file_omits "$CASE_DIR/install-steps" "go build"
-    assert_file_omits "$CASE_DIR/install-steps" "app daemon"
-    assert_absent "$CASE_DIR/undo-calls"
-    assert_app_is new
-    assert_absent "$destination.install-superseded"
-    assert_absent "$checkpoint_dir"
-}
-
-assert_extension_ran_to_its_limit() {
-    if [[ "$(grep -c 'checking for up to 120s more that it keeps running' <<<"$OUT")" -eq 1 ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "expected the extension message once"
-    fi
-    if [[ "$(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)" == 1120000 ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "expected watch_update to stop at outer deadline 1120000ms, got $(cat "$CASE_DIR/sim-clock-ms" 2>/dev/null)"
-    fi
-}
-
+interrupted_updates_cases() {
 begin_interrupted_legacy_update "a re-run preserves legacy v1 still-checking resume" \
     checking-resume-legacy-v1
 run_built_installer
@@ -2974,7 +3029,9 @@ if grep -Fq 'logger.Info("lifted the update drain a previous build requested"' \
 else
     report_failure "freesided's lifted-drain log text no longer matches the installer"
 fi
+}
 
+undo_resumes_cases() {
 # Any other refusal keeps everything a re-run needs: the owner-only
 # checkpoint, the new freesided, and the previous app.
 begin_update_case "a refused undo keeps the checkpoint and the previous app" undo-refused
@@ -3090,16 +3147,12 @@ assert_contains "the previous update's new freesided reopened; removed its check
 assert_contains "the new freesided started and lifted the drain"
 assert_absent "$checkpoint_dir"
 assert_absent "$destination.install-superseded"
+}
 
+executing_daemon_cases() {
 # Installer success for a daemon that executed (#3999). The old daemon's
 # status is read before the drain request, the new one's once it has lifted
 # the drain, both with the tier's database.
-EXECUTES='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":true,"checking":false,"restarting":false}'
-SERVES_ONLY='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"checking":false,"restarting":false}'
-CHECKING='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"checking":true,"restarting":false}'
-execution_statuses() {
-    printf '%s\n' "$@" >"$CASE_DIR/execution-statuses"
-}
 
 begin_update_case "an update of an executing daemon whose new daemon executes succeeds" execution-kept
 export STUB_EXECUTION=running
@@ -3354,7 +3407,9 @@ assert_contains "could not checkpoint the prod database, so nothing was replaced
 assert_contains "canceled the drain; the installed daemon keeps serving"
 assert_inode "$destination" "$old_inode" "a failed checkpoint replaced the installed app"
 assert_absent "$checkpoint_dir"
+}
 
+targets_cases() {
 # A state path bearing a JSON metacharacter must bind byte-for-byte. Here the
 # state root carries a literal backslash before `t`; a raw interpolation into the `-json`
 # fragment would let plutil decode `\t` into a tab and bind a path that is not
@@ -3539,7 +3594,9 @@ run_rejected_target_case "--listen applies only to prod" listen-dev \
 REJECTED_STATE_ROOT=relative/root run_rejected_target_case \
     "a relative state root is refused" state-root-relative \
     "FREESIDE_MAC_STATE_ROOT must be absolute: relative/root" dev
+}
 
+url_validation_cases() {
 # The marker goes only once the old app is stopped, so a failed build leaves
 # the running daemon's registration alone (#3106).
 begin_case "a build failure leaves the registration marker alone" 30
@@ -3690,6 +3747,72 @@ else
         run_rejected_url_case "server URL rejects port zero" \
         can-go-red-url-target "http://localhost:0"
 fi
+}
+
+CASE_GROUP_SECONDS='interrupted_installs:5 daemon_builds:8 unchanged_daemon:13 drain_waits:9 absent_daemon:11 update_undo:10 interrupted_updates:15 undo_resumes:6 executing_daemon:16 targets:4 url_validation:35'
+
+run_case_group() {
+    case $1 in
+    interrupted_installs) interrupted_installs_cases ;;
+    daemon_builds) daemon_builds_cases ;;
+    unchanged_daemon) unchanged_daemon_cases ;;
+    drain_waits) drain_waits_cases ;;
+    absent_daemon) absent_daemon_cases ;;
+    update_undo) update_undo_cases ;;
+    interrupted_updates) interrupted_updates_cases ;;
+    undo_resumes) undo_resumes_cases ;;
+    executing_daemon) executing_daemon_cases ;;
+    targets) targets_cases ;;
+    url_validation) url_validation_cases ;;
+    *) return 1 ;;
+    esac
+}
+
+run_group_lane() {
+    local group started
+    for group in $(tr ' ' '\n' <<<"$CASE_GROUP_SECONDS" | sort -t: -k2,2nr | cut -d: -f1); do
+        (set -C && : >"$RESULTS/$group.claim") 2>/dev/null || continue
+        started=$SECONDS
+        set +e
+        (
+            set -e
+            run_case_group "$group"
+            printf '%s %s %s\n' "$pass" "$fail" "$skip" >"$RESULTS/$group.counts"
+        ) >"$RESULTS/$group.log" 2>&1
+        echo "$group took $((SECONDS - started))s" >>"$RESULTS/$group.log"
+        set -e
+    done
+}
+
+listed_groups=$(tr ' ' '\n' <<<"$CASE_GROUP_SECONDS" | cut -d: -f1 | sort)
+defined_groups=$(declare -F | sed -n 's/^declare -f \(.*\)_cases$/\1/p' | sort)
+if [[ $listed_groups != "$defined_groups" ]]; then
+    echo "CASE_GROUP_SECONDS must list each <group>_cases function once" >&2
+    exit 1
+fi
+
+RESULTS=$TMP/results
+mkdir "$RESULTS"
+set -m
+for ((lane = 0; lane < workers; lane++)); do
+    run_group_lane &
+    lane_pids+=("$!")
+done
+set +m
+wait
+lane_pids=()
+
+for group in $(tr ' ' '\n' <<<"$CASE_GROUP_SECONDS" | cut -d: -f1); do
+    cat "$RESULTS/$group.log"
+    if read -r group_pass group_fail group_skip <"$RESULTS/$group.counts"; then
+        pass=$((pass + group_pass))
+        fail=$((fail + group_fail))
+        skip=$((skip + group_skip))
+    else
+        fail=$((fail + 1))
+        echo "FAIL [$group]: the case group ended before it reported its counts"
+    fi
+done
 
 echo "$pass assertions passed, $fail failed, $skip skipped"
 [[ "$fail" -eq 0 ]]
