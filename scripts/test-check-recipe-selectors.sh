@@ -491,8 +491,15 @@ scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', script
 assert "    if: github.event_name != 'push' && inputs.mac_installer\n" in scripts_jobs['mac-installer'], (
     scripts_jobs['mac-installer']
 )
-assert not re.search(r'^    if:', scripts_jobs['test'], re.M), scripts_jobs['test']
-assert not re.search(r'^    if:', scripts_jobs['trackercollect'], re.M), scripts_jobs['trackercollect']
+suites_block = re.search(r'^      suites:\n(.*?)(?=^      \S|\Z)', mac_input.group(1), re.M | re.S)
+assert suites_block, 'missing workflow_call.inputs.suites in scripts-ci.yml'
+assert '        type: string\n' in suites_block.group(1), suites_block.group(1)
+assert "        default: ''\n" in suites_block.group(1), suites_block.group(1)
+conditions = {name: re.findall(r'^    if: (.*)$', job, re.M) for name, job in scripts_jobs.items()}
+full_run = ["github.event_name == 'push' || inputs.suites == ''"]
+assert conditions['test'] == full_run, conditions
+assert conditions['trackercollect'] == full_run, conditions
+assert conditions['targeted'] == ["github.event_name != 'push' && inputs.suites != ''"], conditions
 
 joined = re.sub(r'\\\n', ' ', caller)
 scripts_selector = re.search(r'^\s*select_component scripts (.+)$', joined, re.M)

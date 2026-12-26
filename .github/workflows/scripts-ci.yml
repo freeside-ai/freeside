@@ -43,9 +43,17 @@ on:
         description: macOS runner label for PR jobs
         type: string
         default: xcode-27
+      suites:
+        description: Space-separated scripts/ test suites to run alone; empty runs everything
+        type: string
+        default: ''
 
 permissions:
   contents: read
+
+env:
+  SHELLCHECK_VERSION: "0.11.0"
+  SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
 
 concurrency:
   group: scripts-ci-${{ github.event.pull_request.number || github.ref }}
@@ -54,16 +62,12 @@ concurrency:
 jobs:
   test:
     name: lint and test (${{ matrix.shard }}/6)
+    if: github.event_name == 'push' || inputs.suites == ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
-    env:
-      SHELLCHECK_VERSION: "0.11.0"
-      # sha256 of shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz.
-      # Bump together with SHELLCHECK_VERSION.
-      SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
     steps:
       - uses: actions/checkout@v4
       - name: bash syntax check (scripts/check.sh)
@@ -88,8 +92,29 @@ jobs:
           SCRIPTS_SUITE_SHARD: ${{ matrix.shard }}/6
         run: bash scripts/check.sh scripts suites
 
+  targeted:
+    name: lint and test (mapped suites)
+    if: github.event_name != 'push' && inputs.suites != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck (pinned binary, checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf shellcheck.tar.xz "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+      - name: fast checks and mapped suites (scripts/check.sh)
+        env:
+          SUITES: ${{ inputs.suites }}
+        run: |
+          SHELLCHECK=./shellcheck-v${SHELLCHECK_VERSION}/shellcheck \
+            bash scripts/check.sh scripts syntax skill-mirrors shellcheck suites -- $SUITES
+
   trackercollect:
     name: trackercollect (build, test, vet)
+    if: github.event_name == 'push' || inputs.suites == ''
     runs-on: ubuntu-latest
     defaults:
       run:
