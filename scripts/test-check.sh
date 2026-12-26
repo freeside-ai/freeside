@@ -1761,7 +1761,7 @@ PATH="$TMP:$PATH" DAEMON_TEST_SHARD_KIND=darwin DAEMON_TEST_SHARD_INDEX=1 \
 assert_rc 0
 OUT=$(cat "$stub.args")
 assert_contains $'scripts/daemon-test-shards.py\nrun\n--kind\ndarwin\n--index\n1\n--count\n1'
-for kind in freesided store engine publish; do
+for kind in freesided store engine publish daemoncompose signet-cordon; do
   PATH="$TMP:$PATH" DAEMON_TEST_SHARD_KIND=$kind DAEMON_TEST_SHARD_INDEX=1 \
     DAEMON_TEST_SHARD_COUNT=1 DAEMON_TEST_INTEGRATION_SHARDS=3 \
     DAEMON_TEST_EVIDENCE_DIR=$TMP/evidence run_check daemon test

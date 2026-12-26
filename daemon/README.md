@@ -6,21 +6,31 @@ Daemon CI builds and tests on **Linux as well as macOS from day one**: the daemo
 
 ## CI Shards And Coverage Evidence
 
-CI runs three integration shards, one rest shard, one `freesided` shard, one
-`store` shard, one `engine` shard, and one `publish` shard on Linux for every
-event. The `freesided`, `store`, `engine`, and `publish` shards run
-`cmd/freesided`, `internal/store`, `internal/engine`, and `internal/publish`,
-the four slowest packages, each on its own so the rest shard no longer waits on
-them (#2251, #4389, #4449).
+Linux runs 14 test shards for every event:
+
+| Kind | Packages | Linux shards |
+| --- | --- | --- |
+| `rest` | Every package no other kind owns | 1 |
+| `freesided` | `cmd/freesided` | 4 |
+| `store` | `internal/store` | 2 |
+| `engine` | `internal/engine` | 1 |
+| `publish` | `internal/publish` | 1 |
+| `daemoncompose` | `internal/daemoncompose` | 1 |
+| `signet-cordon` | `internal/signet` and `internal/cordon` | 1 |
+| `integration` | `internal/integration` | 3 |
+
+The slowest packages run outside `rest`, so it no longer waits on them. A kind
+that owns one package can be split into more shards by changing its rows in
+the workflow's matrix; `rest`, `signet-cordon`, and `darwin` always run as one.
 Linux build, vet, and exporter cross-compilation run in one job, and lint
 runs beside it in its own job, which reads that job's build cache and never
 writes it. On macOS the layout follows the event, because the org's plan
 runs at most five macOS jobs at once across every workflow (#2248): a pull
 request builds the daemon for its own host and runs only the darwin shard
 (#2274), leaving the `linux/arm64` cross-compiles to the Linux build job
-(`DAEMON_BUILD_NATIVE_ONLY`, `scripts/check.sh`), and a push to main runs the
-full rest shard, the `freesided`, `store`, `engine`, and `publish` shards, and
-then the three integration shards, in sequence in one job. On a pull request
+(`DAEMON_BUILD_NATIVE_ONLY`, `scripts/check.sh`), and a push to main runs every
+kind in sequence in one job: the three integration shards last, and each other
+kind as a single shard. On a pull request
 that changes the daemon and not the app, the `convergence` job
 (`.github/workflows/convergence-ci.yml`) runs that build and shard, so the
 pull request takes one macOS slot. `Start the daemon checks` runs both in a
@@ -73,21 +83,21 @@ DAEMON_TEST_EVIDENCE_DIR=/tmp/daemon-shard-1 \
   bash scripts/check.sh daemon test
 ```
 
-The rest shard uses `kind=rest`, index/count `1`, and integration count `3`;
-the `freesided` shard uses `kind=freesided`, the `store` shard `kind=store`,
-the `engine` shard `kind=engine`, the `publish` shard `kind=publish`,
-and the darwin shard `kind=darwin`, each with the same settings. Each
-integration runner discovers its compiled Test, Example, and Fuzz families,
-the `freesided`, `store`, `engine`, and `publish` runners those of
-`cmd/freesided`, `internal/store`, `internal/engine`, and `internal/publish`
-alone, and the darwin runner those of only the
-packages its selection names. The rest runner runs every package except
-`cmd/freesided`, `internal/store`, `internal/engine`, `internal/publish`, and
-the integration package in one
-unfiltered command with no compiled discovery: it takes its families from
-that run's top-level `run` events and checks them against the `go list`
-package set, so its test binaries link once
-(`devlog/2026-11-07-1026-rest-shard-run-inventory.md`).
+Set the kind, index, and count to the shard's row; the integration count stays
+`3` for every kind.
+
+A shard gets its list of tests in one of two ways:
+
+- **Compiled discovery:** every integration shard, and any other kind split
+  into more than one shard, first lists its package's Test, Example, and Fuzz
+  families, divides them by weight, and runs its own share with `-run`. The
+  darwin shard lists the families of only the packages its selection names.
+- **The run itself:** `rest`, and any other kind at 1/1 except integration,
+  runs its packages in one unfiltered command and takes its families from
+  that run's top-level `run` events, so its test binaries link once
+  (`devlog/2026-11-07-1026-rest-shard-run-inventory.md`). It refuses a
+  `GOFLAGS` that filters tests.
+
 A tree missing any carved-out package fails the rest shard rather than
 shrinking it. The weight file is only a scheduling hint: new families receive
 weight `1`, and removed weights do not select tests. Every shard uses
@@ -97,17 +107,17 @@ conventions, Package parallelism caps). No race job is added.
 
 Each test job uploads raw Go JSON, inventories, assignments, execution
 reports, tested identities, tool/image versions, and cache sizes (before,
-after, and, on a cache-writing main push, trimmed); a failed rest run
-uploads no inventory. The platform gate re-accounts the raw events,
-re-derives the rest inventory from them, checks every assigned family and
-package, and rejects missing, duplicate, stale, or failed execution. On Linux,
+after, and, on a cache-writing main push, trimmed); a failed run that takes its
+families from its own events uploads no inventory. The platform gate
+re-accounts the raw events, re-derives those inventories from them, checks
+every assigned family and package, and rejects missing, duplicate, stale, or
+failed execution. It takes each kind's shard count from that kind's reports:
+they must agree on the count and the split, and cover each index once. On Linux,
 integration shards share a build-cache restore group keyed by OS,
 architecture, Go version, and dependencies, and shard 1 alone writes that
-group's cache on a successful main push. The `freesided`, `store`, `engine`,
-and `publish` shards restore the rest group and write nothing; on a main push
-the rest shard also compiles the `cmd/freesided`, `internal/store`,
-`internal/engine`, and `internal/publish` test binaries, so the cache
-it writes keeps them. Only Linux retains the old monolithic caches as a
+group's cache on a successful main push. The other kinds restore the rest group
+and write nothing; on a main push the rest shard also compiles their packages'
+test binaries, so the cache it writes keeps them. Only Linux retains the old monolithic caches as a
 migration fallback.
 
 On macOS the push job runs the PR darwin shard's build and compiles every
@@ -140,7 +150,7 @@ For an independent unsharded coverage baseline, retain `go list ./...` as
 `go test -json -count=1 ./...` as `tests.jsonl`, all from the same daemon
 checkout on the same platform. Retain `metadata.json` in the same directory,
 using the helper's `metadata` command from that checkout. Compare it with the
-eight downloaded shard directories:
+14 downloaded shard directories:
 
 ```sh
 python3 scripts/daemon-test-shards.py compare \
@@ -218,19 +228,22 @@ successful fresh baselines and three consecutive successful candidates on
 matched production, toolchain, image-family, and cache conditions, with a
 candidate median of at most 360 seconds and at least 50% below baseline.
 Every candidate integration execution must be at most 300 seconds. Weights
-come from Linux integration execution; revisit the three-shard layout as
+come from Linux execution of the split kinds; revisit the three-shard layout as
 allocation and rest-job costs change. A family's weight estimates its share
 of its shard's wall time: its own elapsed time or its subtests' summed
 weights, whichever is larger, since a family whose subtests run in parallel
 reports almost none itself, scaled by the shard's wall time over the summed
 costs of its families, since contention stretches each test's elapsed time.
-To refresh them, download the three Linux integration shard directories of
-one attempt of a green main push, print the new file from their raw events,
-and replace the old file only when that succeeds:
+The weight file maps each split kind to its families' weights. To refresh it,
+download those kinds' Linux shard directories from one attempt of a green run,
+print the new file from their raw events, and replace the old file only when
+that succeeds. The command fails if a kind already in the file has no events:
 
 ```sh
-gh run download --repo freeside-ai/freeside <run> \
-  --pattern 'daemon-linux-integration-*-<run>-<attempt>' --dir /tmp/weights
+gh run download --repo freeside-ai/freeside <run> --dir /tmp/weights \
+  --pattern 'daemon-linux-freesided-*-<run>-<attempt>' \
+  --pattern 'daemon-linux-store-*-<run>-<attempt>' \
+  --pattern 'daemon-linux-integration-*-<run>-<attempt>'
 python3 scripts/daemon-test-shards.py weights /tmp/weights/*/tests.jsonl \
   >/tmp/weights.json && mv /tmp/weights.json scripts/daemon-test-shards.json
 ```

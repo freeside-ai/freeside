@@ -76,28 +76,27 @@ DARWIN_SELECTION = [
 
 DARWIN_PARALLEL = 16
 
-# The rest shard's heaviest packages, heaviest first, by their walls in the
-# rest shard of PR run 42279424310 (156.9, 120.1, 93.8, 63.4, 62.7, 27.5,
-# and 20.8 s). `go test -p` starts packages in argument order, so
-# passing these first keeps a long package from waiting for a slot behind
-# short ones. The list only orders the command's arguments; it selects
-# nothing, and an entry missing from the package list is skipped because it
-# is a scheduling hint, not a check.
 REST_PACKAGE_ORDER = [
     "cmd/freesided",
     "internal/store",
     "internal/publish",
     "internal/engine",
+    "internal/daemoncompose",
     "internal/signet",
+    "internal/cordon",
     "internal/observe",
     "cmd/freeside-signet-dev",
 ]
 
 
-OWN_PACKAGES = {"integration": "/internal/integration", "freesided": "/cmd/freesided",
-                "store": "/internal/store", "engine": "/internal/engine",
-                "publish": "/internal/publish"}
-SINGLE_PACKAGE_SHARDS = tuple(k for k in OWN_PACKAGES if k != "integration")
+OWN_PACKAGES = {"integration": ("/internal/integration",), "freesided": ("/cmd/freesided",),
+                "store": ("/internal/store",), "engine": ("/internal/engine",),
+                "publish": ("/internal/publish",), "daemoncompose": ("/internal/daemoncompose",),
+                "signet-cordon": ("/internal/signet", "/internal/cordon")}
+CARVED_FROM_REST = tuple(k for k in OWN_PACKAGES if k != "integration")
+SPLITTABLE_KINDS = tuple(k for k, suffixes in OWN_PACKAGES.items() if len(suffixes) == 1)
+GATE_KINDS = {"all": ("rest", *OWN_PACKAGES), "rest": ("rest", *CARVED_FROM_REST),
+              "integration": ("integration",), "darwin": ("darwin",)}
 BUILD_OUTPUT_ACTION = "build-output"
 BUILD_FAIL_ACTION = "build-fail"
 
@@ -139,24 +138,32 @@ def discovery_events(events, packages):
     return inventory
 
 
-def own_package(packages, kind):
-    """The one package a single-package shard kind runs whole or partitions."""
-    matches = [p for p in packages if p.endswith(OWN_PACKAGES[kind])]
-    require(len(matches) == 1, f"missing or ambiguous {kind} package")
-    return matches[0]
+def own_packages(packages, kind):
+    owned = []
+    for suffix in OWN_PACKAGES[kind]:
+        matches = [p for p in packages if p.endswith(suffix)]
+        require(len(matches) == 1, f"missing or ambiguous {kind} package: {suffix[1:]}")
+        owned += matches
+    return owned
 
 
 def rest_packages(packages):
-    """Every package that no single-package shard kind runs."""
-    # Fail closed on a missing carve-out: rest would otherwise shrink silently.
-    excluded = {own_package(packages, kind) for kind in OWN_PACKAGES}
+    excluded = {p for kind in OWN_PACKAGES for p in own_packages(packages, kind)}
     return [p for p in packages if p not in excluded]
+
+
+def takes_inventory_from_run(kind, count):
+    return kind == "rest" or kind in CARVED_FROM_REST and count == 1
+
+
+def whole_shard_packages(packages, kind):
+    return rest_packages(packages) if kind == "rest" else own_packages(packages, kind)
 
 
 def discover(go, daemon, integration_only=False, *, packages=None, only=None):
     packages = list_packages(go, daemon) if packages is None else packages
     if integration_only:
-        packages = [own_package(packages, "integration")]
+        packages = own_packages(packages, "integration")
     if only is not None:
         require(set(only) <= set(packages), "discovery selection names an unknown package")
         packages = list(only)
@@ -197,11 +204,6 @@ def run_inventory(events, packages):
 
 
 def filters_tests(goflags):
-    """Whether GOFLAGS filters or replaces the tests a run executes.
-
-    A run inventory only names what ran, so a -run, -skip, or -list that
-    reaches the rest shard through GOFLAGS would shrink it unnoticed.
-    """
     return any(re.match(r"-{1,2}(test\.)?(run|skip|list)(=|$)", word) for word in goflags.split())
 
 
@@ -328,6 +330,13 @@ def partition(names, count, weights):
     return [sorted(b) for b in bins]
 
 
+def kind_weights(path, kind):
+    value = read_json(path)
+    require(isinstance(value, dict) and all(isinstance(v, dict) for v in value.values()),
+            "the weight file must map each shard kind to its weights")
+    return value.get(kind, {})
+
+
 def validate_partition(names, bins):
     require(all(bins), "empty shard selection")
     require(Counter(n for b in bins for n in b) == Counter(names),
@@ -383,7 +392,7 @@ def run(args):
     require(args.count > 0 and 1 <= args.index <= args.count, "invalid shard index/count")
     require(args.integration_count is None or args.integration_count > 0,
             "integration shard count must be positive")
-    require(args.kind == "integration" or (args.index, args.count) == (1, 1),
+    require(args.kind in SPLITTABLE_KINDS or args.count == 1,
             f"{args.kind} shard requires index=1 and count=1")
     require(args.kind != "integration" or args.integration_count in (None, args.count),
             "conflicting integration shard counts")
@@ -391,41 +400,26 @@ def run(args):
     if directory:
         directory.mkdir(parents=True, exist_ok=True)
         # A report only becomes evidence after this invocation accounts for
-        # every family, and a rest inventory only after its run succeeds.
+        # every family, and a run-derived inventory only after its run succeeds.
         for name in ("execution.json", "inventory.json"):
             (directory / name).unlink(missing_ok=True)
     packages = list_packages(args.go, args.daemon)
     write_json(directory, "packages.json", packages)
-    package = own_package(packages, "integration")
-    count = args.count if args.kind == "integration" else (args.integration_count or 3)
-    bins = []
+    split = []
     base = [args.go, "test", "-json", "-count=1"]
     if args.kind == "darwin":
         base.append(f"-parallel={DARWIN_PARALLEL}")
-    if args.kind == "rest":
-        # The rest shard runs every family unfiltered, so its own run events
-        # give its inventory (run_inventory) and no compiled discovery runs.
-        rest = rest_packages(packages)
-        require(rest, "empty package selection")
-        require(not filters_tests(os.environ.get("GOFLAGS", "")), "GOFLAGS filters the rest shard's tests")
-        commands = [base + rest_order(rest)]
+    from_run = takes_inventory_from_run(args.kind, args.count)
+    if from_run:
+        targets = whole_shard_packages(packages, args.kind)
+        require(targets, "empty package selection")
+        require(not filters_tests(os.environ.get("GOFLAGS", "")), f"GOFLAGS filters the {args.kind} shard's tests")
+        commands = [base + rest_order(targets)]
     else:
-        darwin = darwin_packages(packages, args.daemon) if args.kind == "darwin" else None
-        only = None
         if args.kind == "darwin":
-            only = list(darwin)
-        elif args.kind in SINGLE_PACKAGE_SHARDS:
-            only = [own_package(packages, args.kind)]
-        inventory = discover(args.go, args.daemon, args.kind == "integration", packages=packages, only=only)
-        if args.kind == "integration":
-            weights = json.loads(args.weights.read_text())
-            bins = partition(inventory[package], count, weights)
-            selected = {package: bins[args.index - 1]}
-            commands = [base + ["-run", run_pattern(selected[package]), package]]
-        elif args.kind in SINGLE_PACKAGE_SHARDS:
-            selected = inventory
-            commands = [base + list(selected)]
-        else:
+            darwin = darwin_packages(packages, args.daemon)
+            targets = list(darwin)
+            inventory = discover(args.go, args.daemon, packages=packages, only=targets)
             selected = darwin_families(darwin, inventory)
             # One -run applies to every package in a command, and accounting
             # rejects an unselected family, so each filtered package runs alone.
@@ -433,11 +427,17 @@ def run(args):
             commands = ([base + whole] if whole else []) + [
                 base + ["-run", run_pattern(selected[p]), p]
                 for p, families in darwin.items() if families is not None]
+        else:
+            targets = own_packages(packages, args.kind)
+            package, = targets
+            inventory = discover(args.go, args.daemon, packages=packages, only=targets)
+            split = partition(inventory[package], args.count, kind_weights(args.weights, args.kind))
+            selected = {package: split[args.index - 1]}
+            commands = [base + ["-run", run_pattern(selected[package]), package]]
         require(selected, "empty package selection")
         write_json(directory, "inventory.json", inventory)
-    write_json(directory, "partition.json", {"count": count, "integration": bins})
-    width = len(rest) if args.kind == "rest" else len(selected)
-    print(f"shard {args.kind} {args.index}/{args.count}: {width} packages", file=sys.stderr)
+    write_json(directory, "partition.json", {"kind": args.kind, "count": args.count, "split": split})
+    print(f"shard {args.kind} {args.index}/{args.count}: {len(targets)} packages", file=sys.stderr)
     evidence = (directory / "tests.jsonl").open("w") if directory else None
     events = []
     invalid = None
@@ -462,13 +462,13 @@ def run(args):
     if code:
         return code if code > 0 else 128 - code
     require(invalid is None, "malformed JSON execution output")
-    if args.kind == "rest":
-        inventory = selected = run_inventory(events, rest)
+    if from_run:
+        inventory = selected = run_inventory(events, targets)
     report = account(events, selected)
-    if args.kind == "rest":
+    if from_run:
         write_json(directory, "inventory.json", inventory)
     report.update({"kind": args.kind, "index": args.index, "count": args.count,
-                   "integration_count": count, "commands": commands, "inventory": selected})
+                   "commands": commands, "inventory": selected})
     report["goflags"] = os.environ.get("GOFLAGS", "")
     write_json(directory, "execution.json", report)
     print(f"accounted for {len(report['cases'])} default test cases", file=sys.stderr)
@@ -522,7 +522,7 @@ def local(args):
     require(args.count <= len(families),
             f"{args.count} partitions exceed {len(families)} integration families")
     split = cordoned_partitions if args.cordoned else partition
-    bins = split(families, args.count, json.loads(args.weights.read_text()))
+    bins = split(families, args.count, kind_weights(args.weights, "integration"))
     rest = [p for p in packages if p != package]
     lines = [f"rest {p}" for p in (rest_order(rest) if args.cordoned else rest)]
     lines += [f"integration {package} {run_pattern(b)}" for b in bins]
@@ -568,31 +568,31 @@ def latest_attempts(paths):
     return [path for _, path, _ in kept], [report for _, _, report in kept]
 
 
+def require_shard_set(reports, kinds):
+    declared = {}
+    for report in reports:
+        declared.setdefault(report["kind"], []).append((report["index"], report["count"]))
+    require(set(declared) == set(kinds), "missing or unexpected shard kind: "
+            + ", ".join(sorted(set(declared) ^ set(kinds))))
+    for kind, positions in declared.items():
+        count = positions[0][1]
+        require(type(count) is int and count > 0 and (count == 1 or kind in SPLITTABLE_KINDS),
+                f"invalid {kind} shard count")
+        require(all(other == count for _, other in positions), f"{kind} shards disagree about their count")
+        require(Counter(index for index, _ in positions) == Counter(range(1, count + 1)),
+                f"missing, duplicate, or unexpected {kind} shard")
+
+
 def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
-    require(shards in ("all", "rest", "integration", "darwin"), "invalid shard selection")
+    require(shards in GATE_KINDS, "invalid shard selection")
     require(paths, "missing shard reports")
     paths, reports = latest_attempts(paths)
-    rest = [r for r in reports if r["kind"] == "rest"]
-    if shards in ("integration", "darwin"):
-        require(not rest, f"{shards}-only verification rejects a rest shard")
-        count = reports[0]["integration_count"]
-    else:
-        require(len(rest) == 1, "require exactly one rest shard")
-        count = rest[0]["integration_count"]
-    require(type(count) is int and count > 0, "invalid integration count")
-    if shards == "darwin":
-        expected = [("darwin", 1, 1)]
-    else:
-        expected = [("rest", 1, 1)] + [(kind, 1, 1) for kind in SINGLE_PACKAGE_SHARDS] if shards != "integration" else []
-        if shards != "rest":
-            expected += [("integration", i, count) for i in range(1, count + 1)]
-    require(Counter((r["kind"], r["index"], r["count"]) for r in reports) == Counter(expected),
-            "missing, duplicate, or unexpected shard")
+    require_shard_set(reports, GATE_KINDS[shards])
     packages = read_json(paths[0].parent / "packages.json")
     require(isinstance(packages, list) and packages and len(set(packages)) == len(packages),
             "invalid package inventory")
-    package = own_package(packages, "integration")
-    own = {kind: own_package(packages, kind) for kind in SINGLE_PACKAGE_SHARDS}
+    for kind in OWN_PACKAGES:
+        own_packages(packages, kind)
     identity = read_json(paths[0].parent / "metadata.json")
     require(isinstance(identity, dict) and all(identity.get(k) for k in
             ("tested_commit", "production_tree", "go", "platform")), "missing tested identity")
@@ -600,7 +600,7 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
         require(identity.get("GITHUB_RUN_ID") == os.environ["GITHUB_RUN_ID"], "evidence belongs to another run")
     if os.environ.get("GITHUB_SHA"):
         require(identity["tested_commit"] == os.environ["GITHUB_SHA"], "evidence tested another commit")
-    inventory, cases, partitions = {}, {}, []
+    inventory, cases, splits = {}, {}, {}
     for path, report in zip(paths, reports):
         directory = path.parent
         other = read_json(directory / "metadata.json")
@@ -609,35 +609,30 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
                      "GITHUB_RUN_ID", "ImageOS")),
                 "evidence identities differ")
         require(read_json(directory / "packages.json") == packages, "inconsistent package inventory")
-        require(report["integration_count"] == count, "inconsistent shard count")
         discovered = read_json(directory / "inventory.json")
         selected = report["inventory"]
-        if report["kind"] == "rest":
-            rest = rest_packages(packages)
-            require(set(discovered) == set(rest) and selected == discovered,
-                    "rest shard omitted a package or family")
-            require(not filters_tests(report["goflags"]), "GOFLAGS filtered the rest shard's tests")
-            # The rest inventory came from the run, so re-derive it from the
-            # raw events instead of trusting the saved file.
-            require(discovered == run_inventory(read_events(directory / "tests.jsonl"), rest),
-                    "rest inventory differs from raw events")
-        elif report["kind"] in SINGLE_PACKAGE_SHARDS:
-            kind = report["kind"]
-            require(set(discovered) == {own[kind]} and selected == discovered,
+        kind, count = report["kind"], report["count"]
+        if takes_inventory_from_run(kind, count):
+            whole = whole_shard_packages(packages, kind)
+            require(set(discovered) == set(whole) and selected == discovered,
                     f"{kind} shard omitted a package or family")
-        elif report["kind"] == "darwin":
+            require(not filters_tests(report["goflags"]), f"GOFLAGS filtered the {kind} shard's tests")
+            require(discovered == run_inventory(read_events(directory / "tests.jsonl"), whole),
+                    f"{kind} inventory differs from raw events")
+        elif kind == "darwin":
             darwin = darwin_packages(packages, daemon)
             require(set(discovered) == set(darwin) and selected == darwin_families(darwin, discovered),
                     "darwin shard omitted a package or family")
         else:
-            require(set(discovered) == {package}, "invalid integration inventory")
+            package, = own_packages(packages, kind)
+            require(set(discovered) == {package}, f"invalid {kind} inventory")
             assignment = read_json(directory / "partition.json")
-            require(assignment["count"] == count and len(assignment["integration"]) == count,
-                    "invalid partition count")
-            bins = assignment["integration"]
-            validate_partition(discovered[package], bins)
-            require(selected == {package: bins[report["index"] - 1]}, "stale or incorrect assignment")
-            partitions.append(bins)
+            split = assignment["split"]
+            require((assignment["kind"], assignment["count"], len(split)) == (kind, count, count),
+                    f"invalid {kind} partition")
+            validate_partition(discovered[package], split)
+            require(selected == {package: split[report["index"] - 1]}, "stale or incorrect assignment")
+            require(splits.setdefault(kind, split) == split, f"inconsistent {kind} shard partitions")
         for p, names in discovered.items():
             require(p not in inventory or inventory[p] == names, "inconsistent compiled discovery")
             inventory[p] = names
@@ -649,11 +644,9 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
             key = (case["package"], case["name"])
             require(key not in cases, "duplicate shard case")
             cases[key] = case["outcome"]
-    require(all(p == partitions[0] for p in partitions), "inconsistent shard partitions")
-    if shards == "darwin":
-        covered = set(darwin_packages(packages, daemon))
-    else:
-        covered = {"all": set(packages), "rest": set(packages) - {package}, "integration": {package}}[shards]
+    integration = set(own_packages(packages, "integration"))
+    covered = {"all": set(packages), "rest": set(packages) - integration, "integration": integration,
+               "darwin": set(darwin_packages(packages, daemon)) if shards == "darwin" else set()}[shards]
     require(set(inventory) == covered, "missing package discovery")
     print(f"PASS: accounted for {len(cases)} cases in {len(packages)} packages")
     return inventory, cases, identity
@@ -717,32 +710,36 @@ def family_costs(elapsed):
     return {name: cost(name) for name in elapsed if "/" not in name}
 
 
-def weights(paths):
-    suffix = OWN_PACKAGES["integration"]
+def weights(paths, current):
     value = {}
     for path in paths:
-        elapsed, times = {}, []
+        elapsed, times = {}, {}
         for event in read_events(path):
             require(isinstance(event, dict), "execution event is not an object")
             package, name, seconds = event.get("Package"), event.get("Test"), event.get("Elapsed")
-            if not (isinstance(package, str) and package.endswith(suffix)):
+            kind = next((k for k in SPLITTABLE_KINDS
+                         if isinstance(package, str) and package.endswith(OWN_PACKAGES[k])), None)
+            if kind is None:
                 continue
             if isinstance(event.get("Time"), str):
-                times.append(event_time(event["Time"]))
+                times.setdefault(kind, []).append(event_time(event["Time"]))
             if (isinstance(name, str) and event.get("Action") in ("pass", "fail", "skip")
                     and type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0):
-                require(name not in elapsed, f"duplicate test outcome: {name}")
-                elapsed[name] = seconds
-        costs = family_costs(elapsed)
-        if not costs:
-            continue
-        require(times, f"integration events carry no times: {path}")
-        total = sum(costs.values())
-        scale = (max(times) - min(times)) / total if total else 0
-        for name, seconds in costs.items():
-            require(name not in value, f"duplicate integration family: {name}")
-            value[name] = max(round(seconds * scale, 2), 0.01)
-    require(value, "no integration families in the test events")
+                recorded = elapsed.setdefault(kind, {})
+                require(name not in recorded, f"duplicate test outcome: {name}")
+                recorded[name] = seconds
+        for kind, recorded in elapsed.items():
+            costs = family_costs(recorded)
+            require(times.get(kind), f"{kind} events carry no times: {path}")
+            total = sum(costs.values())
+            scale = (max(times[kind]) - min(times[kind])) / total if total else 0
+            families = value.setdefault(kind, {})
+            for name, seconds in costs.items():
+                require(name not in families, f"duplicate {kind} family: {name}")
+                families[name] = max(round(seconds * scale, 2), 0.01)
+    missing = sorted(set(read_json(current)) - set(value))
+    require(not missing, f"no test events for a weighted kind: {', '.join(missing)}")
+    require(value, "no splittable shard's families in the test events")
     return value
 
 
@@ -762,7 +759,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     shard = commands.add_parser("run")
-    shard.add_argument("--kind", choices=("rest", *SINGLE_PACKAGE_SHARDS, "integration", "darwin"), required=True)
+    shard.add_argument("--kind", choices=("rest", *OWN_PACKAGES, "darwin"), required=True)
     shard.add_argument("--index", type=int, required=True, help="one-based shard index")
     shard.add_argument("--count", type=int, required=True)
     shard.add_argument("--integration-count", type=int)
@@ -780,13 +777,15 @@ def main():
     comparison.add_argument("--baseline", type=Path, required=True)
     comparison.add_argument("reports", type=Path, nargs="+")
     verification = commands.add_parser("verify")
-    verification.add_argument("--shards", choices=("all", "rest", "integration", "darwin"), default="all",
+    verification.add_argument("--shards", choices=tuple(GATE_KINDS), default="all",
                               help="the shard set the workflow declares for this gate")
     verification.add_argument("--daemon", type=Path, default=ROOT / "daemon",
                               help="the module whose darwin-only test files the darwin set adds")
     verification.add_argument("reports", type=Path, nargs="+")
-    weighting = commands.add_parser("weights", help="print integration family weights from test events")
-    weighting.add_argument("events", type=Path, nargs="+", help="integration shards' tests.jsonl files")
+    weighting = commands.add_parser("weights", help="print every split kind's family weights from test events")
+    weighting.add_argument("events", type=Path, nargs="+", help="split shards' tests.jsonl files")
+    weighting.add_argument("--weights", type=Path, default=ROOT / "scripts/daemon-test-shards.json",
+                           help="the current weight file, whose kinds must all have events")
     identity = commands.add_parser("metadata")
     identity.add_argument("--evidence-dir", type=Path, required=True)
     final = commands.add_parser("gate")
@@ -804,7 +803,7 @@ def main():
         elif args.command == "verify":
             verify_reports(args.reports, args.shards, args.daemon)
         elif args.command == "weights":
-            print(json.dumps(weights(args.events), indent=2, sort_keys=True))
+            print(json.dumps(weights(args.events, args.weights), indent=2, sort_keys=True))
         elif args.command == "metadata":
             metadata(args)
         else:
