@@ -707,8 +707,11 @@ def event_time(text):
 def family_costs(elapsed):
     children = {}
     for name in elapsed:
-        if "/" in name:
-            children.setdefault(name.rsplit("/", 1)[0], []).append(name)
+        ancestor = name.rpartition("/")[0]
+        while ancestor and ancestor not in elapsed:
+            ancestor = ancestor.rpartition("/")[0]
+        if ancestor:
+            children.setdefault(ancestor, []).append(name)
     def cost(name):
         return max(elapsed[name], sum(cost(child) for child in children.get(name, [])))
     return {name: cost(name) for name in elapsed if "/" not in name}

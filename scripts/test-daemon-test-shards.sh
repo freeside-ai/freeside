@@ -511,7 +511,7 @@ class Coverage(unittest.TestCase):
                 {'Package': integration, 'Test': 'TestA', 'Action': 'output', 'Output': 'ok\n', 'Elapsed': 9},
                 done('TestA/x', 2), done('TestA/y', 3), done('TestA', 0),
                 done('TestB/z', 0.5), done('TestB', 1),
-                done('TestC/p/q', 4), done('TestC/p', 0), done('TestC', 0),
+                done('TestC/p/q', 4), done('TestC', 0),
                 done('TestD', 1.234), done('TestE', 0.766), done('TestZero', 0),
                 done('TestRest', 3, 30, package='module/rest'),
                 done(None, 20, 6)])
