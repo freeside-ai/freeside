@@ -106,6 +106,10 @@ func TestScheduledJanitorCredentialFailures(t *testing.T) {
 					}
 					_, _ = fmt.Fprintf(w, `{"token":"fixture-retained-token","expires_at":%q,"permissions":{"metadata":"read"},"repository_selection":"selected"}`, expiresAt)
 				case "/installation/repositories":
+					if failure == "revoke" {
+						w.WriteHeader(500)
+						return
+					}
 					_, _ = io.WriteString(w, `{"total_count":1,"repositories":[{"id":44}]}`)
 				case "/installation/token":
 					w.WriteHeader(500)

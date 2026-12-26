@@ -28,6 +28,7 @@ type heldTokenForge struct {
 	now                      time.Time
 	mintStatus, revokeStatus int
 	dropMint                 bool
+	listStatuses             []int
 	effects                  []string
 }
 
@@ -46,9 +47,17 @@ func (f *heldTokenForge) advance(d time.Duration) {
 func (f *heldTokenForge) takeEffects() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	effects := strings.Join(f.effects, ",")
+	effects := f.effects
 	f.effects = nil
-	return effects
+	for start := 0; start < len(effects); {
+		end := start + 1
+		for strings.HasPrefix(effects[start], "revoke-") && end < len(effects) && strings.HasPrefix(effects[end], "revoke-") {
+			end++
+		}
+		slices.Sort(effects[start:end])
+		start = end
+	}
+	return strings.Join(effects, ",")
 }
 
 func (f *heldTokenForge) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
@@ -92,6 +101,11 @@ func (f *heldTokenForge) serve(t *testing.T, w http.ResponseWriter, r *http.Requ
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Path == "/installation/repositories" && len(f.listStatuses) > 0 &&
+		strings.HasSuffix(r.Header.Get("Authorization"), "fixture-701"):
+		f.effects = append(f.effects, "list-701")
+		w.WriteHeader(f.listStatuses[0])
+		f.listStatuses = f.listStatuses[1:]
 	default:
 		if !handleExactGrant(w, r, fixtureRepositoryID) {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -194,10 +208,10 @@ func assertMintsAfterRestart(t *testing.T, h *strikeFixture, leftover ...time.Ti
 	t.Helper()
 	h.forge.advance(time.Second)
 	j, resolver := h.start(t)
-	if err := j.RunScheduledPass(t.Context()); err != nil || len(j.RegistrationFaults()) != 0 {
+	if err := j.RunStartupPass(t.Context()); err != nil || len(j.RegistrationFaults()) != 0 {
 		t.Fatalf("pass after restart = %v, faults %v", err, j.RegistrationFaults())
 	}
-	if got := h.forge.takeEffects(); got != "mint-701,revoke-701,mint-801,revoke-801" {
+	if got := h.forge.takeEffects(); got != "mint-701,mint-801,revoke-701,revoke-801" {
 		t.Fatalf("effects after restart = %s", got)
 	}
 	if got, err := resolver.Resolve(t.Context(), "operator"); err != nil || got.InstallationID != 701 {
@@ -215,7 +229,7 @@ func TestJanitorLeavesOneStrikeAndMintsAfterRestart(t *testing.T) {
 	}{
 		"mint-500":         {mintStatus: http.StatusInternalServerError, effects: "mint-701"},
 		"mint-dropped":     {dropMint: true, effects: "mint-701"},
-		"revoke-after-201": {revokeStatus: http.StatusInternalServerError, effects: "mint-701,revoke-701"},
+		"revoke-after-201": {revokeStatus: http.StatusInternalServerError, effects: "mint-701,mint-801,revoke-701,revoke-801"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -225,7 +239,7 @@ func TestJanitorLeavesOneStrikeAndMintsAfterRestart(t *testing.T) {
 			}
 			h := newStrikeFixture(t, f)
 			first, _ := h.start(t)
-			err := first.RunScheduledPass(t.Context())
+			err := first.RunStartupPass(t.Context())
 			if !errors.Is(err, publish.ErrJanitorUnsafeForTest) || strings.Contains(err.Error(), "fixture-701") {
 				t.Fatalf("first pass = %v, want an unsafe credential failure", err)
 			}
@@ -255,7 +269,7 @@ func TestJanitorRefusesTheMintAtThreeStrikesUntilTheOldestEnds(t *testing.T) {
 		f.mu.Lock()
 		f.now = at
 		f.mu.Unlock()
-		if err := j.RunScheduledPass(t.Context()); err != nil {
+		if err := j.RunStartupPass(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		faults := j.RegistrationFaults()
@@ -276,10 +290,10 @@ func TestJanitorRefusesTheMintAtThreeStrikesUntilTheOldestEnds(t *testing.T) {
 	}
 	h.requireDeadlines(t, oldest, second, third)
 	f.advance(time.Nanosecond)
-	if err := j.RunScheduledPass(t.Context()); err != nil {
+	if err := j.RunStartupPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.takeEffects(); got != "mint-701,revoke-701,mint-801,revoke-801" {
+	if got := f.takeEffects(); got != "mint-701,mint-801,revoke-701,revoke-801" {
 		t.Fatalf("effects once the oldest strike ended = %s", got)
 	}
 	if got, err := resolver.Resolve(t.Context(), "operator"); err != nil || got.InstallationID != 701 {
@@ -293,7 +307,7 @@ func TestJanitorMintRefusalLeavesNoStrike(t *testing.T) {
 	f := &heldTokenForge{now: fixedNow(), mintStatus: http.StatusForbidden}
 	h := newStrikeFixture(t, f)
 	j, _ := h.start(t)
-	if err := j.RunScheduledPass(t.Context()); err != nil {
+	if err := j.RunStartupPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	faults := j.RegistrationFaults()
@@ -307,10 +321,10 @@ func TestJanitorMintRefusalLeavesNoStrike(t *testing.T) {
 	f.mu.Lock()
 	f.mintStatus = 0
 	f.mu.Unlock()
-	if err := j.RunScheduledPass(t.Context()); err != nil || !j.ActiveFor(501) {
+	if err := j.RunStartupPass(t.Context()); err != nil || !j.ActiveFor(501) {
 		t.Fatalf("next pass = %v, active %t", err, j.ActiveFor(501))
 	}
-	if got := f.takeEffects(); got != "mint-701,revoke-701,mint-801,revoke-801" {
+	if got := f.takeEffects(); got != "mint-701,mint-801,revoke-701,revoke-801" {
 		t.Fatalf("next pass effects = %s", got)
 	}
 }
@@ -334,7 +348,7 @@ func TestJanitorMintStrikeStoreFailuresFailClosed(t *testing.T) {
 		f := &heldTokenForge{now: fixedNow()}
 		strikes := newMemoryMintStrikes()
 		strikes.recordErr = storeErr
-		err := memoryStrikeJanitor(t, f, strikes).RunScheduledPass(t.Context())
+		err := memoryStrikeJanitor(t, f, strikes).RunStartupPass(t.Context())
 		if !errors.Is(err, publish.ErrJanitorUnsafeForTest) || !errors.Is(err, storeErr) {
 			t.Fatalf("pass = %v, want the unsafe record failure", err)
 		}
@@ -346,11 +360,11 @@ func TestJanitorMintStrikeStoreFailuresFailClosed(t *testing.T) {
 		f := &heldTokenForge{now: fixedNow()}
 		strikes := newMemoryMintStrikes()
 		strikes.releaseErr = storeErr
-		err := memoryStrikeJanitor(t, f, strikes).RunScheduledPass(t.Context())
+		err := memoryStrikeJanitor(t, f, strikes).RunStartupPass(t.Context())
 		if !errors.Is(err, publish.ErrJanitorUnsafeForTest) || !errors.Is(err, storeErr) {
 			t.Fatalf("pass = %v, want the unsafe release failure", err)
 		}
-		if got := f.takeEffects(); got != "mint-701,revoke-701" {
+		if got := f.takeEffects(); got != "mint-701,mint-801,revoke-701,revoke-801" {
 			t.Fatalf("effects = %s", got)
 		}
 		if strikes.count(701) != 1 {
@@ -371,7 +385,7 @@ func TestJanitorCanceledBeforeMintLeavesNoStrike(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := j.RunScheduledPass(ctx); !errors.Is(err, context.Canceled) {
+	if err := j.RunStartupPass(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("pass = %v, want cancellation", err)
 	}
 	if got := f.takeEffects(); strings.Contains(got, "mint-") {
@@ -418,7 +432,7 @@ func TestJanitorCanceledAtMintDispatchSettlesTheStrikeBeforeReturning(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = j.RunScheduledPass(ctx)
+			err = j.RunStartupPass(ctx)
 			if err == nil || strings.Contains(err.Error(), "fixture-701") {
 				t.Fatalf("pass = %v, want a canceled pass that names no token", err)
 			}
@@ -452,7 +466,7 @@ func TestJanitorCanceledDuringAHungMintGivesUpAtItsLimitAndKeepsTheStrike(t *tes
 			t.Fatal(err)
 		}
 		started := time.Now()
-		err = j.RunScheduledPass(ctx)
+		err = j.RunStartupPass(ctx)
 		if !errors.Is(err, publish.ErrJanitorUnsafeForTest) || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("pass = %v, want the unsafe unknown mint outcome", err)
 		}
@@ -505,22 +519,22 @@ func TestJanitorRevokeFailureCostsOneStrikeAndIsRetriedBeforeTheNextMint(t *test
 	f := &heldTokenForge{now: fixedNow(), revokeStatus: http.StatusInternalServerError}
 	h := newStrikeFixture(t, f)
 	j, _ := h.start(t)
-	err := j.RunScheduledPass(t.Context())
+	err := j.RunStartupPass(t.Context())
 	var apiErr *publish.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != 500 || strings.Contains(err.Error(), "fixture-701") {
 		t.Fatalf("first pass = %v", err)
 	}
-	if got := f.takeEffects(); got != "mint-701,revoke-701" {
+	if got := f.takeEffects(); got != "mint-701,mint-801,revoke-701,revoke-801" {
 		t.Fatalf("first pass effects = %s", got)
 	}
 	first := fixedNow().Add(69 * time.Minute)
 	h.requireDeadlines(t, first)
 
 	f.advance(time.Minute)
-	if err := j.RunScheduledPass(t.Context()); !errors.As(err, &apiErr) {
+	if err := j.RunStartupPass(t.Context()); !errors.As(err, &apiErr) {
 		t.Fatalf("second pass = %v, want its own token's failed revoke", err)
 	}
-	if got := f.takeEffects(); got != "revoke-701,mint-701,revoke-701" {
+	if got := f.takeEffects(); got != "revoke-701,mint-701,mint-801,revoke-701,revoke-701,revoke-801" {
 		t.Fatalf("second pass effects = %s", got)
 	}
 	h.requireDeadlines(t, first, first.Add(time.Minute))
@@ -529,10 +543,10 @@ func TestJanitorRevokeFailureCostsOneStrikeAndIsRetriedBeforeTheNextMint(t *test
 	f.mu.Lock()
 	f.revokeStatus = 0
 	f.mu.Unlock()
-	if err := j.RunScheduledPass(t.Context()); err != nil || !j.ActiveFor(501) {
+	if err := j.RunStartupPass(t.Context()); err != nil || !j.ActiveFor(501) {
 		t.Fatalf("recovery = %v, active %t", err, j.ActiveFor(501))
 	}
-	if got := f.takeEffects(); got != "revoke-701,revoke-701,mint-701,revoke-701,mint-801,revoke-801" {
+	if got := f.takeEffects(); got != "revoke-701,revoke-701,mint-701,mint-801,revoke-701,revoke-801" {
 		t.Fatalf("recovery effects = %s", got)
 	}
 	h.requireDeadlines(t)
@@ -540,7 +554,10 @@ func TestJanitorRevokeFailureCostsOneStrikeAndIsRetriedBeforeTheNextMint(t *test
 
 func TestJanitorBrokenRevokeStaysCappedAtThreeLiveTokens(t *testing.T) {
 	t.Parallel()
-	f := &heldTokenForge{now: fixedNow(), revokeStatus: http.StatusInternalServerError}
+	f := &heldTokenForge{
+		now: fixedNow(), revokeStatus: http.StatusInternalServerError,
+		listStatuses: slices.Repeat([]int{http.StatusInternalServerError}, 4),
+	}
 	h := newStrikeFixture(t, f)
 	j, _ := h.start(t)
 	for range 3 {
@@ -566,7 +583,7 @@ func TestJanitorBrokenRevokeStaysCappedAtThreeLiveTokens(t *testing.T) {
 	if err := j.RunScheduledPass(t.Context()); !errors.Is(err, publish.ErrJanitorUnsafeForTest) {
 		t.Fatalf("pass at the oldest deadline = %v, want the new token's failed revoke", err)
 	}
-	if got := f.takeEffects(); got != "revoke-701,revoke-701,mint-701,revoke-701" {
+	if got := f.takeEffects(); got != "revoke-701,revoke-701,revoke-801,mint-701,list-701,revoke-701" {
 		t.Fatalf("effects at the oldest deadline = %s, want the expired token dropped without a revoke", got)
 	}
 	if got := len(h.deadlines(t)); got != 3 {

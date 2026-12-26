@@ -1783,12 +1783,14 @@ func (w followUpWake) Wake() {
 const janitorStartupTimeout = 2 * time.Minute
 
 type janitorRunner interface {
+	RunStartupPass(context.Context) error
 	RunScheduledPass(context.Context) error
 	ActiveFor(int64) bool
 	RegistrationFaults() []publish.JanitorRegistrationFault
 	ChurningRegistrations() []publish.JanitorRegistrationChurn
 	IncompleteRegistrations() []publish.JanitorRegistrationIncomplete
 	PendingReady(publish.PendingInstallationEnvelope) (int64, bool)
+	UnrevokedTokens() error
 }
 
 type janitorSession struct {
@@ -1808,7 +1810,7 @@ func startJanitorSession(
 	}
 	startupCtx, stopWaiting := context.WithTimeout(parent, janitorStartupTimeout)
 	defer stopWaiting()
-	if err := janitor.RunScheduledPass(startupCtx); err != nil {
+	if err := janitor.RunStartupPass(startupCtx); err != nil {
 		return nil, fmt.Errorf("installation janitor startup pass: %w", err)
 	}
 	var (
@@ -1950,6 +1952,13 @@ func (s *janitorSession) RegistrationFaults() []publish.JanitorRegistrationFault
 		return nil
 	}
 	return s.janitor.RegistrationFaults()
+}
+
+func (s *janitorSession) UnrevokedTokens() error {
+	if s == nil || s.janitor == nil {
+		return nil
+	}
+	return s.janitor.UnrevokedTokens()
 }
 
 func (s *janitorSession) PendingReady(

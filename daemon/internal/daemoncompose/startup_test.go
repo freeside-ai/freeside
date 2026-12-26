@@ -292,6 +292,10 @@ type stubJanitorRunner struct {
 	incomplete []publish.JanitorRegistrationIncomplete
 }
 
+func (j *stubJanitorRunner) RunStartupPass(ctx context.Context) error { return j.RunScheduledPass(ctx) }
+
+func (j *stubJanitorRunner) UnrevokedTokens() error { return nil }
+
 func (j *stubJanitorRunner) RunScheduledPass(context.Context) error {
 	if j.runErr != nil {
 		return j.runErr
@@ -400,7 +404,7 @@ func TestJanitorSessionReportsEveryMissingCoverageCause(t *testing.T) {
 
 type faultyCoverageRunner struct{ *stubJanitorRunner }
 
-func (j *faultyCoverageRunner) RunScheduledPass(context.Context) error { return nil }
+func (j *faultyCoverageRunner) RunStartupPass(context.Context) error { return nil }
 
 func (j *faultyCoverageRunner) ActiveFor(int64) bool { return false }
 

@@ -188,6 +188,9 @@ func newClaudeScheduler(
 			ctx context.Context, _ domain.ScheduleEvent, _ domain.Schedule,
 		) (scheduler.Consumption, error) {
 			err := wiring.janitor.RunScheduledPass(ctx)
+			if unrevoked := wiring.janitor.UnrevokedTokens(); unrevoked != nil {
+				logger.Warn("a grant-read token could not be revoked; the next pass retries", "error", unrevoked)
+			}
 			if err == nil {
 				err = janitorRegistrationFailures(wiring.janitor.RegistrationFaults())
 			}

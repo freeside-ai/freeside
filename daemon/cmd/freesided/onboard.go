@@ -1036,7 +1036,7 @@ func withDurableInstallationPoll(
 	}
 	runErr := run(janitor)
 	cancel()
-	return errors.Join(runErr, <-done)
+	return joinJanitorLoop(runErr, done, janitor, stderr)
 }
 
 func expiredWaitError(
@@ -1217,7 +1217,19 @@ func withInstallationJanitor(
 	}
 	runErr := run(janitor)
 	cancel()
-	return errors.Join(runErr, <-done)
+	return joinJanitorLoop(runErr, done, janitor, stderr)
+}
+
+func joinJanitorLoop(
+	runErr error, done <-chan error, janitor *publish.InstallationJanitor, stderr io.Writer,
+) error {
+	err := errors.Join(runErr, <-done)
+	if unrevoked := janitor.UnrevokedTokens(); unrevoked != nil {
+		_, _ = fmt.Fprintf(stderr,
+			"onboard: a read-only janitor token could not be revoked, so its mint strike stays until the token expires: %v\n",
+			unrevoked)
+	}
+	return err
 }
 
 func awaitTrustedInstallation(

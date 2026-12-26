@@ -369,6 +369,13 @@ func (j *InstallationJanitor) Run(ctx context.Context, interval time.Duration) e
 	}
 	defer j.finishRun()
 
+	loopErr := j.runLoop(ctx, interval)
+	j.cycleMu.Lock()
+	defer j.cycleMu.Unlock()
+	return errors.Join(loopErr, storeFailure(j.revokeHeldTokens(ctx, j.heldTokens()...)))
+}
+
+func (j *InstallationJanitor) runLoop(ctx context.Context, interval time.Duration) error {
 	for {
 		j.cycleMu.Lock()
 		done := j.beginPublishedPass()
@@ -397,6 +404,14 @@ func (j *InstallationJanitor) Run(ctx context.Context, interval time.Duration) e
 }
 
 func (j *InstallationJanitor) RunScheduledPass(ctx context.Context) error {
+	return j.runPublishedPass(ctx, func() error { return nil })
+}
+
+func (j *InstallationJanitor) RunStartupPass(ctx context.Context) error {
+	return j.runPublishedPass(ctx, func() error { return j.revokeHeldTokens(ctx, j.heldTokens()...) })
+}
+
+func (j *InstallationJanitor) runPublishedPass(ctx context.Context, finish func() error) error {
 	if j == nil {
 		return errors.New("installation janitor: nil janitor")
 	}
@@ -411,6 +426,9 @@ func (j *InstallationJanitor) RunScheduledPass(ctx context.Context) error {
 	done := j.beginPublishedPass()
 	defer j.endPublishedPass(done)
 	_, pass, err := j.runCycle(ctx)
+	if finishErr := finish(); finishErr != nil {
+		err = errors.Join(err, finishErr)
+	}
 	if err != nil {
 		j.withdrawCoverage()
 		return err
@@ -449,6 +467,9 @@ func (j *InstallationJanitor) RunCycle(ctx context.Context) (JanitorCycle, error
 		return JanitorCycle{}, errors.New("installation janitor: always-on loop is already running")
 	}
 	cycle, pass, err := j.runCycle(ctx)
+	if revokeErr := j.revokeHeldTokens(ctx, j.heldTokens()...); revokeErr != nil {
+		err = errors.Join(err, revokeErr)
+	}
 	if err != nil {
 		return cycle, err
 	}
@@ -475,7 +496,7 @@ func (j *InstallationJanitor) runCycle(
 		j.recorder == nil || j.now == nil || j.maxRemovals <= 0 {
 		return JanitorCycle{}, janitorPass{}, errors.New("installation janitor: nil or invalid dependency")
 	}
-	if err := j.retryFailedRevokes(ctx); err != nil {
+	if err := j.replaceUnusableTokens(ctx); err != nil {
 		return JanitorCycle{}, janitorPass{}, err
 	}
 	apps, err := j.keystore.ListApps()
@@ -843,6 +864,9 @@ func (j *InstallationJanitor) reconcileRegistration(
 			cycle.RemovalLimitReached = true
 			return false, registrationCoverage{}, errors.Join(removalErrs...)
 		}
+		if err := storeFailure(j.revokeHeldTokens(ctx, j.installationTokens(installation.installationID)...)); err != nil {
+			return false, registrationCoverage{}, errors.Join(append(removalErrs, err)...)
+		}
 		record := InstallationRemovalRecord{
 			RequestedAt:    j.now().UTC(),
 			RegistrationID: app.AppID,
@@ -957,24 +981,24 @@ func (j *InstallationJanitor) mintGrantReadToken(
 	jwt Secret,
 	registrationID int64,
 	installationID int64,
-) (Secret, error) {
+) (Secret, time.Time, error) {
 	body, err := json.Marshal(grantReadMintRequest{
 		Permissions: Permissions{Metadata: "read"},
 	})
 	if err != nil {
-		return "", fmt.Errorf("mint grant-read token: encode request: %w", err)
+		return "", time.Time{}, fmt.Errorf("mint grant-read token: encode request: %w", err)
 	}
 	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("mint grant-read token: build request: %w", err)
+		return "", time.Time{}, fmt.Errorf("mint grant-read token: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+jwt.Reveal())
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("Content-Type", "application/json")
-	unknown := func(cause error) (Secret, error) {
-		return "", &janitorCredentialError{cause: cause}
+	unknown := func(cause error) (Secret, time.Time, error) {
+		return "", time.Time{}, &janitorCredentialError{cause: cause}
 	}
 	resp, err := j.client.Do(req)
 	if err != nil {
@@ -989,7 +1013,7 @@ func (j *InstallationJanitor) mintGrantReadToken(
 		if resp.StatusCode < http.StatusBadRequest || resp.StatusCode >= http.StatusInternalServerError {
 			return unknown(mintErr)
 		}
-		return "", mintErr
+		return "", time.Time{}, mintErr
 	}
 	var minted grantReadMintResponse
 	decodeErr := decodeResponse(resp.Body, &minted)
@@ -1010,9 +1034,12 @@ func (j *InstallationJanitor) mintGrantReadToken(
 		Granted:        granted,
 		ExpiresAt:      expiresAt,
 	}); err != nil {
-		return minted.Token, fmt.Errorf("mint grant-read token: %w: %w", errJanitorUnsafe, err)
+		return minted.Token, time.Time{}, fmt.Errorf("mint grant-read token: %w: %w", errJanitorUnsafe, err)
 	}
-	return minted.Token, mintErr
+	if mintErr != nil {
+		return minted.Token, time.Time{}, mintErr
+	}
+	return minted.Token, *expiresAt, nil
 }
 
 func classifyGrantReadMint(

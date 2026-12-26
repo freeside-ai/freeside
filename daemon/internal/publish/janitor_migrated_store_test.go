@@ -77,7 +77,7 @@ func TestJanitorMintsAtOnceOnADatabaseAKilledOneStrikeBuildLeft(t *testing.T) {
 	}
 	h.requireDeadlines(t, heldUntil)
 	j, _ := h.start(t)
-	if err := j.RunScheduledPass(t.Context()); err != nil || len(j.RegistrationFaults()) != 0 || !j.ActiveFor(501) {
+	if err := j.RunStartupPass(t.Context()); err != nil || len(j.RegistrationFaults()) != 0 || !j.ActiveFor(501) {
 		t.Fatalf("first pass = %v, faults %v, active %t", err, j.RegistrationFaults(), j.ActiveFor(501))
 	}
 	h.requireDeadlines(t, heldUntil)
