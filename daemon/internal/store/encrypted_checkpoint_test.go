@@ -45,9 +45,9 @@ func TestEncryptedCheckpointRoundTripAndPlaintextProbe(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed credential verifier: %v", err)
 	}
-	mintHold := installationMintHoldFixture()
-	if err := recordMintHold(t, s, mintHold); err != nil {
-		t.Fatalf("seed mint hold: %v", err)
+	mintStrike := installationMintStrikeFixture()
+	if err := recordMintStrike(t, s, mintStrike); err != nil {
+		t.Fatalf("seed mint strike: %v", err)
 	}
 	before, err := s.ServerState(ctx)
 	if err != nil {
@@ -131,9 +131,7 @@ func TestEncryptedCheckpointRoundTripAndPlaintextProbe(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("verify restored rows: %v", err)
 	}
-	if got, found := readMintHold(t, s, mintHold.InstallationID); !found || !mintHoldEqual(got, mintHold) {
-		t.Fatalf("restored mint hold = %+v, %v; want %+v", got, found, mintHold)
-	}
+	requireMintStrikes(t, readMintStrikes(t, s, mintStrike.InstallationID), mintStrike)
 }
 
 func TestRestoreChecksEveryAttachmentBlob(t *testing.T) {

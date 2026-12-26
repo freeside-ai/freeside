@@ -142,6 +142,14 @@ func (b *StartupBindings) ProjectReadinessGate(ctx context.Context, tx *store.Re
 	return gate(ctx, tx, project)
 }
 
+func (b *StartupBindings) janitorQuiesced() bool {
+	if b.checks.running.Load() {
+		return false
+	}
+	claude := b.claude.Load()
+	return claude == nil || claude.janitor == nil || claude.janitor.QuiescedOrBegun()
+}
+
 func (b *StartupBindings) composedCordon() *ComposedCordon {
 	if claude := b.claude.Load(); claude != nil {
 		return claude.cordon

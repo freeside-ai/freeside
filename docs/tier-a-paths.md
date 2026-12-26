@@ -591,7 +591,7 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/auth_identity.go`,
   `internal/store/codex_reenrollment*.go`, `internal/store/mint_audit.go`,
   `internal/store/installation_mint_audit.go`,
-  `internal/store/installation_mint_holds.go`,
+  `internal/store/installation_mint_strikes.go`,
   `internal/domain/auth_identity.go`,
   `internal/domain/codex_reenrollment_recovery.go`,
   `internal/domain/generation_integrity.go`,

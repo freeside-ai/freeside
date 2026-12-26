@@ -136,9 +136,12 @@ func validateDaemonOnboardRequest(
 	if err := host.Store.Read(ctx, func(tx *store.ReadTx) error {
 		return tx.RequireNewWorkOpen(ctx)
 	}); err != nil {
+		if errors.Is(err, store.ErrUpdateDrainInForce) {
+			return onboardConfig{}, fmt.Errorf("onboard: %w; finish or cancel the update, then rerun", err)
+		}
 		if store.NewWorkClosed(err) {
 			return onboardConfig{}, fmt.Errorf(
-				"onboard: %w; wait for the pause or update drain to finish, or use the stop-and-start procedure", err)
+				"onboard: %w; wait for the pause to finish, or use the stop-and-start procedure", err)
 		}
 		return onboardConfig{}, err
 	}

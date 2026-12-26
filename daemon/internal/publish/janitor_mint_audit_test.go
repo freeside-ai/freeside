@@ -29,7 +29,7 @@ func newMintAuditJanitor(
 		trustedPublicBinding(fixtureRepositoryID),
 		&removalRecorder{},
 		mintRecorder,
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		fixedNow,
 		1,
 	)

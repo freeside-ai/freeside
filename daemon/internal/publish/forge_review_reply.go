@@ -74,7 +74,7 @@ func (f *forge) listConversationComments(ctx context.Context, repo repoRef, numb
 	path := fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", repo.path(), number)
 	wire, _, _, _, err := fetchConditionalList[replyCommentWire](ctx, f, repo, path, "")
 	if err != nil {
-		return nil, errors.New("review reply: comment listing failed")
+		return nil, opaqueUnlessUncovered(err, "review reply: comment listing failed")
 	}
 	comments := make([]replyComment, 0, len(wire))
 	for _, w := range wire {

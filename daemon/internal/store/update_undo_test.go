@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -672,32 +674,27 @@ func writeV2UpdateCheckpoint(
 	return dir
 }
 
-func mintHoldSQL(installationID, registrationID int64, requestedAt, heldUntil time.Time) string {
-	return `INSERT INTO publish_installation_mint_holds (installation_id, registration_id, requested_at, held_until) VALUES (` +
+func mintStrikeSQL(installationID, registrationID int64, requestedAt, heldUntil time.Time) string {
+	return `INSERT INTO publish_installation_mint_strikes (installation_id, registration_id, requested_at, held_until) VALUES (` +
 		strconv.FormatInt(installationID, 10) + `, ` + strconv.FormatInt(registrationID, 10) + `, '` +
 		requestedAt.UTC().Format(time.RFC3339Nano) + `', '` + heldUntil.UTC().Format(time.RFC3339Nano) + `')` +
-		` ON CONFLICT(installation_id) DO UPDATE SET registration_id=excluded.registration_id, requested_at=excluded.requested_at, held_until=excluded.held_until`
+		` ON CONFLICT(installation_id, requested_at) DO UPDATE SET registration_id=excluded.registration_id, held_until=excluded.held_until`
 }
 
-func readUndoMintHold(t *testing.T, dbPath string, installationID int64) (store.InstallationMintHold, bool) {
+func requireUndoMintDeadlines(t *testing.T, dbPath string, installationID int64, want ...time.Time) {
 	t.Helper()
 	s, err := store.OpenExisting(t.Context(), dbPath, store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	var (
-		hold  store.InstallationMintHold
-		found bool
-	)
-	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
-		var err error
-		hold, found, err = tx.InstallationMintHold(t.Context(), installationID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	var got []time.Time
+	for _, strike := range readMintStrikes(t, s, installationID) {
+		got = append(got, strike.HeldUntil)
 	}
-	return hold, found
+	if !slices.EqualFunc(got, want, time.Time.Equal) {
+		t.Fatalf("installation %d strike deadlines = %v, want %v", installationID, got, want)
+	}
 }
 
 func appendLateExecutionSetting(t *testing.T, dbPath, setBy string) {
@@ -836,19 +833,22 @@ func TestUndoUpdateV2RefusesUnsealedCandidateMutation(t *testing.T) {
 	})
 }
 
-func TestUndoUpdatePreservesUnresolvedMintHoldsAcrossRollbackAndRepeatFailures(t *testing.T) {
+func TestUndoUpdatePreservesUnresolvedMintStrikesAcrossRollbackAndRepeatFailures(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	t0 := admissionEpoch
 	t1 := t0.Add(time.Hour)
 	t2 := t0.Add(2 * time.Hour)
 	t3 := t0.Add(3 * time.Hour)
+	later := t0.Add(time.Minute)
 
 	f := newUndoFixture(t, append(migrated(t),
-		mintHoldSQL(701, 11, t0, t2),
-		mintHoldSQL(702, 12, t0, t3),
+		mintStrikeSQL(701, 11, t0, t2),
+		mintStrikeSQL(701, 11, later, t2),
+		mintStrikeSQL(702, 12, t0, t3),
 	))
-	execSQL(t, f.checkpoint, mintHoldSQL(701, 11, t0, t3))
+	execSQL(t, f.checkpoint, mintStrikeSQL(701, 11, t0, t3))
+	execSQL(t, f.checkpoint, mintStrikeSQL(703, 13, t0, t1))
 	f.sha256 = fileSHA256(t, f.checkpoint)
 
 	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
@@ -856,21 +856,16 @@ func TestUndoUpdatePreservesUnresolvedMintHoldsAcrossRollbackAndRepeatFailures(t
 		t.Fatalf("first UndoUpdate: %v", err)
 	}
 	requireRestored(t, f, result)
-
-	hold701, ok := readUndoMintHold(t, f.db, 701)
-	if !ok || !hold701.HeldUntil.Equal(t3) {
-		t.Fatalf("hold 701 = (%+v, %v), want longer expiry %s preserved", hold701, ok, t3)
-	}
-	hold702, ok := readUndoMintHold(t, f.db, 702)
-	if !ok || !hold702.HeldUntil.Equal(t3) {
-		t.Fatalf("hold 702 = (%+v, %v), want candidate hold %s carried over", hold702, ok, t3)
-	}
+	requireUndoMintDeadlines(t, f.db, 701, t3, t2)
+	requireUndoMintDeadlines(t, f.db, 702, t3)
+	requireUndoMintDeadlines(t, f.db, 703, t1)
 
 	if err := store.CopyDatabaseFile(ctx, f.db, f.checkpoint); err != nil {
 		t.Fatal(err)
 	}
 	f.sha256 = fileSHA256(t, f.checkpoint)
-	execSQL(t, f.db, mintHoldSQL(702, 12, t0, t1))
+	execSQL(t, f.db, mintStrikeSQL(702, 12, t0, t1))
+	execSQL(t, f.db, mintStrikeSQL(702, 12, later, t1))
 	for _, stmt := range migrated(t) {
 		execSQL(t, f.db, stmt)
 	}
@@ -880,20 +875,126 @@ func TestUndoUpdatePreservesUnresolvedMintHoldsAcrossRollbackAndRepeatFailures(t
 		t.Fatalf("second UndoUpdate: %v", err)
 	}
 	requireRestored(t, f, result)
-
-	hold702, ok = readUndoMintHold(t, f.db, 702)
-	if !ok || !hold702.HeldUntil.Equal(t3) {
-		t.Fatalf("repeat failure hold 702 = (%+v, %v), want %s never shortened to %s", hold702, ok, t3, t1)
-	}
+	requireUndoMintDeadlines(t, f.db, 701, t3, t2)
+	requireUndoMintDeadlines(t, f.db, 702, t3, t1)
 }
 
-func TestUndoUpdateResumesAndPreservesWALMintHold(t *testing.T) {
+func readPriorMintHolds(t *testing.T, path string) map[int64]string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(),
+		`SELECT installation_id, requested_at || ' ' || held_until FROM publish_installation_mint_holds`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	holds := map[int64]string{}
+	for rows.Next() {
+		var (
+			installationID int64
+			window         string
+		)
+		if err := rows.Scan(&installationID, &window); err != nil {
+			t.Fatal(err)
+		}
+		holds[installationID] = window
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return holds
+}
+
+func TestUndoUpdateFoldsMintStrikesIntoTheOneRowTableWithoutShorteningAny(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	requested := admissionEpoch
+	held := requested.Add(69 * time.Minute)
+	window := func(shift time.Duration) string {
+		return requested.Add(shift).Format(time.RFC3339Nano) + " " + held.Add(shift).Format(time.RFC3339Nano)
+	}
+
+	dir := t.TempDir()
+	checkpoint := filepath.Join(dir, "update-checkpoint.db")
+	store.CopySnapshotThrough(t, checkpoint, "0181_")
+	execSQL(t, checkpoint, drainRowSQL(domain.UpdateDrainDraining, drainBuild, admissionEpoch))
+	for _, installationID := range []string{"801", "802", "803"} {
+		execSQL(t, checkpoint, `INSERT INTO publish_installation_mint_holds
+			(installation_id, registration_id, requested_at, held_until) VALUES (`+installationID+`, 11, '`+
+			requested.Format(time.RFC3339Nano)+`', '`+held.Format(time.RFC3339Nano)+`')`)
+	}
+	oldSchema, err := store.ReadSchemaVersion(ctx, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(dir, "freeside.db")
+	checkpointLive := func() string {
+		t.Helper()
+		if err := store.CopyDatabaseFile(ctx, live, checkpoint); err != nil {
+			t.Fatal(err)
+		}
+		return fileSHA256(t, checkpoint)
+	}
+	candidate := func(strikes ...store.InstallationMintStrike) {
+		t.Helper()
+		s, err := store.Open(ctx, live, store.Options{})
+		if err != nil {
+			t.Fatalf("migrate the candidate's database: %v", err)
+		}
+		for _, strike := range strikes {
+			if err := recordMintStrike(t, s, strike); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	undo := func(checkpointSHA256 string, want map[int64]string) {
+		t.Helper()
+		result, err := store.UndoUpdate(ctx, live, checkpoint, checkpointSHA256)
+		if err != nil {
+			t.Fatalf("UndoUpdate: %v", err)
+		}
+		if result.SchemaVersion != oldSchema {
+			t.Fatalf("restored schema version = %d, want the old build's %d", result.SchemaVersion, oldSchema)
+		}
+		if got := readPriorMintHolds(t, live); !maps.Equal(got, want) {
+			t.Fatalf("holds after undo = %v, want %v", got, want)
+		}
+	}
+	strike := func(installationID int64, shift time.Duration) store.InstallationMintStrike {
+		s := mintStrikeAt(requested.Add(shift))
+		s.InstallationID, s.RegistrationID = installationID, 11
+		return s
+	}
+
+	if err := store.CopyDatabaseFile(ctx, checkpoint, live); err != nil {
+		t.Fatal(err)
+	}
+	candidate(strike(802, 2*time.Minute), strike(802, time.Minute), strike(804, time.Minute))
+	undo(fileSHA256(t, checkpoint), map[int64]string{
+		801: window(0), 802: window(2 * time.Minute), 803: window(0), 804: window(time.Minute),
+	})
+
+	repeatSHA256 := checkpointLive()
+	candidate(strike(801, 5*time.Minute))
+	undo(repeatSHA256, map[int64]string{
+		801: window(5 * time.Minute), 802: window(2 * time.Minute), 803: window(0), 804: window(time.Minute),
+	})
+}
+
+func TestUndoUpdateResumesAndPreservesWALMintStrike(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	t0 := admissionEpoch
 	t2 := t0.Add(2 * time.Hour)
 
-	f := newUndoFixture(t, append(migrated(t), mintHoldSQL(808, 22, t0, t2)))
+	f := newUndoFixture(t, append(migrated(t), mintStrikeSQL(808, 22, t0, t2)))
 	renameFile(t, f.db, f.db+".update-failed")
 
 	result, err := store.UndoUpdate(ctx, f.db, f.checkpoint, f.sha256)
@@ -904,26 +1005,43 @@ func TestUndoUpdateResumesAndPreservesWALMintHold(t *testing.T) {
 		t.Fatal("expected Resumed=true")
 	}
 	requireRestored(t, f, result)
-
-	hold, ok := readUndoMintHold(t, f.db, 808)
-	if !ok || !hold.HeldUntil.Equal(t2) {
-		t.Fatalf("resumed WAL mint hold 808 = (%+v, %v), want %s", hold, ok, t2)
-	}
+	requireUndoMintDeadlines(t, f.db, 808, t2)
 }
 
-func TestUndoUpdateRefusesUnrepresentableMintHoldSchema(t *testing.T) {
+func TestUndoUpdateRefusesUnrepresentableMintStrikeSchema(t *testing.T) {
 	t.Parallel()
 	t0 := admissionEpoch
-	f := newUndoFixture(t, append(migrated(t),
-		`ALTER TABLE publish_installation_mint_holds ADD COLUMN strikes INTEGER NOT NULL DEFAULT 1`,
-		mintHoldSQL(909, 33, t0, t0.Add(time.Hour)),
-	))
-	before := f.fileDigests(t)
-	if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil ||
-		!strings.Contains(err.Error(), "cannot preserve publish_installation_mint_holds column") {
-		t.Fatalf("UndoUpdate = %v, want refusal for unrepresentable mint hold schema", err)
+	for name, tc := range map[string]struct {
+		writes newerBuildWrites
+		want   string
+	}{
+		"added column": {
+			newerBuildWrites{
+				`ALTER TABLE publish_installation_mint_strikes ADD COLUMN reason INTEGER NOT NULL DEFAULT 1`,
+				mintStrikeSQL(909, 33, t0, t0.Add(time.Hour)),
+			},
+			"cannot preserve publish_installation_mint_strikes column",
+		},
+		"neither table": {
+			newerBuildWrites{`DROP TABLE publish_installation_mint_strikes`},
+			"neither publish_installation_mint_strikes nor publish_installation_mint_holds exists",
+		},
+		"both tables": {
+			newerBuildWrites{`CREATE TABLE publish_installation_mint_holds (installation_id INTEGER PRIMARY KEY)`},
+			"both publish_installation_mint_strikes and publish_installation_mint_holds exist",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUndoFixture(t, append(migrated(t), tc.writes...))
+			before := f.fileDigests(t)
+			if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil ||
+				!strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("UndoUpdate = %v, want %q", err, tc.want)
+			}
+			requireUnchanged(t, f, before)
+		})
 	}
-	requireUnchanged(t, f, before)
 }
 
 func TestUpdateRecoveryPendingTracksSwappedCheckpoint(t *testing.T) {

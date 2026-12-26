@@ -24,7 +24,10 @@
 // composition registers it with http.Server.RegisterOnShutdown.
 //
 // Injected callbacks run on signet's own paths and must not block:
-// FollowUpFiler.Wake, WithRunningWork, and WithVerificationProgress. The
+// FollowUpFiler.Wake, WithRunningWork, WithJanitorQuiesce, and
+// WithVerificationProgress. WithJanitorQuiesce runs only when an update drain
+// is in force and nothing else blocks the restart; it starts the quiesce when
+// it has to and reports whether one has settled. The
 // WithTaskStopGuard guard must call commit exactly once and must not wait for
 // provider execution or teardown while accepting a Stop or Complete.
 //

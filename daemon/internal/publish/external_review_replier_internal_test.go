@@ -1165,6 +1165,32 @@ func TestExternalReviewReplierDoesNotAdoptExistingOrForeignComment(t *testing.T)
 	}
 }
 
+func TestExternalReviewReplierWaitsOutMissingJanitorCoverage(t *testing.T) {
+	t.Parallel()
+	for _, thread := range []string{"review/42", "review_comment/43"} {
+		t.Run(thread, func(t *testing.T) {
+			t.Parallel()
+			h := newReplyHarness(t, thread, domain.ReviewDispositionDeclined, "Already checked.")
+			h.status = http.StatusInternalServerError
+			h.pass()
+			h.pass()
+			h.comments = append(h.comments, h.comment(200, 123))
+			h.now = h.now.Add(11 * time.Minute)
+			h.tokenErr = fmt.Errorf("mint: %w", &uncoveredRegistrationError{errors.New("an earlier pass failed")})
+			for range 2 {
+				if err := h.r.Pass(t.Context()); err == nil {
+					t.Fatal("a pass without coverage reported no error")
+				}
+			}
+			h.tokenErr = nil
+			h.pass()
+			if got := h.outcome(); got.CommentID != 200 || h.creates != 1 {
+				t.Fatalf("outcome = %+v after %d creates, want comment 200 adopted after 1", got, h.creates)
+			}
+		})
+	}
+}
+
 func TestExternalReviewReplierUnreadableDispositionRaisesOneSafeNotice(t *testing.T) {
 	t.Parallel()
 	h := newReplyHarness(t, "review/42", domain.ReviewDispositionDeclined, "Already checked.")

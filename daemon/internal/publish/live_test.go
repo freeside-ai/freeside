@@ -548,7 +548,7 @@ func TestLiveInstallationJanitorPublishesCoverage(t *testing.T) {
 		store,
 		liveGuardRecorder{},
 		&captureMintRecorder{},
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		time.Now,
 		1,
 	)

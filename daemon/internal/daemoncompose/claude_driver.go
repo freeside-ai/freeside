@@ -788,6 +788,7 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
+	janitor.logger = logger.With("subsystem", "installation_janitor")
 	publicationTransport, err := engine.NewGitPublicationTransport(transport)
 	if err != nil {
 		return nil, err
@@ -1195,7 +1196,7 @@ func composeClaudeDriver(
 		},
 		cordon: cordonBackend, cordonCandidates: cordonCandidates, hostConfiguration: named.hostConfiguration, namedHosts: named.ids(),
 		cordonGates: hostGates,
-		Closer:      sessionGroup{cordonCloser, follower, driver, janitor},
+		Closer:      sessionGroup{janitor, cordonCloser, follower, driver},
 		janitor:     janitor,
 		releasePreLiftHold: func(releaseCtx context.Context) {
 			preLiftHold.Store(false)
@@ -1783,16 +1784,17 @@ func (w followUpWake) Wake() {
 const janitorStartupTimeout = 2 * time.Minute
 
 type janitorRunner interface {
-	RunScheduledPass(context.Context) error
+	RunStartupPass(context.Context) error
 	ActiveFor(int64) bool
 	RegistrationFaults() []publish.JanitorRegistrationFault
 	ChurningRegistrations() []publish.JanitorRegistrationChurn
 	IncompleteRegistrations() []publish.JanitorRegistrationIncomplete
 	PendingReady(publish.PendingInstallationEnvelope) (int64, bool)
-}
-
-type janitorSession struct {
-	janitor janitorRunner
+	UnrevokedTokens() error
+	drainAwareJanitor
+	Quiesce(context.Context) error
+	QuiesceSettled() bool
+	Close(context.Context) error
 }
 
 func startJanitorSession(
@@ -1808,7 +1810,7 @@ func startJanitorSession(
 	}
 	startupCtx, stopWaiting := context.WithTimeout(parent, janitorStartupTimeout)
 	defer stopWaiting()
-	if err := janitor.RunScheduledPass(startupCtx); err != nil {
+	if err := janitor.RunStartupPass(startupCtx); err != nil {
 		return nil, fmt.Errorf("installation janitor startup pass: %w", err)
 	}
 	var (
@@ -1847,7 +1849,7 @@ func startJanitorSession(
 			registrationID), errors.Join(causes...)))
 	}
 	if len(missing) == 0 {
-		return &janitorSession{janitor: janitor}, nil
+		return &janitorSession{janitor: janitor, logger: slog.New(slog.DiscardHandler)}, nil
 	}
 	err := errors.Join(missing...)
 	if onlyHeld {
@@ -1935,33 +1937,6 @@ func JanitorMintHoldsOnly(err error) *JanitorMintHoldsError {
 			return nil
 		}
 	}
-	return nil
-}
-
-func (s *janitorSession) RunScheduledPass(ctx context.Context) error {
-	if s == nil || s.janitor == nil {
-		return errors.New("nil installation janitor session")
-	}
-	return s.janitor.RunScheduledPass(ctx)
-}
-
-func (s *janitorSession) RegistrationFaults() []publish.JanitorRegistrationFault {
-	if s == nil || s.janitor == nil {
-		return nil
-	}
-	return s.janitor.RegistrationFaults()
-}
-
-func (s *janitorSession) PendingReady(
-	envelope publish.PendingInstallationEnvelope,
-) (int64, bool) {
-	if s == nil || s.janitor == nil {
-		return 0, false
-	}
-	return s.janitor.PendingReady(envelope)
-}
-
-func (s *janitorSession) Close(context.Context) error {
 	return nil
 }
 

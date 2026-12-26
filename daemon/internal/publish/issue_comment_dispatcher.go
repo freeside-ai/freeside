@@ -413,6 +413,9 @@ func (d *IssueCommentDispatcher) resolveTarget(ctx context.Context, view comment
 		return commentTarget{}, &filingPreconditionError{"the project names no owner/name repository"}
 	}
 	definite := func(err error) error {
+		if refusedForMissingCoverage(err) {
+			return err
+		}
 		var api *APIError
 		switch {
 		case errors.Is(err, ErrGrantMismatch),
@@ -635,7 +638,8 @@ func (d *IssueCommentDispatcher) settle(ctx context.Context, comment approvedCom
 		candidates, err = d.candidates(ctx, intent, target)
 	}
 	if err != nil {
-		if d.failures.listingFailed(comment.instanceID) < followUpFilingListingBound {
+		if refusedForMissingCoverage(err) ||
+			d.failures.listingFailed(comment.instanceID) < followUpFilingListingBound {
 			return err
 		}
 		d.failures.listingSettled(comment.instanceID)

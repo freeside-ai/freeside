@@ -55,6 +55,17 @@ func (s *Service) RestartReadinessReport(
 		return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
 	}
 	readiness := report.Readiness
+	if readiness.Ready && s.janitorQuiesced != nil && !s.janitorQuiesced() {
+		var err error
+		readiness, err = domain.NewRestartReadiness(readiness.Drain,
+			map[domain.RestartBlockerKind]int{domain.RestartBlockerCredentialLease: 1}, readiness.AsOf)
+		if err != nil {
+			return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
+		}
+		report.Details = append(report.Details, store.RestartBlockerDetail{
+			Kind: domain.RestartBlockerCredentialLease, ID: "installation-janitor",
+		})
+	}
 	out := RestartReadinessResponse{
 		Ready: readiness.Ready, Blockers: readiness.Blockers, AsOf: readiness.AsOf,
 	}

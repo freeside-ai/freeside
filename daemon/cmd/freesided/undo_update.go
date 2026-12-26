@@ -92,7 +92,7 @@ func runUndoUpdateCommand(ctx context.Context, args []string, stdout, stderr io.
 		resumed = ", finishing an interrupted undo"
 	}
 	_, err = fmt.Fprintf(stdout,
-		"restored %s from the checkpoint taken %s%s; schema version %d; unresolved mint holds preserved\n",
+		"restored %s from the checkpoint taken %s%s; schema version %d; unresolved mint strikes preserved\n",
 		db, result.CheckpointTime.Format(time.RFC3339), resumed, result.SchemaVersion)
 	return err
 }

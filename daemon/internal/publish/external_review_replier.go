@@ -746,7 +746,7 @@ func (r *ExternalReviewReplier) comments(ctx context.Context, i externalReplyInt
 	}
 	listed, err := r.forge.getPullReviewComments(ctx, repo, i.PRNumber, "")
 	if err != nil {
-		return nil, errors.New("review reply: inline listing failed")
+		return nil, opaqueUnlessUncovered(err, "review reply: inline listing failed")
 	}
 	var comments []replyComment
 	for _, c := range listed.Items {
@@ -910,6 +910,9 @@ func (r *ExternalReviewReplier) settle(ctx context.Context, run domain.Run, d do
 		return r.finish(ctx, run, d, externalReplyAmbiguous, 0, "An earlier reply in this comment collection may still post. No listed comment can prove this later reply. Check the pull request by hand; no second reply will be sent.")
 	}
 	comments, err := r.comments(ctx, i)
+	if refusedForMissingCoverage(err) {
+		return err
+	}
 	if err != nil {
 		return r.finish(ctx, run, d, externalReplyAmbiguous, 0, "The reply may have posted, but its comments could not be read. Check the pull request by hand.")
 	}

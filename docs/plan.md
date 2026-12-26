@@ -8065,8 +8065,8 @@ stop rules (Section [5.2](#52-the-daemon-and-its-supervisor), Update drain):
 3. Drain, or force behind a separate confirmation. An operator or system stop
    stays in force throughout. Under revision 180 (revising revisions 116, 162,
    and 174; writer handover shipped in #5028, review handover and interruptible
-   daemon-side work shipped in #5029; janitor pre-swap quiesce remains tracked
-   in #5027), compatible running cordoned writers
+   daemon-side work shipped in #5029; janitor pre-swap quiesce shipped in
+   #5027), compatible running cordoned writers
    and eligible cordoned reviews continue through the local swap,
    interruptible daemon-side work exits promptly to repeat or resume on the
    new build, and the swap waits only for launches that cannot hand over
@@ -8519,9 +8519,7 @@ happen to match. The janitor alone may mint an installation token without
 list-repositories endpoint accepts. This credential stays in daemon memory and
 may call only that paginated read endpoint. It is never logged, persisted, or
 exposed to a worker. Under revision 180 (revising the 2026-10-13 and
-2026-10-14 janitor-hold decisions; tracked in #5027, not built yet; today's
-build still revokes each token as soon as enumeration completes or fails and
-holds on the first unknown mint or failed revocation;
+2026-10-14 janitor-hold decisions; shipped in #5027;
 [decision note](../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md)),
 the janitor may reuse a validated `metadata: read` token within one
 installation in daemon memory for grant enumeration only. Reuse preserves
@@ -9372,8 +9370,8 @@ Revision 181 ("Prove Execution Readiness Before Lifting an Update Drain")
 2. **Rollback preserves late pre-migration writes and unresolved mint holds.**
    Under the daemon lock and before opening the store, the new build seals one
    final pre-migration database copy, and `undo-update` preserves unresolved
-   `publish_installation_mint_holds` rows recorded by a failed candidate
-   without migrating the restored schema. Stopped-daemon database commands
+   mint holds recorded by a failed candidate without migrating the restored
+   schema. Stopped-daemon database commands
    refuse direct access while update recovery is pending.
 3. **Once the drain lifts, nothing is restored.** The single post-check drain
    lift remains the irreversible commit boundary, and legacy v1 checkpoints

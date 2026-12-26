@@ -486,6 +486,31 @@ func TestIssueCommentDispatcherRecordsAmbiguity(t *testing.T) {
 	}
 }
 
+func TestIssueCommentDispatcherWaitsOutAQuiescedJanitor(t *testing.T) {
+	t.Parallel()
+	for name, listStatus := range quiescedJanitorListings {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newFilingHarness(t)
+			h.trustComments()
+			comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+			h.issueComments.responses = []fakeCreateResponse{{Status: http.StatusInternalServerError, Commit: true}}
+			_ = h.commentPass()
+			h.advance(pastSettle)
+			covered := h.tokens
+			h.tokens = quiescedTokenSource(t, listStatus)
+			for range 4 {
+				if err := h.commentPass(); err == nil {
+					t.Fatal("a pass without coverage reported no error")
+				}
+			}
+			h.tokens = covered
+			h.mustCommentPass()
+			h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+		})
+	}
+}
+
 func TestIssueCommentDispatcherRefusesDrift(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {

@@ -547,7 +547,7 @@ func TestInstallationJanitorStopsOnAnUnrevokedToken(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, grantReadMintBody)
 		case r.Method == http.MethodGet && r.URL.Path == "/installation/repositories":
-			_, _ = io.WriteString(w, `{"total_count":1,"repositories":[{"id":990011}]}`)
+			w.WriteHeader(http.StatusInternalServerError)
 		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
@@ -1335,7 +1335,7 @@ func newClockedJanitor(
 		publicAuthority(),
 		recorder,
 		&captureMintRecorder{},
-		newMemoryMintHolds(),
+		newMemoryMintStrikes(),
 		clock.read,
 		maxRemovals,
 	)

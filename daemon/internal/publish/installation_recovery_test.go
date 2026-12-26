@@ -206,13 +206,13 @@ func TestInstallationRecoveryJanitorRejectsOldAndAdmitsNewAfterRestart(t *testin
 	t.Cleanup(server.Close)
 	reopened := reopenAuthorityStore(t, dir)
 	janitor := newJanitor(t, publicJanitorKeystore(t), server, reopened, reopened, 2)
-	if err := janitor.RunScheduledPass(t.Context()); err != nil {
+	if err := janitor.RunStartupPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if !oldDeleted || !newMinted {
 		t.Fatalf("old deleted=%v, new minted=%v", oldDeleted, newMinted)
 	}
-	if err := janitor.RunScheduledPass(t.Context()); err != nil {
+	if err := janitor.RunStartupPass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := reopened.InstallationAuthority(t.Context(), 501)
