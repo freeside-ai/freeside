@@ -673,7 +673,7 @@ still right.
   column, or index needs no test of its own.
   `TestMigrationSnapshotsMatchInProcessMigration` applies it and compares
   schemas and applied history at every step, `TestMigrationsDeclareDrops`
-  checks its removals, `TestStoredCorpusResumes` applies it to databases
+  checks its removals, the `TestStoredCorpusResumes` tests apply it to databases
   earlier builds wrote, and every template store opens the schema it builds.
   Test the new table or column through the store's API on a template store
   instead. A test that rewinds an add-only migration only to assert the new
@@ -982,12 +982,16 @@ Every build must read what earlier builds stored: start on their database,
 show its history, and finish the work that was in flight. The corpus in
 `cmd/freesided/testdata/stored-corpus/` proves it on every pull request.
 Each fixture is the stopped root of a `-driver scenario` daemon that a real
-earlier build ran (Run A Scenario). `TestStoredCorpusResumes` starts the
-current scenario daemon on a copy of each one, reads every task timeline,
-run, run timeline, and attention item through the signet service, then
-carries the case's work to a published pull request. It fails on a fixture
-it can't migrate, start, read, or resume, on a durable stop, on an empty
-corpus, and on a case it doesn't know.
+earlier build ran (Run A Scenario). Three tests share the fixtures by case, so
+CI can run them on different shards: `TestStoredCorpusResumesQuotaPark`,
+`TestStoredCorpusResumesPublicationPending`, and `TestStoredCorpusResumes`,
+which takes every other case. Each starts the
+current scenario daemon on a copy of each of its fixtures, reads every task
+timeline, run, run timeline, and attention item through the signet service,
+then carries the case's work to a published pull request. A test fails on a
+fixture it can't migrate, start, read, or resume, on a durable stop, and when
+it finds no fixture; `TestStoredCorpusResumes` also fails on a case it doesn't
+know.
 
 **The ratchet.** A pull request that adds or squashes migrations, or changes
 a stored JSON body or its version, adds a fixture set written by the build
@@ -1056,7 +1060,8 @@ committed fixture.
 
 **Add a case** in one change: a stop point in `storedCorpusProducers`
 (`stored_corpus_write_test.go`), and the scenario and resume step in
-`storedCorpusCases` (`stored_corpus_test.go`). The producer refuses a case
+`storedCorpusCases` (`stored_corpus_test.go`). `TestStoredCorpusResumes` picks
+the new case up on its own. The producer refuses a case
 set that differs from the test's. Fixture sets from earlier builds won't
 have the new case; the first set written after the change will.
 

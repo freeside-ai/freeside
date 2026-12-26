@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -20,9 +21,28 @@ const storedCorpusDir = "testdata/stored-corpus"
 
 func TestStoredCorpusResumes(t *testing.T) {
 	t.Parallel()
-	fixtures := storedCorpusFixtureDirs(t)
+	resumeStoredCorpus(t, "of the remaining cases", func(name string) bool {
+		return name != "quota-park" && name != "publication-pending"
+	})
+}
+
+func TestStoredCorpusResumesQuotaPark(t *testing.T) {
+	t.Parallel()
+	resumeStoredCorpus(t, "of case quota-park", func(name string) bool { return name == "quota-park" })
+}
+
+func TestStoredCorpusResumesPublicationPending(t *testing.T) {
+	t.Parallel()
+	resumeStoredCorpus(t, "of case publication-pending", func(name string) bool { return name == "publication-pending" })
+}
+
+func resumeStoredCorpus(t *testing.T, scope string, selects func(caseName string) bool) {
+	t.Helper()
+	fixtures := slices.DeleteFunc(storedCorpusFixtureDirs(t), func(dir string) bool {
+		return !selects(filepath.Base(dir))
+	})
 	if len(fixtures) == 0 {
-		t.Fatalf("stored-state corpus %s holds no fixture", storedCorpusDir)
+		t.Fatalf("stored-state corpus %s holds no fixture %s", storedCorpusDir, scope)
 	}
 	for _, dir := range fixtures {
 		rel, err := filepath.Rel(storedCorpusDir, dir)
