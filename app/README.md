@@ -1085,18 +1085,25 @@ save nothing. That scratch path holds a copy of
 `checkouts`, and `out`, which a `--skip-build` run only reads.
 
 To measure where that job's time goes, run
-`python3 -I scripts/convergence-phases.py [--jobs N] [--scan M] [--created RANGE]`
+`python3 -I scripts/convergence-phases.py [--jobs N] [--scan M] [--created RANGE] [--daemon-only] [--pool POOL]`
 from the repository root (#3290). It reads the newest N (default 20) successful
-`convergence` jobs on app PRs, and only those: a PR without the app component
-runs a different, much shorter job. It prints each job's total, setup before
-the pass, harness build and start, package loading, `swift build`, the
-`app/.build` setup, and the test phase, then their medians and ranges. One
-CI run proves nothing, because runner speed alone moved the same build
-between 154 and 373 s. The main process and slice rows are the sum of each
-process's `swift test` run summaries, so they are test time, not wall time,
-and don't add up to the test phase. The script's header defines each phase's
-boundaries. It looks through the newest M pull request runs (default 200),
-which takes several minutes.
+`convergence` jobs of one kind, prints each job's phases, then their medians
+and ranges. It looks through the newest M pull request runs (default 200).
+`--pool fleet-mini` or `--pool xcode-27` keeps one runner pool's jobs.
+
+- **App PRs, the default:** the job's total, setup before the pass, harness
+  build and start, package loading, `swift build`, the `app/.build` setup, and
+  the test phase. The main process and slice rows are the sum of each
+  process's `swift test` run summaries, so they are test time, not wall time,
+  and don't add up to the test phase.
+- **Daemon-only PRs, with `--daemon-only`:** first-attempt jobs that ran the
+  daemon's darwin shard without the app suites, a much shorter job. It prints
+  the total, setup, daemon build, harness, loading, `swift build`, the
+  convergence tests, the ephemeral client suite, and the darwin shard. A job
+  that restored an exact Swift build has empty loading and build cells.
+
+One CI run proves nothing, because runner speed alone moved the same build
+between 154 and 373 s. The script's header defines each phase's boundaries.
 
 `swift test` compares the smoke screenshot set and runs the full accessibility
 insertion pass across every light surface. While iterating on a visible

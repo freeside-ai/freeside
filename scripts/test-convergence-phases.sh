@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # convergence-phases.py over log excerpts from a real app run (job
-# 133764437345, compile and test lines dropped), and ci-run-durations.sh's
-# --all-branches, --created, and job_id column, with a stand-in gh; no network.
+# 133764437345) and two real daemon-only runs (jobs 160438133769 and
+# 159696127749), compile and test lines dropped, and ci-run-durations.sh's
+# --all-branches, --created, runner, and job_id column, with a stand-in gh; no
+# network.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 -I -B - "$root" <<'PY'
@@ -58,6 +60,40 @@ TWO_SLICES = '''\
 2026-11-17T02:23:12.6206240Z PASS: convergence run
 2026-11-17T02:23:12.6935620Z ##[group]Run echo "cache-hit="
 2026-11-17T02:23:14.2009800Z Post job cleanup.
+'''
+
+DAEMON_CACHE_HIT = '''\
+2026-12-26T03:51:58.4470520Z ##[group]Run bash scripts/check.sh convergence
+2026-12-26T03:51:58.4738690Z == convergence run
+2026-12-26T03:52:02.1799380Z harness ready: api=http://127.0.0.1:50698 control=http://127.0.0.1:50699
+2026-12-26T03:52:02.1802220Z running: swift test --only-use-versions-from-resolved-file -debug-info-format none --filter FreesideConvergenceTests --skip-build
+2026-12-26T03:52:08.9605110Z ◇ Test run started.
+2026-12-26T03:52:08.9645000Z ✔ Test run with 24 tests in 2 suites passed after 0.657 seconds.
+2026-12-26T03:52:08.9727690Z PASS: convergence run
+2026-12-26T03:52:08.9771860Z ##[group]Run bash scripts/check.sh app ephemeral
+2026-12-26T03:52:11.5331400Z running: swift test --only-use-versions-from-resolved-file --skip-build --filter EphemeralDaemonClientTests
+2026-12-26T03:52:18.4056390Z ✔ Test run with 1 test in 1 suite passed after 4.492 seconds.
+2026-12-26T03:52:18.4126620Z PASS: app ephemeral
+'''
+
+DAEMON_BUILD = '''\
+2026-12-24T20:43:11.5552080Z ##[group]Run bash scripts/check.sh convergence
+2026-12-24T20:43:11.6005650Z == convergence run
+2026-12-24T20:43:14.6622850Z harness ready: api=http://127.0.0.1:49204 control=http://127.0.0.1:49205
+2026-12-24T20:43:14.6624090Z running: swift build --target FreesideCore --only-use-versions-from-resolved-file -debug-info-format none
+2026-12-24T20:43:26.6232780Z Building for debugging...
+2026-12-24T20:43:34.7225040Z Build complete! (8.50 sec)
+2026-12-24T20:43:34.7896650Z running: swift build --build-tests --only-use-versions-from-resolved-file -debug-info-format none
+2026-12-24T20:43:36.7763760Z Building for debugging...
+2026-12-24T20:43:47.9702630Z Build complete! (11.63 sec)
+2026-12-24T20:43:48.0295380Z running: swift test --only-use-versions-from-resolved-file -debug-info-format none --filter FreesideConvergenceTests --skip-build
+2026-12-24T20:44:01.8105470Z ◇ Test run started.
+2026-12-24T20:44:01.8451960Z ✔ Test run with 24 tests in 2 suites passed after 1.514 seconds.
+2026-12-24T20:44:01.8475060Z PASS: convergence run
+2026-12-24T20:44:01.8581990Z ##[group]Run bash scripts/check.sh app ephemeral
+2026-12-24T20:44:11.6430150Z running: swift test --only-use-versions-from-resolved-file --skip-build --filter EphemeralDaemonClientTests
+2026-12-24T20:44:21.8648050Z ✔ Test run with 1 test in 1 suite passed after 3.921 seconds.
+2026-12-24T20:44:21.8953130Z PASS: app ephemeral
 '''
 
 TWO_SLICES_PHASES = {'harness': 40.736611, 'loading': 50.417461, 'build': 305.094103,
@@ -189,6 +225,27 @@ class ParseLog(unittest.TestCase):
         with self.assertRaisesRegex(phases.LogError, 'process shard-1: no passing test run summary'):
             parse(without(TWO_SLICES, 'Test run with 1 test in 1 suite'))
 
+    def assertDaemonPhases(self, text, want):
+        self.assertPhases(phases.parse_daemon_log(phases.log_text(as_gh_log(text))), want)
+
+    def test_daemon_only_exact_cache_hit_has_no_build_phases(self):
+        self.assertDaemonPhases(DAEMON_CACHE_HIT, {'harness': 3.732886, 'tests': 6.792547})
+
+    def test_daemon_only_build_steps_sum(self):
+        self.assertDaemonPhases(DAEMON_BUILD, {'harness': 3.107077, 'loading': 11.960869 + 1.986711,
+                                               'build': 8.099226 + 11.193887, 'tests': 13.817968})
+
+    def test_daemon_only_log_must_be_whole(self):
+        for text, reason in [
+                (without(DAEMON_BUILD, 'Build complete! (11.63 sec)'), "marker 'built' appears 1 times for 2"),
+                (without(DAEMON_BUILD, 'running: swift build'), "marker 'compiling' appears 2 times for 0"),
+                (without(DAEMON_CACHE_HIT, 'with 24 tests'), 'no passing test run summary'),
+                (without(DAEMON_CACHE_HIT, 'PASS: convergence run'), "phase 'tests'"),
+                (without(DAEMON_CACHE_HIT, 'harness ready'), "phase 'harness': missing"),
+                (DAEMON_CACHE_HIT.replace('✔ Test run with 24', '✘ Test run with 24'), 'failed run')]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(phases.LogError, reason):
+                phases.parse_daemon_log(phases.log_text(as_gh_log(text)))
+
 
 HEADER = 'kind\trun\tattempt\tsha\tjob\tstep\tconclusion\tseconds\tsamples\tjob_id\n'
 
@@ -233,6 +290,52 @@ class SelectJobs(unittest.TestCase):
             phases.select_jobs(TSV, 3)
 
 
+DAEMON_HEADER = HEADER.replace('samples\tjob_id', 'samples\trunner\tjob_id')
+
+
+def daemon_job(run, job_id, attempt=1, runner='fleet-mini', app='skipped', darwin='success',
+               daemon_build='30', drop=None):
+    steps = [('Set up job', 'success', 5), ('Verify pinned swift-format version', app, 0),
+             ('Build daemon (scripts/check.sh)', 'success', daemon_build), ('Restore the Swift build', 'success', 7),
+             ('Run the convergence pass (scripts/check.sh)', 'success', 10),
+             ('Run the ephemeral client suite (scripts/check.sh)', 'success', 9),
+             ('Test daemon darwin 1/1 (scripts/check.sh)', darwin, 80)]
+    rows = [f'job\t{run}\t{attempt}\tsha\t{JOB}\t\tsuccess\t150\t\t{runner}\t{job_id}\n']
+    rows += [f'step\t{run}\t{attempt}\tsha\t{JOB}\t{step}\t{result}\t{seconds}\t\t{runner}\t{job_id}\n'
+             for step, result, seconds in steps if step != drop]
+    return ''.join(rows)
+
+
+class SelectDaemonOnlyJobs(unittest.TestCase):
+    TSV = DAEMON_HEADER + daemon_job(6, 60, attempt=2) + daemon_job(5, 50, app='success', darwin='skipped') + \
+        daemon_job(4, 40, runner='xcode-27') + daemon_job(3, 30, darwin='skipped') + daemon_job(2, 20)
+
+    def selected(self, count, **options):
+        return [j['job_id'] for j in phases.select_jobs(self.TSV, count, **options)]
+
+    def test_first_attempt_darwin_jobs_without_the_app_suites(self):
+        self.assertEqual(self.selected(2, daemon_only=True), ['40', '20'])
+        with self.assertRaisesRegex(ValueError, 'found 2 daemon-only convergence jobs in 5 runs, need 3'):
+            self.selected(3, daemon_only=True)
+
+    def test_pool_filters_either_kind(self):
+        self.assertEqual(self.selected(1, daemon_only=True, pool='fleet-mini'), ['20'])
+        self.assertEqual(self.selected(1, daemon_only=True, pool='xcode-27'), ['40'])
+        self.assertEqual(self.selected(1, pool='fleet-mini'), ['50'])
+
+    def test_step_phases_stay_out_of_setup(self):
+        self.assertEqual(phases.select_jobs(self.TSV, 1, daemon_only=True, pool='fleet-mini'),
+                         [{'run': '2', 'job_id': '20', 'total': 150.0, 'setup': 12.0, 'daemon build': 30.0,
+                           'ephemeral': 9.0, 'darwin': 80.0}])
+
+    def test_missing_or_unfinished_step_phase_raises(self):
+        ephemeral = 'Run the ephemeral client suite (scripts/check.sh)'
+        with self.assertRaisesRegex(ValueError, "run 7 job 70: no step 'Run the ephemeral client suite"):
+            phases.select_jobs(DAEMON_HEADER + daemon_job(7, 70, drop=ephemeral), 1, daemon_only=True)
+        with self.assertRaisesRegex(ValueError, "run 7 job 70: phase 'daemon build' has an unfinished step"):
+            phases.select_jobs(DAEMON_HEADER + daemon_job(7, 70, daemon_build=''), 1, daemon_only=True)
+
+
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -251,13 +354,16 @@ else:
 '''
 
 
-def api_job(job_id, app='success'):
+def api_job(job_id, app='success', label='xcode-27'):
     def stamp(seconds):
         return '2026-11-12T00:%02d:%02dZ' % divmod(seconds, 60)
     names = [('Set up job', 'success', 0, 2), ('Verify pinned swift-format version', app, 2, 3),
-             ('Run the convergence pass (scripts/check.sh)', 'success', 3, 700)]
+             ('Build daemon (scripts/check.sh)', 'success' if app == 'skipped' else 'skipped', 3, 3),
+             ('Run the convergence pass (scripts/check.sh)', 'success', 3, 700),
+             ('Run the ephemeral client suite (scripts/check.sh)', 'success', 700, 710),
+             ('Test daemon darwin 1/1 (scripts/check.sh)', 'success' if app == 'skipped' else 'skipped', 710, 770)]
     return {'id': job_id, 'run_id': 7, 'run_attempt': 1, 'name': JOB, 'status': 'completed',
-            'conclusion': 'success', 'started_at': stamp(0), 'completed_at': stamp(780),
+            'labels': [label], 'conclusion': 'success', 'started_at': stamp(0), 'completed_at': stamp(780),
             'steps': [{'name': n, 'status': 'completed', 'conclusion': c,
                        'started_at': stamp(a), 'completed_at': stamp(b)} for n, c, a, b in names]}
 
@@ -268,7 +374,7 @@ class WithStandInGh(unittest.TestCase):
         fake = self.directory / 'gh'
         fake.write_text(FAKE_GH)
         fake.chmod(0o755)
-        (self.directory / 'jobs.json').write_text(json.dumps({'jobs': [api_job(99), api_job(98, app='skipped')]}))
+        (self.directory / 'jobs.json').write_text(json.dumps({'jobs': [api_job(99), api_job(98, app='skipped', label='fleet-mini')]}))
         (self.directory / 'log-99').write_text(as_gh_log(TWO_SLICES))
         self.env = dict(os.environ, PATH=str(self.directory) + os.pathsep + os.environ['PATH'],
                         FAKE_GH_DIR=str(self.directory))
@@ -327,6 +433,24 @@ class WithStandInGh(unittest.TestCase):
                                    '163.5', '288.3', '98.1'])
         summary = {row[0]: row[1:] for row in rows[3:]}
         self.assertEqual(summary['build'], ['305.1', '305.1', '305.1', '1'])
+
+    def test_runner_column_holds_the_job_labels(self):
+        result, _ = self.durations('--all-branches')
+        rows = [line.split('\t') for line in result.stdout.splitlines()]
+        self.assertEqual(rows[0][-2:], ['runner', 'job_id'])
+        self.assertEqual({tuple(row[-2:]) for row in rows if row[0] in ('job', 'step')},
+                         {('xcode-27', '99'), ('fleet-mini', '98')})
+
+    def test_command_reports_daemon_only_phases_with_empty_build(self):
+        (self.directory / 'log-98').write_text(as_gh_log(DAEMON_CACHE_HIT))
+        result, _ = self.run_in_root(sys.executable, '-I', 'scripts/convergence-phases.py', '--jobs', '1',
+                                     '--daemon-only', '--pool', 'fleet-mini')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [line.split('\t') for line in result.stdout.splitlines()]
+        self.assertEqual(rows[0], ['run', 'job_id', 'total', 'setup', 'daemon build', 'harness', 'loading',
+                                   'build', 'tests', 'ephemeral', 'darwin'])
+        self.assertEqual(rows[1], ['7', '98', '780.0', '2.0', '0.0', '3.7', '', '', '6.8', '10.0', '60.0'])
+        self.assertIn(['build', '', '', '', '0'], rows)
 
     def test_command_fails_when_too_few_jobs(self):
         result, _ = self.run_in_root(sys.executable, '-I', 'scripts/convergence-phases.py', '--jobs', '2')

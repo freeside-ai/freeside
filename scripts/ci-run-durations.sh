@@ -4,7 +4,8 @@
 #          [--created RANGE] [--limit N]
 # --all-branches reads every branch's runs, as pull request runs sit on their
 # head branches; --created passes a gh run list date range (2026-11-11..2026-11-16).
-# The last column is the job ID, for gh run view --job ID --log.
+# The runner column is the job's runner labels, joined by commas. The last
+# column is the job ID, for gh run view --job ID --log.
 # Cohorts: ci-run-durations.sh --cohort samples.json --out DIRECTORY
 #   measures recorded run/attempt pairs, keeps the raw API responses, and
 #   reports each class of run. daemon/README.md (CI Shards And Coverage
@@ -296,14 +297,15 @@ jq -rs --slurpfile runs "$scratch/runs.json" '
     if $n % 2 == 1 then .[$n / 2 | floor]
     else (.[($n / 2) - 1] + .[$n / 2]) / 2 end;
   . as $jobs |
-  (["kind", "run", "attempt", "sha", "job", "step", "conclusion", "seconds", "samples", "job_id"] | @tsv),
+  (["kind", "run", "attempt", "sha", "job", "step", "conclusion", "seconds", "samples", "runner", "job_id"] | @tsv),
   ($jobs[] | . as $job |
     ($runs[0][] | select(.databaseId == $job.run_id) | .headSha) as $sha |
-    (["job", .run_id, .run_attempt, $sha, .name, "", .conclusion, seconds, "", .id] | @tsv),
+    (.labels | join(",")) as $runner |
+    (["job", .run_id, .run_attempt, $sha, .name, "", .conclusion, seconds, "", $runner, .id] | @tsv),
     (.steps[] | ["step", $job.run_id, $job.run_attempt, $sha, $job.name,
-      .name, .conclusion, seconds, "", $job.id] | @tsv)),
+      .name, .conclusion, seconds, "", $runner, $job.id] | @tsv)),
   ($jobs | map(select(.conclusion == "success" and seconds != null)) |
     group_by(.name)[] |
     ["median", "", "", "", .[0].name, "", "success",
-      (map(seconds) | median), length, ""] | @tsv)
+      (map(seconds) | median), length, "", ""] | @tsv)
 ' "$scratch/jobs.jsonl"
