@@ -348,7 +348,7 @@ suites with `bash scripts/check.sh scripts suites -- <suite>...`. Before
 pushing a narrow `scripts/` change, run
 `bash scripts/check.sh scripts -- <suite>...` so all fast checks and the
 affected suites pass locally; CI (`scripts-ci.yml`) still runs every suite
-across its three shards on every pull request. Run the full
+across its six shards on every pull request. Run the full
 `bash scripts/check.sh scripts` locally when changing `scripts/check.sh` or
 shared helpers that span suites.
 

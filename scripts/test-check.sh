@@ -21,7 +21,7 @@ export FREESIDE_GOCACHE_LIMIT_GB=0
 for name in $(compgen -e); do
   if [[ $name == FREESIDE_* && ${name#FREESIDE} == *_LIVE* ]]; then unset "$name"; fi
 done
-unset DAEMON_TEST_SANDBOX SCRIPTS_SUITE_SHARD
+unset DAEMON_TEST_SANDBOX SCRIPTS_SUITE_SHARD SCRIPTS_SUITE_JOBS FREESIDE_SUITE_WORKERS FREESIDE_UPDATE_TEST_JOBS
 unset GOCACHE GOMODCACHE GOPATH GOENV
 unset MISE_DATA_DIR MISE_CONFIG_DIR XDG_DATA_HOME XDG_CONFIG_HOME
 # The cgo flag cases state what each step inherits; a developer's own value
@@ -1971,6 +1971,154 @@ for shard in 0/3 4/3 3 a/3 1/0 01/3 1/3/1 ''; do
     report_failure "SCRIPTS_SUITE_SHARD='$shard' ran a suite"
   fi
 done
+
+begin_case "malformed SCRIPTS_SUITE_JOBS is a usage error on a sharded run before any suite runs"
+for jobs in 0 01 -1 1.5 a 1000 ''; do
+  run_suite_check SCRIPTS_SUITE_SHARD=1/3 SCRIPTS_SUITE_JOBS="$jobs"
+  assert_rc 2
+  assert_contains "SCRIPTS_SUITE_JOBS must be a whole number from 1 to 999"
+  if [ ! -s "$suite_record" ]; then
+    pass=$((pass + 1))
+  else
+    report_failure "SCRIPTS_SUITE_JOBS='$jobs' ran a suite"
+  fi
+done
+run_suite_check -u SCRIPTS_SUITE_SHARD SCRIPTS_SUITE_JOBS=a
+assert_rc 0
+
+jobs_dir=$TMP/jobs
+write_jobs_suites() { # <suite name>...; each stand-in runs the shell code on stdin
+  local body
+  body=$(cat)
+  rm -rf "$jobs_dir"
+  mkdir -p "$jobs_dir/root/scripts" "$jobs_dir/state"
+  cp "$CHECK" "$jobs_dir/root/scripts/check.sh"
+  for name in "$@"; do
+    printf '%s\n' "name=\${BASH_SOURCE[0]##*/}" "$body" >"$jobs_dir/root/scripts/$name"
+  done
+}
+run_jobs_check() { # <env assignment>...; sets OUT and RC
+  set +e
+  OUT=$(env "$@" STATE="$jobs_dir/state" SCRIPTS_SUITE_SHARD=1/1 \
+    bash "$jobs_dir/root/scripts/check.sh" scripts suites 2>&1)
+  RC=$?
+  set -e
+}
+assert_holds() { # <failure message> <command...>
+  local message=$1
+  shift
+  if "$@"; then pass=$((pass + 1)); else report_failure "$message"; fi
+}
+
+begin_case "a sharded run overlaps suites"
+write_jobs_suites test-one.sh test-two.sh <<'STUB'
+touch "$STATE/$name"
+for ((i = 0; i < 1500; i++)); do
+  [ ! -e "$STATE/test-one.sh" ] || [ ! -e "$STATE/test-two.sh" ] || exit 0
+  sleep 0.02
+done
+echo "$name never saw the other suite"
+exit 1
+STUB
+run_jobs_check SCRIPTS_SUITE_JOBS=2
+assert_rc 0
+assert_contains 'PASS: scripts suites (suites shard 1/1)'
+
+begin_case "a sharded run never exceeds SCRIPTS_SUITE_JOBS, counting a split suite's workers"
+write_jobs_suites test-{a,b,c,d,e,f,g}.sh test-install-mac-app.sh test-freeside-update.sh <<'STUB'
+mkdir "$STATE/running-$name"
+seen=("$STATE"/running-*)
+echo "${#seen[@]} $FREESIDE_SUITE_WORKERS $FREESIDE_UPDATE_TEST_JOBS $name" >>"$STATE/seen"
+sleep 0.1
+rmdir "$STATE/running-$name"
+STUB
+run_jobs_check SCRIPTS_SUITE_JOBS=3
+assert_rc 0
+assert_holds "a split suite did not run alone with the whole limit" \
+  test "$(sort "$jobs_dir/state/seen" | grep -E 'install-mac-app|freeside-update')" = \
+  $'1 3 3 test-freeside-update.sh\n1 3 3 test-install-mac-app.sh'
+assert_holds "an ordinary suite got more than one worker, or more than 3 suites ran at once" \
+  test "$(grep -cE '^[123] 1 1 test-[a-g]\.sh$' "$jobs_dir/state/seen")" = 7
+run_jobs_check SCRIPTS_SUITE_JOBS=1
+assert_rc 0
+assert_holds "a limit of 1 overlapped suites" \
+  test "$(tail -n 9 "$jobs_dir/state/seen" | grep -c '^1 1 1 ')" = 9
+
+begin_case "a sharded run finishes every suite after one fails, names each failure, and exits 1"
+write_jobs_suites test-{a,b,c,d}.sh <<'STUB'
+echo "$name" >>"$STATE/ran"
+case $name in
+  test-a.sh) exit 3 ;;
+  test-c.sh) kill -KILL $$ ;;
+esac
+STUB
+run_jobs_check SCRIPTS_SUITE_JOBS=1
+assert_rc 1
+assert_contains 'scripts suites failed: test-a.sh test-c.sh'
+assert_holds "a failure stopped a later suite" test "$(wc -l <"$jobs_dir/state/ran" | tr -d ' ')" = 4
+assert_holds "a failed sharded run printed PASS" test "${OUT/PASS:/}" = "$OUT"
+
+begin_case "a sharded run fails when the shard's suites can't be selected"
+write_jobs_suites test-a.sh <<'STUB'
+touch "$STATE/ran"
+STUB
+mkdir "$jobs_dir/bin"
+printf '#!/bin/sh\nexit 1\n' >"$jobs_dir/bin/awk"
+chmod +x "$jobs_dir/bin/awk"
+run_jobs_check PATH="$jobs_dir/bin:$PATH"
+assert_holds "a failed selection exited 0" test "$RC" != 0
+assert_holds "a failed selection printed PASS" test "${OUT/PASS:/}" = "$OUT"
+
+begin_case "a signal reaches the running suites, starts no other, and waits for their cleanup"
+for signal in HUP INT TERM; do
+  write_jobs_suites test-{a,b,c}.sh <<'STUB'
+trap 'sleep 0.3; touch "$STATE/cleaned-$name"; exit 1' HUP INT TERM
+touch "$STATE/started-$name"
+for ((i = 0; i < 300; i++)); do sleep 0.1; done
+STUB
+  set -m
+  STATE="$jobs_dir/state" SCRIPTS_SUITE_SHARD=1/1 SCRIPTS_SUITE_JOBS=2 \
+    python3 -c 'import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' \
+    bash "$jobs_dir/root/scripts/check.sh" scripts suites >"$jobs_dir/signal-out" 2>&1 &
+  signal_pid=$!
+  set +m
+  for ((i = 0; i < 500; i++)); do
+    [ ! -e "$jobs_dir/state/started-test-a.sh" ] || [ ! -e "$jobs_dir/state/started-test-b.sh" ] || break
+    sleep 0.02
+  done
+  kill "-$signal" -- "-$signal_pid"
+  RC=0
+  wait "$signal_pid" 2>/dev/null || RC=$?
+  OUT=$(cat "$jobs_dir/signal-out")
+  assert_holds "SIG$signal ended the run with 0" test "$RC" != 0
+  assert_holds "SIG$signal ended the run before its suites cleaned up, or started another" \
+    test "$(cd "$jobs_dir/state" && echo *)" = \
+    'cleaned-test-a.sh cleaned-test-b.sh started-test-a.sh started-test-b.sh'
+done
+
+begin_case "a sharded run prints each suite's output whole, in name order"
+write_jobs_suites test-{a,b,c}.sh <<'STUB'
+echo "$name first line"
+if [ "$name" = test-c.sh ]; then
+  touch "$STATE/last-name-done"
+else
+  for ((i = 0; i < 1500; i++)); do
+    [ ! -e "$STATE/last-name-done" ] || break
+    sleep 0.02
+  done
+fi
+echo "$name last line" >&2
+STUB
+run_jobs_check SCRIPTS_SUITE_JOBS=3
+assert_rc 0
+expected=$(for name in test-a.sh test-b.sh test-c.sh; do
+  printf '%s\n' "+ bash scripts/$name" "$name first line" "$name last line" "$name took Ns"
+done)
+assert_contains 'check.sh: started test-c.sh'
+assert_holds "suite output was interleaved or out of name order" \
+  test "$(sed -n -E "/: started /d; s|^\+ bash .*/scripts/|+ bash scripts/|; s/took [0-9]+s\$/took Ns/; /test-[abc]/p" <<<"$OUT")" = "$expected"
 
 target_root=$TMP/target-root
 target_bin=$TMP/target-bin

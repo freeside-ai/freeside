@@ -241,13 +241,34 @@
 #                        file fixes in SCRIPTS_SUITE_SECONDS (any other
 #                        suite weighs 1), then by name, each to the shard
 #                        with the least total weight so far, ties to the
-#                        lowest shard. Shard 1 starts from
-#                        SCRIPTS_FIRST_SHARD_LINT_SECONDS, because that
-#                        shard's CI job also runs shellcheck.
+#                        lowest shard. A split suite's seconds count four
+#                        times, because it fills all four lanes of a CI
+#                        runner. So do SCRIPTS_FIRST_SHARD_LINT_SECONDS,
+#                        which shard 1 starts from because its CI job also
+#                        runs shellcheck.
 #                        Every suite lands in exactly one shard, so a stale
-#                        timing only skews the balance. A shard runs its
-#                        suites in name order, and the PASS line names the
-#                        shard so a shard's pass never reads as a full run.
+#                        timing only skews the balance. The PASS line names
+#                        the shard so a shard's pass never reads as a full
+#                        run.
+#   SCRIPTS_SUITE_JOBS   how many suite processes a sharded run has at once
+#                        (default: the core count, at most 4); a malformed
+#                        value is a usage error, checked only on a sharded
+#                        run. Unsharded and `--` runs ignore it: they run one
+#                        suite at a time and stop at the first failure.
+#   A sharded run starts with its split suites (SCRIPTS_SPLIT_SUITES), which
+#   run their own cases side by side. It runs them one at a time, each with
+#   FREESIDE_SUITE_WORKERS and FREESIDE_UPDATE_TEST_JOBS set to the whole
+#   limit; test-mac-release.sh reads neither and always uses six threads. Then
+#   it runs the rest side by side, longest first, each with both set to 1.
+#   Lanes claim a suite with a noclobber redirect, not mkdir, because the
+#   mkdir in Ubuntu 26.04 can succeed for two racing callers.
+#   Each suite's start prints at once, so a hung run shows which suites it
+#   was running. After the last suite ends, it prints each suite's
+#   output whole, in name order, followed by the seconds it took, which is
+#   where to read new values for SCRIPTS_SUITE_SECONDS. A failing suite stops
+#   no other; the failed ones are named at the end and the step exits 1. A
+#   hangup, interrupt, or termination signal passes on to the running suites,
+#   and the run ends once they have cleaned up.
 #   Arguments after `scripts [step...] --` select specific scripts/test-*.sh
 #   suites for the `suites` step, accepting test-<name>.sh,
 #   scripts/test-<name>.sh, or ./scripts/test-<name>.sh, preserving given
@@ -319,19 +340,21 @@
 #      of a pinned tool the steps need could be found
 #   2  usage error: unknown component or step, malformed daemon test limit,
 #      partition count, sandbox setting, or Go cache limit, a malformed
-#      SCRIPTS_SUITE_SHARD, an unknown or invalid scripts suite, or a
-#      misplaced `--` (anywhere but after `daemon test` or `scripts [step...]`,
-#      with nothing after it, without `suites` among selected `scripts` steps,
-#      or in a shard run)
+#      SCRIPTS_SUITE_SHARD or SCRIPTS_SUITE_JOBS, an unknown or invalid
+#      scripts suite, or a misplaced `--` (anywhere but after `daemon test`
+#      or `scripts [step...]`, with nothing after it, without `suites` among
+#      selected `scripts` steps, or in a shard run)
 set -euo pipefail
 
 PROG=$(basename "$0")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 APP_MACVERIFY=${APP_MACVERIFY:-}
-SCRIPTS_SUITE_SECONDS='test-install-mac-app.sh:108 test-daemon-liveness-probe.sh:60 test-check.sh:36 test-exit-root.sh:31 test-dev-instance.sh:25 test-freeside-update.sh:25 test-install-ios-app.sh:23 test-exit-run-watchdog.sh:19 test-prod-onboard.sh:19 test-daemon-test-shards.sh:15 test-mac-release-build.sh:15 test-mac-release.sh:12 test-prune-actions-caches.sh:7 test-file-unit-batch.sh:5 test-check-proof-clauses.sh:4 test-daemon-test-report.sh:4 test-freeside-submit.sh:4 test-pre-commit.sh:4 test-read-prod.sh:4 test-check-recipe-selectors.sh:3 test-check-test-guards.sh:3 test-link-skills.sh:3 test-merge-result-audit.sh:3 test-move-app-authority-to-prod.sh:3 test-read-host.sh:3 test-swift-scratch.sh:3 test-check-checkpoint.sh:2 test-check-commit-messages.sh:2 test-check-migration-history.sh:2 test-check-vocabulary.sh:2 test-ci-run-durations.sh:2 test-go-cache-trim.sh:2 test-perf-bench.sh:2 test-run-repo-guards.sh:2 test-swift-build-times.sh:2 test-check-blame-ignore-revs.sh:1 test-check-credential-literals.sh:1 test-check-skill-mirrors.sh:1 test-check-tier-a-paths.sh:1 test-convergence-phases.sh:1 test-cordoned-verify-bench.sh:1 test-landing-measures.sh:1 test-link-plan-section-refs.sh:1 test-merge-result-audit-terminal.sh:1 test-mktemp-templates.sh:1 test-perf-xctrace.sh:1 test-record-screenshots.sh:1 test-rerun-unassigned-macs.sh:1 test-runtime-diff.sh:1 test-supervised-paths.sh:1 test-tier-a-lookup.sh:1 test-token-report.sh:1 test-verify-range-check.sh:1'
-SCRIPTS_FIRST_SHARD_LINT_SECONDS=24
+SCRIPTS_SUITE_SECONDS='test-prod-onboard.sh:55 test-exit-root.sh:48 test-install-mac-app.sh:48 test-check.sh:41 test-freeside-update.sh:39 test-dev-instance.sh:26 test-daemon-test-shards.sh:25 test-exit-run-watchdog.sh:25 test-mac-release-build.sh:25 test-daemon-liveness-probe.sh:24 test-mac-release.sh:13 test-prune-actions-caches.sh:13 test-link-skills.sh:11 test-install-ios-app.sh:10 test-daemon-test-report.sh:9 test-freeside-submit.sh:7 test-check-proof-clauses.sh:6 test-file-unit-batch.sh:6 test-check-test-guards.sh:5 test-pre-commit.sh:5 test-read-host.sh:5 test-check-recipe-selectors.sh:4 test-move-app-authority-to-prod.sh:4 test-check-checkpoint.sh:3 test-check-migration-history.sh:3 test-go-cache-trim.sh:3 test-merge-result-audit.sh:3 test-perf-bench.sh:3 test-swift-scratch.sh:3 test-check-commit-messages.sh:2 test-check-vocabulary.sh:2 test-ci-run-durations.sh:2 test-link-plan-section-refs.sh:2 test-read-prod.sh:2 test-record-screenshots.sh:2 test-run-repo-guards.sh:2 test-supervised-paths.sh:2 test-swift-build-times.sh:2 test-check-blame-ignore-revs.sh:1 test-check-credential-literals.sh:1 test-check-skill-mirrors.sh:1 test-check-tier-a-paths.sh:1 test-convergence-phases.sh:1 test-cordoned-verify-bench.sh:1 test-landing-measures.sh:1 test-merge-result-audit-terminal.sh:1 test-mktemp-templates.sh:1 test-perf-xctrace.sh:1 test-rerun-unassigned-macs.sh:1 test-runtime-diff.sh:1 test-tier-a-lookup.sh:1 test-token-report.sh:1 test-verify-range-check.sh:1'
+SCRIPTS_FIRST_SHARD_LINT_SECONDS=28
+SCRIPTS_SPLIT_SUITES='test-install-mac-app.sh test-freeside-update.sh test-daemon-liveness-probe.sh test-mac-release.sh'
 scripts_suite_shard=''
+scripts_suite_jobs=1
 scripts_suite_selected=()
 
 COMPONENTS='daemon app api scripts convergence docs'
@@ -1173,30 +1196,48 @@ scripts_suite_read_shard() {
   fi
   scripts_suite_shard=$SCRIPTS_SUITE_SHARD
 }
-scripts_suite_shard_members() { # <i/n>; prints shard i's suite names in name order
+scripts_suite_read_jobs() {
+  local cores
+  if [ -z "${SCRIPTS_SUITE_JOBS+x}" ]; then
+    cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || cores=1
+    [[ $cores =~ ^[1-9][0-9]*$ ]] || cores=1
+    scripts_suite_jobs=$((cores < 4 ? cores : 4))
+    return
+  fi
+  if [[ ! $SCRIPTS_SUITE_JOBS =~ ^[1-9][0-9]{0,2}$ ]]; then
+    echo "$PROG: SCRIPTS_SUITE_JOBS must be a whole number from 1 to 999, got '$SCRIPTS_SUITE_JOBS'" >&2
+    exit 2
+  fi
+  scripts_suite_jobs=$SCRIPTS_SUITE_JOBS
+}
+scripts_suites_longest_first() { # reads suite names; prints "<weight> <name>" lines
+  awk -v seconds="$SCRIPTS_SUITE_SECONDS" -v split_suites="$SCRIPTS_SPLIT_SUITES" '
+    BEGIN {
+      n = split(seconds, pairs, " ")
+      for (i = 1; i <= n; i++) {
+        split(pairs[i], kv, ":")
+        weight[kv[1]] = kv[2]
+      }
+      n = split(split_suites, names, " ")
+      for (i = 1; i <= n; i++) weight[names[i]] *= 4
+    }
+    { print ($0 in weight ? weight[$0] : 1), $0 }
+  ' |
+    LC_ALL=C sort -k1,1nr -k2,2
+}
+scripts_suite_shard_members() { # <i/n>; prints shard i's suite names, longest first
   local t
   for t in "$ROOT"/scripts/test-*.sh; do basename "$t"; done |
-    awk -v seconds="$SCRIPTS_SUITE_SECONDS" '
-      BEGIN {
-        n = split(seconds, pairs, " ")
-        for (i = 1; i <= n; i++) {
-          split(pairs[i], kv, ":")
-          weight[kv[1]] = kv[2]
-        }
-      }
-      { print ($0 in weight ? weight[$0] : 1), $0 }
-    ' |
-    LC_ALL=C sort -k1,1nr -k2,2 |
+    scripts_suites_longest_first |
     awk -v shard="${1%/*}" -v count="${1#*/}" -v lint="$SCRIPTS_FIRST_SHARD_LINT_SECONDS" '
-      BEGIN { load[1] = lint }
+      BEGIN { load[1] = lint * 4 }
       {
         best = 1
         for (s = 2; s <= count; s++) if (load[s] < load[best]) best = s
         load[best] += $1
         if (best == shard) print $2
       }
-    ' |
-    LC_ALL=C sort
+    '
 }
 scripts_suite_resolve_args() {
   local raw name t found existing seen
@@ -1234,8 +1275,90 @@ scripts_suite_resolve_args() {
     fi
   done
 }
+scripts_suite_lane() { # <results dir> <workers per suite> <suite>...; runs each suite no other lane claimed
+  local results=$1 workers=$2 name started rc
+  shift 2
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  for name in "$@"; do
+    (set -C && : >"$results/$name.claim") 2>/dev/null || continue
+    echo "$PROG: started $name" >&2
+    started=$SECONDS
+    rc=0
+    FREESIDE_SUITE_WORKERS=$workers FREESIDE_UPDATE_TEST_JOBS=$workers \
+      bash "$ROOT/scripts/$name" \
+      >"$results/$name.log" 2>&1 </dev/null || rc=$?
+    echo $((SECONDS - started)) >"$results/$name.seconds"
+    echo "$rc" >"$results/$name.rc"
+  done
+}
+scripts_suite_lanes() { # <lane count> <scripts_suite_lane argument>...
+  local count=$1 lane pid
+  shift
+  lane_pids=()
+  set -m
+  for ((lane = 0; lane < count; lane++)); do
+    scripts_suite_lane "$@" &
+    lane_pids+=("$!")
+  done
+  set +m
+  for pid in "${lane_pids[@]}"; do wait "$pid" || :; done
+  lane_pids=()
+}
+scripts_suite_stop_lanes() { # <signal>; passes it on, then waits for the lanes to clean up
+  local pid tries=0
+  [ "${#lane_pids[@]}" -gt 0 ] || return 0
+  for pid in "${lane_pids[@]}"; do kill "-$1" -- "-$pid" 2>/dev/null || :; done
+  for pid in "${lane_pids[@]}"; do
+    while kill -0 -- "-$pid" 2>/dev/null; do
+      if [ "$((tries += 1))" -gt 300 ]; then
+        kill -KILL -- "-$pid" 2>/dev/null || :
+        break
+      fi
+      sleep 0.1
+    done
+  done
+}
+scripts_suites_sharded() {
+  local results members name names split whole failed
+  results=$(mktemp -d)
+  scripts_suite_results=$results
+  lane_pids=()
+  trap 'rm -rf "$scripts_suite_results"' EXIT
+  trap 'scripts_suite_stop_lanes HUP; exit 129' HUP
+  trap 'scripts_suite_stop_lanes INT; exit 130' INT
+  trap 'scripts_suite_stop_lanes TERM; exit 143' TERM
+  names=() split=() whole=() failed=()
+  members=$(scripts_suite_shard_members "$scripts_suite_shard")
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    names+=("$name")
+    case " $SCRIPTS_SPLIT_SUITES " in
+      *" $name "*) split+=("$name") ;;
+      *) whole+=("$name") ;;
+    esac
+  done <<<"$members"
+  [ "${#names[@]}" -gt 0 ] || return 0
+  if [ "${#split[@]}" -gt 0 ]; then
+    scripts_suite_lanes 1 "$results" "$scripts_suite_jobs" "${split[@]}"
+  fi
+  if [ "${#whole[@]}" -gt 0 ]; then
+    scripts_suite_lanes "$scripts_suite_jobs" "$results" 1 "${whole[@]}"
+  fi
+  while IFS= read -r name; do
+    printf '+ bash %s\n' "$ROOT/scripts/$name" >&2
+    cat "$results/$name.log" || :
+    echo "$name took $(cat "$results/$name.seconds" || echo '?')s"
+    [ "$(cat "$results/$name.rc")" = 0 ] || failed+=("$name")
+  done <<<"$(printf '%s\n' "${names[@]}" | LC_ALL=C sort)"
+  if [ "${#failed[@]}" -gt 0 ]; then
+    echo "$PROG: scripts suites failed: ${failed[*]}" >&2
+    return 1
+  fi
+}
 scripts_suites() {
-  local t name names
+  local t name
   if [ "${#scripts_suite_selected[@]}" -gt 0 ]; then
     for name in "${scripts_suite_selected[@]}"; do
       run bash "$ROOT/scripts/$name"
@@ -1246,10 +1369,7 @@ scripts_suites() {
     for t in "$ROOT"/scripts/test-*.sh; do run bash "$t"; done
     return
   fi
-  names=$(scripts_suite_shard_members "$scripts_suite_shard")
-  while IFS= read -r name; do
-    [ -z "$name" ] || run bash "$ROOT/scripts/$name"
-  done <<<"$names"
+  scripts_suites_sharded
 }
 scripts_vocabulary() { in_dir "$ROOT" bash scripts/check-vocabulary.sh; }
 scripts_tier_a_paths() { in_dir "$ROOT" bash scripts/check-tier-a-paths.sh; }
@@ -1369,6 +1489,7 @@ if [ "$component" = scripts ]; then
   esac
   if [ "$scripts_has_suites" -eq 1 ] && [ -n "${SCRIPTS_SUITE_SHARD+x}" ]; then
     scripts_suite_read_shard
+    scripts_suite_read_jobs
   fi
   if [ "${#scripts_suite_args[@]}" -gt 0 ]; then
     if [ "$scripts_has_suites" -eq 0 ]; then
