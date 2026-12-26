@@ -3123,6 +3123,17 @@ blockers still running by kind. The `-status` forms also name each blocker
   poll, passes run for any held review so v1, v2, and plain-readiness clients
   still drain by waiting). Active `credential_lease` holds still block
   `ready: true`.
+- **The installation janitor goes quiet last.** Once nothing else blocks, the
+  first readiness read starts a quiesce: no scheduled or requested janitor
+  pass begins, a pass in flight finishes, and every held grant-read token is
+  revoked. Until that settles, readiness lists one `credential_lease` blocker,
+  which `-status` names `installation-janitor`. A failed revoke keeps the
+  blocker, and the next read retries it until it succeeds or the token's
+  69-minute deadline passes. After `-cancel`, the next pass runs as
+  usual. If the drain stays in force, the janitor's coverage ends 60 seconds
+  after the quiesce began, so the daemon can't mint tokens on an old pass. A
+  daemon that starts under the drain still runs its startup pass and keeps no
+  token.
 - **Ready needs the drain and nothing unkept running.** The store's kinds and
   the daemon's in-process work (verification jobs, image builds, probes, and
   publication passes) all count; with no drain in force the read is never
@@ -4633,8 +4644,14 @@ resume` to restart the daemon on the records.
 
 **A janitor mint hold clears itself.** One composition failure needs no
 operator: the installation janitor can't cover an App registration only
-because a durable grant-read mint hold is still in force
-(`devlog/2026-10-14-1254-durable-mint-holds.md`). Then `prod` serves
+because a durable grant-read mint hold is still in force. A hold takes three
+strikes: each mint records one for 69 minutes before its request leaves, and
+it goes early only when the mint is refused or never sent, or its token is
+revoked. A running daemon keeps one strike per installation for the token it
+reuses, and a lost mint response, a failed revoke, or a hard kill leaves one
+behind. While three are unexpired for an installation, the janitor mints
+nothing for it until the oldest ends
+(`devlog/2026-12-26-1034-janitor-strikes-and-drain-quiesce.md`). Then `prod` serves
 driverless under `composition_failed`, and the card names each held
 installation and when its hold ends. At the latest of those ends, the same
 process stops serving and runs the whole start again, from the settings, the
@@ -4802,7 +4819,9 @@ or a `prod` running without execution); the resolved repository ID is
 already served by the running daemon (re-reviewing a served repository still
 needs this stop-and-start procedure); `-state-dir` or `-credentials-dir`
 disagrees with what the daemon uses (omitting them uses the daemon's); or an
-execution pause or update drain is in force. In those cases, follow these
+execution pause or update drain is in force. Under an update drain, finish or
+cancel the update and rerun: stopped-daemon onboarding refuses too, because
+its janitor would mint during the update. In the other cases, follow these
 five steps (nothing runs
 between steps 1 and 5):
 
