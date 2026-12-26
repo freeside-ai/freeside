@@ -67,6 +67,8 @@ done
 echo 'Suite RealDaemonConvergenceTests passed'
 echo 'Suite EphemeralDaemonClientTests passed'
 echo 'Suite ScreenshotRegressionTests passed'
+[[ $* != *'--filter FreesideCoreTests\.ReadyCardAccessibilityTests/'* || -n ${NO_MOVED_SUITE:-} ]] ||
+  echo 'Suite ReadyCardAccessibilityTests passed'
 echo 'Test insertingASurfaceUnderAnAssistiveClientDoesNotRecurse() passed'
 STUB
 chmod +x "$BIN"/*
@@ -209,6 +211,24 @@ check 'the two slices did not run on their own scratch paths' \
   equal "$(grep -c '^[^	]*/shard-[01]	' "$LOG")" 2
 check 'the --all-tests run did not build the libraries and then every test target' \
   equal "$(logged 'build --target FreesideCore '):$(logged 'build --build-tests '):$(logged --test-product)" 1:1:0
+
+begin_case "a suite moved out of the main run joins the last slice alone"
+make_run moved
+moved_suite='FreesideCoreTests\.ReadyCardAccessibilityTests'
+for shards in 1 2 3; do
+  in_tree env CONVERGENCE_HARNESS="$BIN/harness" CONVERGENCE_ALL_TESTS=1 CONVERGENCE_SCREENSHOT_SHARDS=$shards \
+    bash scripts/check.sh convergence run
+  check "exit $RC, want 0" equal "$RC" 0
+  check "with $shards slices the main run did not skip the suite once" \
+    equal "$(logged "--skip $moved_suite(/|\$)"):$(grep -F "$RUN/tmp/swift-app	" "$LOG" | grep -cF -- "--skip $moved_suite(/|\$)")" 1:1
+  check "with $shards slices the last one is not the only one to run the suite" \
+    equal "$(logged "--filter $moved_suite/"):$(grep "/shard-$((shards - 1))	" "$LOG" | grep -cF -- "--filter $moved_suite/")" 1:1
+done
+in_tree env NO_MOVED_SUITE=1 CONVERGENCE_HARNESS="$BIN/harness" CONVERGENCE_ALL_TESTS=1 \
+  CONVERGENCE_SCREENSHOT_SHARDS=2 bash scripts/check.sh convergence run
+check "exit $RC, want 1" equal "$RC" 1
+check 'the failure does not name the suite and its slice' \
+  contains "$OUT" 'screenshot slice 1 did not run ReadyCardAccessibilityTests to a pass'
 
 begin_case "concurrent runs build in their own tmp"
 make_run first

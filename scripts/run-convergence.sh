@@ -13,24 +13,31 @@
 # the cross-language enumeration that proves the Swift fixture matrix and
 # the daemon's per-type action policy agree over every attention type (#204).
 #
-# --all-tests runs every Swift test suite, not only the convergence suite.
-# CI uses it so one macOS job covers the whole Darwin-only suite
+# --all-tests runs every Swift test suite, not only the convergence suite. CI
+# uses it so one macOS job covers the whole Darwin-only suite
 # (FreesideCoreTests, the screenshot regressions) and the convergence pass
-# (#2248). It runs every suite but ScreenshotRegressionTests in one
-# `swift test` while the screenshot matrix renders as concurrent slices
-# beside it, each slice a `swift test` with
+# (#2248). It runs every suite but ScreenshotRegressionTests and the suites
+# in slice_suites below in one `swift test` while the screenshot matrix
+# renders as concurrent slices beside it, each slice a `swift test` with
 # FREESIDE_SCREENSHOT_SHARD=<index>/<count>. Each slice also runs its share
 # of the accessibility insertion pass, split by surface name (#3291), and
-# slice 0 runs the suite's other tests. The matrix and the pass run serially
-# on the main actor, so one process left two of the runner's three cores
-# idle for most of the job (#2292). Each slice runs on its own
-# `--scratch-path`, because SwiftPM holds the scratch path's lock for a
-# whole `swift test` run, so concurrent runs on one scratch path would run
+# slice 0 runs the suite's other tests. The last slice also runs the
+# slice_suites, FreesideCoreTests suites heavy enough on the main actor to
+# hold the main run back (#5053); one list drives the main run's --skip and
+# that slice's --filter and pass-line check, so a suite can't leave one run
+# without joining the other. Don't list a suite that skips itself without a
+# window server session, since it prints no pass line there. The --skip
+# pattern also names the suite itself: with only its tests skipped, the main
+# run would still log a pass line for the empty suite. The matrix and
+# the pass run serially on the main actor, so one process left two of the
+# runner's three cores idle for most of the job (#2292). Each slice runs on
+# its own `--scratch-path`, because SwiftPM holds the scratch path's lock for
+# a whole `swift test` run, so concurrent runs on one scratch path would run
 # one after another. A slice's scratch path holds a copy of app/.build's
-# workspace-state.json and symlinks to its artifacts, checkouts, and out:
-# a `swift test --skip-build` run reads those and writes only its own lock
-# and markers at the top of the scratch path. In a cordoned run's worktree
-# the build, the main run, and those links use app/scripts/swift-scratch.sh's
+# workspace-state.json and symlinks to its artifacts, checkouts, and out: a
+# `swift test --skip-build` run reads those and writes only its own lock and
+# markers at the top of the scratch path. In a cordoned run's worktree the
+# build, the main run, and those links use app/scripts/swift-scratch.sh's
 # path in place of app/.build.
 # CONVERGENCE_SCREENSHOT_SHARDS sets the slice count: default the smaller of
 # the core count and 2, because on the three-core runner two slices beat
@@ -54,11 +61,12 @@
 #
 # With --all-tests the build takes two `swift build` steps with the same
 # flags. The first step, `--target FreesideCore`, builds the library targets;
-# the second, `--build-tests`, builds only the test targets. Asked to rebuild libraries
-# and test targets in one invocation, Swift Build runs them one product after
-# another, while the library step schedules the libraries side by side; on a
-# restored build whose generated API client changed, the two steps took about
-# 25 s against 34 s locally, with byte-identical outputs (#4348).
+# the second, `--build-tests`, builds only the test targets. Asked to rebuild
+# libraries and test targets in one invocation, Swift Build runs them one
+# product after another, while the library step schedules the libraries side
+# by side; on a restored build whose generated API client changed, the two
+# steps took about 25 s against 34 s locally, with byte-identical outputs
+# (#4348).
 #
 # --skip-build runs the test bundle already in app/.build instead of
 # building one. CI sets it only on an exact hit of the Swift build cache,
@@ -435,7 +443,14 @@ if [[ -z "$all_tests" ]]; then
   exit 0
 fi
 
-main_args=("${convergence_args[@]}" --skip ScreenshotRegressionTests)
+slice_suites=(ReadyCardAccessibilityTests)
+slice_suite_skips=()
+slice_suite_filters=()
+for suite in "${slice_suites[@]}"; do
+  slice_suite_skips+=(--skip "FreesideCoreTests\.$suite(/|\$)")
+  slice_suite_filters+=(--filter "FreesideCoreTests\.$suite/")
+done
+main_args=("${convergence_args[@]}" --skip ScreenshotRegressionTests "${slice_suite_skips[@]}")
 
 built="${app_scratch:-$repo_root/app/.build}"
 link_start=$SECONDS
@@ -472,6 +487,9 @@ for ((i = 0; i < shards; i++)); do
   )
   if ((i == 0)); then
     filters=(--filter ScreenshotRegressionTests)
+  fi
+  if ((i == shards - 1)); then
+    filters+=("${slice_suite_filters[@]}")
   fi
   shard_args=("${swift_args[@]}" --scratch-path "$workdir/shard-$i" "${filters[@]}")
   selector=""
@@ -544,6 +562,12 @@ for ((i = 0; i < shards; i++)); do
   # each slice must also show the pass's own line (#3291).
   if ! grep -qF "Test insertingASurfaceUnderAnAssistiveClientDoesNotRecurse() passed" "$workdir/shard-$i.log"; then
     echo "run-convergence: screenshot slice $i did not run its insertion pass to a pass" >&2
+    exit 1
+  fi
+done
+for suite in "${slice_suites[@]}"; do
+  if ! grep -q "Suite $suite passed" "$workdir/shard-$((shards - 1)).log"; then
+    echo "run-convergence: screenshot slice $((shards - 1)) did not run $suite to a pass" >&2
     exit 1
   fi
 done

@@ -1083,7 +1083,11 @@ On an app PR the `convergence` job builds once and then runs the screenshot
 matrix as concurrent slices beside the other suites
 (`scripts/run-convergence.sh --all-tests`, #2292). Each slice runs its share
 of the matrix and of the accessibility insertion pass (#3291), and the job
-fails when a slice log lacks the insertion pass's own pass line. Each slice
+fails when a slice log lacks the insertion pass's own pass line. The last
+slice also runs the `FreesideCoreTests` suites listed in the script's
+`slice_suites`, which the main process skips, and must log each one's pass
+line (#5053). Those suites work almost only on the main actor, and the main
+process outlasted both slices while it ran them. Each slice
 is a `swift test --skip-build --scratch-path` run on its own scratch path,
 because SwiftPM holds the scratch path's lock for the whole of a `swift test`
 run: concurrent `swift test` runs on one scratch path wait for each other and

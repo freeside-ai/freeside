@@ -45,7 +45,10 @@ main process's log and each screenshot slice's log only after all of them
 finish (`==> main.log <==`, `==> shard-I.log <==`), so their line timestamps
 are print times. Main and slice I are each the sum of that log's
 `Test run with ... passed after S seconds.` lines. They leave out `swift test`
-startup, so they don't sum to the test phase, which is wall time.
+startup, so they don't sum to the test phase, which is wall time. Since #5053
+the last slice also runs the suites `run-convergence.sh` lists in
+`slice_suites`, so its row includes them and the main row doesn't; compare
+main and slice rows only between jobs with the same list.
 
 Fails loudly, exit 1: fewer than N qualifying jobs, a missing or repeated
 marker, build lines that don't form whole groups, timestamps out of phase

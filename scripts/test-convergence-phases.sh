@@ -137,6 +137,14 @@ class ParseLog(unittest.TestCase):
         del want['slice_1']
         self.assertPhases(parse(one_slice()), want)
 
+    def test_a_slice_that_also_runs_a_moved_suite(self):
+        slice_run = '✔ Test run with 1 test in 1 suite passed after 98.060 seconds.\n'
+        moved = TWO_SLICES.replace(slice_run, (
+            '✔ Suite ReadyCardAccessibilityTests passed after 131.500 seconds.\n'
+            '2026-11-17T02:23:09.3705140Z ✔ Test run with 3 tests in 2 suites passed after 131.502 seconds.\n'))
+        self.assertNotEqual(moved, TWO_SLICES)
+        self.assertPhases(parse(moved), dict(TWO_SLICES_PHASES, slice_1=131.502))
+
     def test_failed_run_raises(self):
         failed = TWO_SLICES.replace(
             '✔ Test run with 1 test in 1 suite passed after 98.060 seconds.',
