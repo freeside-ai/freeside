@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Phase medians of the convergence job on app pull requests (#3290).
+"""Phase medians of the convergence job on pull requests (#3290).
 
 Usage, from the repository root:
 
     python3 -I scripts/convergence-phases.py [--jobs N] [--scan M] [--created RANGE]
+        [--daemon-only] [--pool fleet-mini|xcode-27]
 
 Reads the latest M pull request runs (default 200) through
 `scripts/ci-run-durations.sh "pull request" --all-branches`, keeps the
 newest N (default 20) successful convergence jobs that ran the app suites,
 and prints one row per job and then the median, minimum, maximum, and sample
 count of each phase. RANGE is a `gh run list --created` range, such as
-2026-11-11..2026-11-16. Requires authenticated gh and jq.
+2026-11-11..2026-11-16. `--pool` keeps one macOS runner pool's jobs. Requires
+authenticated gh and jq.
 
-App runs only. The convergence job runs the app suites only when its caller
+App runs only, unless `--daemon-only` is given. The convergence job runs the app suites only when its caller
 sets `app_tests`, and the step `Verify pinned swift-format version` runs only
 then: a job counts when that step concluded `success`, not `skipped`. Mixing
 the two kinds would report neither (778 s against 153 s at the 2026-11-16
@@ -47,6 +49,16 @@ are print times. Main and slice I are each the sum of that log's
 `Test run with ... passed after S seconds.` lines. They leave out `swift test`
 startup, so they don't sum to the test phase, which is wall time.
 
+`--daemon-only` measures the other kind: a successful first-attempt job whose
+`Test daemon darwin 1/1 (scripts/check.sh)` step succeeded and whose
+swift-format step was skipped. `daemon build`, `ephemeral`, and `darwin` are
+their steps' seconds, and setup leaves `daemon build` out. Harness, loading,
+and build keep the boundaries above, and tests runs from
+`running: swift test ` to `PASS: convergence run`. A job that restored an exact
+Swift build runs no `swift build`, so its loading and build stay empty and
+count in no median. A run whose later attempt is the latest has no
+first-attempt rows, so it isn't measured.
+
 Fails loudly, exit 1: fewer than N qualifying jobs, a missing or repeated
 marker, build lines that don't form whole groups, timestamps out of phase
 order, a process log with no passing summary, slice logs not numbered 0 to
@@ -55,6 +67,7 @@ a short or missing phase.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import re
 import statistics
@@ -65,21 +78,30 @@ REPOSITORY = 'freeside-ai/freeside'
 JOB = 'convergence / convergence (real daemon + Swift client)'
 APP_STEP = 'Verify pinned swift-format version'
 PASS_STEP = 'Run the convergence pass (scripts/check.sh)'
+STEP_PHASES = {'daemon build': 'Build daemon (scripts/check.sh)',
+               'ephemeral': 'Run the ephemeral client suite (scripts/check.sh)',
+               'darwin': 'Test daemon darwin 1/1 (scripts/check.sh)'}
+POOLS = ('fleet-mini', 'xcode-27')
 
-MARKERS = [
+HARNESS_AND_BUILD = [
     ('step', re.compile(r'##\[group\]Run bash scripts/check\.sh convergence$')),
     ('ready', re.compile(r'harness ready: api=')),
     ('build_command', re.compile(r'running: swift build ')),
     ('compiling', re.compile(r'Building for ')),
     ('built', re.compile(r'Build complete!')),
+]
+MARKERS = HARNESS_AND_BUILD + [
     ('cloned', re.compile(r'(?:cloned app/\.build (\d+) times|linked app/\.build into (\d+) slice scratch paths) in ')),
     ('starting', re.compile(r'\d\d:\d\d:\d\d starting: ')),
     ('finished', re.compile(r'\d\d:\d\d:\d\d all runs finished$')),
 ]
-PHASES = [('harness', 'step', 'ready'), ('loading', 'build_command', 'compiling'),
-          ('build', 'compiling', 'built'), ('clone', 'built', 'cloned'),
-          ('tests', 'starting', 'finished')]
-PHASE_OF = {marker: phase for phase, start, end in reversed(PHASES) for marker in (end, start)}
+DAEMON_MARKERS = HARNESS_AND_BUILD + [
+    ('testing', re.compile(r'running: swift test ')),
+    ('passed', re.compile(r'PASS: convergence run$')),
+]
+PHASE_OF = {'step': 'harness', 'ready': 'harness', 'build_command': 'loading', 'compiling': 'loading',
+            'built': 'build', 'cloned': 'clone', 'starting': 'tests', 'finished': 'tests',
+            'testing': 'tests', 'passed': 'tests'}
 BUILD_STEP = ('build_command', 'compiling', 'built')
 REPEATING = set(BUILD_STEP) | {'starting'}
 SECTION = re.compile(r'==> (main|shard-\d+)\.log <==$')
@@ -114,53 +136,75 @@ def stamped(line):
     return when.timestamp(), match.group(3)
 
 
-def parse_log(lines):
-    """Phase seconds from a convergence job log's text lines.
-
-    Returns {'harness', 'loading', 'build', 'clone', 'tests', 'main',
-    'slice_0', ..., 'slice_K-1'}. Raises LogError naming the phase on any log
-    it can't read in full.
-    """
+def stamped_entries(lines):
     entries = [entry for entry in map(stamped, lines) if entry]
     for _, text in entries:
         if FAILED.match(text):
             raise LogError(f'failed run: {text}')
-    first_section = next((i for i, (_, text) in enumerate(entries) if SECTION.match(text)), len(entries))
-    live, printed = entries[:first_section], entries[first_section:]
+    return entries
 
-    found, counts, previous = {}, {}, None
-    for name, pattern in MARKERS:
-        hits = [(when, pattern.match(text)) for when, text in live if pattern.match(text)]
+
+def find_markers(entries, markers, build_required=True):
+    found, previous = {}, None
+    for name, pattern in markers:
+        hits = [(when, pattern.match(text)) for when, text in entries if pattern.match(text)]
+        found[name] = hits
         phase = PHASE_OF[name]
         if not hits:
+            if name in BUILD_STEP and not build_required:
+                continue
             raise LogError(f'phase {phase!r}: missing marker {name!r}')
         if len(hits) > 1 and name not in REPEATING:
             raise LogError(f'phase {phase!r}: marker {name!r} appears {len(hits)} times')
         if previous is not None and hits[0][0] < previous:
             raise LogError(f'phase {phase!r}: timestamps go backward at marker {name!r}')
-        found[name], counts[name] = hits, len(hits)
         previous = hits[-1][0] if name == 'built' else hits[0][0]
-    steps = counts['build_command']
+    steps = len(found['build_command'])
     for name in BUILD_STEP[1:]:
-        if counts[name] != steps:
-            raise LogError(f'phase {PHASE_OF[name]!r}: marker {name!r} appears {counts[name]} times '
+        if len(found[name]) != steps:
+            raise LogError(f'phase {PHASE_OF[name]!r}: marker {name!r} appears {len(found[name])} times '
                            f'for {steps} swift build commands')
     build_times = [found[name][i][0] for i in range(steps) for name in BUILD_STEP]
     if build_times != sorted(build_times):
         raise LogError("phase 'build': timestamps go backward between swift build steps")
-    slices = int(found['cloned'][0][1].group(1) or found['cloned'][0][1].group(2))
-    if counts['starting'] != slices + 1:
-        raise LogError(f"phase 'tests': {counts['starting']} processes started for {slices} slices")
+    return found
 
-    def span(start, end, step=0):
-        return found[end][step][0] - found[start][step][0]
+
+def span(found, start, end):
+    return sum(last[0] - first[0] for first, last in zip(found[start], found[end]))
+
+
+def parse_daemon_log(lines):
+    entries = stamped_entries(lines)
+    texts = [text for _, text in entries]
+    (_, step), (_, passed) = HARNESS_AND_BUILD[0], DAEMON_MARKERS[-1]
+    start = next((i for i, text in enumerate(texts) if step.match(text)), 0)
+    end = next((i for i, text in enumerate(texts) if passed.match(text)), len(texts))
+    live = entries[start:end + 1]
+    found = find_markers(live, DAEMON_MARKERS, build_required=False)
+    if not any(PASSED.match(text) for _, text in live):
+        raise LogError('no passing test run summary')
+    result = {'harness': span(found, 'step', 'ready'), 'tests': span(found, 'testing', 'passed')}
+    if found['build_command']:
+        result.update(loading=span(found, 'build_command', 'compiling'), build=span(found, 'compiling', 'built'))
+    return result
+
+
+def parse_log(lines):
+    entries = stamped_entries(lines)
+    first_section = next((i for i, (_, text) in enumerate(entries) if SECTION.match(text)), len(entries))
+    live, printed = entries[:first_section], entries[first_section:]
+    found = find_markers(live, MARKERS)
+    slices = int(found['cloned'][0][1].group(1) or found['cloned'][0][1].group(2))
+    if len(found['starting']) != slices + 1:
+        raise LogError(f"phase 'tests': {len(found['starting'])} processes started for {slices} slices")
 
     result = {
-        'harness': span('step', 'ready'),
-        'loading': sum(span('build_command', 'compiling', i) for i in range(steps)),
-        'build': sum(span('compiling', 'built', i) for i in range(steps)),
+        'harness': span(found, 'step', 'ready'),
+        'loading': span(found, 'build_command', 'compiling'),
+        'build': span(found, 'compiling', 'built'),
         'clone': found['cloned'][0][0] - found['built'][-1][0],
-        'tests': span('starting', 'finished'),
+        'tests': found['finished'][0][0] - found['starting'][0][0],
     }
 
     sums, current = {}, None
@@ -186,16 +230,12 @@ def parse_log(lines):
     return result
 
 
-def select_jobs(tsv, count):
-    """The newest `count` successful app convergence jobs from the TSV.
-
-    Each is {'run', 'job_id', 'total', 'setup'}. Raises ValueError when fewer
-    qualify.
-    """
+def select_jobs(tsv, count, daemon_only=False, pool=None):
     rows = [line.split('\t') for line in tsv.splitlines()]
     header, rows = rows[0], rows[1:]
     column = {name: header.index(name) for name in
-              ('kind', 'run', 'job', 'step', 'conclusion', 'seconds', 'job_id')}
+              ('kind', 'run', 'attempt', 'job', 'step', 'conclusion', 'seconds', 'job_id')
+              + (('runner',) if pool else ())}
     jobs, steps = [], {}
     for row in rows:
         value = {name: row[i] for name, i in column.items()}
@@ -205,70 +245,95 @@ def select_jobs(tsv, count):
             jobs.append(value)
         elif value['kind'] == 'step':
             steps.setdefault(value['job_id'], []).append(value)
+
+    def qualifies(job, conclusions):
+        if job['conclusion'] != 'success' or (pool and pool not in job['runner'].split(',')):
+            return False
+        if daemon_only:
+            return (job['attempt'] == '1' and conclusions.get(STEP_PHASES['darwin']) == 'success'
+                    and conclusions.get(APP_STEP) == 'skipped')
+        return conclusions.get(APP_STEP) == 'success'
+
+    kind = 'daemon-only' if daemon_only else 'app'
+    step_phases = STEP_PHASES if daemon_only else {}
     chosen = []
     for job in jobs:
         own = steps.get(job['job_id'], [])
-        if job['conclusion'] != 'success' or not any(
-                s['step'] == APP_STEP and s['conclusion'] == 'success' for s in own):
+        if not qualifies(job, {s['step']: s['conclusion'] for s in own}):
             continue
+        where = f"run {job['run']} job {job['job_id']}"
         names = [s['step'] for s in own]
-        if PASS_STEP not in names:
-            raise ValueError(f"run {job['run']} job {job['job_id']}: no step {PASS_STEP!r}")
-        before = [s for s in own[:names.index(PASS_STEP)] if s['conclusion'] != 'skipped']
+        for name in (PASS_STEP, *step_phases.values()):
+            if name not in names:
+                raise ValueError(f'{where}: no step {name!r}')
+        before = [s for s in own[:names.index(PASS_STEP)]
+                  if s['conclusion'] != 'skipped' and s['step'] not in step_phases.values()]
         if not job['seconds'] or any(not s['seconds'] for s in before):
-            raise ValueError(f"run {job['run']} job {job['job_id']}: phase 'setup' has an unfinished step")
+            raise ValueError(f"{where}: phase 'setup' has an unfinished step")
+        phases = {phase: own[names.index(name)]['seconds'] for phase, name in step_phases.items()}
+        for phase, seconds in phases.items():
+            if not seconds:
+                raise ValueError(f'{where}: phase {phase!r} has an unfinished step')
         chosen.append({'run': job['run'], 'job_id': job['job_id'], 'total': float(job['seconds']),
-                       'setup': sum(float(s['seconds']) for s in before)})
+                       'setup': sum(float(s['seconds']) for s in before),
+                       **{phase: float(seconds) for phase, seconds in phases.items()}})
         if len(chosen) == count:
             return chosen
     runs = len({row[column['run']] for row in rows if row[column['kind']] == 'job'})
-    raise ValueError(f'found {len(chosen)} app convergence jobs in {runs} runs, need {count}')
+    raise ValueError(f'found {len(chosen)} {kind} convergence jobs in {runs} runs, need {count}')
 
 
-def report(measured):
-    """TSV rows: one per job, then median, minimum, maximum, samples per phase.
-
-    A job with fewer slices leaves the higher slice columns empty, and those
-    slices' summaries count fewer samples.
-    """
+def app_phases(measured):
     slices = max(sum(1 for key in m if key.startswith('slice_')) for m in measured)
-    names = ['total', 'setup', 'harness', 'loading', 'build', 'clone', 'tests', 'main'] + \
+    return ['total', 'setup', 'harness', 'loading', 'build', 'clone', 'tests', 'main'] + \
         [f'slice_{i}' for i in range(slices)]
+
+
+DAEMON_PHASES = ['total', 'setup', 'daemon build', 'harness', 'loading', 'build', 'tests', 'ephemeral', 'darwin']
+
+
+def report(measured, names):
     rows = [['run', 'job_id'] + names]
     for m in measured:
         rows.append([m['run'], m['job_id']] + [f'{m[n]:.1f}' if n in m else '' for n in names])
     rows += [[], ['phase', 'median', 'min', 'max', 'samples']]
     for n in names:
         values = [m[n] for m in measured if n in m]
-        rows.append([n, f'{statistics.median(values):.1f}', f'{min(values):.1f}',
-                     f'{max(values):.1f}', str(len(values))])
+        summary = [f'{f(values):.1f}' for f in (statistics.median, min, max)] if values else [''] * 3
+        rows.append([n, *summary, str(len(values))])
     return '\n'.join('\t'.join(row) for row in rows)
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description='Convergence job phase medians on app pull requests.')
+    parser = argparse.ArgumentParser(description='Convergence job phase medians on pull requests.')
     parser.add_argument('--jobs', type=int, default=20)
     parser.add_argument('--scan', type=int, default=200)
     parser.add_argument('--created')
+    parser.add_argument('--daemon-only', action='store_true')
+    parser.add_argument('--pool', choices=POOLS)
     args = parser.parse_args(argv)
     if args.jobs < 1 or args.scan < 1:
         parser.error('--jobs and --scan must be positive')
     command = ['bash', 'scripts/ci-run-durations.sh', 'pull request', '--all-branches',
                '--limit', str(args.scan)] + (['--created', args.created] if args.created else [])
+    parse = parse_daemon_log if args.daemon_only else parse_log
+
+    def measure(job):
+        raw = subprocess.check_output(['gh', 'run', 'view', '--repo', REPOSITORY,
+                                       '--job', job['job_id'], '--log'], text=True)
+        try:
+            return dict(job, **parse(log_text(raw)))
+        except LogError as error:
+            raise ValueError(f"run {job['run']} job {job['job_id']}: {error}") from None
+
     try:
-        jobs = select_jobs(subprocess.check_output(command, text=True), args.jobs)
-        measured = []
-        for job in jobs:
-            raw = subprocess.check_output(['gh', 'run', 'view', '--repo', REPOSITORY,
-                                           '--job', job['job_id'], '--log'], text=True)
-            try:
-                measured.append(dict(job, **parse_log(log_text(raw))))
-            except LogError as error:
-                raise ValueError(f"run {job['run']} job {job['job_id']}: {error}") from None
+        jobs = select_jobs(subprocess.check_output(command, text=True), args.jobs, args.daemon_only, args.pool)
+        with ThreadPoolExecutor(8) as executor:
+            measured = list(executor.map(measure, jobs))
     except (ValueError, subprocess.CalledProcessError) as error:
         print(f'convergence-phases: {error}', file=sys.stderr)
         return 1
-    print(report(measured))
+    print(report(measured, DAEMON_PHASES if args.daemon_only else app_phases(measured)))
     return 0
 
 
