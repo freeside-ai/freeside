@@ -95,17 +95,17 @@ func (e *Engine) RunHostCheck(ctx context.Context, check HostCheck) (failed int,
 	w := e.productionPublication
 	invocation, forget := w.hostChecks.begin()
 	defer forget()
-	admission, endWork, err := e.awaitHostCheckPlace(ctx, invocation, check)
+	admission, workCtx, endWork, err := e.awaitHostCheckPlace(ctx, invocation, check)
 	if err != nil {
 		return 0, err
 	}
 	defer endWork()
-	defer func() { err = errors.Join(err, w.releaseHostCheck(ctx, admission)) }()
+	defer func() { err = errors.Join(err, w.releaseHostCheck(workCtx, admission)) }()
 	for ordinal := range check.Commands {
-		if ctx.Err() != nil {
-			return failed, hostCheckInterrupted(ctx)
+		if workCtx.Err() != nil {
+			return failed, hostCheckInterrupted(workCtx)
 		}
-		result, err := runHostCheckCommand(ctx, port, admission, check, ordinal)
+		result, err := runHostCheckCommand(workCtx, port, admission, check, ordinal)
 		if err != nil {
 			return failed, fmt.Errorf("command %d: %w", ordinal+1, err)
 		}
@@ -143,29 +143,29 @@ func hostCheckInterrupted(ctx context.Context) error {
 
 func (e *Engine) awaitHostCheckPlace(
 	ctx context.Context, invocation domain.InvocationID, check HostCheck,
-) (domain.CordonedCheckAdmission, func(), error) {
+) (domain.CordonedCheckAdmission, context.Context, func(), error) {
 	var said string
 	for {
-		admission, endWork, err := e.admitHostCheck(ctx, invocation, check)
+		admission, workCtx, endWork, err := e.admitHostCheck(ctx, invocation, check)
 		if err == nil {
-			return admission, endWork, nil
+			return admission, workCtx, endWork, nil
 		}
-		if ctx.Err() != nil {
-			return domain.CordonedCheckAdmission{}, nil, hostCheckInterrupted(ctx)
+		if ctx.Err() != nil || errors.Is(err, ErrWorkInterrupted) {
+			return domain.CordonedCheckAdmission{}, nil, nil, hostCheckInterrupted(ctx)
 		}
 		var capped *domain.CordonedLaunchCapError
 		switch {
 		case store.ConformanceRefusal(err):
-			return domain.CordonedCheckAdmission{}, nil, fmt.Errorf(
+			return domain.CordonedCheckAdmission{}, nil, nil, fmt.Errorf(
 				"%w: host %q has no current proof: %w", ErrHostCheckRefused, check.Host, err)
 		case store.NewWorkClosed(err):
-			return domain.CordonedCheckAdmission{}, nil, fmt.Errorf("%w: %w", ErrHostCheckRefused, err)
+			return domain.CordonedCheckAdmission{}, nil, nil, fmt.Errorf("%w: %w", ErrHostCheckRefused, err)
 		case errors.Is(err, store.ErrNotFound):
-			return domain.CordonedCheckAdmission{}, nil, unknownCheckHost(check.Host)
+			return domain.CordonedCheckAdmission{}, nil, nil, unknownCheckHost(check.Host)
 		case !errors.As(err, &capped):
-			return domain.CordonedCheckAdmission{}, nil, err
+			return domain.CordonedCheckAdmission{}, nil, nil, err
 		case lacksProof(capped.Hold):
-			return domain.CordonedCheckAdmission{}, nil, fmt.Errorf(
+			return domain.CordonedCheckAdmission{}, nil, nil, fmt.Errorf(
 				"%w: host %q has no current proof", ErrHostCheckRefused, check.Host)
 		}
 		if reason := hostCheckWait(capped.Hold); reason != said {
@@ -176,7 +176,10 @@ func (e *Engine) awaitHostCheckPlace(
 		select {
 		case <-ctx.Done():
 			retry.Stop()
-			return domain.CordonedCheckAdmission{}, nil, hostCheckInterrupted(ctx)
+			return domain.CordonedCheckAdmission{}, nil, nil, hostCheckInterrupted(ctx)
+		case <-e.running.InterruptSignal():
+			retry.Stop()
+			return domain.CordonedCheckAdmission{}, nil, nil, hostCheckInterrupted(ctx)
 		case <-retry.C:
 		}
 	}
@@ -208,20 +211,23 @@ func hostCheckWait(hold domain.CordonedLaunchHold) string {
 
 func (e *Engine) admitHostCheck(
 	ctx context.Context, invocation domain.InvocationID, check HostCheck,
-) (_ domain.CordonedCheckAdmission, _ func(), err error) {
+) (_ domain.CordonedCheckAdmission, _ context.Context, _ func(), err error) {
 	const class = domain.BackendCordonedHostProcess
-	endWork, err := e.running.BeginUnlessDraining(ctx, e.store, domain.RestartBlockerVerificationJob, InvocationWork(invocation))
+	workCtx, endWork, err := e.running.BeginInterruptibleUnlessDraining(ctx, e.store, domain.RestartBlockerVerificationJob, InvocationWork(invocation))
 	if err != nil {
-		return domain.CordonedCheckAdmission{}, nil, err
+		return domain.CordonedCheckAdmission{}, nil, nil, err
 	}
 	defer func() {
 		if err != nil {
 			endWork()
 		}
 	}()
-	offer, err := e.offerHostCheck(ctx, check.Host)
+	offer, err := e.offerHostCheck(workCtx, check.Host)
 	if err != nil {
-		return domain.CordonedCheckAdmission{}, nil, err
+		if errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return domain.CordonedCheckAdmission{}, nil, nil, ErrWorkInterrupted
+		}
+		return domain.CordonedCheckAdmission{}, nil, nil, err
 	}
 	admission := domain.CordonedCheckAdmission{
 		InvocationID: invocation, IsolationClass: class, ExecutionHostID: check.Host,
@@ -229,12 +235,15 @@ func (e *Engine) admitHostCheck(
 		OperatingMode:              e.admission.environment.OperatingMode,
 		Commands:                   len(check.Commands), Places: 1, AdmittedAt: e.admission.now().UTC(),
 	}
-	err = e.store.Write(ctx, func(tx *store.WriteTx) error {
+	err = e.store.Write(workCtx, func(tx *store.WriteTx) error {
 		var err error
-		admission, err = tx.AdmitCordonedCheck(ctx, admission, offer.snapshot.Declared.Snapshot())
+		admission, err = tx.AdmitCordonedCheck(workCtx, admission, offer.snapshot.Declared.Snapshot())
 		return err
 	})
-	return admission, endWork, err
+	if err != nil && errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+		return domain.CordonedCheckAdmission{}, nil, nil, ErrWorkInterrupted
+	}
+	return admission, workCtx, endWork, err
 }
 
 func (e *Engine) offerHostCheck(ctx context.Context, host domain.ExecutionHostID) (hostAdmission, error) {
@@ -298,11 +307,31 @@ func runHostCheckCommand(
 	limited, cancel := context.WithTimeout(ctx, verify.DefaultCommandTimeout)
 	defer cancel()
 	started := time.Now()
-	end, err := port.Check(limited, CordonedCheck{
-		RunID: runID, Workspace: workspace, Class: admission.IsolationClass,
-		Repository: check.Repository, BaseRef: check.BaseRef, BaseSHA: check.Tip,
-		Argv: command.Argv, OperatingMode: admission.OperatingMode,
-	})
+	type checkOutcome struct {
+		end CordonedCheckEnd
+		err error
+	}
+	done := make(chan checkOutcome, 1)
+	go func() {
+		end, err := port.Check(limited, CordonedCheck{
+			RunID: runID, Workspace: workspace, Class: admission.IsolationClass,
+			Repository: check.Repository, BaseRef: check.BaseRef, BaseSHA: check.Tip,
+			Argv: command.Argv, OperatingMode: admission.OperatingMode,
+		})
+		done <- checkOutcome{end: end, err: err}
+	}()
+	var end CordonedCheckEnd
+	select {
+	case out := <-done:
+		end, err = out.end, out.err
+	case <-ctx.Done():
+		if errors.Is(context.Cause(ctx), ErrWorkInterrupted) {
+			result.Elapsed = time.Since(started)
+			return HostCheckCommand{}, hostCheckInterrupted(ctx)
+		}
+		out := <-done
+		end, err = out.end, out.err
+	}
 	result.Elapsed = time.Since(started)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -359,8 +388,14 @@ func endedHostCheck(
 func (w *productionPublicationWorkflow) releaseHostCheck(
 	ctx context.Context, admission domain.CordonedCheckAdmission,
 ) error {
+	if w.checkCleanupInterrupted(ctx) {
+		return nil
+	}
 	if err := w.releaseCordonedChecks(ctx, admission); err != nil {
 		return fmt.Errorf("release the host check's place: %w", err)
+	}
+	if w.checkCleanupInterrupted(ctx) {
+		return nil
 	}
 	_, open, err := w.openChecks(context.WithoutCancel(ctx), admission.InvocationID)
 	if err != nil {

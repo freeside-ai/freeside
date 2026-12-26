@@ -15,12 +15,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
@@ -43,12 +45,19 @@ type fakeReviewCordon struct {
 	mu               sync.Mutex
 	dir              string
 	runs             map[string]*fakeReviewRun
+	launches         map[string]int
 	configurations   map[string]domain.Digest
 	noCodexCLI       bool
 	noAntigravityCLI bool
 	antigravityErr   error
 	cancelErr        error
 	antigravityHomes []cordon.AntigravityHome
+}
+
+func (c *fakeReviewCordon) launchCount(runID string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.launches[runID]
 }
 
 func (c *fakeReviewCordon) run(runID string) *fakeReviewRun {
@@ -71,16 +80,30 @@ func (c *fakeReviewCordon) end(runID string, result cordon.LaunchResult) {
 }
 
 type fakeReviewCordonView struct {
-	cordon *fakeReviewCordon
-	gone   chan struct{}
+	cordon   *fakeReviewCordon
+	gone     chan struct{}
+	detached chan struct{}
 }
 
 func (v *fakeReviewCordonView) alive() error {
+	select {
+	case <-v.detached:
+		return cordon.ErrDetached
+	default:
+	}
 	select {
 	case <-v.gone:
 		return errDaemonGone
 	default:
 		return nil
+	}
+}
+
+func (v *fakeReviewCordonView) detach() {
+	select {
+	case <-v.detached:
+	default:
+		close(v.detached)
 	}
 }
 
@@ -92,6 +115,8 @@ func (v *fakeReviewCordonView) wait(runID string, run *fakeReviewRun, cancelRun 
 		v.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByCanceled})
 		<-run.ended
 		return run.result, nil
+	case <-v.detached:
+		return cordon.LaunchResult{}, cordon.ErrDetached
 	case <-v.gone:
 		return cordon.LaunchResult{}, errDaemonGone
 	}
@@ -100,6 +125,9 @@ func (v *fakeReviewCordonView) wait(runID string, run *fakeReviewRun, cancelRun 
 func (v *fakeReviewCordonView) Review(ctx context.Context, req cordon.ReviewRequest) (cordon.LaunchResult, error) {
 	token := req.Token.Reveal()
 	defer clear(token)
+	v.cordon.mu.Lock()
+	v.cordon.configurations[req.RunID] = req.Configuration
+	v.cordon.mu.Unlock()
 	return v.launch(ctx, req.RunID, len(token) != 0 && len(req.Instructions) != 0 && len(req.Prompt) != 0 && req.Checkout != nil)
 }
 
@@ -127,6 +155,7 @@ func (v *fakeReviewCordonView) AntigravityReview(
 ) (cordon.LaunchResult, error) {
 	v.cordon.mu.Lock()
 	v.cordon.antigravityHomes = append(v.cordon.antigravityHomes, req.Home)
+	v.cordon.configurations[req.RunID] = req.Configuration
 	err := v.cordon.antigravityErr
 	v.cordon.mu.Unlock()
 	if err != nil {
@@ -156,6 +185,7 @@ func (v *fakeReviewCordonView) launch(ctx context.Context, runID string, complet
 	}
 	run := &fakeReviewRun{launched: make(chan struct{}), ended: make(chan struct{})}
 	v.cordon.runs[runID] = run
+	v.cordon.launches[runID]++
 	close(run.launched)
 	v.cordon.mu.Unlock()
 	return v.wait(runID, run, ctx.Done())
@@ -263,12 +293,14 @@ func (b reviewInstructionBlobs) Open(digest domain.Digest) (io.ReadCloser, error
 type cordonedReviewHarness struct {
 	vendor     domain.AgentVendor
 	cordon     *fakeReviewCordon
+	dbPath     string
 	st         *store.Store
 	admissions *admittedReviews
 	publicErr  error
 	journal    reviewjournal.Journal
 	blobs      reviewInstructionBlobs
 	gone       chan struct{}
+	view       *fakeReviewCordonView
 	source     *cordonedReviewSource
 	scenarios  map[domain.InvocationID]contract.Scenario
 }
@@ -306,14 +338,18 @@ func (a *admittedReviews) get(_ context.Context, id domain.InvocationID) (domain
 }
 
 func newVendorCordonedReviewHarness(t *testing.T, vendor domain.AgentVendor) *cordonedReviewHarness {
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	st := storetest.Open(t, dbPath, store.Options{})
 	h := &cordonedReviewHarness{
-		vendor: vendor, st: st,
+		vendor: vendor, dbPath: dbPath, st: st,
 		admissions: &admittedReviews{byID: map[domain.InvocationID]domain.ReviewAdmission{}},
-		cordon:     &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}, configurations: map[string]domain.Digest{}},
-		journal:    reviewstore.New(st),
-		blobs:      reviewInstructionBlobs{},
-		scenarios:  map[domain.InvocationID]contract.Scenario{},
+		cordon: &fakeReviewCordon{
+			dir: t.TempDir(), runs: map[string]*fakeReviewRun{},
+			launches: map[string]int{}, configurations: map[string]domain.Digest{},
+		},
+		journal:   reviewstore.New(st),
+		blobs:     reviewInstructionBlobs{},
+		scenarios: map[domain.InvocationID]contract.Scenario{},
 	}
 	if vendor == domain.AgentVendorAntigravity {
 		seedAntigravityEnrollment(t, st, antigravityTestIdentity, antigravityTestEnrollment, cordonedReviewTestNow.Add(-time.Hour),
@@ -357,6 +393,7 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 		h.kill()
 	}
 	h.gone = make(chan struct{})
+	h.view = &fakeReviewCordonView{cordon: h.cordon, gone: h.gone, detached: make(chan struct{})}
 	token, err := runnerio.NewSetupToken([]byte("sk-ant-oat-" + strings.Repeat("x", 40)))
 	if err != nil {
 		t.Fatal(err)
@@ -376,7 +413,7 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 			homes: antigravityHomes{store: h.st, now: now}, admitted: h.admissions.get,
 			public: func(context.Context, int64) error { return h.publicErr },
 		},
-		backend:   &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
+		backend:   h.view,
 		journal:   mortalReviewJournal{Journal: h.journal, gone: h.gone},
 		artifacts: h.blobs,
 		readToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
@@ -385,8 +422,20 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 		prove:               func(context.Context) error { return nil },
 		settle:              func(context.Context, error) error { return nil },
 		configurationDigest: domain.Digest(contentaddr.Sum([]byte("cordoned review configuration"))),
-		now:                 now,
-		logger:              slog.New(slog.DiscardHandler),
+		updateDrainInForce: func(ctx context.Context) (bool, error) {
+			var draining bool
+			err := h.st.Read(ctx, func(tx *store.ReadTx) error {
+				drain, err := tx.UpdateDrainInForce(ctx)
+				if err != nil {
+					return err
+				}
+				draining = drain != nil
+				return nil
+			})
+			return draining, err
+		},
+		now:    now,
+		logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -896,4 +945,418 @@ func TestCordonedReviewSourceHoldsCompletedReviewUntilDrainLifts(t *testing.T) {
 	if len(beforeBytes) == 0 {
 		t.Fatal("kept review transcript was empty")
 	}
+}
+
+func TestCordonedReviewConfigurationGateAppliesToAllVendors(t *testing.T) {
+	t.Parallel()
+	vendors := map[string]func(*testing.T) contract.ReviewSourceHarness{
+		"claude":      newCordonedReviewHarness,
+		"codex":       newCordonedCodexReviewHarness,
+		"antigravity": newCordonedAntigravityReviewHarness,
+	}
+	for vendorName, newHarness := range vendors {
+		t.Run(vendorName, func(t *testing.T) {
+			t.Parallel()
+			for caseName, tc := range map[string]struct {
+				overrideConfig bool
+				configuration  domain.Digest
+				wantTransient  bool
+			}{
+				"matching launch configuration": {},
+				"different launch configuration": {
+					overrideConfig: true,
+					configuration:  "sha256:another-build",
+					wantTransient:  true,
+				},
+				"missing launch configuration": {
+					overrideConfig: true,
+					configuration:  "",
+					wantTransient:  true,
+				},
+			} {
+				t.Run(caseName, func(t *testing.T) {
+					t.Parallel()
+					ctx := t.Context()
+					h := newHarness(t).(*cordonedReviewHarness)
+					id := domain.InvocationID("review-cfg-" + vendorName)
+					req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeCrashAfterResult})
+					if err := h.source.RequestReview(ctx, id, req); err != nil {
+						t.Fatal(err)
+					}
+					h.AwaitReady(t, id)
+					wantDigest := h.source.cfg.configurationDigest
+					runID := cordonedReviewRunID(id)
+					h.cordon.mu.Lock()
+					recorded := h.cordon.configurations[runID]
+					if tc.overrideConfig {
+						h.cordon.configurations[runID] = tc.configuration
+					}
+					h.cordon.mu.Unlock()
+					if recorded != wantDigest {
+						t.Fatalf("recorded launch configuration = %q, want %q", recorded, wantDigest)
+					}
+					h.Finish(t, id)
+					source := h.Restart(t)
+					if _, err := source.Inspect(ctx, id); err != nil {
+						t.Fatal(err)
+					}
+					h.awaitOutcome(t, id)
+					result, err := source.Poll(ctx, id)
+					if tc.wantTransient {
+						if got := exec.ClassifyReviewSourceFailure(err); !errors.Is(err, exec.ErrNoResult) || got != domain.ReviewFailureTransient {
+							t.Fatalf("poll = %+v, %v (%s); want transient failure", result, err, got)
+						}
+						return
+					}
+					if err != nil || result.ConfigurationDigest != wantDigest {
+						t.Fatalf("poll = %+v, %v; want configuration %q", result, err, wantDigest)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCordonedReviewDetachWritesNoOutcomeAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	vendors := map[string]func(*testing.T) contract.ReviewSourceHarness{
+		"claude":      newCordonedReviewHarness,
+		"codex":       newCordonedCodexReviewHarness,
+		"antigravity": newCordonedAntigravityReviewHarness,
+	}
+	for vendorName, newHarness := range vendors {
+		t.Run(vendorName, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			h := newHarness(t).(*cordonedReviewHarness)
+			id := domain.InvocationID("review-detach-" + vendorName)
+			req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+			if err := h.source.RequestReview(ctx, id, req); err != nil {
+				t.Fatal(err)
+			}
+			h.AwaitReady(t, id)
+			runID := cordonedReviewRunID(id)
+
+			h.view.detach()
+			waitFor(t, "the detached review goroutine to exit", func() bool {
+				return !h.source.isRunning(id)
+			})
+			if outcome, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
+				t.Fatalf("outcome after detach = %+v, ready %t, %v; want no outcome written", outcome, ready, err)
+			}
+			select {
+			case <-h.cordon.run(runID).ended:
+				t.Fatal("detached review run was ended or canceled on shutdown")
+			default:
+			}
+
+			restarted := h.Restart(t)
+			status, err := restarted.Inspect(ctx, id)
+			if err != nil || status != exec.StatusRunning {
+				t.Fatalf("Inspect after restart = %s, %v; want running", status, err)
+			}
+			select {
+			case <-h.cordon.run(runID).ended:
+				t.Fatal("restarted Inspect canceled the detached review run")
+			default:
+			}
+
+			h.Finish(t, id)
+			result, err := restarted.Poll(ctx, id)
+			if err != nil || result.InvocationID != id {
+				t.Fatalf("Poll after recovery = %+v, %v; want completed review %s", result, err, id)
+			}
+		})
+	}
+}
+
+func (h *cordonedReviewHarness) endCleanWithoutWaitingReady(t *testing.T, id domain.InvocationID) {
+	t.Helper()
+	runID := cordonedReviewRunID(id)
+	h.AwaitReady(t, id)
+	transcript := filepath.Join(h.cordon.dir, runID+".jsonl")
+	var lines []string
+	switch h.vendor {
+	case domain.AgentVendorClaude:
+		lines = []string{
+			`{"type":"system","subtype":"init","mcp_servers":[],"plugins":[]}`,
+			`{"type":"result","subtype":"success","is_error":false,"structured_output":{"findings":[]},"usage":{"input_tokens":3,"output_tokens":2}}`,
+		}
+	case domain.AgentVendorAntigravity:
+		lines = []string{
+			`{"event":"init","conversation_id":"c","init":{"model":"gemini-4-neon-high","tools":["run_command"]}}`,
+			`{"event":"result","result":{"conversation_id":"c","num_turns":1,"response":"done","status":"SUCCESS","structured_output":{"findings":[]},"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`,
+		}
+	case domain.AgentVendorCodex:
+		lines = []string{
+			`{"type":"thread.started","thread_id":"t"}`,
+			`{"type":"turn.started"}`,
+			`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"{\"findings\":[]}"}}`,
+			`{"type":"turn.completed","usage":{"input_tokens":3,"cached_input_tokens":0,"output_tokens":2}}`,
+		}
+	}
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByExited, TranscriptPath: transcript})
+}
+
+func TestCordonedReviewFinishedUnderDrainStaysRecoverableUntilLiftOrRollback(t *testing.T) {
+	t.Parallel()
+	vendors := map[string]func(*testing.T) contract.ReviewSourceHarness{
+		"claude":      newCordonedReviewHarness,
+		"codex":       newCordonedCodexReviewHarness,
+		"antigravity": newCordonedAntigravityReviewHarness,
+	}
+	recordDrain := func(t *testing.T, st *store.Store, state domain.UpdateDrainState, at time.Time) {
+		t.Helper()
+		if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+			return tx.RecordUpdateDrainTransition(t.Context(), domain.UpdateDrainTransition{
+				State:      state,
+				Build:      domain.Digest(contentaddr.Sum([]byte("build-a"))),
+				OccurredAt: at,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for vendorName, newHarness := range vendors {
+		t.Run(vendorName+"/collect after drain lifts", func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			h := newHarness(t).(*cordonedReviewHarness)
+			id := domain.InvocationID("review-drain-lift-" + vendorName)
+			req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+			if err := h.source.RequestReview(ctx, id, req); err != nil {
+				t.Fatal(err)
+			}
+			h.AwaitReady(t, id)
+			runID := cordonedReviewRunID(id)
+			recordDrain(t, h.st, domain.UpdateDrainDraining, cordonedReviewTestNow)
+
+			h.endCleanWithoutWaitingReady(t, id)
+			waitFor(t, "outcome persisted while draining", func() bool {
+				_, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
+				return err == nil && !ready && !h.source.isRunning(id)
+			})
+			if h.cordon.run(runID) == nil {
+				t.Fatal("finished review run directory was released while an update drain was in force")
+			}
+			if _, err := h.source.Poll(ctx, id); !errors.Is(err, exec.ErrResultNotReady) {
+				t.Fatalf("Poll while draining = %v, want ErrResultNotReady", err)
+			}
+
+			recordDrain(t, h.st, domain.UpdateDrainLifted, cordonedReviewTestNow.Add(time.Second))
+			status, err := h.source.Inspect(ctx, id)
+			if err != nil || status != exec.StatusCompleted {
+				t.Fatalf("Inspect after drain canceled = %s, %v; want completed", status, err)
+			}
+			result, err := h.source.Poll(ctx, id)
+			if err != nil || result.InvocationID != id {
+				t.Fatalf("Poll after drain canceled = %+v, %v; want completed result", result, err)
+			}
+			if h.cordon.run(runID) != nil {
+				t.Fatal("finished review run directory was not released after drain canceled")
+			}
+			if got := h.cordon.launchCount(runID); got != 1 {
+				t.Fatalf("launch count = %d, want 1", got)
+			}
+		})
+
+		t.Run(vendorName+"/rollback collects without replay", func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			h := newHarness(t).(*cordonedReviewHarness)
+			id := domain.InvocationID("review-drain-rollback-" + vendorName)
+			req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+			if err := h.source.RequestReview(ctx, id, req); err != nil {
+				t.Fatal(err)
+			}
+			h.AwaitReady(t, id)
+			runID := cordonedReviewRunID(id)
+			recordDrain(t, h.st, domain.UpdateDrainDraining, cordonedReviewTestNow)
+
+			checkpointPath := filepath.Join(t.TempDir(), "checkpoint.db")
+			if err := store.CopyDatabaseFile(ctx, h.dbPath, checkpointPath); err != nil {
+				t.Fatalf("CopyDatabaseFile: %v", err)
+			}
+
+			h.endCleanWithoutWaitingReady(t, id)
+			waitFor(t, "outcome persisted between checkpoint and daemon unregister", func() bool {
+				_, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
+				return err == nil && !ready && !h.source.isRunning(id)
+			})
+			if h.cordon.run(runID) == nil {
+				t.Fatal("finished review run directory was released while an update drain was in force")
+			}
+
+			h.view.detach()
+			h.kill()
+			restored := storetest.Open(t, checkpointPath, store.Options{})
+			recordDrain(t, restored, domain.UpdateDrainLifted, cordonedReviewTestNow.Add(2*time.Second))
+			h.st = restored
+			h.journal = reviewstore.New(restored)
+			if _, _, err := h.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
+				t.Fatalf("restored checkpoint unexpectedly has an outcome: %v", err)
+			}
+			restarted := h.Restart(t)
+			status, err := restarted.Inspect(ctx, id)
+			if err != nil || status != exec.StatusRunning {
+				t.Fatalf("Inspect on rolled-back store = %s, %v; want running recovery", status, err)
+			}
+			h.awaitOutcome(t, id)
+			result, err := restarted.Poll(ctx, id)
+			if err != nil || result.InvocationID != id {
+				t.Fatalf("Poll after rollback recovery = %+v, %v; want completed result", result, err)
+			}
+			if got := h.cordon.launchCount(runID); got != 1 {
+				t.Fatalf("launch count across rollback = %d, want 1", got)
+			}
+			if h.cordon.run(runID) != nil {
+				t.Fatal("recovered review run directory was not released after collection")
+			}
+		})
+	}
+}
+
+func TestCordonedReviewCanceledDuringDrainReleasesAndMarksReady(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedAntigravityReviewHarness(t).(*cordonedReviewHarness)
+	id := domain.InvocationID("review-cancel-drain")
+	req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+	if err := h.source.RequestReview(ctx, id, req); err != nil {
+		t.Fatal(err)
+	}
+	h.AwaitReady(t, id)
+	runID := cordonedReviewRunID(id)
+	if err := h.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+			State:      domain.UpdateDrainDraining,
+			Build:      domain.Digest(contentaddr.Sum([]byte("build-a"))),
+			OccurredAt: cordonedReviewTestNow,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.source.CancelReview(ctx, id); err != nil {
+		t.Fatalf("CancelReview during drain: %v", err)
+	}
+	h.awaitOutcome(t, id)
+	if h.cordon.run(runID) != nil {
+		t.Fatal("canceled review run directory stayed on disk during drain")
+	}
+	if err := h.signInAgain(t); err != nil {
+		t.Fatalf("canceled Antigravity review kept its home hold during drain: %v", err)
+	}
+}
+
+func TestCordonedReviewFinishedUnderDrainDiscardedWhenNewBuildChangesDigest(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+	id := domain.InvocationID("review-drain-new-digest")
+	req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+	if err := h.source.RequestReview(ctx, id, req); err != nil {
+		t.Fatal(err)
+	}
+	h.AwaitReady(t, id)
+	if err := h.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+			State:      domain.UpdateDrainDraining,
+			Build:      domain.Digest(contentaddr.Sum([]byte("build-a"))),
+			OccurredAt: cordonedReviewTestNow,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.endCleanWithoutWaitingReady(t, id)
+	waitFor(t, "unready outcome persisted while draining", func() bool {
+		_, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
+		return err == nil && !ready && !h.source.isRunning(id)
+	})
+
+	if err := h.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+			State:      domain.UpdateDrainLifted,
+			Build:      domain.Digest(contentaddr.Sum([]byte("build-b"))),
+			OccurredAt: cordonedReviewTestNow.Add(time.Second),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next := h.Restart(t).(*cordonedReviewSource)
+	next.cfg.configurationDigest = domain.Digest(contentaddr.Sum([]byte("new build review configuration")))
+
+	status, err := next.Inspect(ctx, id)
+	if err != nil || status != exec.StatusFailed {
+		t.Fatalf("Inspect on new build with changed digest = %s, %v; want failed", status, err)
+	}
+	result, err := next.Poll(ctx, id)
+	if got := exec.ClassifyReviewSourceFailure(err); !errors.Is(err, exec.ErrNoResult) || got != domain.ReviewFailureTransient {
+		t.Fatalf("Poll on new build with changed digest = %+v, %v (%s); want transient ErrNoResult", result, err, got)
+	}
+	if h.cordon.run(cordonedReviewRunID(id)) != nil {
+		t.Fatal("discarded review run directory was not released after new build inspected it")
+	}
+}
+
+func TestShutdownReturnsWithoutWaitingForKeptReviewOrInterruptedCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+		id := domain.InvocationID("review-shutdown-kept")
+		req := h.Prepare(t, id, contract.Scenario{Outcome: contract.OutcomeComplete})
+		if err := h.source.RequestReview(ctx, id, req); err != nil {
+			t.Fatal(err)
+		}
+		h.AwaitReady(t, id)
+		runID := cordonedReviewRunID(id)
+
+		running := engine.NewRunningWork()
+		checkCtx, endCheck := running.BeginInterruptible(ctx, domain.RestartBlockerVerificationJob, engine.OperationWork("slow-check"))
+		defer endCheck()
+		checkDetached := make(chan struct{})
+		checkExited := make(chan struct{})
+		go func() {
+			defer close(checkExited)
+			<-checkCtx.Done()
+			select {
+			case <-time.After(120 * time.Second):
+			case <-checkDetached:
+			}
+		}()
+
+		drainStart := time.Now()
+		running.Interrupt()
+		if elapsed := time.Since(drainStart); elapsed >= 5*time.Second {
+			t.Fatalf("readiness took %v, want < 5s", elapsed)
+		}
+		if got := running.Counts(); len(got) != 0 {
+			t.Fatalf("running counts after drain interrupt = %v, want empty", got)
+		}
+
+		shutdownStart := time.Now()
+		h.view.detach()
+		close(checkDetached)
+		synctest.Wait()
+		<-checkExited
+		if h.source.isRunning(id) {
+			t.Fatal("kept review goroutine did not exit immediately on backend detach")
+		}
+		if elapsed := time.Since(shutdownStart); elapsed >= 60*time.Second {
+			t.Fatalf("shutdown took %v, want < 60s", elapsed)
+		}
+		if _, _, err := h.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
+			t.Fatalf("shutdown wrote an outcome for the kept review: %v", err)
+		}
+		select {
+		case <-h.cordon.run(runID).ended:
+			t.Fatal("shutdown canceled the kept review")
+		default:
+		}
+	})
 }

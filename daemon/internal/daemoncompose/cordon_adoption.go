@@ -253,12 +253,12 @@ func (w *cordonAdoptionWorker) consider(
 	if err != nil || !begun {
 		return false, err
 	}
-	attempt, endWork, err := w.holdWork(ctx, adoption)
+	attempt, workCtx, endWork, err := w.holdWork(ctx, adoption)
 	if err != nil {
 		return true, errors.Join(err, w.conclude(ctx, adoption, err))
 	}
 	defer endWork()
-	return true, w.prove(ctx, policy, attempt, installed)
+	return true, w.prove(ctx, workCtx, policy, attempt, installed)
 }
 
 func (w *cordonAdoptionWorker) noteTrouble(vendor domain.AgentVendor, message string, err error) {
@@ -323,18 +323,18 @@ func (w *cordonAdoptionWorker) begin(
 
 func (w *cordonAdoptionWorker) holdWork(
 	ctx context.Context, adoption domain.CordonAdoption,
-) (domain.CordonAdoption, func(), error) {
-	end, err := w.work.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerProbe, engine.OperationWork("cordon-cli-adoption"))
-	if store.NewWorkClosed(err) {
+) (domain.CordonAdoption, context.Context, func(), error) {
+	workCtx, end, err := w.work.BeginInterruptibleUnlessDraining(ctx, w.store, domain.RestartBlockerProbe, engine.OperationWork("cordon-cli-adoption"))
+	if store.NewWorkClosed(err) || errors.Is(err, engine.ErrWorkInterrupted) {
 		err = &cordonAdoptionEnd{domain.CordonAdoptionDeferred, domain.CordonAdoptionOtherControl, err.Error()}
 	}
-	return adoption, end, err
+	return adoption, workCtx, end, err
 }
 
 func (w *cordonAdoptionWorker) prove(
-	ctx context.Context, policy domain.CordonAdoptionPolicy, adoption domain.CordonAdoption, installed cordon.InstalledBuild,
+	ctx, workCtx context.Context, policy domain.CordonAdoptionPolicy, adoption domain.CordonAdoption, installed cordon.InstalledBuild,
 ) error {
-	kept, proved, err := w.proveWhileWanted(ctx, policy, adoption, installed)
+	kept, proved, err := w.proveWhileWanted(workCtx, policy, adoption, installed)
 	if err != nil {
 		return w.conclude(ctx, adoption, err)
 	}
@@ -384,7 +384,10 @@ func (w *cordonAdoptionWorker) proveWhileWanted(
 	cancel(nil)
 	watch.Wait()
 	var end *cordonAdoptionEnd
-	if ctx.Err() == nil && errors.As(context.Cause(proofCtx), &end) {
+	switch {
+	case errors.Is(context.Cause(ctx), engine.ErrWorkInterrupted):
+		err = &cordonAdoptionEnd{domain.CordonAdoptionDeferred, domain.CordonAdoptionOtherControl, engine.ErrWorkInterrupted.Error()}
+	case ctx.Err() == nil && errors.As(context.Cause(proofCtx), &end):
 		err = end
 	}
 	return kept, proved, err
@@ -813,6 +816,9 @@ func (w *cordonAdoptionWorker) settle(ctx context.Context, adoption domain.Cordo
 	switch {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
+	case errors.Is(err, engine.ErrWorkInterrupted):
+		w.blockedAt = w.now()
+		return false, nil
 	case confirmed && adoption.State == domain.CordonAdoptionCommitted:
 		return false, w.end(ctx, adoption, &cordonAdoptionEnd{state: domain.CordonAdoptionServing})
 	case confirmed:
@@ -830,9 +836,28 @@ func (w *cordonAdoptionWorker) settle(ctx context.Context, adoption domain.Cordo
 }
 
 func (w *cordonAdoptionWorker) confirm(ctx context.Context) (bool, error) {
-	end := w.work.Begin(domain.RestartBlockerProbe, engine.OperationWork("cordon-cli-adoption"))
+	workCtx, end := w.work.BeginInterruptible(
+		ctx, domain.RestartBlockerProbe, engine.OperationWork("cordon-cli-adoption"))
 	defer end()
-	return w.tools.confirm(ctx, w.started)
+	var blocked error
+	if err := w.store.Read(workCtx, func(tx *store.ReadTx) error {
+		var err error
+		blocked, err = cordonAdoptionBlocked(workCtx, tx)
+		return err
+	}); err != nil {
+		if errors.Is(context.Cause(workCtx), engine.ErrWorkInterrupted) {
+			return false, engine.ErrWorkInterrupted
+		}
+		return false, err
+	}
+	if blocked != nil || errors.Is(context.Cause(workCtx), engine.ErrWorkInterrupted) {
+		return false, engine.ErrWorkInterrupted
+	}
+	confirmed, err := w.tools.confirm(workCtx, w.started)
+	if errors.Is(context.Cause(workCtx), engine.ErrWorkInterrupted) {
+		return false, engine.ErrWorkInterrupted
+	}
+	return confirmed, err
 }
 
 func cordonCheckFailed(err error) bool {

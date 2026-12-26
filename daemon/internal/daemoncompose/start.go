@@ -987,7 +987,7 @@ func newDoctorPass(
 		if err != nil {
 			return err
 		}
-		replay := passProbe.runOnce(runCtx)
+		replay := passProbe.RunOnce(runCtx)
 		endProbe()
 		readiness := claudeWiring.readiness
 		doctorConvergenceLock.Lock()

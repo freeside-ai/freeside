@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewstore"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -152,7 +153,8 @@ type updateHandoverRequest struct {
 
 type runningHandoverFormat struct {
 	handoverFormatCapability
-	direction cordon.HandoverDirection
+	direction  cordon.HandoverDirection
+	reviewOnly bool
 }
 
 type runningHandoverCapabilities struct {
@@ -162,7 +164,7 @@ type runningHandoverCapabilities struct {
 
 func binaryHandoverCapabilities() runningHandoverCapabilities {
 	cordonFormats := cordon.HandoverFormats()
-	formats := make([]runningHandoverFormat, 0, len(cordonFormats)+1)
+	formats := make([]runningHandoverFormat, 0, len(cordonFormats)+2)
 	for _, f := range cordonFormats {
 		formats = append(formats, runningHandoverFormat{
 			handoverFormatCapability: handoverFormatCapability{
@@ -179,6 +181,16 @@ func binaryHandoverCapabilities() runningHandoverCapabilities {
 			ReadMax: stage.IntentFormatReadMax,
 		},
 		direction: cordon.HandoverRunToDaemon,
+	})
+	formats = append(formats, runningHandoverFormat{
+		handoverFormatCapability: handoverFormatCapability{
+			Name:    reviewstore.JournalFormatName,
+			Write:   reviewstore.JournalFormatWrite,
+			ReadMin: reviewstore.JournalFormatReadMin,
+			ReadMax: reviewstore.JournalFormatReadMax,
+		},
+		direction:  cordon.HandoverRunToDaemon,
+		reviewOnly: true,
 	})
 	return runningHandoverCapabilities{
 		LauncherBuild: launcherBuild,
@@ -197,41 +209,52 @@ func (c runningHandoverCapabilities) request() updateHandoverRequest {
 	}
 }
 
-func (running runningHandoverCapabilities) keepCordonedFor(target updateHandoverRequest) domain.KeepCordonedLaunches {
-	if len(running.Formats) == 0 {
-		return domain.KeepCordonedNone
-	}
-	targetByName := make(map[string]handoverFormatCapability, len(target.Formats))
-	for _, f := range target.Formats {
+func indexTargetFormats(formats []handoverFormatCapability) (map[string]handoverFormatCapability, bool) {
+	targetByName := make(map[string]handoverFormatCapability, len(formats))
+	for _, f := range formats {
 		if f.Name == "" {
-			return domain.KeepCordonedNone
+			return nil, false
 		}
 		if _, dup := targetByName[f.Name]; dup {
-			return domain.KeepCordonedNone
+			return nil, false
 		}
 		targetByName[f.Name] = f
 	}
+	return targetByName, true
+}
+
+func formatCompatible(rf runningHandoverFormat, tf handoverFormatCapability) bool {
+	if tf.ReadMin < 1 || tf.Write < tf.ReadMin || tf.Write > tf.ReadMax {
+		return false
+	}
+	switch rf.direction {
+	case cordon.HandoverRunToDaemon:
+		return tf.ReadMin <= rf.ReadMin && tf.ReadMax >= rf.ReadMax
+	case cordon.HandoverDaemonToSupervisor:
+		return tf.Write == rf.Write
+	default:
+		return false
+	}
+}
+
+func (running runningHandoverCapabilities) keepCordonedFor(target updateHandoverRequest) domain.KeepCordonedLaunches {
+	targetByName, ok := indexTargetFormats(target.Formats)
+	if !ok {
+		return domain.KeepCordonedNone
+	}
+	checked := 0
 	for _, rf := range running.Formats {
+		if rf.reviewOnly {
+			continue
+		}
+		checked++
 		tf, ok := targetByName[rf.Name]
-		if !ok {
+		if !ok || !formatCompatible(rf, tf) {
 			return domain.KeepCordonedNone
 		}
-		if tf.ReadMin < 1 || tf.Write < tf.ReadMin || tf.Write > tf.ReadMax {
-			return domain.KeepCordonedNone
-		}
-		switch rf.direction {
-		case cordon.HandoverRunToDaemon:
-			if tf.ReadMin > rf.ReadMin || tf.ReadMax < rf.ReadMax {
-				return domain.KeepCordonedNone
-			}
-		case cordon.HandoverDaemonToSupervisor:
-			if tf.Write != rf.Write {
-				return domain.KeepCordonedNone
-			}
-		}
-		if rf.direction != cordon.HandoverRunToDaemon && rf.direction != cordon.HandoverDaemonToSupervisor {
-			return domain.KeepCordonedNone
-		}
+	}
+	if checked == 0 {
+		return domain.KeepCordonedNone
 	}
 	if running.LauncherBuild != "" && target.TargetLauncherBuild == running.LauncherBuild {
 		return domain.KeepCordonedAllHosts
@@ -239,9 +262,32 @@ func (running runningHandoverCapabilities) keepCordonedFor(target updateHandover
 	return domain.KeepCordonedDaemonHost
 }
 
+func (running runningHandoverCapabilities) keepReviewsFor(target updateHandoverRequest) bool {
+	if running.keepCordonedFor(target) == domain.KeepCordonedNone {
+		return false
+	}
+	targetByName, ok := indexTargetFormats(target.Formats)
+	if !ok {
+		return false
+	}
+	checked := 0
+	for _, rf := range running.Formats {
+		if !rf.reviewOnly {
+			continue
+		}
+		checked++
+		tf, ok := targetByName[rf.Name]
+		if !ok || !formatCompatible(rf, tf) {
+			return false
+		}
+	}
+	return checked > 0
+}
+
 type updateReadinessResponse struct {
 	signet.RestartReadinessResponse
 	CordonedLaunchesKept int `json:"cordoned_launches_kept"`
+	CordonedReviewsKept  int `json:"cordoned_reviews_kept"`
 }
 
 type drainStatusResponse struct {
@@ -350,34 +396,62 @@ func openDrainControl(dbPath string) (storeAccess, error) {
 }
 
 func drainStatusInDaemon(
-	ctx context.Context, attention *signet.Service, keep domain.KeepCordonedLaunches,
+	ctx context.Context, attention *signet.Service, keep domain.KeepCordonedLaunches, keepReviews bool,
 ) (drainStatusResponse, error) {
-	readiness, details, kept, err := attention.RestartReadinessReport(ctx, keep)
+	report, err := attention.RestartReadinessReport(ctx, keep, keepReviews)
 	return drainStatusResponse{
-		updateReadinessResponse: updateReadinessResponse{RestartReadinessResponse: readiness, CordonedLaunchesKept: kept},
-		BlockerDetails:          details,
+		updateReadinessResponse: updateReadinessResponse{
+			RestartReadinessResponse: report.Readiness,
+			CordonedLaunchesKept:     report.CordonedLaunchesKept,
+			CordonedReviewsKept:      report.CordonedReviewsKept,
+		},
+		BlockerDetails: report.Details,
 	}, err
 }
 
 func updateDrainInDaemon(
 	ctx context.Context, drain engine.UpdateDrain, cancelRoots func(context.Context) error,
-	attention *signet.Service, action drainAction,
+	attention *signet.Service, running *engine.RunningWork, action drainAction,
 ) (signet.RestartReadinessResponse, error) {
 	if !action.valid() {
 		return signet.RestartReadinessResponse{}, fmt.Errorf("drain: unknown action %q", action)
 	}
 	switch action {
 	case drainRequest:
-		if _, err := drain.Request(ctx); err != nil {
-			return signet.RestartReadinessResponse{}, fmt.Errorf("drain: %w", err)
+		if err := running.WithDrainLock(func() error {
+			if _, err := drain.Request(ctx); err != nil {
+				return fmt.Errorf("drain: %w", err)
+			}
+			running.Interrupt()
+			return nil
+		}); err != nil {
+			return signet.RestartReadinessResponse{}, err
 		}
 	case drainForce:
-		if _, err := drain.Force(ctx, cancelRoots); err != nil {
-			return signet.RestartReadinessResponse{}, fmt.Errorf("drain: force: %w", err)
+		if err := running.WithDrainLock(func() error {
+			cancelAndInterrupt := func(callCtx context.Context) error {
+				running.Interrupt()
+				if cancelRoots == nil {
+					return nil
+				}
+				return cancelRoots(callCtx)
+			}
+			if _, err := drain.Force(ctx, cancelAndInterrupt); err != nil {
+				return fmt.Errorf("drain: force: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return signet.RestartReadinessResponse{}, err
 		}
 	case drainCancel:
-		if _, err := drain.Cancel(ctx); err != nil {
-			return signet.RestartReadinessResponse{}, fmt.Errorf("drain: cancel: %w", err)
+		if err := running.WithDrainLock(func() error {
+			if _, err := drain.Cancel(ctx); err != nil {
+				return fmt.Errorf("drain: cancel: %w", err)
+			}
+			running.ClearInterrupt()
+			return nil
+		}); err != nil {
+			return signet.RestartReadinessResponse{}, err
 		}
 	case drainStatus:
 	}

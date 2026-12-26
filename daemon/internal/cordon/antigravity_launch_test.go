@@ -72,6 +72,7 @@ func antigravityReviewRequest(id string, home AntigravityHome) AntigravityReview
 		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main",
 		HeadSHA: "0123456789abcdef0123456789abcdef01234567", Prompt: []byte("review the candidate"),
 		Instructions: []byte("# Review instructions\n"), Model: "gemini-4-neon-high", Home: home, Checkout: &fakeSeeder{},
+		Configuration: "sha256:antigravity-review-configuration",
 	}
 }
 
@@ -91,9 +92,13 @@ func TestAntigravityReviewRunsThePinnedCLIUnderItsOwnRules(t *testing.T) {
 			_, _ = io.WriteString(spec.stdout, `{"event":"result"}`+"\n")
 			p.exit(0)
 		})
-		got, err := b.AntigravityReview(t.Context(), antigravityReviewRequest(id, home))
-		if err != nil || got.EndedBy != EndedByExited || got.ExitCode != 0 {
-			t.Fatalf("AntigravityReview = %+v, %v", got, err)
+		req := antigravityReviewRequest(id, home)
+		got, err := b.AntigravityReview(t.Context(), req)
+		if err != nil || got.EndedBy != EndedByExited || got.ExitCode != 0 || got.Configuration != req.Configuration {
+			t.Fatalf("AntigravityReview = %+v, %v; want configuration %q", got, err, req.Configuration)
+		}
+		if recovered, err := b.RecoverReview(t.Context(), id); err != nil || recovered != got {
+			t.Fatalf("RecoverReview = %+v, %v; want %+v", recovered, err, got)
 		}
 		paths := b.antigravityPaths(home)
 		agent := launcher.specs[len(launcher.specs)-1]

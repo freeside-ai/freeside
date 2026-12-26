@@ -12,19 +12,20 @@ import (
 )
 
 type ReviewRequest struct {
-	Class        domain.RunnerBackendClass
-	RunID        string
-	Repository   string
-	BaseRef      string
-	HeadSHA      string
-	Prompt       []byte
-	Instructions []byte
-	Args         []string
-	Token        runnerio.SetupToken
-	RequireProof bool
-	Checkout     Seeder
-	Inputs       []runnerio.InputFile
-	InputBlobs   runnerio.InputBlobSource
+	Class         domain.RunnerBackendClass
+	RunID         string
+	Repository    string
+	BaseRef       string
+	HeadSHA       string
+	Prompt        []byte
+	Instructions  []byte
+	Args          []string
+	Token         runnerio.SetupToken
+	RequireProof  bool
+	Checkout      Seeder
+	Inputs        []runnerio.InputFile
+	InputBlobs    runnerio.InputBlobSource
+	Configuration domain.Digest
 }
 
 func (b *Backend) ReviewInputDir(runID string) string {
@@ -70,7 +71,7 @@ func (b *Backend) Review(ctx context.Context, req ReviewRequest) (LaunchResult, 
 	token := req.Token.Reveal()
 	defer clear(token)
 	return b.supervise(ctx, l, supervisorRequest{
-		RunID: req.RunID, Kind: kindReview,
+		RunID: req.RunID, Kind: kindReview, Configuration: req.Configuration,
 		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.HeadSHA,
 		Program: supervisedProcess{
 			Argv: b.programArgv(l, b.cfg.AgentCLI, AgentArgs(instructions, req.Args)...),

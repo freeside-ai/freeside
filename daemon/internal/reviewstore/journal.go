@@ -15,6 +15,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
+const (
+	JournalFormatName    = "freeside.review.journal"
+	JournalFormatWrite   = 1
+	JournalFormatReadMin = 1
+	JournalFormatReadMax = 1
+)
+
 func MarshalRecord(value any) ([]byte, error) {
 	body, err := json.Marshal(value)
 	if err != nil {

@@ -244,6 +244,7 @@ func (w *productionPublicationWorkflow) verificationRooms(
 					err:          productionPublicationRetryableError(errors.Join(errCordonedCheckUnavailable, err)),
 				}
 			}
+			room.interruptSig = w.running.InterruptSignal()
 			for _, class := range routed {
 				set.rooms[class] = room
 			}
@@ -521,15 +522,15 @@ func reentryHistoryRefusedReason(
 
 func (w *productionPublicationWorkflow) reserveVerification(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
-) (end func(), err error) {
+) (workCtx context.Context, end func(), err error) {
 	id := task.verificationInvocationID()
-	began, err := w.running.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerVerificationJob, InvocationWork(id))
-	if store.NewWorkClosed(err) {
-		return nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
+	workCtx, began, err := w.running.BeginInterruptibleUnlessDraining(ctx, w.store, domain.RestartBlockerVerificationJob, InvocationWork(id))
+	if store.NewWorkClosed(err) || errors.Is(err, ErrWorkInterrupted) {
+		return nil, nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
 			fmt.Errorf("start verification: %w", err))}
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -537,57 +538,65 @@ func (w *productionPublicationWorkflow) reserveVerification(
 		}
 	}()
 	if binding.checksOnly() {
-		return began, nil
+		return workCtx, began, nil
 	}
 	bound := w.launchBound
 	if !bound.Budgeted() {
-		return began, nil
+		return workCtx, began, nil
 	}
 	sizes, err := runnerio.ResolveLaunchSizes(binding.resolvedPolicy.Keys, runnerio.LaunchBound{})
 	if err != nil {
-		return nil, fmt.Errorf("resolve verification size: %w", err)
+		return nil, nil, fmt.Errorf("resolve verification size: %w", err)
 	}
 	now := w.now().UTC()
 	reservation, _, err := bound.LaunchReservation(
 		id, task.RunID, domain.ReservationVerification, sizes.Verification)
 	var waited bool
 	if err == nil {
-		err = w.store.Write(ctx, func(tx *store.WriteTx) error {
-			if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, task.RunID); err != nil {
+		err = w.store.Write(workCtx, func(tx *store.WriteTx) error {
+			if err := requireTaskExecutionOpen(workCtx, &tx.ReadTx, task.RunID); err != nil {
 				return err
 			}
-			if err := tx.RequireMachineCapacity(ctx, bound.BudgetMiB, reservation, now); err != nil {
+			if err := tx.RequireMachineCapacity(workCtx, bound.BudgetMiB, reservation, now); err != nil {
 				return err
 			}
-			hold, present, err := tx.GetRunHold(ctx, task.RunID)
+			hold, present, err := tx.GetRunHold(workCtx, task.RunID)
 			if err != nil {
 				return err
 			}
 			waited = present && hold.Reason == domain.HoldMachineCapacity
-			return tx.ClearRunHoldCause(ctx, task.RunID, domain.HoldMachineCapacity)
+			return tx.ClearRunHoldCause(workCtx, task.RunID, domain.HoldMachineCapacity)
 		})
 	}
 	if errors.Is(err, domain.ErrMachineCapacity) {
 		if orderErr := recordLaunchOrder(ctx, w.store, w.attention, task.RunID, id, err, now); orderErr != nil {
-			return nil, errors.Join(err, orderErr)
+			return nil, nil, errors.Join(err, orderErr)
 		}
-		return nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
+		return nil, nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
 			fmt.Errorf("reserve verification memory: %w", err))}
 	}
 	if launchMemoryRefusal(err) {
-		return nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
+		return nil, nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
 			fmt.Errorf("reserve verification memory: %w", err))}
 	}
 	if err != nil {
-		return nil, err
+		if errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return nil, nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
+				fmt.Errorf("reserve verification memory: %w", ErrWorkInterrupted))}
+		}
+		return nil, nil, err
 	}
 	if waited {
 		w.holdPace.forget("hold:" + string(task.RunID))
 	}
-	if err := releaseProductionQuarantine(ctx, w.store, w.attention, launchMemoryRefusedPrefix, task.RunID); err != nil {
-		return nil, err
+	if err := releaseProductionQuarantine(workCtx, w.store, w.attention, launchMemoryRefusedPrefix, task.RunID); err != nil {
+		if errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return nil, nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
+				fmt.Errorf("release verification quarantine: %w", ErrWorkInterrupted))}
+		}
+		return nil, nil, err
 	}
-	return began, nil
+	return workCtx, began, nil
 }
 
 type verificationReservationRefused struct {
@@ -609,7 +618,7 @@ func (w *productionPublicationWorkflow) releaseVerification(ctx context.Context,
 }
 
 func (w *productionPublicationWorkflow) releaseRoomChecks(ctx context.Context, rooms verificationRoomSet) error {
-	if rooms.checks == nil {
+	if rooms.checks == nil || w.checkCleanupInterrupted(ctx) {
 		return nil
 	}
 	return w.releaseCordonedChecks(ctx, *rooms.checks)
@@ -791,19 +800,28 @@ func (w *productionPublicationWorkflow) runVerification(
 	checkoutDir string,
 	recipes map[domain.Digest]bool,
 ) (verify.Result, error) {
-	end, err := w.reserveVerification(ctx, task, binding)
+	workCtx, end, err := w.reserveVerification(ctx, task, binding)
 	if err != nil {
 		return verify.Result{}, err
 	}
 	defer end()
-	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding, checkoutDir)
-	if err != nil {
-		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task))
+	interruptErr := func(err error) error {
+		if err != nil && errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return productionPublicationRetryableError(fmt.Errorf("clean production verification: %w", ErrWorkInterrupted))
+		}
+		return err
 	}
-	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, imported.Changes, imported.CommitSHA)
+	room, recipe, err := w.verificationRoomAndRecipe(workCtx, task, binding, checkoutDir)
+	if err != nil {
+		return verify.Result{}, interruptErr(errors.Join(err, w.releaseVerification(ctx, task)))
+	}
+	rooms, err := w.verificationRooms(workCtx, task, binding, room, recipe, imported.Changes, imported.CommitSHA)
 	if err != nil {
 		if releaseErr := w.releaseVerification(ctx, task); releaseErr != nil {
-			return verify.Result{}, errors.Join(err, releaseErr)
+			return verify.Result{}, interruptErr(errors.Join(err, releaseErr))
+		}
+		if errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return verify.Result{}, interruptErr(err)
 		}
 		if errors.Is(err, errSlotExecutorRetired) {
 			return hostVerificationRefusedVerification(task, binding, imported.CommitSHA, recipes)
@@ -814,12 +832,12 @@ func (w *productionPublicationWorkflow) runVerification(
 		}
 		return verify.Result{}, err
 	}
-	if err := w.recordVerificationStarted(ctx, task); err != nil {
-		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task),
-			w.releaseRoomChecks(ctx, rooms))
+	if err := w.recordVerificationStarted(workCtx, task); err != nil {
+		return verify.Result{}, interruptErr(errors.Join(err, w.releaseVerification(ctx, task),
+			w.releaseRoomChecks(workCtx, rooms)))
 	}
 	reportStep, endStep := w.verificationProgress.begin(task.RunID, w.clock())
-	verified, err := verify.Verify(ctx, checkoutDir, verify.Options{
+	verified, err := verify.Verify(workCtx, checkoutDir, verify.Options{
 		HeadSHA: imported.CommitSHA, BaseSHA: binding.admission.Base.BaseSHA,
 		InvocationID: task.verificationInvocationID(), RecipeSource: verify.ConfigRecipe(recipe),
 		RecipePath:      verify.DefaultRecipePath,
@@ -834,10 +852,13 @@ func (w *productionPublicationWorkflow) runVerification(
 	})
 	endStep()
 	if releaseErr := errors.Join(w.releaseVerification(ctx, task),
-		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
-		return verify.Result{}, errors.Join(err, releaseErr)
+		w.releaseRoomChecks(workCtx, rooms)); releaseErr != nil {
+		return verify.Result{}, interruptErr(errors.Join(err, releaseErr))
 	}
 	if err != nil {
+		if errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+			return verify.Result{}, interruptErr(err)
+		}
 		if !productionVerificationStateContradiction(err) {
 			err = productionPublicationRetryableError(err)
 		}

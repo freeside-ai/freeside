@@ -164,7 +164,7 @@ func TestNoImageVerificationReservesNoMemoryUnderABudget(t *testing.T) {
 	size := runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB
 	w, task, _ := productionVerificationClaimsWorkflow(t, 2*size)
 	binding := productionBinding{recipeBinding: &domain.RecipeBinding{CommitSHA: strings.Repeat("a", 40)}}
-	end, err := w.reserveVerification(t.Context(), task, binding)
+	_, end, err := w.reserveVerification(t.Context(), task, binding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestUnbudgetedVerificationLeavesAMachineCapacityHoldInPlace(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	end, err := w.reserveVerification(t.Context(), task, productionBinding{})
+	_, end, err := w.reserveVerification(t.Context(), task, productionBinding{})
 	if err != nil {
 		t.Fatal(err)
 	}

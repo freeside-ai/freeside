@@ -23,7 +23,7 @@ func readRestartReport(
 	var report store.RestartReadinessReport
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		report, err = tx.RestartReadinessReport(ctx, now, running, keep)
+		report, err = tx.RestartReadinessReport(ctx, now, running, keep, false)
 		return err
 	}); err != nil {
 		t.Fatalf("RestartReadinessReport: %v", err)

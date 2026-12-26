@@ -145,7 +145,8 @@ func runDoctorCommand(
 	if err != nil {
 		return err
 	}
-	defer endProbe()
+	replay := integrityProbe.RunOnce(ctx)
+	endProbe()
 	attention := signet.NewService(st, signet.WithBlobStore(blobs))
 	report, err := (operations.Doctor{
 		Store: st, Attention: attention, BackupHealthSource: backupHealth,
@@ -154,7 +155,7 @@ func runDoctorCommand(
 		ConfigurationDigests:      []domain.Digest{domain.Digest(*configurationDigest)},
 		ReviewConfigurationDigest: domain.Digest(*reviewConfigurationDigest),
 		Mode:                      mode,
-		CredentialIntegrityProbe:  integrityProbe,
+		CredentialIntegrityProbe:  replay,
 		IdentityLabel:             credentialIdentityLabel,
 		CordonConfigurationDigest: domain.Digest(*cordonConfigurationDigest),
 	}).Run(ctx)

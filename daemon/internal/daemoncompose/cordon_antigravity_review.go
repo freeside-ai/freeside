@@ -62,8 +62,9 @@ func launchAntigravityCordonedReview(
 		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
 		Prompt:       []byte(reviewjournal.CodexReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
 		Instructions: start.instructions, Model: req.Admission.AgentBinding.RouteModelID, Home: hold.home,
-		RequireProof: true, Checkout: workspaceSeeder{workspace: req.Workspace},
-		Inputs: start.inputs, InputBlobs: s.cfg.inputBlobs,
+		RequireProof: true, Configuration: s.cfg.configurationDigest,
+		Checkout: workspaceSeeder{workspace: req.Workspace},
+		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
 	}
 	return func(ctx context.Context) (cordon.LaunchResult, error) {
 		res, err := s.cfg.backend.AntigravityReview(ctx, launch)

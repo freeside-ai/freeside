@@ -427,11 +427,17 @@ func mapsClone[K comparable, V any](in map[K]V) map[K]V {
 }
 
 func (w *productionPublicationWorkflow) reconcile(ctx context.Context, wait bool) (productionPublicationResult, error) {
+	return w.reconcileAtEpoch(ctx, wait, w.running.InterruptEpoch())
+}
+
+func (w *productionPublicationWorkflow) reconcileAtEpoch(
+	ctx context.Context, wait bool, startEpoch uint64,
+) (productionPublicationResult, error) {
 	earlier, err := w.outcomes.collect()
 	if err != nil {
 		return earlier, err
 	}
-	started, result, err := w.startPass(ctx)
+	started, result, err := w.startPassAtEpoch(ctx, startEpoch)
 	result.add(earlier)
 	if !wait {
 		return result, err
@@ -462,8 +468,8 @@ func (w *productionPublicationWorkflow) recoverReviewsLocked(ctx context.Context
 	return nil
 }
 
-func (w *productionPublicationWorkflow) startPass(
-	ctx context.Context,
+func (w *productionPublicationWorkflow) startPassAtEpoch(
+	ctx context.Context, startEpoch uint64,
 ) (started []<-chan struct{}, result productionPublicationResult, joined error) {
 	w.passMu.Lock()
 	defer w.passMu.Unlock()
@@ -524,7 +530,7 @@ func (w *productionPublicationWorkflow) startPass(
 		tasks = append(tasks, pendingPublicationTask{entry: entry, runID: task.RunID, task: task})
 	}
 	parts := keyedrun.Partition(tasks, func(p pendingPublicationTask) domain.RunID { return p.runID })
-	started = w.startRuns(ctx, parts, busy, since,
+	started = w.startRunsAtEpoch(ctx, parts, busy, since, startEpoch,
 		func(ctx context.Context, p pendingPublicationTask) (productionPublicationResult, error) {
 			return w.advanceTask(ctx, p, releasedWaits)
 		})
@@ -542,18 +548,36 @@ func (w *productionPublicationWorkflow) startRuns(
 	since time.Time,
 	advance func(context.Context, pendingPublicationTask) (productionPublicationResult, error),
 ) []<-chan struct{} {
+	return w.startRunsAtEpoch(ctx, parts, skip, since, w.running.InterruptEpoch(), advance)
+}
+
+func (w *productionPublicationWorkflow) startRunsAtEpoch(
+	ctx context.Context,
+	parts []keyedrun.Part[domain.RunID, pendingPublicationTask],
+	skip map[domain.RunID]bool,
+	since time.Time,
+	startEpoch uint64,
+	advance func(context.Context, pendingPublicationTask) (productionPublicationResult, error),
+) []<-chan struct{} {
 	var started []<-chan struct{}
 	for _, part := range parts {
 		if skip[part.Key] {
 			continue
 		}
+		if w.running.InterruptEpoch() != startEpoch {
+			return started
+		}
 		endRunning := w.running.Begin(domain.RestartBlockerPublication, RunWork(part.Key))
+		if w.running.InterruptEpoch() != startEpoch {
+			endRunning()
+			return started
+		}
 		endKeep := w.launchWaits.keep(ctx, w.store, w.clock(), w.logger, since)
 		done := w.runs.Go(part.Key, func() {
 			defer endRunning()
 			defer endKeep()
 			for _, p := range part.Items {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || w.running.InterruptEpoch() != startEpoch {
 					return
 				}
 				w.outcomes.record(advance(ctx, p))
@@ -792,6 +816,7 @@ func productionPublicationRetryableFailure(err error) bool {
 	var gitError *publish.TransportGitError
 	var sqliteError *sqlite.Error
 	return errors.Is(err, errProductionRetryable) ||
+		errors.Is(err, ErrWorkInterrupted) ||
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, sql.ErrConnDone) ||
 		errors.Is(err, sql.ErrTxDone) ||
@@ -1475,6 +1500,9 @@ func (w *productionPublicationWorkflow) reconcileTask(
 			return derefOutcome(heldCandidate), err
 		}
 		if progress == productionPublicationProgressReady {
+			if w.running.Interrupted() {
+				return productionTaskOutcome{}, nil
+			}
 			published, err := w.loadReadyPublicationOutcome(
 				ctx, task, binding, checkpoint, candidate, readiness,
 			)
@@ -1486,7 +1514,13 @@ func (w *productionPublicationWorkflow) reconcileTask(
 				}
 				return productionTaskOutcome{}, err
 			}
+			if w.running.Interrupted() {
+				return productionTaskOutcome{}, nil
+			}
 			return w.completePublishedTask(ctx, task, binding, checkpoint, published, reviewInstructions)
+		}
+		if w.running.Interrupted() {
+			return productionTaskOutcome{}, nil
 		}
 		published, outcomeFound, err := w.loadPublicationOutcome(
 			ctx, task, binding.checksOnly(), candidate, w.outcomeConverger(task, binding.checksOnly()),
@@ -1510,6 +1544,9 @@ func (w *productionPublicationWorkflow) reconcileTask(
 			return productionTaskOutcome{}, err
 		}
 		if outcomeFound {
+			if w.running.Interrupted() {
+				return productionTaskOutcome{}, nil
+			}
 			return w.completePublishedTask(ctx, task, binding, checkpoint, published, reviewInstructions)
 		}
 	}
@@ -1607,9 +1644,15 @@ func (w *productionPublicationWorkflow) reconcileTask(
 	if err := persistReadiness(ctx); err != nil {
 		return productionTaskOutcome{}, err
 	}
+	if w.running.Interrupted() {
+		return productionTaskOutcome{}, nil
+	}
 	handoff, heldHandoff, err := w.reconcileHandoff(ctx, task, binding, checkout, checkoutDir, checkpoint)
 	if err != nil || heldHandoff != nil {
 		return derefOutcome(heldHandoff), err
+	}
+	if w.running.Interrupted() {
+		return productionTaskOutcome{}, nil
 	}
 	adoptedProfile, adoptedErr := w.adoptedReviewProfileDigest(ctx, binding)
 	if adoptedErr != nil {
@@ -1624,10 +1667,16 @@ func (w *productionPublicationWorkflow) reconcileTask(
 	); err != nil {
 		return productionTaskOutcome{}, productionPublicationRetryableError(err)
 	}
+	if w.running.Interrupted() {
+		return productionTaskOutcome{}, nil
+	}
 	if err := w.reconcilePublicationClosure(
 		ctx, task, binding, handoff.TipSHA, checkpoint, reviewInstructions, checkoutDir, report,
 	); err != nil {
 		return productionTaskOutcome{}, productionPublicationRetryableError(err)
+	}
+	if w.running.Interrupted() {
+		return productionTaskOutcome{}, nil
 	}
 	candidate, heldCandidate, err := w.composePublicationCandidate(
 		ctx, task, binding, checkpoint, adoptedProfile, report, reviewInstructions, &handoff,
@@ -1655,7 +1704,13 @@ func (w *productionPublicationWorkflow) reconcileTask(
 		}
 		return productionTaskOutcome{}, err
 	} else if found {
+		if w.running.Interrupted() {
+			return productionTaskOutcome{}, nil
+		}
 		return w.completePublishedTask(ctx, task, binding, checkpoint, published, reviewInstructions)
+	}
+	if w.running.Interrupted() {
+		return productionTaskOutcome{}, nil
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
 		DurableTransitionPublicationEffect, DurableTransitionBefore); err != nil {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -51,7 +52,108 @@ func TestPublicationPassRunsUnderADrainOnlyForAHeldReview(t *testing.T) {
 	}
 	begin("drained, no review held", false)
 	seedHeldReviewSlot(t, st)
-	begin("drained, a review held", true)
+	begin("drained, an uncordoned review held", true)
+
+	seedLaunchedCordonedReview := func(id domain.InvocationID) {
+		t.Helper()
+		digest := func(fill string) domain.Digest { return domain.Digest("sha256:" + strings.Repeat(fill, 64)) }
+		admission, err := domain.NewReviewAdmission(domain.ReviewAdmission{
+			InvocationID: id, RunID: "run-review", Role: domain.RoleReviewer,
+			AuthIdentityID: "auth-1", LineageGroup: "openai",
+			RunnerClass: domain.BackendCordonedHostProcess, ExecutionHostID: domain.DaemonHostID,
+			AgentBinding: domain.AdmissionAgentBinding{
+				AgentDigest: digest("a"), LaunchDigest: digest("b"), TreatmentDigest: digest("d"),
+				PricingRevision: "pricing-2026-01", LineupRevision: digest("c"),
+				EnrollmentID: "enroll-1", EnrollmentGeneration: 1, StoreManifestDigest: new(digest("9")),
+				EffectiveEgress: []string{"chatgpt.com:443"},
+				RouteModelID:    "gpt-5.2-codex", RequestedEffort: domain.EffortHigh, NativeEffort: "high",
+				SelectionSource: domain.AgentSelectionSourceLineup,
+			},
+			AdmittedAt: drainEpoch,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.PutReviewAdmission(t.Context(), admission)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+			return tx.RecordCodexReviewRequest(t.Context(), string(id), []byte(`{"invocation_id":"`+string(id)+`"}`))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.ReleaseReviewSlot(t.Context(), "review-1", drainEpoch)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedLaunchedCordonedReview("review-cordoned")
+	begin("drained, cordoned review held without v3 keep-reviews", true)
+	running.SetKeepReviews(true)
+	begin("drained, kept cordoned review skips publication pass", false)
+	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return tx.RecordCodexReviewOutcome(t.Context(), "review-cordoned", []byte(`{"invocation_id":"review-cordoned"}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	begin("drained, kept cordoned review completed with unready outcome still skips pass", false)
+	running.SetKeepReviews(false)
+	begin("drained, v3 target stops keeping reviews resumes publication pass", true)
+	running.SetKeepReviews(true)
+	running.Interrupt()
+	if running.KeepReviews() {
+		t.Fatal("Interrupt left KeepReviews true")
+	}
+	begin("drained, Interrupt clears KeepReviews", true)
+}
+
+func TestRunningWorkInterruptCancelsAndDropsInterruptibleEntriesOnly(t *testing.T) {
+	t.Parallel()
+	running := NewRunningWork()
+	sig := running.InterruptSignal()
+	workCtx, endCheck := running.BeginInterruptible(t.Context(), domain.RestartBlockerVerificationJob, OperationWork("check"))
+	defer endCheck()
+	endPub := running.Begin(domain.RestartBlockerPublication, OperationWork("pub"))
+	defer endPub()
+	running.SetKeepReviews(true)
+
+	if got := running.Counts(); got[domain.RestartBlockerVerificationJob] != 1 || got[domain.RestartBlockerPublication] != 1 {
+		t.Fatalf("counts before Interrupt = %v", got)
+	}
+
+	running.Interrupt()
+	select {
+	case <-workCtx.Done():
+	default:
+		t.Fatal("interruptible context was not canceled by Interrupt")
+	}
+	if !errors.Is(context.Cause(workCtx), ErrWorkInterrupted) {
+		t.Fatalf("context cause = %v, want ErrWorkInterrupted", context.Cause(workCtx))
+	}
+	select {
+	case <-sig:
+	default:
+		t.Fatal("InterruptSignal did not close on Interrupt")
+	}
+	if !running.Interrupted() || running.KeepReviews() {
+		t.Fatalf("after Interrupt: interrupted=%t keepReviews=%t, want true/false", running.Interrupted(), running.KeepReviews())
+	}
+	if got := running.Counts(); got[domain.RestartBlockerVerificationJob] != 0 || got[domain.RestartBlockerPublication] != 1 {
+		t.Fatalf("counts after Interrupt = %v, want verification dropped and publication kept", got)
+	}
+
+	running.ClearInterrupt()
+	if running.Interrupted() {
+		t.Fatal("ClearInterrupt left Interrupted true")
+	}
+	select {
+	case <-running.InterruptSignal():
+		t.Fatal("fresh InterruptSignal after ClearInterrupt is already closed")
+	default:
+	}
 }
 
 func seedHeldReviewSlot(t *testing.T, st *store.Store) {
@@ -119,7 +221,7 @@ func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = w.reserveVerification(ctx, task, productionBinding{})
+	_, _, err = w.reserveVerification(ctx, task, productionBinding{})
 	if !errors.Is(err, store.ErrUpdateDrainInForce) || !productionPublicationRetryableFailure(err) {
 		t.Fatalf("reserve while draining = %v, want a retryable update drain refusal", err)
 	}
@@ -139,7 +241,7 @@ func TestUpdateDrainHoldsAVerificationJob(t *testing.T) {
 	if hold := storedRunHold(t, f.store, runID); hold != nil {
 		t.Fatalf("hold after the lift = %+v, want none", hold)
 	}
-	end, err := w.reserveVerification(ctx, task, productionBinding{})
+	_, end, err := w.reserveVerification(ctx, task, productionBinding{})
 	if err != nil {
 		t.Fatal(err)
 	}

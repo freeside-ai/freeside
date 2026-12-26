@@ -2,11 +2,13 @@ package daemoncompose
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -14,11 +16,14 @@ import (
 
 type CredentialIntegrityProbe func(context.Context) ([]operations.CredentialIntegrityOutcome, error)
 
-func (p CredentialIntegrityProbe) runOnce(ctx context.Context) CredentialIntegrityProbe {
+func (p CredentialIntegrityProbe) RunOnce(ctx context.Context) CredentialIntegrityProbe {
 	if p == nil {
 		return nil
 	}
 	outcomes, err := p(ctx)
+	if errors.Is(err, engine.ErrWorkInterrupted) {
+		return nil
+	}
 	return func(context.Context) ([]operations.CredentialIntegrityOutcome, error) {
 		return outcomes, err
 	}

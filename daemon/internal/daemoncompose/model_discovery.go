@@ -160,13 +160,21 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 	if r.discoverAntigravity == nil {
 		r.logger.Info("Antigravity model discovery skipped: no Antigravity reviewer is configured")
 	}
-	for _, target := range targets {
-		end, ok := r.beginProbe(ctx, target)
+	for i := 0; i < len(targets); {
+		target := targets[i]
+		workCtx, end, ok := r.beginProbe(ctx, target)
 		if !ok {
 			return
 		}
-		catalog, err := r.discoverTarget(ctx, target)
+		catalog, err := r.discoverTarget(workCtx, target)
 		end()
+		if errors.Is(context.Cause(workCtx), engine.ErrWorkInterrupted) {
+			r.settle()
+			r.logger.Info("model discovery interrupted by update drain; the last catalog stands",
+				"enrollment", target.enrollment, "generation", target.generation)
+			continue
+		}
+		i++
 		if errors.Is(err, domain.ErrAntigravityCallNotApproved) {
 			r.logger.Info("model discovery skipped; the last catalog stands",
 				"enrollment", target.enrollment, "generation", target.generation, "reason", err)
@@ -214,20 +222,23 @@ func (r modelCatalogRefresh) discoverOnHost(
 	return RecordClaudeModelCatalog(ctx, r.store, r.discoverClaude, token, target.enrollment, r.now)
 }
 
-func (r modelCatalogRefresh) beginProbe(ctx context.Context, target modelCatalogTarget) (end func(), ok bool) {
+func (r modelCatalogRefresh) beginProbe(
+	ctx context.Context, target modelCatalogTarget,
+) (workCtx context.Context, end func(), ok bool) {
 	waiting := false
 	for {
 		if ctx.Err() != nil {
-			return nil, false
+			return nil, nil, false
 		}
 		changed := r.store.RevisionChanged()
-		end, err := r.running.BeginUnlessDraining(ctx, r.store, domain.RestartBlockerProbe, engine.OperationWork("model-discovery"))
+		workCtx, end, err := r.running.BeginInterruptibleUnlessDraining(
+			ctx, r.store, domain.RestartBlockerProbe, engine.OperationWork("model-discovery"))
 		if err == nil {
-			return end, true
+			return workCtx, end, true
 		}
-		if !store.NewWorkClosed(err) {
+		if !store.NewWorkClosed(err) && !errors.Is(err, engine.ErrWorkInterrupted) {
 			r.logger.Warn("model discovery stopped: the update drain or execution pause was not read", "error", err)
-			return nil, false
+			return nil, nil, false
 		}
 		if !waiting {
 			r.settle()
@@ -237,7 +248,7 @@ func (r modelCatalogRefresh) beginProbe(ctx context.Context, target modelCatalog
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return nil, nil, false
 		case <-changed:
 		}
 	}

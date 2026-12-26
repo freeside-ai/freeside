@@ -253,9 +253,13 @@
 //   - Each cache holds its lock across lookup and start so a finished run
 //     never restarts, and a run whose context ended stores no result.
 //
-// A daemon shares one RunningWork counter. BeginUnlessDraining increments the
-// count before checking for a drain so a readiness read between the check and
-// launch still sees the work.
+// A daemon shares one RunningWork counter. BeginUnlessDraining and
+// BeginInterruptibleUnlessDraining register work before checking for a drain
+// so a readiness read between the check and launch still sees it. Interrupt
+// cancels every interruptible registration with ErrWorkInterrupted and drops
+// its entry at once, signals non-interruptible work to stop between steps, and
+// clears the in-memory keep-reviews answer from the latest v3 update-drain
+// poll; ClearInterrupt resets both when a drain is canceled.
 //
 // A host check's admission names no run, so no stored state says it is still
 // running. The engine keeps the running ones in memory, and the sweep that

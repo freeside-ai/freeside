@@ -43,6 +43,7 @@ type cordonedCheckRoom struct {
 	repository   string
 	baseRef      string
 	workspaceSHA string
+	interruptSig <-chan struct{}
 
 	mu         sync.Mutex
 	unstarted  map[int]bool
@@ -129,19 +130,56 @@ func (r *cordonedCheckRoom) RunBaseCommand(
 	return result, err
 }
 
+func (r *cordonedCheckRoom) interrupted() bool {
+	select {
+	case <-r.interruptSig:
+		return true
+	default:
+		return false
+	}
+}
+
 func (r *cordonedCheckRoom) runCheck(
 	ctx context.Context, runID, workspaceSHA, workdir string, argv []string,
 ) (CordonedCheckEnd, error) {
-	end, err := r.port.Check(ctx, CordonedCheck{
-		Class: r.admission.IsolationClass, RunID: runID, Workspace: workdir,
-		Repository: r.repository, BaseRef: r.baseRef, BaseSHA: workspaceSHA,
-		Argv: argv, OperatingMode: r.admission.OperatingMode,
-	})
-	if err != nil {
-		return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, err)
+	type checkOutcome struct {
+		end CordonedCheckEnd
+		err error
 	}
-	r.port.ReleaseFinished(context.WithoutCancel(ctx), []string{runID})
-	return end, nil
+	done := make(chan checkOutcome, 1)
+	go func() {
+		end, err := r.port.Check(ctx, CordonedCheck{
+			Class: r.admission.IsolationClass, RunID: runID, Workspace: workdir,
+			Repository: r.repository, BaseRef: r.baseRef, BaseSHA: workspaceSHA,
+			Argv: argv, OperatingMode: r.admission.OperatingMode,
+		})
+		if err == nil && !errors.Is(context.Cause(ctx), ErrWorkInterrupted) && !r.interrupted() {
+			r.port.ReleaseFinished(context.WithoutCancel(ctx), []string{runID})
+		}
+		done <- checkOutcome{end: end, err: err}
+	}()
+	select {
+	case out := <-done:
+		if out.err != nil {
+			return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, out.err)
+		}
+		return out.end, nil
+	case <-r.interruptSig:
+		return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, ErrWorkInterrupted)
+	case <-ctx.Done():
+		if errors.Is(context.Cause(ctx), ErrWorkInterrupted) {
+			return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, ErrWorkInterrupted)
+		}
+		select {
+		case out := <-done:
+			if out.err != nil {
+				return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, out.err)
+			}
+			return out.end, nil
+		case <-r.interruptSig:
+			return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, ErrWorkInterrupted)
+		}
+	}
 }
 
 func (r *cordonedCheckRoom) claim(ordinal int) error {
@@ -218,11 +256,49 @@ func checkStepResult(ctx context.Context, runID string, end CordonedCheckEnd) (v
 	return verify.StepResult{}, fmt.Errorf("check %s ended by %q", runID, end.EndedBy)
 }
 
+func (w *productionPublicationWorkflow) checkCleanupInterrupted(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), ErrWorkInterrupted) || w.running.Interrupted()
+}
+
+func (w *productionPublicationWorkflow) recoverCheckForCleanup(
+	ctx context.Context, port CordonedCheckPort, runID string,
+) (interrupted bool, err error) {
+	if w.checkCleanupInterrupted(ctx) {
+		return true, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, recoverErr := port.RecoverCheck(ctx, runID)
+		done <- recoverErr
+	}()
+	sig := w.running.InterruptSignal()
+	select {
+	case err := <-done:
+		return false, err
+	case <-sig:
+		return true, nil
+	case <-ctx.Done():
+		if errors.Is(context.Cause(ctx), ErrWorkInterrupted) {
+			return true, nil
+		}
+		return false, <-done
+	}
+}
+
 func (w *productionPublicationWorkflow) releaseCordonedChecks(
 	ctx context.Context, admission domain.CordonedCheckAdmission,
 ) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationCleanupTimeout)
+	if w.checkCleanupInterrupted(ctx) {
+		return nil
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verificationCleanupTimeout)
 	defer cancel()
+	stopInterrupt := context.AfterFunc(ctx, func() {
+		if errors.Is(context.Cause(ctx), ErrWorkInterrupted) {
+			cancel()
+		}
+	})
+	defer stopInterrupt()
 	port, err := w.cordonedChecks.on(admission)
 	if err != nil {
 		if w.logger != nil {
@@ -233,7 +309,11 @@ func (w *productionPublicationWorkflow) releaseCordonedChecks(
 	}
 	var ended []string
 	for _, runID := range CordonedCheckRunIDs(admission.InvocationID, admission.Commands) {
-		_, err := port.RecoverCheck(ctx, runID)
+		interrupted, err := w.recoverCheckForCleanup(cleanupCtx, port, runID)
+		if interrupted {
+			cancel()
+			return nil
+		}
 		if errors.Is(err, stage.ErrCordonNoRun) {
 			continue
 		}
@@ -246,12 +326,21 @@ func (w *productionPublicationWorkflow) releaseCordonedChecks(
 		}
 		ended = append(ended, runID)
 	}
-	if len(ended) != 0 {
-		port.ReleaseFinished(ctx, ended)
+	if w.checkCleanupInterrupted(ctx) {
+		return nil
 	}
-	return w.store.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.EndCordonedCheck(ctx, admission.InvocationID, w.now().UTC())
-	})
+	if len(ended) != 0 {
+		port.ReleaseFinished(cleanupCtx, ended)
+	}
+	if err := w.store.Write(cleanupCtx, func(tx *store.WriteTx) error {
+		return tx.EndCordonedCheck(cleanupCtx, admission.InvocationID, w.now().UTC())
+	}); err != nil {
+		if w.checkCleanupInterrupted(ctx) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 type placedRoom struct {
@@ -327,7 +416,7 @@ func verificationCommands(
 func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 	ctx context.Context, pendingRuns map[domain.RunID]bool, pendingKnown bool,
 ) ([]<-chan struct{}, error) {
-	if len(w.cordonedChecks) == 0 {
+	if len(w.cordonedChecks) == 0 || w.running.Interrupted() {
 		return nil, nil
 	}
 	var ended []domain.CordonedCheckAdmission
@@ -370,14 +459,21 @@ func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 	for _, part := range keyedrun.Partition(ended, func(a domain.CordonedCheckAdmission) domain.RunID {
 		return cmp.Or(a.RunID, domain.RunID(a.InvocationID))
 	}) {
-		endRunning := w.running.Begin(domain.RestartBlockerPublication, RunWork(part.Key))
+		workCtx, endRunning := w.running.BeginInterruptible(ctx, domain.RestartBlockerPublication, RunWork(part.Key))
+		if w.running.Interrupted() {
+			endRunning()
+			return started, nil
+		}
 		done := w.runs.Go(part.Key, func() {
 			defer endRunning()
 			for _, admission := range part.Items {
-				if ctx.Err() != nil {
+				if workCtx.Err() != nil || w.running.Interrupted() {
 					return
 				}
-				if err := w.releaseCordonedChecks(ctx, admission); err != nil {
+				if err := w.releaseCordonedChecks(workCtx, admission); err != nil {
+					if w.checkCleanupInterrupted(workCtx) {
+						return
+					}
 					w.outcomes.record(productionPublicationResult{},
 						fmt.Errorf("release ended cordoned checks: %w", err))
 					return

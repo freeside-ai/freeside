@@ -24,24 +24,25 @@ type RestartReadinessReport struct {
 	Readiness            domain.RestartReadiness
 	Details              []RestartBlockerDetail
 	CordonedLaunchesKept int
+	CordonedReviewsKept  int
 }
 
 func (tx *ReadTx) RestartReadiness(
 	ctx context.Context, now time.Time, running []RestartBlockerDetail,
 ) (domain.RestartReadiness, error) {
-	report, err := tx.RestartReadinessReport(ctx, now, running, domain.KeepCordonedNone)
+	report, err := tx.RestartReadinessReport(ctx, now, running, domain.KeepCordonedNone, false)
 	return report.Readiness, err
 }
 
 func (tx *ReadTx) UpdateRestartReadiness(
 	ctx context.Context, now time.Time, running []RestartBlockerDetail,
 ) (domain.RestartReadiness, int, error) {
-	report, err := tx.RestartReadinessReport(ctx, now, running, domain.KeepCordonedAllHosts)
+	report, err := tx.RestartReadinessReport(ctx, now, running, domain.KeepCordonedAllHosts, false)
 	return report.Readiness, report.CordonedLaunchesKept, err
 }
 
 func (tx *ReadTx) RestartReadinessReport(
-	ctx context.Context, now time.Time, running []RestartBlockerDetail, keep domain.KeepCordonedLaunches,
+	ctx context.Context, now time.Time, running []RestartBlockerDetail, keep domain.KeepCordonedLaunches, keepReviews bool,
 ) (RestartReadinessReport, error) {
 	if !keep.Valid() {
 		return RestartReadinessReport{}, fmt.Errorf("restart readiness: invalid keep cordoned launches %q", keep)
@@ -75,8 +76,19 @@ func (tx *ReadTx) RestartReadinessReport(
 		}
 		details = append(details, InvocationBlocker(domain.RestartBlockerExecutionLaunch, id))
 	}
+	keptReviews := 0
 	for _, id := range reviews {
 		counted[id] = true
+		if keepReviews {
+			keepReview, err := tx.runningCordonedReview(ctx, id)
+			if err != nil {
+				return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
+			}
+			if keepReview {
+				keptReviews++
+				continue
+			}
+		}
 		details = append(details, InvocationBlocker(domain.RestartBlockerReviewLaunch, id))
 	}
 	leases, err := tx.liveMutationLeases(ctx, now)
@@ -106,7 +118,27 @@ func (tx *ReadTx) RestartReadinessReport(
 	if err != nil {
 		return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
 	}
-	return RestartReadinessReport{Readiness: readiness, Details: details, CordonedLaunchesKept: kept}, nil
+	return RestartReadinessReport{
+		Readiness:            readiness,
+		Details:              details,
+		CordonedLaunchesKept: kept,
+		CordonedReviewsKept:  keptReviews,
+	}, nil
+}
+
+func (tx *ReadTx) runningCordonedReview(ctx context.Context, id domain.InvocationID) (bool, error) {
+	admission, err := tx.GetReviewAdmission(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if !admission.Cordoned() || admission.Host() != domain.DaemonHostID {
+		return false, nil
+	}
+	ended, launched, err := tx.reviewLaunchState(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return launched && !ended, nil
 }
 
 func (tx *ReadTx) runningCordonedLaunch(
@@ -136,8 +168,25 @@ func (tx *ReadTx) runningCordonedLaunch(
 }
 
 func (tx *ReadTx) ReviewLaunchesHeld(ctx context.Context) (int, error) {
+	return tx.UnkeptReviewLaunchesHeld(ctx, false)
+}
+
+func (tx *ReadTx) UnkeptReviewLaunchesHeld(ctx context.Context, keepReviews bool) (int, error) {
 	held, err := tx.reviewSlotsHeld(ctx)
-	return len(held), err
+	if err != nil || !keepReviews {
+		return len(held), err
+	}
+	unkept := 0
+	for _, id := range held {
+		keep, err := tx.runningCordonedReview(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if !keep {
+			unkept++
+		}
+	}
+	return unkept, nil
 }
 
 func (tx *ReadTx) reviewSlotsHeld(ctx context.Context) ([]domain.InvocationID, error) {

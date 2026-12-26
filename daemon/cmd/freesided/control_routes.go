@@ -212,11 +212,12 @@ func (p *pairingControl) registerStartRoutes(mux *http.ServeMux, attention *sign
 		}
 		return attention.RestartReadiness(ctx)
 	})
-	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps(), binaryHandoverCapabilities())
+	p.registerUpdateReadinessRoutes(mux, attention, nil, binaryUpdateStamps(), binaryHandoverCapabilities())
 }
 
 func (p *pairingControl) registerUpdateReadinessRoutes(
-	mux *http.ServeMux, attention *signet.Service, running updateStamps, handover runningHandoverCapabilities,
+	mux *http.ServeMux, attention *signet.Service, runningWork *engine.RunningWork,
+	running updateStamps, handover runningHandoverCapabilities,
 ) {
 	p.handle(mux, updateDrainReadinessRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
 		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
@@ -229,7 +230,7 @@ func (p *pairingControl) registerUpdateReadinessRoutes(
 		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, domain.KeepCordonedNone)
+		return drainStatusInDaemon(ctx, attention, domain.KeepCordonedNone, false)
 	})
 	p.handle(mux, updateDrainStatusV2Route, func(ctx context.Context, body json.RawMessage) (any, error) {
 		target, err := decodeControlPayload[updateStamps](body)
@@ -240,14 +241,25 @@ func (p *pairingControl) registerUpdateReadinessRoutes(
 		if running.collectableBy(target) {
 			keep = domain.KeepCordonedAllHosts
 		}
-		return drainStatusInDaemon(ctx, attention, keep)
+		return drainStatusInDaemon(ctx, attention, keep, false)
 	})
 	p.handle(mux, updateDrainStatusV3Route, func(ctx context.Context, body json.RawMessage) (any, error) {
 		target, err := decodeControlPayloadAllowingUnknownFields[updateHandoverRequest](body)
 		if err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, handover.keepCordonedFor(target))
+		keepReviews := handover.keepReviewsFor(target)
+		if keepReviews {
+			runningWork.SetKeepReviews(true)
+		}
+		status, err := drainStatusInDaemon(ctx, attention, handover.keepCordonedFor(target), keepReviews)
+		if err != nil {
+			return nil, err
+		}
+		if status.Drain == nil || !keepReviews {
+			runningWork.SetKeepReviews(false)
+		}
+		return status, nil
 	})
 }
 
@@ -374,9 +386,9 @@ func (p *pairingControl) registerControlRoutes(
 		if err != nil {
 			return nil, err
 		}
-		return updateDrainInDaemon(ctx, updateDrain, cancelRootImplementations, attention, cfg.Action)
+		return updateDrainInDaemon(ctx, updateDrain, cancelRootImplementations, attention, running, cfg.Action)
 	})
-	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps(), binaryHandoverCapabilities())
+	p.registerUpdateReadinessRoutes(mux, attention, running, binaryUpdateStamps(), binaryHandoverCapabilities())
 	p.handle(mux, "/tasks/reattempt", func(ctx context.Context, body json.RawMessage) (any, error) {
 		cfg, err := decodeControlPayload[reattemptCommandConfig](body)
 		if err != nil {

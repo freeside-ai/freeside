@@ -594,7 +594,7 @@ func TestRestartReadinessCountsASignInInProgress(t *testing.T) {
 		return err
 	})
 	if err := s.Read(t.Context(), func(tx *ReadTx) error {
-		report, err := tx.RestartReadinessReport(t.Context(), at.Add(time.Minute), nil, domain.KeepCordonedNone)
+		report, err := tx.RestartReadinessReport(t.Context(), at.Add(time.Minute), nil, domain.KeepCordonedNone, false)
 		want := InvocationBlocker(domain.RestartBlockerCredentialLease, "re-sign-in")
 		if err == nil && (report.Readiness.Ready || len(report.Details) != 1 || report.Details[0] != want) {
 			t.Errorf("readiness during a sign-in = %+v, want blocked by %+v", report, want)

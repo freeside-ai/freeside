@@ -91,3 +91,46 @@ func TestReentryCycleStopsOnAHeadThatDoesNotDescendFromTheReviewedBase(t *testin
 			stop.Status, stop.PRHeadSHA, stop.Reason)
 	}
 }
+
+func TestReentryCycleReachesReviewCollectionUnderDrainInterrupt(t *testing.T) {
+	t.Parallel()
+	f := seedEarlyExternalDisposition(t)
+	ctx := t.Context()
+	var predecessor domain.ReadyItemPRBinding
+	var run domain.Run
+	if err := f.st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if predecessor, err = tx.ReentryPredecessorBinding(ctx, *f.task.Successor); err != nil {
+			return err
+		}
+		run, err = tx.GetRun(ctx, f.task.RunID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := earlyDispositionAt.Add(3 * time.Hour)
+	attention := signet.NewService(f.st, signet.WithClock(func() time.Time { return now }))
+	running := NewRunningWork()
+	running.Interrupt()
+	var fetchedHeads []string
+	lane := &productionPublicationWorkflow{
+		store: f.st, attention: attention, signet: attention, running: running,
+		now: func() time.Time { return now }, workDir: t.TempDir(),
+		transport: undescendedHeadTransport{fetchedHeads: &fetchedHeads},
+	}
+	binding := productionBinding{
+		run:     run,
+		reentry: &reentryCycle{predecessor: predecessor, branch: "feature/early"},
+	}
+	binding.admission.Base = domain.BaseRevision{
+		Repo: predecessor.Repo, RepositoryID: predecessor.RepositoryID,
+		BaseRef: predecessor.BaseRef, BaseSHA: earlyDispositionBase,
+	}
+
+	if _, err := lane.reconcileReentryTask(ctx, f.task, binding); err != nil {
+		t.Fatalf("reconcile re-entry under drain interrupt: %v", err)
+	}
+	if len(fetchedHeads) != 1 || fetchedHeads[0] != earlyDispositionHead {
+		t.Fatalf("fetched heads under drain interrupt = %v, want re-entry to advance toward review collection", fetchedHeads)
+	}
+}

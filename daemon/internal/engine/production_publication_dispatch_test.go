@@ -638,3 +638,81 @@ func TestBlockedMilestoneInvocationIDGivesEachReevaluationItsOwnMilestone(t *tes
 		t.Fatalf("blocked milestone invocations = %v, want one per reevaluation and the publication's own", ids)
 	}
 }
+
+func TestALaneStopsBetweenStepsOnDrainInterruptWithoutCancelingInFlightCall(t *testing.T) {
+	t.Parallel()
+	w := newDispatchLane(t)
+	inStep := make(chan struct{})
+	releaseStep := make(chan struct{})
+	var (
+		mu       sync.Mutex
+		advanced []string
+		stepErr  error
+	)
+	started := w.startRuns(t.Context(), dispatchParts("a/1", "a/2"), nil, time.Now(),
+		func(ctx context.Context, p pendingPublicationTask) (productionPublicationResult, error) {
+			mu.Lock()
+			advanced = append(advanced, p.entry.IdempotencyKey)
+			mu.Unlock()
+			if p.entry.IdempotencyKey == "a/1" {
+				close(inStep)
+				<-releaseStep
+				stepErr = ctx.Err()
+			}
+			return productionPublicationResult{}, nil
+		})
+	if len(started) != 1 {
+		t.Fatalf("started %d goroutines, want 1", len(started))
+	}
+	<-inStep
+	w.running.Interrupt()
+	if got := publicationCount(w); got != 1 {
+		t.Fatalf("publication count while in-flight step finishes = %d, want 1", got)
+	}
+	close(releaseStep)
+	<-started[0]
+
+	if stepErr != nil {
+		t.Fatalf("in-flight step context error = %v, want nil (never cancel in-flight GitHub call)", stepErr)
+	}
+	if !slices.Equal(advanced, []string{"a/1"}) {
+		t.Fatalf("advanced %v after drain interrupt, want only a/1 before stopping", advanced)
+	}
+	if got := publicationCount(w); got != 0 {
+		t.Fatalf("publication count after stopping between steps = %d, want 0", got)
+	}
+
+	w.running.ClearInterrupt()
+	resumed := w.startRuns(t.Context(), dispatchParts("a/2"), nil, time.Now(),
+		func(_ context.Context, p pendingPublicationTask) (productionPublicationResult, error) {
+			mu.Lock()
+			advanced = append(advanced, p.entry.IdempotencyKey)
+			mu.Unlock()
+			return productionPublicationResult{completed: 1}, nil
+		})
+	for _, done := range resumed {
+		<-done
+	}
+	if !slices.Equal(advanced, []string{"a/1", "a/2"}) {
+		t.Fatalf("advanced after resume = %v, want [a/1 a/2] with each step executed once", advanced)
+	}
+}
+
+func TestPassSkipsStartingRunsWhenInterruptArrivesAfterCapturedEpoch(t *testing.T) {
+	t.Parallel()
+	w := newDispatchLane(t)
+	startEpoch := w.running.InterruptEpoch()
+	w.running.Interrupt()
+	var advanced []string
+	started := w.startRunsAtEpoch(t.Context(), dispatchParts("a/1"), nil, time.Now(), startEpoch,
+		func(_ context.Context, p pendingPublicationTask) (productionPublicationResult, error) {
+			advanced = append(advanced, p.entry.IdempotencyKey)
+			return productionPublicationResult{}, nil
+		})
+	for _, done := range started {
+		<-done
+	}
+	if len(advanced) != 0 {
+		t.Fatalf("advanced %v after interrupt bumped epoch, want none", advanced)
+	}
+}
