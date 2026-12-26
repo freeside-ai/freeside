@@ -2,11 +2,11 @@
 # test-check-recipe-selectors.sh — fixtures for the recipe selector check.
 #
 # Writes a synthetic recipe and pull-request workflow per case, with no git
-# and no network, runs scripts/check-recipe-selectors.py against them, and
-# asserts the PR workflow runs the check on every pull request. It also runs
-# the real select step from pull-request.yml against stubbed file lists to
-# check README exclusions, per-workflow scoping, and scripts_mac_installer
-# wiring. Exit code: 0 when every assertion passes, 1 otherwise.
+# and no network, and runs scripts/check-recipe-selectors.py against them. It
+# also runs the real select step from pull-request.yml against stubbed file
+# lists to check README exclusions, per-workflow scoping, and
+# scripts_mac_installer wiring. Exit code: 0 when every assertion passes, 1
+# otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -296,37 +296,6 @@ run_check
 assert_rc 2
 assert_contains 'recipe.json'
 
-begin_case "the PR workflow runs the check unconditionally and requires it"
-set +e
-OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
-import re
-import sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-workflow = (root / '.github/workflows/recipe-selectors.yml').read_text()
-assert '  workflow_call:' in workflow
-assert '  contents: read' in workflow
-assert 'group: recipe-selectors-${{' in workflow
-assert '        run: bash scripts/check.sh scripts recipe-selectors\n' in workflow
-assert not re.search(r'^\s+if:', workflow, re.M)
-caller = (root / '.github/workflows/pull-request.yml').read_text()
-jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
-job_lines = [line.strip() for line in jobs['recipe-selectors'].splitlines()
-             if line.strip() and not line.lstrip().startswith('#')]
-assert job_lines == ['uses: ./.github/workflows/recipe-selectors.yml'], job_lines
-assert '      - recipe-selectors\n' in jobs['required']
-assert '    if: always()\n' in jobs['required']
-assert '"recipe-selectors"' in jobs['required'].split('keys ==')[1].split(']')[0]
-assert '.["recipe-selectors"].result == "success"' in jobs['required']
-print('PASS: recipe-selectors workflow is unconditional and required')
-PY
-)
-RC=$?
-set -e
-assert_rc 0
-assert_contains 'PASS: recipe-selectors workflow is unconditional and required'
-
 begin_case "the real select step skips component README files and nothing else"
 set +e
 OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
@@ -422,7 +391,6 @@ cases = [
     (['.github/workflows/vocabulary-ci.yml'], None, {'vocabulary', 'scripts'}, False, False),
     (['.github/workflows/scripts-ci.yml'], None, {'scripts'}, True, False),
     (['.github/workflows/pull-request.yml'], None, all_components, True, False),
-    (['.github/workflows/tier-a-paths.yml'], None, {'scripts'}, False, False),
     (['.github/workflows/daemon-vuln.yml'], None, {'scripts'}, False, False),
     (['.github/workflows/new-check.yml'], None, {'scripts'}, False, False),
     (['scripts/check.sh'], None, all_components, False, False),

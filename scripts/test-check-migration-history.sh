@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hermetic migration-history and PR-workflow fixtures, with no network access.
+# Hermetic migration-history fixtures, with no network access.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -286,18 +286,6 @@ run_check "$TMP/shallow" "$BASE_SHA" "$HEAD_SHA"
 assert_rc 2
 assert_contains 'no merge base'
 
-# Execute the real workflow step from a shallow checkout, using only a local
-# origin. This proves the fetch supplies ancestry and the step uses both SHAs.
-mkdir "$TMP/shallow/scripts"
-cp "$CHECK" "$TMP/shallow/scripts/"
-sed -n '/        run: |/,$p' "$SCRIPT_DIR/../.github/workflows/migration-history.yml" \
-  | sed '1d; s/^          //' >"$TMP/workflow-step.sh"
-RC=0
-OUT=$(cd "$TMP/shallow" && BASE_SHA=$BASE_SHA HEAD_SHA=$HEAD_SHA \
-  bash "$TMP/workflow-step.sh" 2>&1) || RC=$?
-assert_rc 0
-assert_contains PASS:
-
 new_repo git-diff-failure
 mkdir "$TMP/bin"
 REAL_GIT=$(command -v git)
@@ -315,30 +303,6 @@ chmod +x "$TMP/bin/git"
 PATH="$TMP/bin:$PATH" run_check "$REPO" "$BASE" HEAD
 assert_rc 2
 assert_contains 'cannot compare'
-
-python3 - "$SCRIPT_DIR/.." <<'PY'
-import re
-import sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-workflow = (root / '.github/workflows/migration-history.yml').read_text()
-assert '  workflow_call:' in workflow
-assert '  contents: read' in workflow
-assert 'group: migration-history-${{' in workflow
-assert 'BASE_SHA: ${{ github.event.pull_request.base.sha }}' in workflow
-assert 'HEAD_SHA: ${{ github.event.pull_request.head.sha }}' in workflow
-assert 'bash scripts/check-migration-history.sh "$BASE_SHA" "$HEAD_SHA"' in workflow
-assert not re.search(r'^\s+if:', workflow, re.M)
-caller = (root / '.github/workflows/pull-request.yml').read_text()
-jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
-job_lines = [line.strip() for line in jobs['migration-history'].splitlines()
-             if line.strip() and not line.lstrip().startswith('#')]
-assert job_lines == ['uses: ./.github/workflows/migration-history.yml']
-assert '      - migration-history\n' in jobs['required']
-assert '    if: always()\n' in jobs['required']
-print('PASS: migration-history workflow is unconditional and required')
-PY
 
 echo "migration-history fixtures: $pass assertions passed, $fail failed"
 [ "$fail" -eq 0 ]

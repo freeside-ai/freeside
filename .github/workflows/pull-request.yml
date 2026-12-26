@@ -201,26 +201,20 @@ jobs:
     if: needs.select.outputs.vocabulary == 'true'
     uses: ./.github/workflows/vocabulary-ci.yml
 
-  commit-messages:
-    uses: ./.github/workflows/commit-messages.yml
-
-  migration-history:
-    uses: ./.github/workflows/migration-history.yml
-
-  blame-ignore-revs:
-    uses: ./.github/workflows/blame-ignore-revs.yml
-
-  tier-a-paths:
-    uses: ./.github/workflows/tier-a-paths.yml
-
-  credential-literals:
-    uses: ./.github/workflows/credential-literals.yml
-
-  recipe-selectors:
-    uses: ./.github/workflows/recipe-selectors.yml
-
-  test-guards:
-    uses: ./.github/workflows/test-guards.yml
+  repo-guards:
+    name: repo-guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache: false
+      - name: Run the checks every pull request gets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/run-repo-guards.sh "$BASE_SHA" "$HEAD_SHA"
 
   # The job name is the context branch protection requires; keep it exact.
   required:
@@ -235,13 +229,7 @@ jobs:
       - scripts
       - convergence
       - vocabulary
-      - commit-messages
-      - migration-history
-      - blame-ignore-revs
-      - tier-a-paths
-      - credential-literals
-      - recipe-selectors
-      - test-guards
+      - repo-guards
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected job to succeed
@@ -252,16 +240,8 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           # Only an explicitly unselected component may skip. A selected
           # reusable workflow must propagate every failed or skipped child.
-          jq -e 'keys == (["select", "commit-messages", "migration-history", "blame-ignore-revs",
-                          "tier-a-paths", "credential-literals", "recipe-selectors", "test-guards",
-                          "daemon", "app", "api", "docs", "scripts", "convergence", "vocabulary"] | sort)
-            and .select.result == "success" and .["commit-messages"].result == "success"
-            and .["migration-history"].result == "success"
-            and .["blame-ignore-revs"].result == "success"
-            and .["tier-a-paths"].result == "success"
-            and .["credential-literals"].result == "success"
-            and .["recipe-selectors"].result == "success"
-            and .["test-guards"].result == "success"
+          jq -e 'keys == (["select", "repo-guards", "daemon", "app", "api", "docs", "scripts", "convergence", "vocabulary"] | sort)
+            and .select.result == "success" and .["repo-guards"].result == "success"
             and (. as $needs | all(["daemon", "app", "api", "docs", "scripts", "convergence", "vocabulary"][];
               . as $component | if $needs.select.outputs[$component] == "true"
               then $needs[$component].result == "success"

@@ -3,8 +3,9 @@
 #
 # Runs scripts/run-repo-guards.sh in shallow clones of synthetic
 # repositories whose check scripts are stand-ins, with no network, then
-# once with the real history checks. Exit code: 0 when every assertion
-# passes, 1 otherwise.
+# once with the real history checks. It also asserts that pull-request.yml
+# runs the checks on every pull request and that `required` waits for them.
+# Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -211,6 +212,32 @@ for arguments in '' "$BASE_SHA" "$BASE_SHA $HEAD_SHA extra"; do
   assert_rc 2
   assert_contains output "$OUT" 'usage:'
 done
+
+begin_case 'every pull request runs the checks and required waits for them'
+RC=0
+OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
+import re
+import sys
+from pathlib import Path
+
+caller = (Path(sys.argv[1]) / '.github/workflows/pull-request.yml').read_text()
+jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
+job = jobs['repo-guards']
+assert not re.search(r'^[\s-]*(if|needs|continue-on-error):', job, re.M), job
+assert '    runs-on: ubuntu-latest\n' in job
+assert re.findall(r'uses: (\S+)', job) == ['actions/checkout@v4', 'actions/setup-go@v5'], job
+assert '          go-version-file: daemon/go.mod\n          cache: false\n' in job
+assert '          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n' in job
+assert '          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n' in job
+assert '        run: bash scripts/run-repo-guards.sh "$BASE_SHA" "$HEAD_SHA"\n' in job
+required = jobs['required']
+assert '    if: always()\n' in required
+assert '      - repo-guards\n' in required
+assert '"repo-guards"' in required.split('keys ==')[1].split(']')[0]
+assert '.["repo-guards"].result == "success"' in required
+PY
+) || RC=$?
+assert_rc 0
 
 echo
 echo "passed $pass assertion(s), failed $fail"
