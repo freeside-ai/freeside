@@ -1627,6 +1627,17 @@ assert_rc 0
 [[ $(cut -f1 "$TMP/partition-usage.record") == $'build ./...\nbuild -o /dev/null ./cmd/freeside-export\nbuild -o /dev/null ./cmd/freeside-commit-plan' ]] ||
   report_failure "a step without test checked the count: $(cut -f1 "$TMP/partition-usage.record")"
 
+begin_case "DAEMON_BUILD_NATIVE_ONLY limits daemon build to this host's build"
+for value in 1 ''; do
+  rm -f "$TMP/native-only.record"
+  RUN=$TMP/native-only PATH=$partition_path DAEMON_BUILD_NATIVE_ONLY=$value run_check daemon build
+  assert_rc 0
+  want='build ./...'
+  [[ -n $value ]] || want+=$'\nbuild -o /dev/null ./cmd/freeside-export\nbuild -o /dev/null ./cmd/freeside-commit-plan'
+  [[ $(cut -f1 "$TMP/native-only.record") == "$want" ]] ||
+    report_failure "with '$value' go received $(cut -f1 "$TMP/native-only.record")"
+done
+
 begin_case "a partition count of 1 runs go test ./... whole without discovery"
 run_partitioned partition-whole DAEMON_TEST_INTEGRATION_PARTITIONS=001
 assert_rc 0

@@ -16,7 +16,9 @@ Linux build, vet, and exporter cross-compilation run in one job, and lint
 runs beside it in its own job, which reads that job's build cache and never
 writes it. On macOS the layout follows the event, because the org's plan
 runs at most five macOS jobs at once across every workflow (#2248): a pull
-request builds the daemon and runs only the darwin shard (#2274), and a push
+request builds the daemon for its own host and runs only the darwin shard
+(#2274), leaving the `linux/arm64` cross-compiles to the Linux build job
+(`DAEMON_BUILD_NATIVE_ONLY`, `scripts/check.sh`), and a push
 to main runs the full rest shard, the `freesided`, `store`, `engine`, and
 `publish` shards, and then the three integration shards, in sequence in one job. Both platform gate names remain
 stable. A gate requires this event's children to succeed and the other

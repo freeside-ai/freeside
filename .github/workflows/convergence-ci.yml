@@ -206,6 +206,8 @@ jobs:
       - name: Build daemon (scripts/check.sh)
         id: daemon-build
         if: inputs.daemon_darwin
+        env:
+          DAEMON_BUILD_NATIVE_ONLY: '1'
         run: bash scripts/check.sh daemon build
       - name: Restore the Swift build
         id: swift-build

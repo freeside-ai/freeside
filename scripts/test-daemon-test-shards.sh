@@ -937,6 +937,24 @@ exec {shlex.quote(sys.executable)} "$@"
         self.assertEqual([set(builds) for builds in fallback], [{'./cmd/freeside-signet-dev'}, {'./cmd/freesided'}])
         self.assertEqual(writer, fallback[0] | fallback[1])
 
+    def test_only_macos_pull_request_jobs_skip_the_linux_cross_compiles(self):
+        def native_only(jobs):
+            return {(file, name): bool(render((step.get('env') or {}).get('DAEMON_BUILD_NATIVE_ONLY'), context))
+                    for file, name, job, context in jobs
+                    for step in steps_running(job, 'scripts/check.sh daemon build') if runs(step.get('if'), context)}
+        linux = {('daemon-ci.yml', 'linux-build'): False}
+        for labels in ((), ('approved',)):
+            with self.subTest(labels=labels):
+                self.assertEqual(native_only(pull_request_jobs(['daemon/main.go'], labels=labels)),
+                                 linux | {('convergence-ci.yml', 'convergence'): True})
+                self.assertEqual(native_only(pull_request_jobs(['daemon/main.go', 'app/Package.swift'],
+                                                               labels=labels)),
+                                 linux | {('daemon-ci.yml', 'macos-tests'): True})
+        self.assertEqual(native_only(push_jobs('daemon-ci.yml')), linux | {('daemon-ci.yml', 'macos-main'): False})
+        for file, workflow in WORKFLOWS.items():
+            self.assertNotIn('DAEMON_BUILD_NATIVE_ONLY', json.dumps([workflow.get('env'), *(
+                job.get('env') for job in workflow['jobs'].values())]), file)
+
     def test_failed_swift_format_gate_fails_the_app_pull_request(self):
         _, _, job, contexts = self.convergence_job(['app/Package.swift'])
         context = contexts[0]
