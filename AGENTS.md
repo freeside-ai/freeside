@@ -347,8 +347,11 @@ While iterating on a `scripts/` change, run only the affected regression
 suites with `bash scripts/check.sh scripts suites -- <suite>...`. Before
 pushing a narrow `scripts/` change, run
 `bash scripts/check.sh scripts -- <suite>...` so all fast checks and the
-affected suites pass locally; CI (`scripts-ci.yml`) still runs every suite
-across its six shards on every pull request. Run the full
+affected suites pass locally. On a pull request, CI (`scripts-ci.yml`) runs
+only the mapped suites when a `select_suites` entry in `pull-request.yml`
+covers every changed `scripts` path, and every suite otherwise. A push to
+`main` that triggers `scripts-ci.yml` runs every suite; one that changes only
+other workflow files doesn't trigger it. Run the full
 `bash scripts/check.sh scripts` locally when changing `scripts/check.sh` or
 shared helpers that span suites.
 
@@ -1114,9 +1117,10 @@ and lint and formatting are clean.
 - `bash scripts/check.sh <component>` passes for every component in scope;
   for a narrow `scripts/` change,
   `bash scripts/check.sh scripts -- <suite>...` (all fast checks plus the
-  affected regression suites) satisfies the local bar while CI runs every
-  suite, and full `bash scripts/check.sh scripts` remains required when
-  changing `scripts/check.sh` or shared helpers that span suites
+  affected regression suites) satisfies the local bar while CI runs the
+  mapped suites, or every suite when a changed `scripts` path is unmapped,
+  and full `bash scripts/check.sh scripts` remains required when changing
+  `scripts/check.sh` or shared helpers that span suites
 - Decision note written or updated when the work hits a Decision notes
   trigger or the mandatory-note list; most work needs none
 

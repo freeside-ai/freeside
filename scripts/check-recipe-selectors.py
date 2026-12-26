@@ -8,8 +8,14 @@ that make it run). Each command's paths copy the select_component call in
 would check is a change verification checks. This script fails when the two
 disagree.
 
-Usage: check-recipe-selectors.py [--recipe <file>] [--workflow <file>]
-Defaults are the repository's own files, read from the working directory.
+The same workflow maps some scripts paths to the suites that cover them, one
+select_suites call per entry, and a pull request that changes only mapped
+paths runs only those suites. This script also fails when that map no longer
+matches the tree.
+
+Usage: check-recipe-selectors.py [--recipe <file>] [--workflow <file>] [--root <dir>]
+Defaults are the repository's own files, read from the working directory;
+--root is the tree the suite map is checked against.
 
 Rules:
 - A command maps to a selector by its `scripts/check.sh <component> [step...]`
@@ -35,6 +41,21 @@ Rules:
   daemon matches keys ignoring case, so a "Paths" this script didn't read
   would still skip its command.
 
+Suite map rules:
+- Every suite an entry lists is a scripts/test-*.sh file. Every path, an
+  exclusion's included, exists (a directory when it ends in /, else a file)
+  and falls inside the scripts selector. An exclusion names one file, of any
+  basename.
+- A suite that names an entry's path is in that entry. A file counts as named
+  by its basename, a directory by its path without the trailing slash, each
+  matched as a whole word. A suite naming itself doesn't count. This can't see
+  a path a suite builds from parts, which only a full run catches.
+- No other file under scripts/, app/scripts/, or .githooks/ names a mapped
+  script, because a change to the script could then break something its suites
+  don't cover. Mapped suites are exempt, because check.sh lists suite names in
+  its timing table. Directories are too, so this can't see a suite that reads
+  a mapped directory only by running another script.
+
 Exit codes: 0 when they agree, 1 on a disagreement, 2 on a usage error or a
 file it can't read.
 """
@@ -44,6 +65,7 @@ import json
 import re
 import shlex
 import sys
+from pathlib import Path
 
 COMPONENT_SELECTORS = {
     "daemon": "daemon",
@@ -60,23 +82,37 @@ EXCLUDABLE_BASENAME = "README.md"
 GLOB_CHARACTERS = set("*?[]{}")
 RECIPE_KEYS = {"commands", "capture", "run_all_on"}
 COMMAND_KEYS = {"argv", "room", "history", "paths"}
+SUITE_GLOB = "scripts/test-*.sh"
+SCRIPT_DIRECTORIES = ("scripts", "app/scripts", ".githooks")
+
+
+def shell_calls(workflow_text, function):
+    joined_continuations = re.sub(r"\\\n", " ", workflow_text)
+    return [
+        shlex.split(line, comments=True)[1:]
+        for line in joined_continuations.splitlines()
+        if line.lstrip().startswith(function + " ")
+    ]
 
 
 def selectors(workflow_text):
     """Return {name: [entries]} from the select_component calls."""
-    # Join backslash continuations so each call is one line.
-    text = re.sub(r"\\\n", " ", workflow_text)
     found = {}
-    for line in text.splitlines():
-        # Split only the calls: other shell lines need not be shlex-safe.
-        if not line.lstrip().startswith("select_component "):
-            continue
-        words = shlex.split(line, comments=True)
-        if len(words) >= 2:
-            if words[1] in found:
-                raise ValueError(f"selector {words[1]} is defined twice")
-            found[words[1]] = words[2:]
+    for words in shell_calls(workflow_text, "select_component"):
+        if words:
+            if words[0] in found:
+                raise ValueError(f"selector {words[0]} is defined twice")
+            found[words[0]] = words[1:]
     return found
+
+
+def suite_map(workflow_text):
+    entries = []
+    for words in shell_calls(workflow_text, "select_suites"):
+        if len(words) < 2 or not words[0].split():
+            raise ValueError(f"select_suites {words} lacks suites or paths")
+        entries.append((words[0].split(), words[1:]))
+    return entries
 
 
 def selector_for(argv):
@@ -146,6 +182,60 @@ def workflow_entry_problems(found):
     return problems
 
 
+def selects(entries, path):
+    return f"{EXCLUSION_PREFIX}{path}" not in entries and any(
+        path.startswith(entry) if entry.endswith("/") else path == entry for entry in entries if not is_exclusion(entry)
+    )
+
+
+def names(text, path):
+    word = path.rstrip("/") if path.endswith("/") else path.rsplit("/", 1)[-1]
+    return re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text) is not None
+
+
+def read_script_tree(root):
+    return {
+        file.relative_to(root).as_posix(): file.read_text(encoding="utf-8", errors="replace")
+        for directory in SCRIPT_DIRECTORIES
+        for file in sorted((root / directory).rglob("*"))
+        if file.is_file() and "__pycache__" not in file.parts
+    }
+
+
+def suite_map_problems(entries, scripts_selector, root):
+    if not entries:
+        return []
+    problems = []
+    texts = read_script_tree(root)
+    suites = {file.relative_to(root).as_posix() for file in root.glob(SUITE_GLOB)}
+    for listed, patterns in entries:
+        label = f"select_suites entry for {patterns[0]}"
+        covered = {f"scripts/{name}" for name in listed}
+        for suite in sorted(covered - suites):
+            problems.append(f"{label} lists {suite}, which is not a suite; remove or rename it in the entry")
+        for pattern in patterns:
+            path = pattern.removeprefix(EXCLUSION_PREFIX)
+            wants_directory = pattern.endswith("/") and not is_exclusion(pattern)
+            exists = (root / path).is_dir() if wants_directory else (root / path).is_file()
+            if not exists:
+                kind = "directory" if wants_directory else "file"
+                problems.append(f"{label} names {pattern}, which is not an existing {kind}; remove or rename it")
+            if not selects(scripts_selector, path):
+                problems.append(f"{label} names {pattern}, which the scripts selector does not select; remove it")
+        for path in patterns:
+            if is_exclusion(path):
+                continue
+            for suite in sorted(suites - covered - {path}):
+                if names(texts[suite], path):
+                    problems.append(f"{label} lacks {suite}, which names {path}; add the suite to the entry")
+            if path.endswith("/") or path in suites:
+                continue
+            for file in sorted(set(texts) - suites - {path}):
+                if names(texts[file], path):
+                    problems.append(f"{label} maps {path}, which {file} names; remove the entry so CI runs every suite")
+    return problems
+
+
 def command_argv(command):
     return command if isinstance(command, list) else command.get("argv", [])
 
@@ -185,12 +275,15 @@ def main(argv):
     parser = argparse.ArgumentParser(description="Check the recipe's path rules against CI's selectors.")
     parser.add_argument("--recipe", default=".freeside/verify.json")
     parser.add_argument("--workflow", default=".github/workflows/pull-request.yml")
+    parser.add_argument("--root", default=".", type=Path)
     args = parser.parse_args(argv)
     try:
         with open(args.recipe, encoding="utf-8") as f:
             recipe = json.load(f)
         with open(args.workflow, encoding="utf-8") as f:
-            found = selectors(f.read())
+            workflow_text = f.read()
+        found = selectors(workflow_text)
+        suite_entries = suite_map(workflow_text)
     except (OSError, ValueError) as err:
         print(f"check-recipe-selectors: {err}", file=sys.stderr)
         return 2
@@ -198,11 +291,18 @@ def main(argv):
         print("check-recipe-selectors: no recipe object or no select_component calls", file=sys.stderr)
         return 2
     problems = disagreements(recipe, found)
+    try:
+        problems.extend(suite_map_problems(suite_entries, found.get("scripts", []), args.root))
+    except OSError as err:
+        print(f"check-recipe-selectors: {err}", file=sys.stderr)
+        return 2
     for problem in problems:
         print(f"check-recipe-selectors: {problem}", file=sys.stderr)
     if problems:
         return 1
     print(f"recipe paths agree with {len(found)} CI selectors")
+    if suite_entries:
+        print(f"{len(suite_entries)} suite map entries match the tree")
     return 0
 
 
