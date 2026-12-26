@@ -18,9 +18,18 @@ writes it. On macOS the layout follows the event, because the org's plan
 runs at most five macOS jobs at once across every workflow (#2248): a pull
 request builds the daemon for its own host and runs only the darwin shard
 (#2274), leaving the `linux/arm64` cross-compiles to the Linux build job
-(`DAEMON_BUILD_NATIVE_ONLY`, `scripts/check.sh`), and a push
-to main runs the full rest shard, the `freesided`, `store`, `engine`, and
-`publish` shards, and then the three integration shards, in sequence in one job. Both platform gate names remain
+(`DAEMON_BUILD_NATIVE_ONLY`, `scripts/check.sh`), and a push to main runs the
+full rest shard, the `freesided`, `store`, `engine`, and `publish` shards, and
+then the three integration shards, in sequence in one job. On a pull request
+that changes the daemon and not the app, the `convergence` job
+(`.github/workflows/convergence-ci.yml`) runs that build and shard, so the
+pull request takes one macOS slot. `Start the daemon checks` runs both in a
+background process, and `Collect the daemon checks`, after the ephemeral
+client suite, waits for its result, prints its log, and fails the job when
+the build or a test failed or no result came (#5053). The step's `OVERLAP`
+variable decides whether they run beside the Swift steps: it is set on
+`fleet-mini`, and empty on `xcode-27`, where the start step runs them to the
+end and streams their log. Both platform gate names remain
 stable. A gate requires this event's children to succeed and the other
 event's macOS job to be skipped, then verifies the test evidence against the
 shard set declared for the event (`verify --shards darwin` on a PR; on a

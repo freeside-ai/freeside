@@ -1002,6 +1002,64 @@ for name in sys.argv[1:]:
                                  'seq() { echo 1; }\n')
             self.assertNotEqual(result.returncode, 0)
 
+    def test_background_daemon_checks_decide_the_daemon_only_pull_request(self):
+        _, _, job, contexts = self.convergence_job(['daemon/main.go'])
+        start = step_running(job, 'scripts/check.sh daemon test')
+        self.assertIs(start, step_running(job, 'scripts/check.sh daemon build'))
+        outcome = f'steps.{start["id"]}.outcome'
+        collect, = (step for step in job['steps'] if outcome in str(step.get('if')))
+        bundle, = cache_steps(job, 'app/.build')
+        upload, = (step for step in job['steps'] if (step.get('with') or {}).get('path') == 'evidence/')
+        order = [start, bundle, *(step_running(job, command) for command in
+                                  ('scripts/check.sh convergence', 'scripts/check.sh app ephemeral')),
+                 collect, step_running(job, 'daemon-test-shards.py verify'), upload]
+        positions = [job['steps'].index(step) for step in order]
+        self.assertEqual(positions, sorted(positions))
+        for each, state in itertools.product(contexts, ('success', 'failure')):
+            self.assertTrue(runs(collect.get('if'), each | {outcome: 'success'}, state), state)
+            self.assertTrue(runs(upload.get('if'), each, state), state)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / 'scripts').mkdir()
+            stand_in(directory / 'scripts', 'check.sh', '''
+echo "ran $*"
+until [ -e "$RELEASE" ]; do /bin/sleep 0.02; done
+case $2 in
+  build) exit "$BUILD_STATUS" ;;
+  test) [ "$TEST_STATUS" != dies ] || kill -9 "$PPID"; exit "$TEST_STATUS" ;;
+esac
+''')
+            cases = (('passes', '0', '0', 0), ('failed-build', '7', '0', 1), ('failed-test', '0', '7', 1),
+                     ('never-reports', '0', 'dies', 1))
+            for each, (label, build, test, expected) in itertools.product(contexts, cases):
+                overlaps = each['runner.environment'] == 'self-hosted'
+                with self.subTest(checks=label, overlaps=overlaps):
+                    scratch = directory / f'{label}-{overlaps}'
+                    scratch.mkdir()
+                    release = scratch / 'release'
+                    given = clean_environment() | {'RUNNER_TEMP': str(scratch), 'RELEASE': str(release),
+                                                   'BUILD_STATUS': build, 'TEST_STATUS': test}
+                    with ThreadPoolExecutor(1) as pool:
+                        started = pool.submit(run_step, start, each, directory, given)
+                        if overlaps:
+                            result, _ = started.result(timeout=30)
+                            self.assertFalse(list(scratch.glob('*/status')))
+                        else:
+                            time.sleep(0.2)
+                            self.assertFalse(started.done())
+                        release.touch()
+                        result, _ = started.result(timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if not overlaps:
+                        self.assertIn('ran daemon build', result.stdout)
+                        self.assertEqual(len(list(scratch.glob('*/status'))), label != 'never-reports')
+                    polls = 3 if label == 'never-reports' else 600
+                    result, _ = run_step(collect, each, directory, given,
+                                         f'sleep() {{ /bin/sleep 0.05; }}\nseq() {{ echo {{1..{polls}}}; }}\n')
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    self.assertIn('ran daemon build', result.stdout)
+                    self.assertEqual('ran daemon test' in result.stdout, label != 'failed-build')
+
     def test_gocache_backdate_and_trim_removes_unused_entries_and_keeps_warm_hits(self):
         go = shutil.which('go')
         if go is None:

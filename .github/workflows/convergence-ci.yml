@@ -203,12 +203,38 @@ jobs:
         run: |
           python3 scripts/daemon-test-shards.py metadata --evidence-dir evidence
           du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-before.txt
-      - name: Build daemon (scripts/check.sh)
-        id: daemon-build
+      - name: Start the daemon checks (scripts/check.sh)
+        id: daemon-checks
         if: inputs.daemon_darwin
         env:
+          OVERLAP: ${{ runner.environment == 'self-hosted' && '1' || '' }}
           DAEMON_BUILD_NATIVE_ONLY: '1'
-        run: bash scripts/check.sh daemon build
+          DAEMON_TEST_SHARD_KIND: darwin
+          DAEMON_TEST_SHARD_INDEX: 1
+          DAEMON_TEST_SHARD_COUNT: 1
+          DAEMON_TEST_INTEGRATION_SHARDS: 3
+          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence
+        run: |
+          checks="$RUNNER_TEMP/daemon-checks"
+          mkdir -p "$checks"
+          run_checks() {
+            status=0
+            SECONDS=0
+            bash scripts/check.sh daemon build || status=1
+            echo "daemon build: ${SECONDS} s"
+            if [ "$status" -eq 0 ]; then
+              SECONDS=0
+              bash scripts/check.sh daemon test || status=1
+              echo "daemon test: ${SECONDS} s"
+            fi
+            echo "$status" >"$checks/status.tmp"
+            mv "$checks/status.tmp" "$checks/status"
+          }
+          if [ -n "$OVERLAP" ]; then
+            run_checks >"$checks/log" 2>&1 </dev/null &
+          else
+            run_checks 2>&1 </dev/null | tee "$checks/log"
+          fi
       - name: Restore the Swift build
         id: swift-build
         uses: actions/cache/restore@v4
@@ -253,16 +279,20 @@ jobs:
           EPHEMERAL_FREESIDED: ${{ steps.harness.outputs.cache-hit == 'true' && format('{0}/.convergence-harness/freesided', github.workspace) || '' }}
           EPHEMERAL_SKIP_BUILD: '1'
         run: bash scripts/check.sh app ephemeral
-      - name: Test daemon darwin 1/1 (scripts/check.sh)
-        id: daemon-darwin-test
-        if: ${{ !cancelled() && inputs.daemon_darwin && steps.daemon-build.outcome == 'success' }}
-        env:
-          DAEMON_TEST_SHARD_KIND: darwin
-          DAEMON_TEST_SHARD_INDEX: 1
-          DAEMON_TEST_SHARD_COUNT: 1
-          DAEMON_TEST_INTEGRATION_SHARDS: 3
-          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence
-        run: bash scripts/check.sh daemon test
+      - name: Collect the daemon checks
+        if: ${{ !cancelled() && steps.daemon-checks.outcome == 'success' }}
+        run: |
+          checks="$RUNNER_TEMP/daemon-checks"
+          for _ in $(seq 1200); do
+            [ -f "$checks/status" ] && break
+            sleep 1
+          done
+          cat "$checks/log"
+          if [ ! -f "$checks/status" ]; then
+            echo "daemon checks: no result after 1200 s" >&2
+            exit 1
+          fi
+          exit "$(cat "$checks/status")"
       - name: Verify daemon darwin shard coverage
         if: ${{ !cancelled() && inputs.daemon_darwin }}
         run: python3 scripts/daemon-test-shards.py verify --shards darwin evidence/execution.json
