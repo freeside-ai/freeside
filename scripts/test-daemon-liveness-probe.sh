@@ -15,20 +15,51 @@
 # The probe runs under /bin/bash, which is Bash 3.2 on macOS, as the
 # LaunchAgents run it.
 #
-# Exit code: 0 when every assertion passes, 1 otherwise.
+# The cases run in groups, up to FREESIDE_SUITE_WORKERS groups at once (default:
+# the core count, at most 4; 1 runs them one after another). A group is a
+# function whose cases may share state; no case depends on another group's. Each
+# group has its own HOME, stand-in state, and output record, and scans them for
+# secrets before it ends. Its output prints whole, in source order, followed by
+# the seconds it took, and a group that ends before it reports its counts fails
+# the suite. CASE_GROUP_SECONDS lists every group with its rough time, which
+# orders the groups, longest first.
+#
+# Exit code: 0 when every assertion passes, 1 otherwise, 2 for a malformed
+# FREESIDE_SUITE_WORKERS.
 set -euo pipefail
 
 SCRIPT=$(cd "$(dirname "$0")" && pwd)/daemon-liveness-probe.sh
 
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || cores=1
+workers=${FREESIDE_SUITE_WORKERS-$((cores < 4 ? cores : 4))}
+if [[ ! $workers =~ ^[1-9][0-9]{0,2}$ ]]; then
+  echo "FREESIDE_SUITE_WORKERS must be a whole number from 1 to 999, got '$workers'" >&2
+  exit 2
+fi
+
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+lane_pids=()
+stop_lanes() {
+  local pid tries=0
+  [[ ${#lane_pids[@]} -gt 0 ]] || return 0
+  for pid in "${lane_pids[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || :; done
+  for pid in "${lane_pids[@]}"; do
+    while kill -0 -- "-$pid" 2>/dev/null; do
+      if [[ $((tries += 1)) -gt 50 ]]; then
+        kill -KILL -- "-$pid" 2>/dev/null || :
+        break
+      fi
+      sleep 0.1
+    done
+  done
+}
+trap 'stop_lanes; rm -rf "$TMP"' EXIT
 
 pass=0
 fail=0
 
 TOPIC_URL=https://ntfy.example/SECRETTOPIC0123456789
 TOKEN=tk_SECRETTOKEN0123456789
-HOME_DIR=$TMP/home
 BIN=$TMP/bin
 mkdir -p "$BIN"
 
@@ -114,8 +145,16 @@ EOF
   chmod 755 "$1"
 }
 
-LEAKS=''
-: >"$TMP/all-output"
+use_group_root() {
+  TMP=$1
+  mkdir "$TMP"
+  HOME_DIR=$TMP/home
+  PLIST=$HOME_DIR/Library/LaunchAgents/$PROBE_LABEL.plist
+  OBSERVER_PLIST=$HOME_DIR/Library/LaunchAgents/$OBSERVER_LABEL.plist
+  uid=$(id -u)
+  LEAKS=''
+  : >"$TMP/all-output"
+}
 check_leaks() {
   local found
   [[ -d "$TMP/standin" ]] || return 0
@@ -229,6 +268,12 @@ expect() { # <description> <condition...>
 eq() { [[ "$1" == "$2" ]]; }
 has() { [[ "$1" == *"$2"* ]]; }
 
+refuse_bootstraps() {
+  echo "$1" >"$STANDIN/launchctl-fail"
+  echo "$2" >"$STANDIN/launchctl-fail-label"
+}
+
+polls_cases() {
 echo "case: three failed polls alarm once"
 reset
 poll
@@ -501,7 +546,6 @@ echo "case: install writes the plist and loads it; uninstall reverses both"
 reset poll_interval=45
 poll
 probe install
-PLIST=$HOME_DIR/Library/LaunchAgents/ai.freeside.liveness-probe.plist
 expect "install exits 0" eq "$RC" 0
 expect "the plist exists" test -f "$PLIST"
 expect "the plist names the label" has "$(cat "$PLIST")" "<string>ai.freeside.liveness-probe</string>"
@@ -512,7 +556,6 @@ expect "the installed copy matches the script" cmp -s "$SCRIPT" "$PROBE_DIR/daem
 if command -v plutil >/dev/null; then
   expect "the plist is well-formed" plutil -lint -s "$PLIST"
 fi
-uid=$(id -u)
 expect "launchctl bootstraps the plist" has "$(cat "$STANDIN/launchctl-log")" "bootstrap gui/$uid $PLIST"
 probe uninstall
 expect "uninstall exits 0" eq "$RC" 0
@@ -540,10 +583,6 @@ expect "a retried uninstall succeeds" eq "$RC" 0
 expect "and removes the plist" test ! -e "$PLIST"
 
 echo "case: install retries a bootstrap refused during teardown"
-refuse_bootstraps() {
-  echo "$1" >"$STANDIN/launchctl-fail"
-  echo "$2" >"$STANDIN/launchctl-fail-label"
-}
 reset
 refuse_bootstraps 1 "$PROBE_LABEL"
 probe install
@@ -553,7 +592,9 @@ reset
 refuse_bootstraps 3 "$PROBE_LABEL"
 probe install
 expect "three refusals fail the install" eq "$RC" 1
+}
 
+execution_cases() {
 echo "case: a daemon that answers but cannot execute alarms"
 reset
 polls 2
@@ -635,6 +676,9 @@ for case in 'starting startup 60' 'updating update 720'; do
   expect "its end sends one notice" eq "$(sent)" 2
   expect "it says the $name finished" eq "$(last_sent)" "Freeside prod $name finished"
 done
+}
+
+recovery_answers_cases() {
 echo "case: only a good answer clears an outage"
 for state in 'stopped not_checked' 'stopped available' 'unavailable available' 'starting not_checked' \
   'updating blocked' 'unknown not_checked' 'available unknown'; do
@@ -658,7 +702,9 @@ up 2026-09-30T10:00:00.123456789Z
 execution_is available available
 polls 2
 expect "each alarm recovers once" eq "$(sent)" 4
+}
 
+unusable_answers_cases() {
 echo "case: an unusable answer is unknown coverage, never health"
 PREFIX=freeside-execution-monitor-v1
 for answer in fail hang '' "$PREFIX available" "$PREFIX available available extra" \
@@ -715,7 +761,9 @@ for url in https://prod.example/health http://127.0.0.1.example/health http://lo
   expect "$url sends nothing" eq "$(sent)" 0
   expect "$url asks no local daemon" test ! -s "$STANDIN/freesided-args"
 done
+}
 
+two_jobs_cases() {
 echo "case: simultaneous alarms are delivered, retried, and kept apart"
 reset
 execution_is unavailable blocked
@@ -749,7 +797,6 @@ expect "an outage that ends before delivery sends nothing" eq "$(sent)" 0
 echo "case: install sets up two jobs that watch each other"
 reset poll_interval=60
 probe install
-OBSERVER_PLIST=$HOME_DIR/Library/LaunchAgents/$OBSERVER_LABEL.plist
 expect "install exits 0" eq "$RC" 0
 expect "install names what it watches" has "$OUT" "prod watches liveness, execution, and required review"
 expect "the observer has its own plist" test -f "$OBSERVER_PLIST"
@@ -798,7 +845,9 @@ for lost in probe observer; do
   ticks 1
   expect "a $lost that never ran alarms" eq "$(last_sent)" "Freeside prod liveness $lost not reporting"
 done
+}
 
+broken_jobs_cases() {
 echo "case: a broken job, state, heartbeat, or clock can't keep the monitor quiet"
 break_probe() {
   case $1 in
@@ -853,7 +902,9 @@ ticks 3
 advance_clock 1728000
 ticks 3
 expect "a changed clock alone sends nothing" eq "$(sent)" 0
+}
 
+stateless_jobs_cases() {
 echo "case: a fault that stops both jobs keeping state is still told, once an hour"
 break_states() {
   case $1 in
@@ -876,7 +927,9 @@ for fault in "two corrupt states" "two unwritable directories"; do
     "2 Freeside prod liveness observer cannot keep its state"$'\n'"2 Freeside prod liveness probe cannot keep its state"
   chmod 700 "$PROBE_DIR" "$OBSERVER_DIR"
 done
+}
 
+installs_cases() {
 echo "case: only a completed scheduled poll counts as a heartbeat"
 reset
 probe install
@@ -1006,9 +1059,77 @@ probe check --tier staging
 expect "an unknown tier is a usage error" eq "$RC" 2
 probe status
 expect "an unknown command is a usage error" eq "$RC" 2
+}
+
+CASE_GROUP_SECONDS='polls:7 execution:10 recovery_answers:6 unusable_answers:10 two_jobs:9 broken_jobs:8 stateless_jobs:7 installs:6'
+
+run_case_group() {
+  case $1 in
+  polls) polls_cases ;;
+  execution) execution_cases ;;
+  recovery_answers) recovery_answers_cases ;;
+  unusable_answers) unusable_answers_cases ;;
+  two_jobs) two_jobs_cases ;;
+  broken_jobs) broken_jobs_cases ;;
+  stateless_jobs) stateless_jobs_cases ;;
+  installs) installs_cases ;;
+  *) return 1 ;;
+  esac
+}
+
+run_group_lane() {
+  local group started
+  for group in $(tr ' ' '\n' <<<"$CASE_GROUP_SECONDS" | sort -t: -k2,2nr | cut -d: -f1); do
+    (set -C && : >"$RESULTS/$group.claim") 2>/dev/null || continue
+    started=$SECONDS
+    set +e
+    (
+      set -e
+      use_group_root "$TMP/group-$group"
+      run_case_group "$group"
+      check_leaks
+      printf '%s' "$LEAKS" >"$RESULTS/$group.leaks"
+      printf '%s %s\n' "$pass" "$fail" >"$RESULTS/$group.counts"
+    ) >"$RESULTS/$group.log" 2>&1
+    echo "$group took $((SECONDS - started))s" >>"$RESULTS/$group.log"
+    set -e
+  done
+}
+
+listed_groups=$(tr ' ' '\n' <<<"$CASE_GROUP_SECONDS" | cut -d: -f1 | sort)
+defined_groups=$(declare -F | sed -n 's/^declare -f \(.*\)_cases$/\1/p' | sort)
+if [[ $listed_groups != "$defined_groups" ]]; then
+  echo "CASE_GROUP_SECONDS must list each <group>_cases function once" >&2
+  exit 1
+fi
+
+RESULTS=$TMP/results
+mkdir "$RESULTS"
+set -m
+for ((lane = 0; lane < workers; lane++)); do
+  run_group_lane &
+  lane_pids+=("$!")
+done
+set +m
+wait
+lane_pids=()
+
+RC=0
+OUT=''
+LEAKS=''
+for group in $(tr ' ' '\n' <<<"$CASE_GROUP_SECONDS" | cut -d: -f1); do
+  cat "$RESULTS/$group.log"
+  if read -r group_pass group_fail <"$RESULTS/$group.counts"; then
+    pass=$((pass + group_pass))
+    fail=$((fail + group_fail))
+    LEAKS=$LEAKS$(cat "$RESULTS/$group.leaks")
+  else
+    fail=$((fail + 1))
+    echo "FAIL: the $group case group ended before it reported its counts"
+  fi
+done
 
 echo "case: no secret or diagnostic text leaves the private configs"
-check_leaks
 expect "none appeared in any case's output, curl arguments, notices, or files" eq "$LEAKS" ""
 
 echo "case: the probe is executable, as the setup guide runs it"
