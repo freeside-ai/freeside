@@ -50,7 +50,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        arm: [sequential-1, overlap-1, sequential-2, overlap-2, sequential-3, overlap-3, sequential-4, overlap-4]
+        arm: [none-1, one-1, both-1, none-2, one-2, both-2, none-3, one-3, both-3]
     runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     # The worst passing job in the 2026-11-10 to 11-17 sample took 17 minutes,
     # and run-convergence.sh bounds its own concurrent test phase at 20. This
@@ -96,7 +96,7 @@ jobs:
           echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
           echo "tree=${tree}" >>"$GITHUB_OUTPUT"
       - name: Verify pinned swift-format version
-        if: inputs.app_tests
+        if: true
         run: |
           version="$(xcrun swift-format --version)"
           if [ "${version}" != "${SWIFT_FORMAT_VERSION}" ]; then
@@ -117,7 +117,7 @@ jobs:
       # command's failure is checked explicitly.
       - name: Start the swift-format gate
         id: format-gate
-        if: inputs.app_tests
+        if: true
         run: |
           gate="$RUNNER_TEMP/swift-format-gate"
           mkdir -p "$gate"
@@ -170,20 +170,20 @@ jobs:
           key: convergence-harness-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.harness-key.outputs.tree }}
       - uses: actions/setup-go@v5
         id: go
-        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
+        if: steps.harness.outputs.cache-hit != 'true' || false
         with:
           go-version-file: daemon/go.mod
           cache: false
       - name: Resolve Go cache paths
         id: go-cache
-        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
+        if: steps.harness.outputs.cache-hit != 'true' || false
         working-directory: daemon
         run: |
           echo "build=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"
           echo "mod=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
           mkdir -p "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: Cache Go modules
-        if: runner.environment != 'self-hosted' && (steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin)
+        if: runner.environment != 'self-hosted' && (steps.harness.outputs.cache-hit != 'true' || false)
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache.outputs.mod }}
@@ -191,7 +191,7 @@ jobs:
           restore-keys: go-mod-${{ runner.os }}-
       - name: Restore Go build output
         id: go-build-cache
-        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
+        if: steps.harness.outputs.cache-hit != 'true' || false
         uses: actions/cache/restore@v4
         with:
           path: .go-build-cache
@@ -199,7 +199,7 @@ jobs:
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-
       - name: Record daemon darwin test identity and cache conditions
-        if: inputs.daemon_darwin
+        if: false
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -210,7 +210,7 @@ jobs:
           du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-before.txt
       - name: Start the daemon checks (scripts/check.sh)
         id: daemon-checks
-        if: inputs.daemon_darwin
+        if: false
         env:
           OVERLAP: ${{ startsWith(matrix.arm, 'overlap') && '1' || '' }}
           DAEMON_BUILD_NATIVE_ONLY: '1'
@@ -248,34 +248,35 @@ jobs:
           key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
           restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
       - name: Restore the SwiftPM mirror
-        if: runner.environment != 'self-hosted' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
+        if: runner.environment != 'self-hosted' && (steps.swift-build.outputs.cache-hit != 'true' || true)
         uses: actions/cache/restore@v4
         with:
           path: .swiftpm-mirror
           key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
           restore-keys: swiftpm-mirror-v1-
       - name: Link the SwiftPM mirror into SwiftPM's cache
-        if: runner.environment != 'self-hosted' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
+        if: runner.environment != 'self-hosted' && (steps.swift-build.outputs.cache-hit != 'true' || true)
         run: |
           mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
           rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
           ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
       - name: Prepare the restored Swift build
-        if: steps.swift-build.outputs.cache-matched-key != '' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
+        if: steps.swift-build.outputs.cache-matched-key != '' && (steps.swift-build.outputs.cache-hit != 'true' || true)
         run: |
           status=0
           bash scripts/swift-build-warm.sh restore app || status=$?
           if [ "$status" -eq 3 ]; then rm -rf app/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
       - name: Run the convergence pass (scripts/check.sh)
         env:
-          CONVERGENCE_ALL_TESTS: ${{ inputs.app_tests && '1' || '' }}
+          CONVERGENCE_ALL_TESTS: ${{ true && '1' || '' }}
           # Skip the Swift build only on an exact hit, and never for an app
           # PR: its --all-tests run must compile the PR's own app changes.
-          CONVERGENCE_SKIP_BUILD: ${{ steps.swift-build.outputs.cache-hit == 'true' && !inputs.app_tests && '1' || '' }}
+          CONVERGENCE_SKIP_BUILD: ${{ steps.swift-build.outputs.cache-hit == 'true' && !true && '1' || '' }}
           # Launch the restored harness only on an exact hit; otherwise
           # run-convergence.sh builds it.
           CONVERGENCE_HARNESS: ${{ steps.harness.outputs.cache-hit == 'true' && format('{0}/.convergence-harness/freeside-signet-dev', github.workspace) || '' }}
           CONVERGENCE_NO_DEBUG_INFO: '1'
+          SLICE_SUITES: ${{ startsWith(matrix.arm, 'both') && 'ReadyCardAccessibilityTests SpecApprovalReaderLayoutTests' || startsWith(matrix.arm, 'one') && 'ReadyCardAccessibilityTests' || '' }}
           CONVERGENCE_FIXED_SWIFT_ENV: '1'
           FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions
         run: bash scripts/check.sh convergence
@@ -299,15 +300,15 @@ jobs:
           fi
           exit "$(cat "$checks/status")"
       - name: Verify daemon darwin shard coverage
-        if: ${{ !cancelled() && inputs.daemon_darwin }}
+        if: ${{ !cancelled() && false }}
         run: python3 scripts/daemon-test-shards.py verify --shards darwin evidence/execution.json
       - name: Record daemon cache size after tests
-        if: always() && inputs.daemon_darwin
+        if: always() && false
         run: |
           mkdir -p evidence
           du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-after.txt
       - name: Upload daemon darwin test evidence
-        if: always() && inputs.daemon_darwin
+        if: always() && false
         uses: actions/upload-artifact@v4
         with:
           name: convergence-daemon-darwin-1-${{ matrix.arm }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -348,9 +349,9 @@ jobs:
       # directory, so concurrent runs cannot overwrite each other's PNGs and
       # uploading the parent collects every slice (#1150, #2292).
       - name: Upload screenshot mismatch renders
-        if: failure() && inputs.app_tests
+        if: failure() && true
         uses: actions/upload-artifact@v4
         with:
-          name: screenshot-mismatches
+          name: screenshot-mismatches-${{ matrix.arm }}
           path: ${{ runner.temp }}/freeside-screenshot-regressions
           if-no-files-found: ignore

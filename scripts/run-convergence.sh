@@ -443,14 +443,14 @@ if [[ -z "$all_tests" ]]; then
   exit 0
 fi
 
-slice_suites=(ReadyCardAccessibilityTests)
+slice_suites=(${SLICE_SUITES:-})
 slice_suite_skips=()
 slice_suite_filters=()
-for suite in "${slice_suites[@]}"; do
+for suite in ${slice_suites[@]+"${slice_suites[@]}"}; do
   slice_suite_skips+=(--skip "FreesideCoreTests\.$suite(/|\$)")
   slice_suite_filters+=(--filter "FreesideCoreTests\.$suite/")
 done
-main_args=("${convergence_args[@]}" --skip ScreenshotRegressionTests "${slice_suite_skips[@]}")
+main_args=("${convergence_args[@]}" --skip ScreenshotRegressionTests ${slice_suite_skips[@]+"${slice_suite_skips[@]}"})
 
 built="${app_scratch:-$repo_root/app/.build}"
 link_start=$SECONDS
@@ -489,7 +489,7 @@ for ((i = 0; i < shards; i++)); do
     filters=(--filter ScreenshotRegressionTests)
   fi
   if ((i == shards - 1)); then
-    filters+=("${slice_suite_filters[@]}")
+    filters+=(${slice_suite_filters[@]+"${slice_suite_filters[@]}"})
   fi
   shard_args=("${swift_args[@]}" --scratch-path "$workdir/shard-$i" "${filters[@]}")
   selector=""
@@ -565,7 +565,7 @@ for ((i = 0; i < shards; i++)); do
     exit 1
   fi
 done
-for suite in "${slice_suites[@]}"; do
+for suite in ${slice_suites[@]+"${slice_suites[@]}"}; do
   if ! grep -q "Suite $suite passed" "$workdir/shard-$((shards - 1)).log"; then
     echo "run-convergence: screenshot slice $((shards - 1)) did not run $suite to a pass" >&2
     exit 1
