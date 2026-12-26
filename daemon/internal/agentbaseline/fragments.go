@@ -132,5 +132,9 @@ func Adapters() ([]domain.AdapterFragment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []domain.AdapterFragment{claude, codex, codexV1, codexWriter, antigravity}, nil
+	antigravityWriter, err := AntigravityImplementationAdapter()
+	if err != nil {
+		return nil, err
+	}
+	return []domain.AdapterFragment{claude, codex, codexV1, codexWriter, antigravity, antigravityWriter}, nil
 }

@@ -155,6 +155,10 @@ func RequireReviewAuthMode(provider reviewjournal.RoutedReviewProvider, mode run
 	return nil
 }
 
+func antigravityEndpoints() []string {
+	return []string{"daily-cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443", "www.googleapis.com:443"}
+}
+
 func RoutedReviewEndpoints(provider reviewjournal.RoutedReviewProvider, mode runnerio.CodexAuthMode) []string {
 	switch provider.Vendor {
 	case domain.AgentVendorClaude:
@@ -165,9 +169,7 @@ func RoutedReviewEndpoints(provider reviewjournal.RoutedReviewProvider, mode run
 		}
 		return []string{"chatgpt.com:443"}
 	case domain.AgentVendorAntigravity:
-		return []string{
-			"daily-cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443", "www.googleapis.com:443",
-		}
+		return antigravityEndpoints()
 	}
 	return nil
 }

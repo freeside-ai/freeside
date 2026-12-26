@@ -289,6 +289,9 @@ func (b *Backend) recoverEnded(ctx context.Context, l layout, req RecoverRequest
 	switch end.EndedBy {
 	case EndedByCanceled:
 		res.Outcome = RecoveryCanceled
+		if writer, err := provenWriter(l, req.Export.Writer, end); err == nil {
+			res.Writer = writer
+		}
 		return res, nil
 	case EndedByLost:
 		res.Outcome, res.Reason = RecoveryLost, lostReason(reason)
@@ -304,6 +307,9 @@ func (b *Backend) recoverEnded(ctx context.Context, l layout, req RecoverRequest
 		}
 		exp, err := b.Export(ctx, req.Export)
 		if err != nil {
+			if writer, unproven := provenWriter(l, req.Export.Writer, end); unproven == nil && writer != nil {
+				err = &WriterExportError{Evidence: writer, Err: err}
+			}
 			return RecoveryResult{}, err
 		}
 		res.Outcome, res.Export, res.Writer = RecoveryExported, exp, exp.Writer

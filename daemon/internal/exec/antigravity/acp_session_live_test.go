@@ -56,13 +56,15 @@ func liveACPRecords(t *testing.T, path string) (permissionAsks, rejections int) 
 	return permissionAsks, rejections
 }
 
-func TestLiveCordonedAntigravityACPSession(t *testing.T) {
-	t.Parallel()
-	if os.Getenv("FREESIDE_CORDON_ANTIGRAVITY_ACP_LIVE_TEST") != "1" {
-		t.Skip("set FREESIDE_CORDON_ANTIGRAVITY_ACP_LIVE_TEST=1, FREESIDE_CORDON_LIVE_CLI, " +
-			"FREESIDE_CORDON_LIVE_ANTIGRAVITY_ROOT, FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME, and " +
-			"FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL, with the owner's approval; see daemon/README.md")
-	}
+type liveSession struct {
+	backend        *cordon.Backend
+	runsRoot, root string
+	homeDir, model string
+	signIn         cordon.AntigravityHome
+}
+
+func newLiveSession(t *testing.T) liveSession {
+	t.Helper()
 	agentCLI, err := filepath.EvalSymlinks(liveEnv(t, "FREESIDE_CORDON_LIVE_CLI"))
 	if err != nil {
 		t.Fatal(err)
@@ -106,24 +108,36 @@ func TestLiveCordonedAntigravityACPSession(t *testing.T) {
 		t.Fatalf("%s keeps no Antigravity CLI %s; sign in there with `freesided cordon antigravity-sign-in` first",
 			state, cordon.AntigravityCLIVersion)
 	}
+	return liveSession{
+		backend: backend, runsRoot: filepath.Join(state, "cordon-runs"), root: root,
+		homeDir: filepath.Join(state, "antigravity-homes", filepath.Base(locator)), model: model, signIn: signIn,
+	}
+}
 
+func TestLiveCordonedAntigravityACPSession(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("FREESIDE_CORDON_ANTIGRAVITY_ACP_LIVE_TEST") != "1" {
+		t.Skip("set FREESIDE_CORDON_ANTIGRAVITY_ACP_LIVE_TEST=1, FREESIDE_CORDON_LIVE_CLI, " +
+			"FREESIDE_CORDON_LIVE_ANTIGRAVITY_ROOT, FREESIDE_CORDON_LIVE_ANTIGRAVITY_HOME, and " +
+			"FREESIDE_CORDON_LIVE_ANTIGRAVITY_MODEL, with the owner's approval; see daemon/README.md")
+	}
+	live := newLiveSession(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	homeDir := filepath.Join(state, "antigravity-homes", filepath.Base(locator))
-	before := liveHomeDigests(t, homeDir)
-	task, err := NewReviewConformanceTask(ctx, filepath.Join(root, "seed"),
+	before := liveHomeDigests(t, live.homeDir)
+	task, err := NewReviewConformanceTask(ctx, filepath.Join(live.root, "seed"),
 		domain.BaseRevision{Repo: "freeside-live/conformance", RepositoryID: 1, BaseRef: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	runID := "antigravity-acp-session"
-	result, err := backend.AntigravitySession(ctx, cordon.AntigravitySessionRequest{
+	result, err := live.backend.AntigravitySession(ctx, cordon.AntigravitySessionRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: runID,
 		Repository: task.Base.Repo, BaseRef: task.Base.BaseRef, HeadSHA: task.Base.BaseSHA,
-		Prompt: []byte(liveACPSessionTask), Model: model, Home: signIn,
+		Prompt: []byte(liveACPSessionTask), Model: live.model, Home: live.signIn,
 		Checkout: copySeeder{seed: task.Seed},
 	})
-	t.Cleanup(func() { _ = backend.ReleaseFinished(context.WithoutCancel(ctx), []string{runID}) })
+	t.Cleanup(func() { _ = live.backend.ReleaseFinished(context.WithoutCancel(ctx), []string{runID}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +150,7 @@ func TestLiveCordonedAntigravityACPSession(t *testing.T) {
 	if turn := result.Turns[0]; turn.Outcome != acp.OutcomeRefused {
 		t.Fatalf("the turn ended %q (%s), not refused by the rejected write", turn.Outcome, turn.Detail)
 	}
-	if !maps.Equal(before, liveHomeDigests(t, homeDir)) {
+	if !maps.Equal(before, liveHomeDigests(t, live.homeDir)) {
 		t.Fatal("the run changed the sign-in's home")
 	}
 	asks, rejections := liveACPRecords(t, result.Launch.TranscriptPath)

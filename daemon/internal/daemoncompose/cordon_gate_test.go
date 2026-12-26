@@ -1,6 +1,7 @@
 package daemoncompose
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,23 +26,28 @@ import (
 )
 
 type fakeCordonLauncher struct {
-	mu       sync.Mutex
-	launchFn func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
-	checkFn  func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
-	checks   []cordon.CheckRequest
-	recover  cordon.RecoveryResult
-	export   cordon.ExportResult
-	writers  []*runnerio.ACPWriterLaunch
-	hold     *cordon.DeviceHold
-	holdErr  error
-	readFn   func(context.Context, string, int64, int) ([]byte, error)
-	reads    int
-	callFn   func(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
-	calls    []cordon.AntigravityCallRequest
-	err      error
-	requests []cordon.LaunchRequest
-	detached chan struct{}
-	once     sync.Once
+	mu        sync.Mutex
+	launchFn  func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
+	checkFn   func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
+	checks    []cordon.CheckRequest
+	recover   cordon.RecoveryResult
+	export    cordon.ExportResult
+	writers   []*runnerio.ACPWriterLaunch
+	hold      *cordon.DeviceHold
+	holdErr   error
+	readFn    func(context.Context, string, int64, int) ([]byte, error)
+	reads     int
+	callFn    func(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
+	calls     []cordon.AntigravityCallRequest
+	writeFn   func(context.Context, cordon.AntigravityWriterRequest) (cordon.LaunchResult, error)
+	writes    []cordon.AntigravityWriterRequest
+	gone      bool
+	releaseFn func([]string) error
+	startErr  error
+	err       error
+	requests  []cordon.LaunchRequest
+	detached  chan struct{}
+	once      sync.Once
 }
 
 func newFakeCordonLauncher() *fakeCordonLauncher {
@@ -77,7 +83,18 @@ func (f *fakeCordonLauncher) AntigravityCall(
 	return cordon.AntigravityAnswer{}, f.err
 }
 
-func (f *fakeCordonLauncher) Started(context.Context, string) (bool, error) { return true, f.err }
+func (f *fakeCordonLauncher) AntigravityWriter(
+	ctx context.Context, req cordon.AntigravityWriterRequest,
+) (cordon.LaunchResult, error) {
+	f.mu.Lock()
+	f.writes = append(f.writes, req)
+	f.mu.Unlock()
+	return f.writeFn(ctx, req)
+}
+
+func (f *fakeCordonLauncher) Started(context.Context, string) (bool, error) {
+	return !f.gone, cmp.Or(f.startErr, f.err)
+}
 
 func (f *fakeCordonLauncher) RequestCancellation(context.Context, string) error { return f.err }
 
@@ -97,7 +114,12 @@ func (f *fakeCordonLauncher) AuthenticateReleasedExport(
 	return f.err
 }
 
-func (f *fakeCordonLauncher) ReleaseFinished(context.Context, []string) error { return f.err }
+func (f *fakeCordonLauncher) ReleaseFinished(_ context.Context, runIDs []string) error {
+	if f.releaseFn != nil {
+		return f.releaseFn(runIDs)
+	}
+	return f.err
+}
 
 func (f *fakeCordonLauncher) SendMessage(context.Context, string, int64, string, string) error {
 	return f.err

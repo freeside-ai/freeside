@@ -508,7 +508,7 @@ func checkEndWriter(reply *replyBody, writer *runnerio.ACPWriterLaunch) error {
 		}
 		evidence = reply.Export.Writer
 	}
-	return runnerio.CheckACPWriterEnd(writer, evidence, cordon.ACPWriterEnd(reply.End.EndedBy, reply.End.ExitCode))
+	return cordon.CheckWriterEnd(writer, evidence, reply.End.EndedBy, reply.End.ExitCode)
 }
 
 func checkResult(reply *replyBody, recovery bool, maxBytes int64) (cordon.CheckResult, error) {

@@ -508,10 +508,10 @@ func TestCordonedRecovery(t *testing.T) {
 			} else if got, ok := exports.outcomes[testInvoke]; !ok || got.Status != tc.status {
 				t.Fatalf("outcome = %+v (recorded %v), want %s", got, ok, tc.status)
 			}
-			reconcileClean(t, ctx, d)
 			if _, _, releases, _ := cordon.snapshot(); !slices.Contains(releases, runID) {
-				t.Fatalf("cordon releases = %v, want %s", releases, runID)
+				t.Fatalf("cordon releases before a restart = %v, want %s", releases, runID)
 			}
+			reconcileClean(t, ctx, d)
 			reconcileClean(t, ctx, d)
 		})
 	}
@@ -666,6 +666,50 @@ func TestCancelAndConfirmSettlesACordonedRunItsPipelineDetachedFrom(t *testing.T
 		t.Fatalf("CancelAndConfirm: %v", err)
 	}
 	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCanceled {
+		t.Fatalf("Collect = %+v, %v; want canceled", result, err)
+	}
+}
+
+func TestCancelOfARecoveredCordonedRunReleasesIt(t *testing.T) {
+	t.Parallel()
+	cordon := &fakeCordon{recoverFn: func(CordonExportRequest) (CordonRecovery, error) {
+		return CordonRecovery{Outcome: CordonRecoveryCanceled}, nil
+	}}
+	d, base := newCordonDriver(t, cordon, refusingWardGate(t), newStubExports())
+	orphanWithSpec(t, d, phaseRunning, nil, cordonSpec(base))
+	if err := d.Cancel(t.Context(), testInvoke); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if _, _, releases, _ := cordon.snapshot(); !slices.Equal(releases, []string{testRunIDFor(testInvoke)}) {
+		t.Fatalf("cordon releases = %v, want the canceled run once", releases)
+	}
+}
+
+func TestCancelOfARunItsHostIsStillPreparingIsRetriedUntilItReachesTheRun(t *testing.T) {
+	t.Parallel()
+	preparing := true
+	cordon := &fakeCordon{
+		cancelErr: ErrCordonNoRun,
+		startedFn: func(string) (bool, error) {
+			if preparing {
+				return false, ErrCordonEndUnproven
+			}
+			return true, nil
+		},
+		recoverFn: func(CordonExportRequest) (CordonRecovery, error) {
+			return CordonRecovery{Outcome: CordonRecoveryCanceled}, nil
+		},
+	}
+	d, base := newCordonDriver(t, cordon, refusingWardGate(t), newStubExports())
+	orphanWithSpec(t, d, phaseRunning, nil, cordonSpec(base))
+	if err := d.CancelAndConfirm(t.Context(), testInvoke); !errors.Is(err, ErrRecoveryRetryable) {
+		t.Fatalf("CancelAndConfirm of a run still preparing = %v, want a retryable error", err)
+	}
+	preparing, cordon.cancelErr = false, nil
+	if err := d.CancelAndConfirm(t.Context(), testInvoke); err != nil {
+		t.Fatalf("CancelAndConfirm once it runs: %v", err)
+	}
+	if result, err := d.Collect(t.Context(), testInvoke); err != nil || result.Status != exec.StatusCanceled {
 		t.Fatalf("Collect = %+v, %v; want canceled", result, err)
 	}
 }

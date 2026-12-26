@@ -169,6 +169,27 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 		"not streamed":      {fmt.Errorf("%w: run-1", cordon.ErrNotStreamed), onlyMessageRefusal(cordon.ErrNotStreamed)},
 		"message not taken": {fmt.Errorf("%w: run-1", cordon.ErrNotTaken), onlyMessageRefusal(cordon.ErrNotTaken)},
 		"signed out":        {fmt.Errorf("%w: no sign-in", cordon.ErrAntigravitySignedOut), func(e error) bool { return errors.Is(e, cordon.ErrAntigravitySignedOut) }},
+		"writer unproven with its evidence": {
+			&cordon.UnprovenWriterError{
+				Evidence: writerEvidence(writerRequest("run-1").Launch, cordon.ACPWriterEnd(cordon.EndedByExited, 0)),
+				Err:      runnerio.ErrACPWriterUnproven,
+			}, func(e error) bool {
+				launch := writerRequest("run-1").Launch
+				return errors.Is(e, runnerio.ErrACPWriterUnproven) && cordon.UnprovenWriterEvidence(&launch, e) != nil
+			},
+		},
+		"writer export refused with its evidence": {
+			&cordon.WriterExportError{
+				Evidence: writerEvidence(writerRequest("run-1").Launch, cordon.ACPWriterEnd(cordon.EndedByExited, 0)),
+				Err:      &cordon.ScanRefusalError{Reason: "x"},
+			}, func(e error) bool {
+				launch := writerRequest("run-1").Launch
+				return errors.Is(e, runnerio.ErrOutputScanRefused) && cordon.WriterExportEvidence(&launch, e) != nil
+			},
+		},
+		"writer configuration": {fmt.Errorf("%w: .agents", cordon.ErrWriterConfiguration), func(e error) bool {
+			return errors.Is(e, cordon.ErrWriterConfiguration)
+		}},
 		"writer unproven": {fmt.Errorf("%w: signed out", runnerio.ErrACPWriterUnproven), func(e error) bool {
 			return errors.Is(e, runnerio.ErrACPWriterUnproven)
 		}},

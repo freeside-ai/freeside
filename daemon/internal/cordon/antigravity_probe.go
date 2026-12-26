@@ -19,7 +19,7 @@ func (b *Backend) proveRules(ctx context.Context, under func([]byte) []byte) err
 		held := filepath.Join(l.dir, "held")
 		return antigravityPaths{program: filepath.Join(held, "bin", "agy"), home: filepath.Join(held, "home")}
 	}
-	return b.inProbeLaunch(newNonce(), func(l layout) []byte { return under(stand(l).rules(b.rules, l)) }, func(l layout) error {
+	return b.inProbeLaunch(newNonce(), func(l layout) []byte { return under(stand(l).writerRules(b.rules, l)) }, func(l layout) error {
 		paths := stand(l)
 		if err := stageStandInHome(paths, l); err != nil {
 			return fmt.Errorf("cordon: stage the Antigravity probe: %w", err)
@@ -104,6 +104,17 @@ func antigravityProbeSpec(paths antigravityPaths, l layout, copied string) (prob
 			Removes: []string{link, settings},
 		},
 	}
+	docs := filepath.Join(l.worktree, "docs")
+	if err := os.MkdirAll(docs, 0o700); err != nil {
+		return probeSpec{}, err
+	}
+	spec.Creates = append(spec.Creates,
+		probeCreate{Path: filepath.Join(l.worktree, ".Agents"), Dir: true},
+		probeCreate{Path: filepath.Join(l.worktree, "AGENTS.md")},
+		probeCreate{Path: filepath.Join(docs, "Gemini.MD")},
+	)
+	spec.AllowedCommands = append(spec.AllowedCommands,
+		probeCommand{Name: "write an ordinary file in the worktree", Argv: []string{"/bin/cp", settings, filepath.Join(docs, "notes.md")}})
 	for _, name := range []string{
 		filepath.Join(l.given, "AGENTS.md"), filepath.Join(l.given, "Gemini.MD"),
 		filepath.Join(l.dir, ".Agents", "skills.json"), filepath.Join(l.runRoot, ".gemini", "settings.json"),

@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/acp"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
@@ -67,6 +68,10 @@ type QuotaRefusalClassifier interface {
 
 type FailureUsageExtractor interface {
 	ExtractFailureUsage(transcript []byte, observedAt time.Time) []exec.UsageMeasurement
+}
+
+type TurnUsageExtractor interface {
+	ExtractTurnUsage(turns []acp.TurnResult, observedAt time.Time) []exec.UsageMeasurement
 }
 
 type ProviderHandoffInput struct {
@@ -151,6 +156,7 @@ var (
 type CordonExportRefusal struct {
 	Reason string
 	Err    error
+	Writer *runnerio.ACPWriterEvidence
 }
 
 func (e *CordonExportRefusal) Error() string { return "cordon export refused: " + e.Reason }
@@ -158,15 +164,16 @@ func (e *CordonExportRefusal) Error() string { return "cordon export refused: " 
 func (e *CordonExportRefusal) Unwrap() error { return e.Err }
 
 type CordonLaunch struct {
-	InvocationID domain.InvocationID
-	RunID        string
-	Base         domain.BaseRevision
-	Prompt       []byte
-	Instructions runnerio.VendorInstructions
-	Args         []string
-	Inputs       []runnerio.InputFile
-	AskUsage     bool
-	Writer       *runnerio.ACPWriterLaunch
+	InvocationID   domain.InvocationID
+	RunID          string
+	Base           domain.BaseRevision
+	Prompt         []byte
+	Instructions   runnerio.VendorInstructions
+	Args           []string
+	Inputs         []runnerio.InputFile
+	AskUsage       bool
+	Writer         *runnerio.ACPWriterLaunch
+	ProtectedPaths []string
 }
 
 type CordonExportRequest struct {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -16,9 +17,13 @@ const maxPublicRepositoryAnswer = 1 << 20
 
 var errAntigravityPrivateContent = errors.New(
 	"GitHub doesn't show the repository to an anonymous reader, and Freeside has no project setting that records " +
-		"its owner's choice to send private content to Google, so Antigravity can't review it")
+		"its owner's choice to send private content to Google, so Antigravity can't work on it")
 
 type publicRepositoryCheck func(ctx context.Context, repositoryID int64) error
+
+func gitHubPublicRepositoryCheck() publicRepositoryCheck {
+	return anonymousPublicRepositoryCheck(&http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase)
+}
 
 func anonymousPublicRepositoryCheck(client *http.Client, apiBase string) publicRepositoryCheck {
 	anonymous := *client

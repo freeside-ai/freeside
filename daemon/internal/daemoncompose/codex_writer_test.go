@@ -321,51 +321,6 @@ func TestCordonAdapterProofProvesCodexWriterAndProtectsClaudeCoverageOnBadCodexL
 		return strings.TrimSpace(line)
 	}
 
-	makeConformanceExport := func(
-		t *testing.T, runID string, id domain.InvocationID, transcript, summary, output string,
-	) cordon.ExportResult {
-		t.Helper()
-		dir := t.TempDir()
-		writeBlob := func(sub, body string) (export.Digest, int64) {
-			sum := sha256.Sum256([]byte(body))
-			hexDigest := hex.EncodeToString(sum[:])
-			path := filepath.Join(dir, sub, "sha256", hexDigest)
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return export.Digest("sha256:" + hexDigest), int64(len(body))
-		}
-		tDigest, tSize := writeBlob(export.EvidenceBlobsDirname, transcript)
-		sDigest, sSize := writeBlob(export.EvidenceBlobsDirname, summary)
-		oDigest, oSize := writeBlob("blobs", output)
-		return cordon.ExportResult{
-			Dir: dir, EvidencePresent: true,
-			Manifest: export.Manifest{
-				Version: export.ManifestVersion,
-				Entries: []export.Entry{{
-					Path: "conformance/output.txt", Kind: export.EntryRegular,
-					Digest: &oDigest, Size: &oSize,
-				}},
-			},
-			Evidence: export.EvidenceManifest{
-				Version: export.EvidenceManifestVersion,
-				Entries: []export.EvidenceEntry{
-					{
-						Label: "agent-transcript", MediaType: "application/jsonl", Digest: tDigest, Size: tSize,
-						Provenance: export.EvidenceProvenance{ProducerInvocationID: string(id)},
-					},
-					{
-						Label: export.SummaryEvidenceLabel, MediaType: "text/markdown", Digest: sDigest, Size: sSize,
-						Provenance: export.EvidenceProvenance{ProducerInvocationID: string(id)},
-					},
-				},
-			},
-		}
-	}
-
 	exportsByRun := map[string]cordon.ExportResult{}
 	launcher := &fakeCodexWriteLauncher{fakeCordonLauncher: newFakeCordonLauncher(), hasCodex: true}
 	launcher.launchFn = func(_ context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
@@ -383,7 +338,7 @@ func TestCordonAdapterProofProvesCodexWriterAndProtectsClaudeCoverageOnBadCodexL
 			transcript = `{"type":"system","subtype":"init","session_id":"` + sessionID + `","mcp_servers":[],"plugins":[]}` + "\n" +
 				`{"type":"result","subtype":"success","is_error":false,"session_id":"` + sessionID + `","result":"ok"}` + "\n"
 		}
-		exportsByRun[req.RunID] = makeConformanceExport(t, req.RunID, "", transcript, both, both)
+		exportsByRun[req.RunID] = conformanceExport(t, "", transcript, both, both)
 		return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
 	}
 	launcher.codexFn = func(_ context.Context, req cordon.CodexWriteRequest) (cordon.LaunchResult, error) {
@@ -396,7 +351,7 @@ func TestCordonAdapterProofProvesCodexWriterAndProtectsClaudeCoverageOnBadCodexL
 			`{"type":"item.completed","item":{"type":"agent_message","text":"done"}}`,
 			`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}`,
 		}, "\n") + "\n"
-		exportsByRun[req.RunID] = makeConformanceExport(t, req.RunID, "", transcript, both, both)
+		exportsByRun[req.RunID] = conformanceExport(t, "", transcript, both, both)
 		return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
 	}
 	launcher.exportFn = func(_ context.Context, req cordon.ExportRequest) (cordon.ExportResult, error) {
@@ -588,5 +543,54 @@ func TestCodexForbiddenInstructionPathsSkipsDisabledIdentities(t *testing.T) {
 	}
 	if slices.Contains(paths, retiredAuth) {
 		t.Fatalf("paths = %v, must skip retired identity auth %q", paths, retiredAuth)
+	}
+}
+
+func conformanceExport(
+	t *testing.T, id domain.InvocationID, transcript, summary, output string,
+) cordon.ExportResult {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	writeBlob := func(sub, body string) (export.Digest, int64) {
+		sum := sha256.Sum256([]byte(body))
+		hexDigest := hex.EncodeToString(sum[:])
+		if err := root.MkdirAll(filepath.Join(sub, "sha256"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := root.WriteFile(filepath.Join(sub, "sha256", hexDigest), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return export.Digest("sha256:" + hexDigest), int64(len(body))
+	}
+	tDigest, tSize := writeBlob(export.EvidenceBlobsDirname, transcript)
+	sDigest, sSize := writeBlob(export.EvidenceBlobsDirname, summary)
+	oDigest, oSize := writeBlob("blobs", output)
+	return cordon.ExportResult{
+		Dir: dir, EvidencePresent: true,
+		Manifest: export.Manifest{
+			Version: export.ManifestVersion,
+			Entries: []export.Entry{{
+				Path: "conformance/output.txt", Kind: export.EntryRegular,
+				Digest: &oDigest, Size: &oSize,
+			}},
+		},
+		Evidence: export.EvidenceManifest{
+			Version: export.EvidenceManifestVersion,
+			Entries: []export.EvidenceEntry{
+				{
+					Label: "agent-transcript", MediaType: "application/jsonl", Digest: tDigest, Size: tSize,
+					Provenance: export.EvidenceProvenance{ProducerInvocationID: string(id)},
+				},
+				{
+					Label: export.SummaryEvidenceLabel, MediaType: "text/markdown", Digest: sDigest, Size: sSize,
+					Provenance: export.EvidenceProvenance{ProducerInvocationID: string(id)},
+				},
+			},
+		},
 	}
 }

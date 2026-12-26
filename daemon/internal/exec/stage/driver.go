@@ -1191,12 +1191,12 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 			d.mu.Unlock()
 		}()
 		if in.Phase == phaseExported || in.Phase == phaseImportPending {
-			return d.recoverIntent(ctx, in)
+			return d.recoverThenRelease(ctx, in)
 		}
 		if lost, err := d.lostHostEnds(ctx, in); err != nil {
 			return err
 		} else if lost {
-			return d.recoverIntent(ctx, in)
+			return d.recoverThenRelease(ctx, in)
 		}
 	}
 	cancelErr := d.requestCancellation(ctx, in)
@@ -1206,6 +1206,9 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 	}
 	if !live {
 		if preJournal {
+			if _, err := d.handoffStarted(ctx, in); errors.Is(err, ErrCordonEndUnproven) {
+				return fmt.Errorf("%w: invocation %s cancellation: %w", ErrRecoveryRetryable, id, err)
+			}
 			settled := &session{cancel: func() {}, done: make(chan struct{})}
 			close(settled.done)
 			return d.commitPreJournalCancellation(id, settled)
@@ -1213,7 +1216,7 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 		if in.Phase == phaseSeeding {
 			return fmt.Errorf("%w: seeding invocation %s already has a handoff journal", ErrRecoveryRetryable, id)
 		}
-		return d.recoverIntent(ctx, in)
+		return d.recoverThenRelease(ctx, in)
 	}
 	sess.cancel()
 	select {
@@ -1235,6 +1238,11 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 		return nil
 	}
 	return d.commitLiveCancellation(ctx, id)
+}
+
+func (d *Driver) recoverThenRelease(ctx context.Context, in intent) error {
+	defer d.releaseTerminalHandoff(in.InvocationID)
+	return d.recoverIntent(ctx, in)
 }
 
 func (d *Driver) commitLiveCancellation(ctx context.Context, id domain.InvocationID) error {

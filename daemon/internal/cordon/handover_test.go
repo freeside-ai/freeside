@@ -12,6 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestHandoverFormatsMatchWrittenRecordVersions(t *testing.T) {
@@ -25,6 +26,8 @@ func TestHandoverFormatsMatchWrittenRecordVersions(t *testing.T) {
 		messageFormatName:           messageVersion,
 		inputClosedFormatName:       inputClosedVersion,
 		acpResultFormatName:         acpResultVersion,
+		writerScopeFormatName:       writerScopeVersion,
+		acpWriterFormatName:         runnerio.ACPWriterEvidenceVersion,
 		simulatorBaselineFormatName: baselineVersion,
 		simulatorHoldFormatName:     holdVersion,
 		simulatorDeviceFormatName:   deviceRecordVersion,

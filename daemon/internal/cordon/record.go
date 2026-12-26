@@ -106,17 +106,20 @@ const (
 	kindAntigravityReview  launchKind = "antigravity_review"
 	kindAntigravityCall    launchKind = "antigravity_call"
 	kindAntigravitySession launchKind = "antigravity_session"
+	kindAntigravityWriter  launchKind = "antigravity_writer"
 )
 
 var allLaunchKinds = []launchKind{
 	kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindCodexWriter, kindAntigravityReview, kindAntigravityCall,
-	kindAntigravitySession,
+	kindAntigravitySession, kindAntigravityWriter,
 }
 
-func (k launchKind) writes() bool { return k == kindWriter || k == kindCodexWriter }
+func (k launchKind) writes() bool {
+	return k == kindWriter || k == kindCodexWriter || k == kindAntigravityWriter
+}
 
 func (k launchKind) exportsFor(writer *runnerio.ACPWriterLaunch) bool {
-	return k.writes() && writer == nil
+	return k.writes() && (k == kindAntigravityWriter) == (writer != nil)
 }
 
 func (k launchKind) isReview() bool {
@@ -126,7 +129,7 @@ func (k launchKind) isReview() bool {
 func (k launchKind) valid() bool {
 	switch k {
 	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindCodexWriter, kindAntigravityReview, kindAntigravityCall,
-		kindAntigravitySession:
+		kindAntigravitySession, kindAntigravityWriter:
 		return true
 	default:
 		return false
@@ -156,6 +159,8 @@ type supervisorRequest struct {
 	Model           string             `json:"model,omitempty"`
 	CodexRelay      *codexRelayRequest `json:"codex_relay,omitempty"`
 	Configuration   domain.Digest      `json:"configuration,omitempty"`
+
+	Writer *runnerio.ACPWriterLaunch `json:"acp_writer,omitempty"`
 }
 
 func (r supervisorRequest) check(runID string) error {
@@ -178,11 +183,20 @@ func (r supervisorRequest) check(runID string) error {
 	if (r.Kind == kindAntigravitySession) != (r.Model != "") || r.Model != "" && !runnerio.ACPModel(r.Model) {
 		return fmt.Errorf("cordon: a %s launch may not name the model %q", r.Kind, r.Model)
 	}
+	if (r.Kind == kindAntigravityWriter) != (r.Writer != nil) || r.Writer != nil && !r.namesWriter() {
+		return errors.New("cordon: the supervisor request's ACP writer is not this launch's")
+	}
 	if codex := r.Kind == kindCodexReview || r.Kind == kindCodexWriter; codex != (r.CodexRelay != nil) ||
 		codex && !validCodexUpstream(r.CodexRelay.Upstream) {
 		return errors.New("cordon: the supervisor request's Codex relay is not this launch's")
 	}
 	return nil
+}
+
+func (r supervisorRequest) namesWriter() bool {
+	base := r.Writer.Base
+	return validateExportWriter(r.Writer, r.RunID) == nil &&
+		base.Repo == r.Repository && base.BaseRef == r.BaseRef && base.BaseSHA == r.BaseSHA
 }
 
 func readRequest(l layout, runID string) (supervisorRequest, error) {

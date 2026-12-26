@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -36,12 +35,15 @@ func antigravityCordonedReviewArgs(s *cordonedReviewSource, req exec.ReviewReque
 	if !s.cfg.backend.HasAntigravityCLI() {
 		return nil, errNoCordonedAntigravityCLI
 	}
-	binding := req.Admission.AgentBinding
+	return nil, antigravityEffortAgrees(&req.Admission.AgentBinding)
+}
+
+func antigravityEffortAgrees(binding *domain.AdmissionAgentBinding) error {
 	if effort, ok := domain.AntigravityModelEffort(binding.RouteModelID); ok && effort != binding.NativeEffort {
-		return nil, fmt.Errorf("the review was admitted at effort %s, but model %s runs at %s",
+		return fmt.Errorf("the launch was admitted at effort %s, but model %s runs at %s",
 			binding.NativeEffort, binding.RouteModelID, effort)
 	}
-	return nil, nil
+	return nil
 }
 
 func launchAntigravityCordonedReview(
@@ -99,7 +101,7 @@ type antigravityReviews struct {
 func newAntigravityReviews(st *store.Store, now func() time.Time) *antigravityReviews {
 	return &antigravityReviews{
 		homes: antigravityHomes{store: st, now: now}, admitted: storedReviewAdmission(st),
-		public: anonymousPublicRepositoryCheck(&http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase),
+		public: gitHubPublicRepositoryCheck(),
 	}
 }
 
@@ -107,7 +109,7 @@ func (r *antigravityReviews) acquire(
 	ctx context.Context, admission domain.ReviewAdmission, holder domain.InvocationID,
 ) (antigravityHold, error) {
 	binding := admission.AgentBinding
-	if err := r.releaseHolder(ctx, binding.EnrollmentID, admission.Host(), holder); err != nil {
+	if err := r.homes.releaseHolder(ctx, binding.EnrollmentID, admission.Host(), holder); err != nil {
 		return antigravityHold{}, err
 	}
 	return r.homes.acquire(ctx, antigravitySignIn{
@@ -149,7 +151,7 @@ func (r *antigravityReviews) release(ctx context.Context, id domain.InvocationID
 	if err != nil {
 		return err
 	}
-	return r.releaseHolder(ctx, admission.AgentBinding.EnrollmentID, admission.Host(),
+	return r.homes.releaseHolder(ctx, admission.AgentBinding.EnrollmentID, admission.Host(),
 		domain.InvocationID(cordonedReviewRunID(id)))
 }
 
@@ -159,24 +161,6 @@ func (r *antigravityReviews) admission(ctx context.Context, id domain.Invocation
 		err = fmt.Errorf("review %s has no admission: %w", id, store.ErrNotFound)
 	}
 	return admission, err
-}
-
-func (r *antigravityReviews) releaseHolder(
-	ctx context.Context, enrollment domain.ClientEnrollmentID, host domain.ExecutionHostID, holder domain.InvocationID,
-) error {
-	var held domain.CLIHeldHomeHold
-	err := r.homes.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		held, err = tx.GetCLIHeldHomeHold(ctx, enrollment, host, holder)
-		return err
-	})
-	if errors.Is(err, store.ErrNotFound) || err == nil && held.ReleasedAt != nil {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return r.homes.release(ctx, antigravityHold{CLIHeldHomeHold: held})
 }
 
 type antigravityReviewConfiguration struct {

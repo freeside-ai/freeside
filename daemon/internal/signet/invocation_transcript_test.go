@@ -8,17 +8,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
+	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 type stubPrompts struct {
@@ -637,6 +645,88 @@ func TestInvocationTranscriptFormatFollowsTheAdmission(t *testing.T) {
 	}
 }
 
+type boundWriter struct {
+	auth     domain.AuthIdentityID
+	vendor   domain.AgentVendor
+	delivery domain.VendorInstructionDelivery
+	binding  domain.AdmissionAgentBinding
+}
+
+func (f transcriptFixture) seedBoundWriter(
+	t *testing.T, writer boundWriter, r domain.RunID, inv domain.InvocationID, claims ...domain.AgentClaim,
+) {
+	t.Helper()
+	attempt := corpusAttempt(r, inv)
+	agentInvocation, err := domain.NewAgentInvocation(
+		inv, []domain.ArtifactID{domain.ArtifactID("spec-" + inv)}, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := corpusRun(r, attempt)
+	run.Stages[0].Name = "implementation"
+	d1 := domain.Digest("sha256:" + strings.Repeat("1", 64))
+	d2 := domain.Digest("sha256:" + strings.Repeat("2", 64))
+	d3 := domain.Digest("sha256:" + strings.Repeat("3", 64))
+	run.SpecDigest = d1
+	run.PolicyDigest = d3
+	snap, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
+		InputDigest:         d1,
+		SpecificationDigest: d1,
+		PromptPackageDigest: d2,
+		PolicyDigest:        d3,
+		VendorInstructions: &domain.VendorInstructionSnapshot{
+			Vendor:   writer.vendor,
+			Delivery: writer.delivery,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adm, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+		InvocationID:   inv,
+		RunID:          r,
+		StageID:        corpusStageID(r),
+		AttemptID:      attempt.ID,
+		Backend:        string(domain.BackendCordonedHostProcess),
+		Capabilities:   domain.CapabilitySnapshot{domain.CapDetachableWorkspace, domain.CapPostExitExport, domain.CapReadOnlyRemount},
+		OperatingMode:  domain.ModeAttendedDev,
+		CredentialMode: domain.CredentialSubscriptionContained,
+		EgressProfile:  domain.EgressHostOpen,
+		ImageRef:       new(domain.ImageRef("ghcr.io/owner/repo@sha256:" + strings.Repeat("5", 64))),
+		SpecDigest:     d1,
+		PolicyDigest:   d3,
+		InputDigest:    d1,
+		StageInputs:    &snap,
+		Base: domain.BaseRevision{
+			Repo: "owner/repo", RepositoryID: 1, BaseRef: "main",
+			BaseSHA: strings.Repeat("a", 40),
+		},
+		Workspace:       "ws-" + string(inv),
+		AuthIdentityID:  &writer.auth,
+		ExecutionHostID: domain.DaemonHostID,
+		AdmittedAt:      transcriptFixtureTime,
+		AgentBinding:    &writer.binding,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(t.Context(), run); err != nil {
+			return err
+		}
+		if err := tx.RecordExecutionAdmission(t.Context(), adm); err != nil {
+			return err
+		}
+		if err := tx.PutAgentInvocation(t.Context(), agentInvocation); err != nil {
+			return err
+		}
+		if len(claims) == 0 {
+			return nil
+		}
+		return tx.PutAgentClaims(t.Context(), inv, claims)
+	})
+}
+
 func TestCodexWriterTranscriptUsesCodexJSONLForLiveAndFinalRecords(t *testing.T) {
 	t.Parallel()
 	f := newTranscriptFixture(t)
@@ -679,96 +769,27 @@ func TestCodexWriterTranscriptUsesCodexJSONLForLiveAndFinalRecords(t *testing.T)
 		}, transcriptFixtureTime.Add(-40*time.Second))
 		return err
 	})
-	seedCodexWriter := func(r domain.RunID, inv domain.InvocationID, claims ...domain.AgentClaim) {
-		attempt := corpusAttempt(r, inv)
-		agentInvocation, err := domain.NewAgentInvocation(
-			inv, []domain.ArtifactID{domain.ArtifactID("spec-" + inv)}, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		run := corpusRun(r, attempt)
-		run.Stages[0].Name = "implementation"
-		d1 := domain.Digest("sha256:" + strings.Repeat("1", 64))
-		d2 := domain.Digest("sha256:" + strings.Repeat("2", 64))
-		d3 := domain.Digest("sha256:" + strings.Repeat("3", 64))
-		d4 := domain.Digest("sha256:" + strings.Repeat("4", 64))
-		run.SpecDigest = d1
-		run.PolicyDigest = d3
-		snap, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
-			InputDigest:         d1,
-			SpecificationDigest: d1,
-			PromptPackageDigest: d2,
-			PolicyDigest:        d3,
-			VendorInstructions: &domain.VendorInstructionSnapshot{
-				Vendor:   domain.AgentVendorCodex,
-				Delivery: domain.VendorInstructionDeliveryAppendFile,
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		authID := codexAuthID
-		adm, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
-			InvocationID:   inv,
-			RunID:          r,
-			StageID:        corpusStageID(r),
-			AttemptID:      attempt.ID,
-			Backend:        string(domain.BackendCordonedHostProcess),
-			Capabilities:   domain.CapabilitySnapshot{domain.CapDetachableWorkspace, domain.CapPostExitExport, domain.CapReadOnlyRemount},
-			OperatingMode:  domain.ModeAttendedDev,
-			CredentialMode: domain.CredentialSubscriptionContained,
-			EgressProfile:  domain.EgressHostOpen,
-			ImageRef:       new(domain.ImageRef("ghcr.io/owner/repo@sha256:" + strings.Repeat("5", 64))),
-			SpecDigest:     d1,
-			PolicyDigest:   d3,
-			InputDigest:    d1,
-			StageInputs:    &snap,
-			Base: domain.BaseRevision{
-				Repo: "owner/repo", RepositoryID: 1, BaseRef: "main",
-				BaseSHA: strings.Repeat("a", 40),
-			},
-			Workspace:       "ws-" + string(inv),
-			AuthIdentityID:  &authID,
-			ExecutionHostID: domain.DaemonHostID,
-			AdmittedAt:      transcriptFixtureTime,
-			AgentBinding: &domain.AdmissionAgentBinding{
-				AgentDigest:          d1,
-				LaunchDigest:         d2,
-				TreatmentDigest:      d3,
-				LineupRevision:       d4,
-				EnrollmentID:         "codex-main/codex_cli",
-				EnrollmentGeneration: 1,
-				StoreManifestDigest:  &codexManifest,
-				EffectiveEgress:      []string{"chatgpt.com:443"},
-				RouteModelID:         "gpt-6.1-terra",
-				NativeEffort:         "high",
-				SelectionSource:      domain.AgentSelectionSourceLineup,
-				SelectionDigest:      d1,
-				SelectionModelID:     "gpt-6.1-terra",
-				SelectionEffort:      string(domain.EffortHigh),
-				HarnessClient:        domain.HarnessClientCodexCLI,
-				LineageGroup:         domain.LineageGroupOf(domain.HarnessClientCodexCLI, "gpt-6.1-terra"),
-				CostOwner:            "operator",
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.mustWrite(t, func(tx *store.WriteTx) error {
-			if err := tx.PutRun(t.Context(), run); err != nil {
-				return err
-			}
-			if err := tx.RecordExecutionAdmission(t.Context(), adm); err != nil {
-				return err
-			}
-			if err := tx.PutAgentInvocation(t.Context(), agentInvocation); err != nil {
-				return err
-			}
-			if len(claims) == 0 {
-				return nil
-			}
-			return tx.PutAgentClaims(t.Context(), inv, claims)
-		})
+	codex := boundWriter{
+		auth: codexAuthID, vendor: domain.AgentVendorCodex, delivery: domain.VendorInstructionDeliveryAppendFile,
+		binding: domain.AdmissionAgentBinding{
+			AgentDigest:          domain.Digest("sha256:" + strings.Repeat("1", 64)),
+			LaunchDigest:         domain.Digest("sha256:" + strings.Repeat("2", 64)),
+			TreatmentDigest:      domain.Digest("sha256:" + strings.Repeat("3", 64)),
+			LineupRevision:       domain.Digest("sha256:" + strings.Repeat("4", 64)),
+			EnrollmentID:         "codex-main/codex_cli",
+			EnrollmentGeneration: 1,
+			StoreManifestDigest:  &codexManifest,
+			EffectiveEgress:      []string{"chatgpt.com:443"},
+			RouteModelID:         "gpt-6.1-terra",
+			NativeEffort:         "high",
+			SelectionSource:      domain.AgentSelectionSourceLineup,
+			SelectionDigest:      domain.Digest("sha256:" + strings.Repeat("1", 64)),
+			SelectionModelID:     "gpt-6.1-terra",
+			SelectionEffort:      string(domain.EffortHigh),
+			HarnessClient:        domain.HarnessClientCodexCLI,
+			LineageGroup:         domain.LineageGroupOf(domain.HarnessClientCodexCLI, "gpt-6.1-terra"),
+			CostOwner:            "operator",
+		},
 	}
 
 	line := []byte("{\"type\":\"turn.completed\"}\n")
@@ -776,17 +797,142 @@ func TestCodexWriterTranscriptUsesCodexJSONLForLiveAndFinalRecords(t *testing.T)
 		availability: signet.InvocationTranscriptLive,
 		live:         &signet.LiveTranscript{Start: 0, End: int64(len(line)), Records: line},
 	}
-	seedCodexWriter(runID, liveInv)
+	f.seedBoundWriter(t, codex, runID, liveInv)
 	liveGot := f.mustGet(t, runID, liveInv)
 	if liveGot.Format != signet.InvocationTranscriptCodexJSONL || liveGot.Availability != signet.InvocationTranscriptLive {
 		t.Fatalf("live Codex writer transcript = (%q, %q), want (codex_jsonl, live)", liveGot.Format, liveGot.Availability)
 	}
 
 	finalDigest := f.storeBytes(t, line)
-	seedCodexWriter("run-codex-writer-final", finalInv,
+	f.seedBoundWriter(t, codex, "run-codex-writer-final", finalInv,
 		transcriptClaimFixture(finalInv, "agent-transcript-codex-final", finalDigest, domain.EvidenceMediaApplicationJSONL))
 	finalGot := f.mustGet(t, "run-codex-writer-final", finalInv)
 	if finalGot.Format != signet.InvocationTranscriptCodexJSONL || finalGot.Availability != signet.InvocationTranscriptAvailable {
 		t.Fatalf("final Codex writer transcript = (%q, %q), want (codex_jsonl, available)", finalGot.Format, finalGot.Availability)
+	}
+}
+
+type driverTranscripts struct{ tails *stage.LiveTranscripts }
+
+func (d driverTranscripts) LiveTranscript(ctx context.Context, id domain.InvocationID, after int64) (
+	signet.InvocationTranscriptAvailability, *signet.LiveTranscript, error,
+) {
+	out, found, err := d.tails.Read(ctx, id, after)
+	if err != nil || !found {
+		return signet.InvocationTranscriptUnavailable, nil, err
+	}
+	if out.State != stage.LiveTranscriptLive {
+		return signet.InvocationTranscriptWithheld, nil, nil
+	}
+	return signet.InvocationTranscriptLive, &signet.LiveTranscript{Start: out.Start, End: out.End, Records: out.Records}, nil
+}
+
+func TestAntigravityWriterTranscriptIsACPAndASplitCredentialIsScreened(t *testing.T) {
+	t.Parallel()
+	f := newTranscriptFixture(t)
+	const identity, enrollment = "google-main", "google-main/antigravity_cli"
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(t.Context(), domain.AuthIdentity{
+			ID: identity, Provider: domain.AuthProviderGoogle, AccountBinding: "acct-google-1",
+			AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
+		}, transcriptFixtureTime.Add(-2*time.Minute)); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(t.Context(), domain.ClientEnrollment{
+			ID: enrollment, AuthIdentityID: identity, HarnessClient: domain.HarnessClientAntigravityCLI,
+			Route: "google_antigravity", AuthMethod: domain.AuthMethodCLIHeld,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true, AccountBinding: "acct-google-1",
+		}, transcriptFixtureTime.Add(-time.Minute))
+	})
+	home := cordon.NewAntigravityHome().Locator()
+	storetest.SignInAntigravity(t, f.store, enrollment, domain.DaemonHostID, home,
+		transcriptFixtureTime.Add(-50*time.Second), domain.AntigravityCallWriter)
+	writer := boundWriter{
+		auth: identity, vendor: domain.AgentVendorAntigravity, delivery: domain.VendorInstructionDeliveryACPPrompt,
+		binding: domain.AdmissionAgentBinding{
+			AgentDigest:          domain.Digest("sha256:" + strings.Repeat("1", 64)),
+			LaunchDigest:         domain.Digest("sha256:" + strings.Repeat("2", 64)),
+			TreatmentDigest:      domain.Digest("sha256:" + strings.Repeat("3", 64)),
+			LineupRevision:       domain.Digest("sha256:" + strings.Repeat("4", 64)),
+			EnrollmentID:         enrollment,
+			EnrollmentGeneration: 1,
+			AuthStoreVolume:      home,
+			EffectiveEgress:      []string{"cloudcode-pa.googleapis.com:443"},
+			RouteModelID:         "gemini-4-neon-high",
+			NativeEffort:         "high",
+			SelectionSource:      domain.AgentSelectionSourceLineup,
+			SelectionDigest:      domain.Digest("sha256:" + strings.Repeat("1", 64)),
+			SelectionModelID:     "gemini-4-neon-high",
+			SelectionEffort:      string(domain.EffortHigh),
+			HarnessClient:        domain.HarnessClientAntigravityCLI,
+			LineageGroup:         domain.LineageGroupOf(domain.HarnessClientAntigravityCLI, "gemini-4-neon-high"),
+			CostOwner:            "operator",
+		},
+	}
+	record := func(text string) string {
+		return `{"dir":"in","msg":{"jsonrpc":"2.0","method":"session/update","params":{"update":{"text":"` + text + `"}}}}` + "\n"
+	}
+	clean := record("reading the specification")
+	leak := record("ya29." + strings.Repeat("R", 40))
+	half := strings.Index(leak, "ya29.") + 10
+
+	var mu sync.Mutex
+	written, now := clean+leak[:half], transcriptFixtureTime
+	tails := stage.NewLiveTranscripts(func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(time.Minute)
+		return now
+	}, slog.New(slog.DiscardHandler))
+	defer tails.Open("inv-agy-live", func(_ context.Context, offset int64, maxBytes int) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		rest := []byte(written)[offset:]
+		return rest[:min(len(rest), maxBytes)], nil
+	})()
+	*f.live = driverTranscripts{tails}
+	f.seedBoundWriter(t, writer, "run-agy-live", "inv-agy-live")
+	before := f.mustGet(t, "run-agy-live", "inv-agy-live")
+	if before.Format != signet.InvocationTranscriptACP || before.Live == nil || string(before.Live.Records) != clean {
+		t.Fatalf("before the token's second half = %+v, want the clean ACP record alone", before)
+	}
+	mu.Lock()
+	written = clean + leak
+	mu.Unlock()
+	after := f.mustGet(t, "run-agy-live", "inv-agy-live")
+	if after.Format != signet.InvocationTranscriptACP ||
+		after.Availability != signet.InvocationTranscriptWithheld || after.Live != nil {
+		t.Fatalf("after the token's second half = %+v, want an ACP transcript withheld", after)
+	}
+
+	const scanChunk = 1 << 20
+	for _, tc := range []struct {
+		name, tail string
+		refused    bool
+	}{{"clean", clean, false}, {"split", leak, true}} {
+		padding := record(strings.Repeat("x", scanChunk-half-len(record(""))))
+		transcript := []byte(padding + tc.tail)
+		if tc.refused && !bytes.HasSuffix(transcript[:scanChunk], []byte("ya29.RRRRR")) {
+			t.Fatal("the token doesn't span the scanner's chunks")
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), transcript, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var refusal *runnerio.OutputScanRefusal
+		if err := (exportscan.Scanner{}).Scan(t.Context(), dir); errors.As(err, &refusal) != tc.refused || (err != nil) != tc.refused {
+			t.Fatalf("%s: retained scan = %v, want refused %t", tc.name, err, tc.refused)
+		}
+		run, inv, want := domain.RunID("run-agy-"+tc.name), domain.InvocationID("inv-agy-"+tc.name), signet.InvocationTranscriptUnavailable
+		var claims []domain.AgentClaim
+		if !tc.refused {
+			want = signet.InvocationTranscriptAvailable
+			claims = append(claims, transcriptClaimFixture(inv, "agent-transcript-agy", f.storeBytes(t, transcript), domain.EvidenceMediaApplicationJSONL))
+		}
+		f.seedBoundWriter(t, writer, run, inv, claims...)
+		if got := f.mustGet(t, run, inv); got.Format != signet.InvocationTranscriptACP || got.Availability != want {
+			t.Errorf("%s: retained = (%q, %q), want (acp, %s)", tc.name, got.Format, got.Availability, want)
+		}
 	}
 }

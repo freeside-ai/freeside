@@ -52,31 +52,34 @@ func writerExportRequest(launch runnerio.ACPWriterLaunch) ExportRequest {
 	return req
 }
 
-func TestAntigravityWriterValidatesAndStaysDisabled(t *testing.T) {
+func TestAntigravityWriterRefusesABadRequestBeforeItsRun(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
-	launcher := &fakeLauncher{host: newFakeHost()}
-	b := fakeBackend(t, cfg, launcher)
-	if _, err := b.AntigravityWriter(t.Context(), writerRequest("run-1")); !errors.Is(err, ErrAntigravityWriterDisabled) {
-		t.Fatalf("a whole request = %v, want ErrAntigravityWriterDisabled", err)
-	}
-	for name, edit := range map[string]func(*AntigravityWriterRequest){
-		"no launch":         func(r *AntigravityWriterRequest) { r.Launch = runnerio.ACPWriterLaunch{} },
-		"a run id path":     func(r *AntigravityWriterRequest) { r.Launch.RunID = "../run-1" },
-		"no home":           func(r *AntigravityWriterRequest) { r.Home = AntigravityHome{} },
-		"another prompt":    func(r *AntigravityWriterRequest) { r.Prompt = []byte("other work") },
-		"no input files":    func(r *AntigravityWriterRequest) { r.Inputs = nil },
-		"no input contents": func(r *AntigravityWriterRequest) { r.InputBlobs = nil },
-	} {
-		req := writerRequest("run-1")
-		edit(&req)
-		if _, err := b.AntigravityWriter(t.Context(), req); err == nil || errors.Is(err, ErrAntigravityWriterDisabled) {
-			t.Errorf("%s: %v, want a refusal of the request", name, err)
+	synctest.Test(t, func(t *testing.T) {
+		b, _, home := antigravityBackend(t, cfg, func(_ processSpec, p *fakeProcess) {
+			t.Error("the CLI started")
+			p.exit(0)
+		})
+		for name, edit := range map[string]func(*AntigravityWriterRequest){
+			"no launch":             func(r *AntigravityWriterRequest) { r.Launch = runnerio.ACPWriterLaunch{} },
+			"a run id path":         func(r *AntigravityWriterRequest) { r.Launch.RunID = "../run-1" },
+			"no home":               func(r *AntigravityWriterRequest) { r.Home = AntigravityHome{} },
+			"another prompt":        func(r *AntigravityWriterRequest) { r.Prompt = []byte("other work") },
+			"no input files":        func(r *AntigravityWriterRequest) { r.Inputs = nil },
+			"no input contents":     func(r *AntigravityWriterRequest) { r.InputBlobs = nil },
+			"an unreadable pattern": func(r *AntigravityWriterRequest) { r.ProtectedPaths = []string{"["} },
+			"an unproved class":     func(r *AntigravityWriterRequest) { r.RequireProof = true },
+		} {
+			req := governedWriterRequest(t, "run-1", home)
+			edit(&req)
+			if _, err := b.AntigravityWriter(t.Context(), req); err == nil {
+				t.Errorf("%s: no refusal", name)
+			}
 		}
-	}
-	if exists(t, layoutFor(cfg.RunsRoot, "run-1").ctl) {
-		t.Error("a disabled writer created its run")
-	}
+		if exists(t, layoutFor(cfg.RunsRoot, "run-1").ctl) {
+			t.Error("a refused writer created its run")
+		}
+	})
 }
 
 func TestNoACPResultExportsALaunch(t *testing.T) {

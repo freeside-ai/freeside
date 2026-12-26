@@ -468,7 +468,9 @@ func TestAntigravityFeedReportsTheTurnLostWhicheverPipeClosesFirst(t *testing.T)
 			}
 			synctest.Test(t, func(t *testing.T) {
 				held := &heldAnswers{reached: make(chan struct{}), release: make(chan struct{})}
-				f, err := newACPFeed(l, id, []byte("Fix the bug in stats.py."), "gemini-4-neon-high", l.checkout, held, time.Second)
+				f, err := newACPFeed(l, supervisorRequest{
+					RunID: id, Kind: kindAntigravitySession, Model: "gemini-4-neon-high", Program: supervisedProcess{Dir: l.checkout},
+				}, []byte("Fix the bug in stats.py."), held, time.Second)
 				if err != nil {
 					t.Fatal(err)
 				}

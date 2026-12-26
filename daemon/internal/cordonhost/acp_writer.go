@@ -26,6 +26,7 @@ func (c *Client) AntigravityWriter(ctx context.Context, req cordon.AntigravityWr
 		func(cc *clientConn, seed string) error {
 			return cc.send(frame{Kind: kindAntigravityWriter, Writer: &antigravityWriterBody{
 				Launch: launch, Prompt: req.Prompt, Home: req.Home.Locator(), RequireProof: req.RequireProof, Inputs: inputBodies(req.Inputs),
+				ProtectedPaths: req.ProtectedPaths,
 			}}, seed, inputs)
 		})
 	if err != nil {
@@ -60,6 +61,7 @@ func (s *Server) antigravityWriterRequest(body *antigravityWriterBody) (cordon.A
 	staged := filepath.Join(s.seedRoot, body.Launch.RunID)
 	req := cordon.AntigravityWriterRequest{
 		Launch: body.Launch, Prompt: body.Prompt, Home: home, RequireProof: body.RequireProof,
+		ProtectedPaths: body.ProtectedPaths,
 		Seeder: &stagedSeed{
 			tree: filepath.Join(staged, "tree"), repository: base.Repo, baseRef: base.BaseRef, baseSHA: base.BaseSHA,
 		},

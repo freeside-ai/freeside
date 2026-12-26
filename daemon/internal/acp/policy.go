@@ -33,6 +33,12 @@ const (
 	ReasonNoAllowOption  Reason = "rejected: no once-only allow option was offered"
 	ReasonNoSafeOption   Reason = "cancelled: no once-only option answers it"
 	ReasonOtherSession   Reason = "cancelled: the request names another session"
+	ReasonWorkspaceEdit  Reason = "allowed: an edit of one regular file inside the workspace"
+	ReasonNotAnEdit      Reason = "rejected: the call is neither a recognized read nor a recognized edit"
+	ReasonOneDiff        Reason = "rejected: an edit must carry exactly one diff and no other content"
+	ReasonDiffDisagrees  Reason = "rejected: the edit's diff, its text, and the file on disk disagree"
+	ReasonConfiguration  Reason = "rejected: the path could configure the agent"
+	ReasonProtectedPath  Reason = "rejected: the path is protected"
 )
 
 const (
@@ -43,6 +49,9 @@ const (
 
 	readKind     = "read"
 	readToolName = "read_file"
+	editKind     = "edit"
+	editToolName = "write_file"
+	editTextKey  = "content"
 
 	maxIDBytes = 256
 )
@@ -140,28 +149,48 @@ type Decision struct {
 	Reason Reason
 }
 
-type ReadOnlyPolicy struct {
+type Policy interface {
+	Decide(call ToolCall) Decision
+	AcceptsCompleted(call ToolCall, approved *ToolCall) bool
+	Close() error
+}
+
+type workspaceTree struct {
 	root  *os.Root
 	names []string
 }
 
-func NewReadOnlyPolicy(workspace string) (*ReadOnlyPolicy, error) {
+func openWorkspaceTree(workspace string) (workspaceTree, error) {
 	if !filepath.IsAbs(workspace) {
-		return nil, fmt.Errorf("acp: the workspace %q is not absolute", workspace)
+		return workspaceTree{}, fmt.Errorf("acp: the workspace %q is not absolute", workspace)
 	}
 	workspace = filepath.Clean(workspace)
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
-		return nil, fmt.Errorf("acp: open the workspace: %w", err)
+		return workspaceTree{}, fmt.Errorf("acp: open the workspace: %w", err)
 	}
 	names := []string{workspace}
 	if resolved, err := filepath.EvalSymlinks(workspace); err == nil && resolved != workspace {
 		names = append(names, resolved)
 	}
-	return &ReadOnlyPolicy{root: root, names: names}, nil
+	return workspaceTree{root: root, names: names}, nil
 }
 
-func (p *ReadOnlyPolicy) Close() error { return p.root.Close() }
+func (w workspaceTree) Close() error { return w.root.Close() }
+
+type ReadOnlyPolicy struct{ workspaceTree }
+
+func NewReadOnlyPolicy(workspace string) (*ReadOnlyPolicy, error) {
+	tree, err := openWorkspaceTree(workspace)
+	if err != nil {
+		return nil, err
+	}
+	return &ReadOnlyPolicy{tree}, nil
+}
+
+func (p *ReadOnlyPolicy) AcceptsCompleted(call ToolCall, _ *ToolCall) bool {
+	return p.Decide(call).Allow
+}
 
 func (p *ReadOnlyPolicy) Decide(call ToolCall) Decision {
 	if call.Kind != readKind || call.Name != readToolName {
@@ -170,72 +199,91 @@ func (p *ReadOnlyPolicy) Decide(call ToolCall) Decision {
 	if slices.ContainsFunc(call.Content, func(c ToolContent) bool { return c.Type != "content" }) {
 		return Decision{Reason: ReasonContentOnRead}
 	}
-	claims, ok := pathClaims(call)
+	input, ok := readCallInput(call, "")
 	if !ok {
 		return Decision{Reason: ReasonInputShape}
 	}
-	if len(claims) == 0 {
-		return Decision{Reason: ReasonNoPath}
-	}
-	target := ""
-	for _, claim := range claims {
-		rel, reason := p.relative(claim)
-		if reason != "" {
-			return Decision{Reason: reason}
-		}
-		if target != "" && rel != target {
-			return Decision{Reason: ReasonPathsDisagree}
-		}
-		target = rel
-	}
-	if !p.titleNames(call, target) {
-		return Decision{Reason: ReasonTitleDisagrees}
-	}
-	if reason := p.inspect(target); reason != "" {
+	target, reason := p.oneTarget(call, input.paths)
+	if reason != "" {
 		return Decision{Reason: reason}
+	}
+	found, reason := p.inspect(target)
+	switch {
+	case reason != "":
+		return Decision{Reason: reason}
+	case !found:
+		return Decision{Reason: ReasonNotRegular}
 	}
 	return Decision{Allow: true, Reason: ReasonWorkspaceRead}
 }
 
-func pathClaims(call ToolCall) ([]string, bool) {
-	var claims []string
-	for _, l := range call.Locations {
-		claims = append(claims, l.Path)
-	}
-	for _, input := range []json.RawMessage{call.RawInput, call.Args} {
-		named, ok := inputPaths(input)
-		if !ok {
-			return nil, false
-		}
-		claims = append(claims, named...)
-	}
-	return claims, true
+type callInput struct {
+	paths []string
+	texts []string
 }
 
-func inputPaths(input json.RawMessage) ([]string, bool) {
-	if len(input) == 0 || string(input) == "null" {
-		return nil, true
+func readCallInput(call ToolCall, textKey string) (callInput, bool) {
+	var in callInput
+	for _, l := range call.Locations {
+		in.paths = append(in.paths, l.Path)
+	}
+	for _, raw := range []json.RawMessage{call.RawInput, call.Args} {
+		if !in.add(raw, textKey) {
+			return callInput{}, false
+		}
+	}
+	return in, true
+}
+
+func (in *callInput) add(raw json.RawMessage, textKey string) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return true
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(input, &fields); err != nil || fields == nil {
-		return nil, false
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return false
 	}
-	var paths []string
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		value := fields[key]
-		if !namesPath(key) {
-			if !scalarNonText(value) {
-				return nil, false
+		switch {
+		case textKey != "" && key == textKey:
+			var text *string
+			if err := json.Unmarshal(value, &text); err != nil || text == nil {
+				return false
 			}
-			continue
+			in.texts = append(in.texts, *text)
+		case namesPath(key):
+			var path string
+			if err := json.Unmarshal(value, &path); err != nil || path == "" {
+				return false
+			}
+			in.paths = append(in.paths, path)
+		case !scalarNonText(value):
+			return false
 		}
-		var path string
-		if err := json.Unmarshal(value, &path); err != nil || path == "" {
-			return nil, false
-		}
-		paths = append(paths, path)
 	}
-	return paths, true
+	return true
+}
+
+func (w workspaceTree) oneTarget(call ToolCall, claims []string) (string, Reason) {
+	if len(claims) == 0 {
+		return "", ReasonNoPath
+	}
+	target := ""
+	for _, claim := range claims {
+		rel, reason := w.relative(claim)
+		if reason != "" {
+			return "", reason
+		}
+		if target != "" && rel != target {
+			return "", ReasonPathsDisagree
+		}
+		target = rel
+	}
+	if !w.titleNames(call, target) {
+		return "", ReasonTitleDisagrees
+	}
+	return target, ""
 }
 
 func scalarNonText(value json.RawMessage) bool {
@@ -252,7 +300,7 @@ func namesPath(key string) bool {
 	return strings.Contains(key, "path") || strings.Contains(key, "file") || strings.Contains(key, "dir")
 }
 
-func (p *ReadOnlyPolicy) relative(claim string) (string, Reason) {
+func (w workspaceTree) relative(claim string) (string, Reason) {
 	if strings.ContainsRune(claim, 0) || slices.Contains(strings.Split(filepath.ToSlash(claim), "/"), "..") {
 		return "", ReasonOutside
 	}
@@ -267,7 +315,7 @@ func (p *ReadOnlyPolicy) relative(claim string) (string, Reason) {
 		return rel, ""
 	}
 	claim = filepath.Clean(claim)
-	for _, name := range p.names {
+	for _, name := range w.names {
 		rel, err := filepath.Rel(name, claim)
 		if err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 			return rel, ""
@@ -279,7 +327,7 @@ func (p *ReadOnlyPolicy) relative(claim string) (string, Reason) {
 	return "", ReasonOutside
 }
 
-func (p *ReadOnlyPolicy) titleNames(call ToolCall, target string) bool {
+func (w workspaceTree) titleNames(call ToolCall, target string) bool {
 	if call.Title == "" || call.Title == call.Name {
 		return true
 	}
@@ -291,28 +339,28 @@ func (p *ReadOnlyPolicy) titleNames(call ToolCall, target string) bool {
 	if !ok || inner == "" {
 		return false
 	}
-	rel, reason := p.relative(inner)
+	rel, reason := w.relative(inner)
 	return reason == "" && rel == target
 }
 
-func (p *ReadOnlyPolicy) inspect(rel string) Reason {
+func (w workspaceTree) inspect(rel string) (found bool, _ Reason) {
 	parts := strings.Split(rel, string(filepath.Separator))
 	for i := range parts {
-		info, err := p.root.Lstat(filepath.Join(parts[:i+1]...))
+		info, err := w.root.Lstat(filepath.Join(parts[:i+1]...))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return ReasonNotRegular
+			return false, ""
 		case err != nil:
-			return ReasonOutside
+			return false, ReasonOutside
 		case info.Mode()&fs.ModeSymlink != 0:
-			return ReasonLink
+			return false, ReasonLink
 		case i == len(parts)-1 && !info.Mode().IsRegular():
-			return ReasonNotRegular
+			return false, ReasonNotRegular
 		case i < len(parts)-1 && !info.IsDir():
-			return ReasonNotRegular
+			return false, ReasonNotRegular
 		}
 	}
-	return ""
+	return true, ""
 }
 
 func chooseOption(options []PermissionOption, want string) (string, bool) {

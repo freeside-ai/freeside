@@ -41,6 +41,9 @@ func TestAntigravityProbeFailsWhenARuleIsMissing(t *testing.T) {
 		"an ancestor's configuration governs": {"read ", func(rules []byte) []byte {
 			return dropRule(rules, "(deny file-read* file-read-data file-read-xattr file-write* file-write-unlink\n  (regex ")
 		}},
+		"a writer creates its own configuration": {"create ", func(rules []byte) []byte {
+			return dropRule(rules, "(deny file-write* file-write-unlink\n  (regex ")
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -62,6 +62,8 @@ type fakeServed struct {
 	antigravity  func(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
 	writer       func(context.Context, cordon.AntigravityWriterRequest) (cordon.LaunchResult, error)
 
+	unclaimed bool
+
 	mu       sync.Mutex
 	launches int
 	detached bool
@@ -86,7 +88,8 @@ func (f *fakeServed) RecoverCheck(ctx context.Context, req cordon.CheckRecoverRe
 	return f.recoverCheck(ctx, req)
 }
 
-func (f *fakeServed) Started(context.Context, string) (bool, error) { return true, nil }
+func (f *fakeServed) Started(context.Context, string) (bool, error) { return !f.unclaimed, nil }
+
 func (f *fakeServed) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
 	return f.hold(ctx, runID)
 }
@@ -1392,6 +1395,38 @@ func TestAReceivedCheckIsNeverReadAsNoRun(t *testing.T) {
 	eventually(t, time.Minute, "the launcher to be done with the check", func() bool {
 		_, err := c.RecoverCheck(t.Context(), req)
 		return errors.Is(err, cordon.ErrNoRun)
+	})
+}
+
+func TestAReceivedLaunchIsNeverReadAsNotStarted(t *testing.T) {
+	t.Parallel()
+	began, release := make(chan struct{}), make(chan struct{})
+	backend := &fakeServed{digest: digestOf("config"), unclaimed: true}
+	backend.launch = func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+		close(began)
+		<-release
+		return cordon.LaunchResult{}, errors.New("its probe failed")
+	}
+	s := serve(t, "build", backend)
+	leaving := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	left := make(chan error, 1)
+	go func() {
+		_, err := leaving.Launch(t.Context(), launchRequest(t, "run-1"))
+		left <- err
+	}()
+	<-began
+	leaving.Detach()
+	if err := <-left; !errors.Is(err, cordon.ErrDetached) {
+		t.Fatalf("a launch whose client left = %v, want ErrDetached", err)
+	}
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	if _, err := c.Started(t.Context(), "run-1"); !errors.Is(err, cordon.ErrRunEndUnproven) {
+		t.Fatalf("Started of a launch the launcher holds = %v, want an unproven end", err)
+	}
+	close(release)
+	eventually(t, time.Minute, "the launcher to be done with the launch", func() bool {
+		started, err := c.Started(t.Context(), "run-1")
+		return err == nil && !started
 	})
 }
 

@@ -307,8 +307,10 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	codex := must(agentbaseline.CodexReviewAdapter())
 	codexV1 := must(agentbaseline.CodexReviewAdapterV1())
 	codexWriter := must(agentbaseline.CodexImplementationAdapter())
+	antigravity := must(agentbaseline.AntigravityReviewAdapter())
+	antigravityWriter := must(agentbaseline.AntigravityImplementationAdapter())
 	byDigest := map[domain.Digest]domain.AdapterConformance{}
-	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1, codexWriter} {
+	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1, codexWriter, antigravity, antigravityWriter} {
 		byDigest[adapter.Digest] = must(domain.NewAdapterConformance(domain.AdapterConformanceInput{
 			AdapterDigest: adapter.Digest, RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
 			ProvedCapabilities: adapter.LaunchCapabilities, ProvedAt: provedAt,
@@ -316,12 +318,12 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	}
 	for _, stage := range []domain.StageName{domain.StageNameSpecification, domain.StageNameImplementation} {
 		launch := must(agentbaseline.Launch(stage))
-		for _, adapter := range []domain.AdapterFragment{claude, codexWriter} {
+		for _, adapter := range []domain.AdapterFragment{claude, codexWriter, antigravityWriter} {
 			if err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch); err != nil {
 				t.Fatalf("%s launch on %s: %v", stage, adapter.AdapterBuild, err)
 			}
 		}
-		for _, adapter := range []domain.AdapterFragment{codex, codexV1} {
+		for _, adapter := range []domain.AdapterFragment{codex, codexV1, antigravity} {
 			err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch)
 			if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
 				t.Fatalf("%s launch on %s = %v", stage, adapter.AdapterBuild, err)
@@ -329,12 +331,14 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 		}
 	}
 	review := must(agentbaseline.Launch(domain.StageNameReview))
-	missingCodexWriter := domain.MissingLaunchCapabilities(codexWriter.LaunchCapabilities, review.RequiredCapabilities())
-	if !slices.Equal(missingCodexWriter, []domain.LaunchCapability{
-		domain.LaunchCapAuxiliaryInferenceControl, domain.LaunchCapReadTools,
-	}) {
-		t.Fatalf("review launch on the Codex writer adapter misses %v, want read tools and auxiliary-inference control",
-			missingCodexWriter)
+	for _, writer := range []domain.AdapterFragment{codexWriter, antigravityWriter} {
+		missing := domain.MissingLaunchCapabilities(writer.LaunchCapabilities, review.RequiredCapabilities())
+		if !slices.Equal(missing, []domain.LaunchCapability{
+			domain.LaunchCapAuxiliaryInferenceControl, domain.LaunchCapReadTools,
+		}) {
+			t.Fatalf("review launch on %s misses %v, want read tools and auxiliary-inference control",
+				writer.AdapterBuild, missing)
+		}
 	}
 	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1} {
 		err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, review)

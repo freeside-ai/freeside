@@ -65,14 +65,18 @@ lists only the names resolved against it. Entries are relative to
   decides which host launchers the daemon treats as its own build).
 - **Credential injection, admission, and runner capabilities:**
   `internal/runnerio/` (the setup token type and the instruction composer),
-  `internal/acp/` (decides which of an Antigravity session's calls run, and
-  which turns its result reports as completed),
+  `internal/acp/` (decides which of an Antigravity session's or writer's
+  calls run, and which turns its result reports as completed),
   `internal/engine/agent_admission.go` (choosing an agent chooses which
   credential runs), `internal/engine/codex_writer_admission.go` (admits a
   Codex writer only as the implementer, on the daemon host, the pinned
   adapter, a ChatGPT subscription login, and the cordon),
   `internal/agentbaseline/codex_writer_pin.go` (the adapter and route that
-  join compares against), `internal/engine/admission.go` (the
+  join compares against), `internal/engine/antigravity_writer_admission.go`
+  (admits an Antigravity writer only as the implementer, on the cordon, the
+  pinned adapter, a Google model, and a sign-in the CLI holds),
+  `internal/agentbaseline/antigravity_writer_pin.go` (the adapter that join
+  compares against), `internal/engine/admission.go` (the
   runner capability floor), `internal/engine/specification_egress.go`
   (decides which egress a recorded specification or discussion admission
   may start under, for its runner class), `internal/engine/ward_retirement.go`
@@ -126,7 +130,8 @@ lists only the names resolved against it. Entries are relative to
   transcript and outcome),
   `internal/daemoncompose/cordon_antigravity_writer.go` (holds an
   Antigravity writer's launch, export, and recovery to the admission it
-  names on this host),
+  names on this host, checks its approval and repository, and holds its
+  sign-in's home until its end is proved),
   `internal/daemoncompose/cordon_codex_review.go` (hands a cordoned Codex
   review the access-only credential of the reviewer line's identity on the
   daemon host's cordon, and reads its transcript and outcome),
@@ -500,8 +505,9 @@ lists only the names resolved against it. Entries are relative to
   review, until its end is proved),
   `internal/daemoncompose/antigravity_content.go` (refuses to send Google a
   repository that GitHub doesn't show an anonymous reader), and
-  `internal/exec/antigravity/` (the judge whose verdict decides which
-  capabilities the cordoned Antigravity review's row proves).
+  `internal/exec/antigravity/` (the judges whose verdicts decide which
+  capabilities the cordoned Antigravity review's and writer's rows prove, the
+  measurement that opens the writer's proof, and the writer's prompt).
   The review dispute joins them, since it decides which findings Freeside
   routes and replies to on GitHub without a person:
   `internal/domain/review_dispute.go` and

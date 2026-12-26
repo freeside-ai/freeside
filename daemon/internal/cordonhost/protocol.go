@@ -194,11 +194,12 @@ type antigravityCallBody struct {
 }
 
 type antigravityWriterBody struct {
-	Launch       runnerio.ACPWriterLaunch `json:"launch"`
-	Prompt       []byte                   `json:"prompt"`
-	Home         string                   `json:"home"`
-	RequireProof bool                     `json:"require_proof"`
-	Inputs       []inputBody              `json:"inputs,omitempty"`
+	Launch         runnerio.ACPWriterLaunch `json:"launch"`
+	Prompt         []byte                   `json:"prompt"`
+	Home           string                   `json:"home"`
+	RequireProof   bool                     `json:"require_proof"`
+	Inputs         []inputBody              `json:"inputs,omitempty"`
+	ProtectedPaths []string                 `json:"protected_paths"`
 }
 
 type antigravityAnswerBody struct {
@@ -451,6 +452,7 @@ const (
 	codeNotStarted       errorCode = "not_started"
 	codeSignedOut        errorCode = "antigravity_signed_out"
 	codeWriterUnproven   errorCode = "acp_writer_unproven"
+	codeWriterConfigured errorCode = "acp_writer_configuration"
 	codeInternal         errorCode = "internal"
 )
 
@@ -458,7 +460,7 @@ var allErrorCodes = []errorCode{
 	codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 	codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
 	codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
-	codeNotTaken, codeNotStarted, codeSignedOut, codeWriterUnproven, codeInternal,
+	codeNotTaken, codeNotStarted, codeSignedOut, codeWriterUnproven, codeWriterConfigured, codeInternal,
 }
 
 func (c errorCode) valid() bool {
@@ -466,7 +468,7 @@ func (c errorCode) valid() bool {
 	case codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 		codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
 		codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
-		codeNotTaken, codeNotStarted, codeSignedOut, codeWriterUnproven, codeInternal:
+		codeNotTaken, codeNotStarted, codeSignedOut, codeWriterUnproven, codeWriterConfigured, codeInternal:
 		return true
 	default:
 		return false
@@ -481,6 +483,12 @@ type wireError struct {
 	RunID            string         `json:"run_id,omitempty"`
 	EndedBy          cordon.EndedBy `json:"ended_by,omitempty"`
 	RecordNotWritten bool           `json:"record_not_written,omitempty"`
+
+	Writer *runnerio.ACPWriterEvidence `json:"acp_writer,omitempty"`
+}
+
+var writerExportRefusals = []errorCode{
+	codeScanRefused, codeWriterConfigured, codeWorktreeReplaced, codeLinkedFile, codeNotExportable,
 }
 
 func encodeError(err error) *wireError {
@@ -488,6 +496,8 @@ func encodeError(err error) *wireError {
 	var blocked *cordon.BlockedError
 	var failed *cordon.ConformanceFailure
 	var scan *cordon.ScanRefusalError
+	var unproven *cordon.UnprovenWriterError
+	var refused *cordon.WriterExportError
 	switch {
 	case errors.Is(err, cordon.ErrDetached):
 		w.Code = codeDetached
@@ -501,8 +511,12 @@ func encodeError(err error) *wireError {
 		w.Code, w.Check, w.Reason = codeConformance, boundText(failed.Check), boundText(failed.Reason)
 	case errors.As(err, &scan):
 		w.Code, w.Message = codeScanRefused, ""
+	case errors.As(err, &unproven):
+		w.Code, w.Writer = codeWriterUnproven, unproven.Evidence
 	case errors.Is(err, runnerio.ErrACPWriterUnproven):
 		w.Code = codeWriterUnproven
+	case errors.Is(err, cordon.ErrWriterConfiguration):
+		w.Code = codeWriterConfigured
 	case errors.Is(err, cordon.ErrCanceled):
 		w.Code = codeCanceled
 	case errors.Is(err, cordon.ErrWorktreeReplaced):
@@ -532,6 +546,9 @@ func encodeError(err error) *wireError {
 	case errors.Is(err, cordon.ErrAntigravitySignedOut):
 		w.Code = codeSignedOut
 	}
+	if errors.As(err, &refused) && slices.Contains(writerExportRefusals, w.Code) {
+		w.Writer = refused.Evidence
+	}
 	w.RecordNotWritten = errors.Is(err, cordon.ErrConformanceRecord)
 	return w
 }
@@ -542,6 +559,10 @@ func decodeError(w *wireError, runID string) error {
 	}
 	if w.EndedBy != "" && !slices.Contains(cordon.AllEndedBy, w.EndedBy) {
 		return fmt.Errorf("%w: a refusal ended by %q", ErrProtocol, w.EndedBy)
+	}
+	refusedExport := slices.Contains(writerExportRefusals, w.Code)
+	if w.Writer != nil && (w.Code != codeWriterUnproven && !refusedExport || w.Writer.Validate() != nil) {
+		return fmt.Errorf("%w: a refusal coded %q with a malformed ACP writer's evidence", ErrProtocol, w.Code)
 	}
 	host := fmt.Errorf("the launcher refused: %s", w.Message)
 	var err error
@@ -594,11 +615,19 @@ func decodeError(w *wireError, runID string) error {
 		err = fmt.Errorf("%w: %w", cordon.ErrAntigravitySignedOut, host)
 	case codeWriterUnproven:
 		err = fmt.Errorf("%w: %w", runnerio.ErrACPWriterUnproven, host)
+		if w.Writer != nil {
+			err = &cordon.UnprovenWriterError{Evidence: w.Writer, Err: err}
+		}
+	case codeWriterConfigured:
+		err = fmt.Errorf("%w: %w", cordon.ErrWriterConfiguration, host)
 	case codeInternal:
 		err = host
 	}
 	if err == nil {
 		return fmt.Errorf("%w: a refusal coded %q", ErrProtocol, w.Code)
+	}
+	if w.Writer != nil && refusedExport {
+		err = &cordon.WriterExportError{Evidence: w.Writer, Err: err}
 	}
 	if w.RecordNotWritten {
 		err = errors.Join(err, fmt.Errorf("%w: on the launcher", cordon.ErrConformanceRecord))

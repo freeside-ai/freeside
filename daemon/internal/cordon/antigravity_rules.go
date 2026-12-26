@@ -47,7 +47,18 @@ func (p antigravityPaths) rules(base []byte, l layout) []byte {
 		fmt.Fprintf(&b, "\n  (regex %s)", sbString(governingPaths(dir)))
 	}
 	b.WriteString(")\n\n")
-	return bytes.Replace(base, []byte(launchTagDenial), []byte(b.String()+launchTagDenial), 1)
+	return beforeLaunchTagDenial(base, b.String())
+}
+
+func (p antigravityPaths) writerRules(base []byte, l layout) []byte {
+	return beforeLaunchTagDenial(p.rules(base, l), fmt.Sprintf(
+		"(deny file-write* file-write-unlink\n  (regex %s)\n  (regex %s))\n\n",
+		sbString(namedPaths(l.worktree, "", antigravityConfigRoots)),
+		sbString(namedPaths(l.worktree, "(.*/)?", antigravityInstructionNames))))
+}
+
+func beforeLaunchTagDenial(base []byte, added string) []byte {
+	return bytes.Replace(base, []byte(launchTagDenial), []byte(added+launchTagDenial), 1)
 }
 
 func dirsFrom(dir string) []string {
@@ -60,11 +71,15 @@ func dirsFrom(dir string) []string {
 }
 
 func governingPaths(dir string) string {
-	names := make([]string, 0, len(antigravityConfigRoots)+len(antigravityInstructionNames))
-	for _, name := range append(append([]string{}, antigravityConfigRoots...), antigravityInstructionNames...) {
-		names = append(names, foldedPattern(name))
+	return namedPaths(dir, "", append(append([]string{}, antigravityConfigRoots...), antigravityInstructionNames...))
+}
+
+func namedPaths(dir, below string, names []string) string {
+	patterns := make([]string, len(names))
+	for i, name := range names {
+		patterns[i] = foldedPattern(name)
 	}
-	return "^" + regexp.QuoteMeta(strings.TrimSuffix(dir, "/")) + "/(" + strings.Join(names, "|") + ")(/|$)"
+	return "^" + regexp.QuoteMeta(strings.TrimSuffix(dir, "/")) + "/" + below + "(" + strings.Join(patterns, "|") + ")(/|$)"
 }
 
 func foldedPattern(name string) string {

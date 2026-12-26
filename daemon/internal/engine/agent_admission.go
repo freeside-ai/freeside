@@ -1024,6 +1024,7 @@ func resolveAgentAdmissionOn(
 		adapter     domain.AdapterFragment
 		conformance domain.AdapterConformance
 		proved      bool
+		unapproved  error
 	)
 	err = st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -1039,6 +1040,13 @@ func resolveAgentAdmissionOn(
 			if err := tx.RequireAntigravitySignIn(
 				ctx, agent.Enrollment.ID, host, agent.Generation.Ordinal); err != nil {
 				return err
+			}
+		}
+		if isAntigravityWriter(agent, launch) {
+			unapproved = tx.RequireAntigravityCallApproved(
+				ctx, agent.Enrollment.ID, host, agent.Generation.Ordinal, domain.AntigravityCallWriter)
+			if unapproved != nil && !errors.Is(unapproved, domain.ErrAntigravityCallNotApproved) {
+				return unapproved
 			}
 		}
 		if adapter, err = selection.Tree.AdapterForLaunch(
@@ -1074,6 +1082,14 @@ func resolveAgentAdmissionOn(
 			Refusal: refused,
 			err:     fmt.Errorf("role %s: %w: %w", role, err, ErrAgentNotAdmissible),
 		}
+	}
+	if check, err := checkAntigravityWriterJoin(role, agent, adapter, launch, class); err != nil {
+		return refuse(check, "%v", err)
+	}
+	if unapproved != nil {
+		refused.Check = domain.AdmissionCheckAgentResolution
+		return agentAdmission{}, &AgentAdmissionRefusal{Refusal: refused, err: fmt.Errorf("role %s on host %s: %w: %w: %w",
+			role, host, domain.ErrNoAntigravitySignIn, unapproved, ErrAgentNotAdmissible)}
 	}
 	enrollment, generation := agent.Enrollment, agent.Generation
 	if agent.Line.PromptDigest != promptDigest {

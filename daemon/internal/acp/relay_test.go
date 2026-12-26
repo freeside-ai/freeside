@@ -334,6 +334,7 @@ func TestRelayOtherStopReasonsAndErrorsFailTheTurn(t *testing.T) {
 	for name, reply := range map[string]func(*session, json.RawMessage){
 		"max tokens": func(s *session, id json.RawMessage) { s.endTurn(id, "max_tokens", false) },
 		"an error":   func(s *session, id json.RawMessage) { s.replyError(id, -32603) },
+		"signed out": func(s *session, id json.RawMessage) { s.replyError(id, codeUnauthenticated) },
 		"negative usage": func(s *session, id json.RawMessage) {
 			s.reply(id, `{"stopReason":"end_turn","usage":{"totalTokens":-1}}`)
 		},
@@ -350,9 +351,10 @@ func TestRelayOtherStopReasonsAndErrorsFailTheTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 			reply(s, s.expect("session/prompt").ID)
-			turn := onlyTurn(t, s.settle(t))
-			if turn.Outcome != OutcomeFailed {
-				t.Fatalf("turn = %+v, want failed", turn)
+			res := s.settle(t)
+			turn := onlyTurn(t, res)
+			if turn.Outcome != OutcomeFailed || res.SignedOut() != (name == "signed out") {
+				t.Fatalf("turn = %+v, signed out %v; want failed", turn, res.SignedOut())
 			}
 			if turn.StopReason != "" && !slices.Contains(append(stopReasons, otherStopReason), turn.StopReason) {
 				t.Fatalf("recorded stop reason %q is not one the relay knows", turn.StopReason)

@@ -96,6 +96,16 @@ func (b *Backend) AntigravitySession(ctx context.Context, req AntigravitySession
 }
 
 func stageAntigravitySession(paths antigravityPaths, l layout, prompt []byte) error {
+	if err := stageAntigravityRelay(paths, l, prompt); err != nil {
+		return err
+	}
+	if err := os.Mkdir(l.messages, 0o700); err != nil {
+		return fmt.Errorf("cordon: create the inbox: %w", err)
+	}
+	return nil
+}
+
+func stageAntigravityRelay(paths antigravityPaths, l layout, prompt []byte) error {
 	if err := stageAntigravityHome(paths.home, l.agyHome); err != nil {
 		return err
 	}
@@ -107,9 +117,6 @@ func stageAntigravitySession(paths antigravityPaths, l layout, prompt []byte) er
 		if err := writeExclusive(f.path, f.body); err != nil {
 			return err
 		}
-	}
-	if err := os.Mkdir(l.messages, 0o700); err != nil {
-		return fmt.Errorf("cordon: create the inbox: %w", err)
 	}
 	return nil
 }
@@ -179,6 +186,7 @@ type acpFeed struct {
 	l        layout
 	runID    string
 	prompt   string
+	steered  bool
 	cfg      acp.Config
 	endGrace time.Duration
 
@@ -200,23 +208,39 @@ type acpFeed struct {
 	record acpResultRecord
 }
 
-func newACPFeed(l layout, runID string, prompt []byte, model, workspace string, transcript io.Writer, endGrace time.Duration) (*acpFeed, error) {
+func newACPFeed(l layout, req supervisorRequest, prompt []byte, transcript io.Writer, endGrace time.Duration) (*acpFeed, error) {
+	model, steered := req.Model, true
+	if req.Writer != nil {
+		model, steered = req.Writer.Model, false
+	}
 	if !runnerio.ACPModel(model) || !runnerio.SendableACPPrompt(prompt) {
 		return nil, errors.New("cordon: the session's model or prompt is not one it may send")
 	}
-	policy, err := acp.NewReadOnlyPolicy(workspace)
+	workspace := req.Program.Dir
+	policy, err := acpPolicy(l, req)
 	if err != nil {
 		return nil, err
 	}
 	f := &acpFeed{
-		l: l, runID: runID, prompt: string(prompt), endGrace: endGrace,
+		l: l, runID: req.RunID, prompt: string(prompt), steered: steered, endGrace: endGrace,
 		cfg:    acp.Config{Workspace: workspace, Model: model, Transcript: transcript, Policy: policy},
 		exited: make(chan struct{}), done: make(chan error, 1),
-		record: acpResultRecord{RunID: runID},
+		record: acpResultRecord{RunID: req.RunID},
 	}
 	f.toAgentR, f.toAgentW = io.Pipe()
 	f.fromAgentR, f.fromAgentW = io.Pipe()
 	return f, nil
+}
+
+func acpPolicy(l layout, req supervisorRequest) (acp.Policy, error) {
+	if req.Writer == nil {
+		return acp.NewReadOnlyPolicy(req.Program.Dir)
+	}
+	scope, err := readWriterScope(l, req.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return acp.NewEditPolicy(req.Program.Dir, scope.refuse)
 }
 
 func (f *acpFeed) stdin() io.Reader { return f.toAgentR }
@@ -268,6 +292,7 @@ func (f *acpFeed) stop() (acpResultRecord, error) {
 		f.mu.Lock()
 		if f.relay != nil {
 			f.record.Relay = f.relay.Result()
+			f.record.SignedOut = f.record.Relay.SignedOut()
 		}
 		f.mu.Unlock()
 	})
@@ -278,7 +303,6 @@ func (f *acpFeed) run(ctx context.Context) error {
 	relay, err := acp.Start(ctx, acp.Conn{FromAgent: f.fromAgentR, ToAgent: f.toAgentW}, f.cfg)
 	f.mu.Lock()
 	f.relay = relay
-	f.record.SignedOut = errors.Is(err, acp.ErrSignedOut)
 	f.mu.Unlock()
 	var runErr error
 	if err == nil && relay.Prompt(f.prompt) == nil {
@@ -296,7 +320,7 @@ func (f *acpFeed) run(ctx context.Context) error {
 func (f *acpFeed) converse(ctx context.Context, relay *acp.Relay) error {
 	tick := time.NewTicker(inputPollInterval)
 	defer tick.Stop()
-	accepting := true
+	accepting := f.steered
 	var err error
 	for {
 		select {
@@ -361,6 +385,9 @@ func (f *acpFeed) cancel(relay *acp.Relay) {
 }
 
 func (f *acpFeed) closeInput() error {
+	if !f.steered {
+		return nil
+	}
 	f.inputOnce.Do(func() { f.inputErr = closeInput(f.l, f.runID) })
 	return f.inputErr
 }
