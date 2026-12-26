@@ -38,9 +38,13 @@ freesided = 'module/cmd/freesided'
 store = 'module/internal/store'
 engine = 'module/internal/engine'
 publish = 'module/internal/publish'
+daemoncompose = 'module/internal/daemoncompose'
+signet = 'module/internal/signet'
+cordon = 'module/internal/cordon'
 inventory = {integration: ['ExampleThing', 'FuzzThing', 'TestA', 'TestNew'], 'module/rest': ['TestRest'],
-             freesided: ['TestServe'], store: ['TestStore'], engine: ['TestEngine'],
-             publish: ['TestPublish']}
+             freesided: ['TestResume', 'TestServe', 'TestStop'], store: ['TestStore'], engine: ['TestEngine'],
+             publish: ['TestPublish'], daemoncompose: ['TestCompose'], signet: ['TestSignet'],
+             cordon: ['TestCordon']}
 
 
 def events(selected):
@@ -96,7 +100,7 @@ def darwin_fixture():
     # Every declared darwin package, each with a family the selection leaves
     # out, beside packages the selection must never reach.
     data = {integration: ['TestA'], 'module/elsewhere': ['TestElsewhere'], store: ['TestStore'],
-            engine: ['TestEngine']}
+            engine: ['TestEngine'], daemoncompose: ['TestCompose'], signet: ['TestSignet']}
     for entry in shards.DARWIN_SELECTION:
         data['module/' + entry['package']] = (entry['families'] or ['TestWhole']) + ['TestUnlisted']
     return data
@@ -412,10 +416,10 @@ def shards_run_with(jobs, output):
     return sorted(found)
 
 
-def full_shard_set(platform, integration_count):
-    single = [(platform, kind, '1', '1', str(integration_count)) for kind in ('rest', *shards.SINGLE_PACKAGE_SHARDS)]
-    return sorted(single + [(platform, 'integration', str(index), str(integration_count), str(integration_count))
-                            for index in range(1, integration_count + 1)])
+def full_shard_set(platform, integration_count, **counts):
+    counts = dict.fromkeys(('rest', *shards.OWN_PACKAGES), 1) | {'integration': integration_count} | counts
+    return sorted((platform, kind, str(index), str(count), str(integration_count))
+                  for kind, count in counts.items() for index in range(1, count + 1))
 
 
 def broken_results(good):
@@ -516,18 +520,35 @@ class Coverage(unittest.TestCase):
                 done('TestRest', 3, 30, package='module/rest'),
                 done(None, 20, 6)])
             second = write('second.jsonl', [done('ExampleThing', 0.004, action='skip')])
-            command = [sys.executable, str(path), 'weights']
-            result = subprocess.run(command + [first, second], capture_output=True, text=True)
+            third = write('third.jsonl', [
+                {'Time': '2026-12-09T10:00:00.5Z', 'Package': freesided, 'Action': 'start'},
+                done('TestResume/20261211-abc/quota-park', 6, 8, freesided),
+                done('TestResume/20261212-def/quota-park', 3, 8, freesided),
+                done('TestResume', 0, 8, freesided), done('TestServe', 1, 10, freesided)])
+            current = directory / 'current.json'
+            current.write_text(json.dumps({'integration': {'TestRemoved': 1}, 'freesided': {}}))
+            command = [sys.executable, str(path), 'weights', '--weights', str(current)]
+            result = subprocess.run(command + [first, second, third], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            expected = {'ExampleThing': 0.01, 'TestA': 2.5, 'TestB': 0.5, 'TestC': 2.0, 'TestD': 0.62,
-                        'TestE': 0.38, 'TestZero': 0.01}
+            expected = {'integration': {'ExampleThing': 0.01, 'TestA': 2.5, 'TestB': 0.5, 'TestC': 2.0,
+                                        'TestD': 0.62, 'TestE': 0.38, 'TestZero': 0.01},
+                        'freesided': {'TestResume': 9.0, 'TestServe': 1.0}}
             self.assertEqual(result.stdout, json.dumps(expected, indent=2, sort_keys=True) + '\n')
-            shards.partition(list(expected), 2, json.loads(result.stdout))
+            current.write_text(result.stdout)
+            for kind, weights in expected.items():
+                self.assertEqual(shards.kind_weights(current, kind), weights)
+            self.assertEqual(shards.kind_weights(current, 'store'), {})
             rest_only = write('rest.jsonl', [done('TestRest', 3, package='module/rest')])
-            for inputs in ([first, first], [rest_only]):
+            for inputs, error in (([first, first, third], 'duplicate integration family'),
+                                  ([first], 'no test events for a weighted kind: freesided'),
+                                  ([rest_only], 'no test events for a weighted kind: freesided, integration')):
                 with self.subTest(inputs=inputs):
                     result = subprocess.run(command + inputs, capture_output=True, text=True)
                     self.assertEqual((result.returncode, result.stdout), (1, ''))
+                    self.assertIn(error, result.stderr)
+            current.write_text('{"TestA": 2.5}')
+            with self.assertRaisesRegex(ValueError, 'must map each shard kind'):
+                shards.kind_weights(current, 'integration')
 
     def test_discovery_from_compiled_output(self):
         listing = []
@@ -615,7 +636,7 @@ class Coverage(unittest.TestCase):
             if event.get('Test') == 'TestNew' and event['Action'] == 'pass':
                 event['Action'] = 'skip'
         report = shards.account(data, inventory)
-        self.assertEqual(len(report['cases']), 10)
+        self.assertEqual(len(report['cases']), 15)
         self.assertEqual(next(c for c in report['cases'] if c['name'] == 'TestNew')['outcome'], 'skip')
 
     def test_execution_cannot_pass_with_missing_duplicate_foreign_or_failed_case(self):
@@ -663,7 +684,8 @@ class Coverage(unittest.TestCase):
         pushed = shards_run_by(push_jobs('daemon-ci.yml'))
         counts = {shard[4] for shard in pushed}
         self.assertEqual(len(counts), 1, counts)
-        full = {platform: full_shard_set(platform, int(*counts)) for platform in ('linux', 'macos')}
+        full = {'linux': full_shard_set('linux', int(*counts), freesided=4, store=2),
+                'macos': full_shard_set('macos', int(*counts))}
         self.assertEqual(pushed, sorted(full['linux'] + full['macos']))
         darwin = [('macos', 'darwin', '1', '1', *counts)]
         homes = ((['daemon/main.go'], 'convergence-ci.yml'),
@@ -1351,9 +1373,11 @@ sys.exit(entry.get('rc', 0))
 
     def test_rest_shard_passes_hinted_packages_first(self):
         listed = ['module/a', 'module/internal/signet', 'module/b', 'module/internal/store',
-                  'module/internal/engine', 'module/internal/publish', 'module/cmd/freesided', 'module/c']
+                  'module/internal/engine', 'module/internal/publish', 'module/cmd/freesided', 'module/c',
+                  'module/internal/observe', 'module/internal/cordon', 'module/internal/daemoncompose']
         hinted = ['module/cmd/freesided', 'module/internal/store', 'module/internal/publish',
-                  'module/internal/engine', 'module/internal/signet']
+                  'module/internal/engine', 'module/internal/daemoncompose', 'module/internal/signet',
+                  'module/internal/cordon', 'module/internal/observe']
         unhinted = ['module/a', 'module/b', 'module/c']
         self.assertEqual(shards.rest_order(listed), hinted + unhinted)
         with tempfile.TemporaryDirectory() as temporary:
@@ -1372,8 +1396,7 @@ sys.exit(entry.get('rc', 0))
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             report = shards.read_json(output / 'execution.json')
-            own = {'module/cmd/freesided', 'module/internal/store', 'module/internal/engine',
-                   'module/internal/publish'}
+            own = {freesided, store, engine, publish, daemoncompose, signet, cordon}
             rest_hinted = [p for p in hinted if p not in own]
             self.assertEqual(report['commands'], [[str(fake), 'test', '-json', '-count=1'] + rest_hinted + unhinted])
             # The run-derived inventories that verify and compare read keep
@@ -1393,7 +1416,8 @@ sys.exit(entry.get('rc', 0))
             base = [sys.executable, str(path), 'run', '--go', str(fake), '--daemon', str(directory)]
             env = dict(os.environ, SHARD_FIXTURE=str(fixture))
             def call(*selection):
-                child = dict(env, SHARD_NO_LIST='yes') if 'rest' in selection else env
+                kind, count = (selection[selection.index(flag) + 1] for flag in ('--kind', '--count'))
+                child = dict(env, SHARD_NO_LIST='yes') if kind != 'integration' and count == '1' else env
                 return subprocess.run(base + list(selection), env=child, capture_output=True, text=True).returncode
             # A rest inventory exists only after a successful run, so a
             # failed run also removes one an earlier run left behind.
@@ -1410,21 +1434,23 @@ sys.exit(entry.get('rc', 0))
                                   '--integration-count', '3'), 1)
             self.assertEqual(call('--kind', 'rest', '--index', '1', '--count', '1',
                                   '--integration-count', '0'), 1)
-            for selection in [('integration', '0', '2'), ('integration', '3', '2'), ('rest', '1', '2')]:
+            for selection in [('integration', '0', '2'), ('integration', '3', '2'), ('freesided', '3', '2'),
+                              ('rest', '1', '2'), ('signet-cordon', '1', '2')]:
                 with self.subTest(selection=selection):
                     self.assertEqual(call('--kind', selection[0], '--index', selection[1], '--count', selection[2]), 1)
             env['SHARD_EXECUTE'] = 'yes'
-            # A filter in GOFLAGS would shrink a run-derived inventory.
-            for goflags in ('-run=TestA', '-trimpath --skip TestA', '-test.list=.'):
-                with self.subTest(goflags=goflags):
+            for goflags, kind in itertools.product(('-run=TestA', '-trimpath --skip TestA', '-test.list=.'),
+                                                   ('rest', 'store', 'signet-cordon')):
+                with self.subTest(goflags=goflags, kind=kind):
                     env['GOFLAGS'] = goflags
-                    self.assertEqual(call('--kind', 'rest', '--index', '1', '--count', '1'), 1)
+                    self.assertEqual(call('--kind', kind, '--index', '1', '--count', '1'), 1)
             env['GOFLAGS'] = '-p=2 -trimpath -runner=x'
             self.assertEqual(call('--kind', 'rest', '--index', '1', '--count', '1'), 0)
             del env['GOFLAGS']
             reports = []
-            for kind, index, count in [('rest', 1, 1), ('freesided', 1, 1), ('store', 1, 1),
-                                       ('engine', 1, 1), ('publish', 1, 1),
+            for kind, index, count in [('rest', 1, 1), ('store', 1, 1), ('engine', 1, 1), ('publish', 1, 1),
+                                       ('daemoncompose', 1, 1), ('signet-cordon', 1, 1),
+                                       ('freesided', 1, 2), ('freesided', 2, 2),
                                        ('integration', 1, 2), ('integration', 2, 2)]:
                 output = directory / f'{kind}-{index}'
                 env.pop('GOFLAGS', None)
@@ -1438,19 +1464,32 @@ sys.exit(entry.get('rc', 0))
                     'go': 'go version test', 'platform': ['darwin', 'arm64'], 'ImageOS': 'macos26',
                     'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '1'}))
                 reports.append(output / 'execution.json')
-            self.assertEqual([shards.read_json(r)['goflags'] for r in reports], ['-p=6', '', '', '', '', '', ''])
+            self.assertEqual([shards.read_json(r)['goflags'] for r in reports], ['-p=6'] + [''] * 9)
             self.assertEqual(shards.read_json(reports[0])['commands'],
                              [[str(fake), 'test', '-json', '-count=1', 'module/rest']])
             self.assertEqual(shards.read_json(reports[0].parent / 'inventory.json'), {'module/rest': ['TestRest']})
-            own_shards = [(reports[1], freesided, 'freesided', ['TestServe']),
-                          (reports[2], store, 'store', ['TestStore']),
-                          (reports[3], engine, 'engine', ['TestEngine']),
-                          (reports[4], publish, 'publish', ['TestPublish'])]
-            for report, package, _, families in own_shards:
-                self.assertEqual(shards.read_json(report.parent / 'inventory.json'), {package: families})
+            whole_shards = [(reports[1], [store], 'store'), (reports[2], [engine], 'engine'),
+                            (reports[3], [publish], 'publish'), (reports[4], [daemoncompose], 'daemoncompose'),
+                            (reports[5], [signet, cordon], 'signet-cordon')]
+            for report, packages, _ in whole_shards:
+                self.assertEqual(shards.read_json(report.parent / 'inventory.json'),
+                                 {package: inventory[package] for package in packages})
                 self.assertEqual(shards.read_json(report)['commands'],
-                                 [[str(fake), 'test', '-json', '-count=1', package]])
-            for _, own, name, _ in own_shards:
+                                 [[str(fake), 'test', '-json', '-count=1', *packages]])
+            halves = reports[6:8]
+            ran = [shards.read_json(report)['inventory'][freesided] for report in halves]
+            self.assertTrue(all(ran))
+            self.assertEqual(sorted(sum(ran, [])), inventory[freesided])
+            for report, names in zip(halves, ran):
+                self.assertEqual(shards.read_json(report.parent / 'inventory.json'),
+                                 {freesided: inventory[freesided]})
+                self.assertEqual(shards.read_json(report.parent / 'partition.json'),
+                                 {'kind': 'freesided', 'count': 2, 'split': ran})
+                self.assertEqual(shards.read_json(report)['commands'],
+                                 [[str(fake), 'test', '-json', '-count=1', '-run', shards.run_pattern(names),
+                                   freesided]])
+            owned = [(package, name) for _, packages, name in whole_shards for package in packages]
+            for own, name in owned + [(freesided, 'freesided')]:
                 fixture.write_text(json.dumps({p: n for p, n in inventory.items() if p != own}))
                 for kind in ('rest', name):
                     with self.subTest(missing=name, kind=kind):
@@ -1501,17 +1540,61 @@ sys.exit(entry.get('rc', 0))
             identity.write_text(saved)
             with patch.dict(os.environ, GITHUB_SHA='head', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1'):
                 shards.verify_reports(reports)
-                shards.verify_reports(reports[:5], 'rest')
-                shards.verify_reports(reports[5:], 'integration')
-                for missing_index in range(1, 5):
+                shards.verify_reports(reports[:8], 'rest')
+                shards.verify_reports(reports[8:], 'integration')
+                for missing_index in range(6):
                     with self.subTest(missing_index=missing_index), \
-                            self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
+                            self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind'):
                         shards.verify_reports(reports[:missing_index] + reports[missing_index + 1:])
-                with self.assertRaisesRegex(ValueError, 'duplicate shard evidence in one attempt'):
-                    shards.verify_reports(reports + reports[1:2])
-                with self.assertRaisesRegex(ValueError, 'exactly one rest shard'):
+                for missing_index, name in ((6, 'freesided'), (7, 'freesided'), (8, 'integration')):
+                    with self.subTest(missing_index=missing_index), \
+                            self.assertRaisesRegex(ValueError, f'missing, duplicate, or unexpected {name} shard'):
+                        shards.verify_reports(reports[:missing_index] + reports[missing_index + 1:])
+                with self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind: freesided'):
+                    shards.verify_reports(reports[:6] + reports[8:])
+                for repeated in (reports[1], halves[1]):
+                    with self.assertRaisesRegex(ValueError, 'duplicate shard evidence in one attempt'):
+                        shards.verify_reports(reports + [repeated])
+                shutil.copytree(halves[1].parent, directory / 'altered')
+                altered = directory / 'altered/execution.json'
+                altered_partition = altered.parent / 'partition.json'
+                saved_half, saved_partition = altered.read_text(), altered_partition.read_text()
+                def alter(**fields):
+                    altered.write_text(json.dumps(json.loads(saved_half) | fields))
+                for index in (0, 3):
+                    alter(index=index)
+                    with self.subTest(extra_index=index), \
+                            self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected freesided shard'):
+                        shards.verify_reports(reports + [altered])
+                alter(count=3)
+                with self.assertRaisesRegex(ValueError, 'freesided shards disagree about their count'):
+                    shards.verify_reports(reports[:7] + reports[8:] + [altered])
+                swapped = {freesided: ran[0]}
+                alter(inventory=swapped)
+                with self.assertRaisesRegex(ValueError, 'stale or incorrect assignment'):
+                    shards.verify_reports(reports[:7] + reports[8:] + [altered])
+                altered_partition.write_text(json.dumps(json.loads(saved_partition) | {'split': ran[::-1]}))
+                with self.assertRaisesRegex(ValueError, 'inconsistent freesided shard partitions'):
+                    shards.verify_reports(reports[:7] + reports[8:] + [altered])
+                altered.write_text(saved_half)
+                for fields in ({'split': [ran[0], ran[0]]}, {'split': [ran[1][:1], ran[1]]}):
+                    altered_partition.write_text(json.dumps(json.loads(saved_partition) | fields))
+                    with self.subTest(fields=fields), \
+                            self.assertRaisesRegex(ValueError, 'cover each discovered family exactly once'):
+                        shards.verify_reports(reports[:7] + reports[8:] + [altered])
+                for fields in ({'kind': 'store'}, {'count': 3}, {'split': [inventory[freesided]]}):
+                    altered_partition.write_text(json.dumps(json.loads(saved_partition) | fields))
+                    with self.subTest(fields=fields), \
+                            self.assertRaisesRegex(ValueError, 'invalid freesided partition'):
+                        shards.verify_reports(reports[:7] + reports[8:] + [altered])
+                saved_whole = reports[5].read_text()
+                reports[5].write_text(json.dumps(json.loads(saved_whole) | {'count': 2}))
+                with self.assertRaisesRegex(ValueError, 'invalid signet-cordon shard count'):
+                    shards.verify_reports(reports)
+                reports[5].write_text(saved_whole)
+                with self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind'):
                     shards.verify_reports(reports[1:2], 'rest')
-                with self.assertRaisesRegex(ValueError, 'rejects a rest shard'):
+                with self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind'):
                     shards.verify_reports(reports, 'integration')
                 with self.assertRaises(ValueError):
                     shards.verify_reports(reports, 'other')
@@ -1529,20 +1612,30 @@ sys.exit(entry.get('rc', 0))
                 rest_inventory.write_text(json.dumps({'module/rest': []}))
                 reports[0].write_text(json.dumps(dict(json.loads(saved_report), inventory={'module/rest': []})))
                 with self.assertRaisesRegex(ValueError, 'rest inventory differs from raw events'):
-                    shards.verify_reports(reports[:5], 'rest')
+                    shards.verify_reports(reports[:8], 'rest')
                 rest_inventory.write_text(saved_inventory)
                 reports[0].write_text(json.dumps(dict(json.loads(saved_report), goflags='-skip=TestRest')))
                 with self.assertRaisesRegex(ValueError, 'GOFLAGS filtered'):
-                    shards.verify_reports(reports[:5], 'rest')
+                    shards.verify_reports(reports[:8], 'rest')
                 reports[0].write_text(saved_report)
                 saved_packages = (reports[0].parent / 'packages.json').read_text()
-                for report, own, name, _ in own_shards:
+                for report, _, name in whole_shards:
                     own_inventory = report.parent / 'inventory.json'
-                    saved_inventory = own_inventory.read_text()
+                    saved_inventory, saved_report = own_inventory.read_text(), report.read_text()
                     own_inventory.write_text(json.dumps(dict(json.loads(saved_inventory), **{'module/rest': ['TestRest']})))
                     with self.assertRaisesRegex(ValueError, f'{name} shard omitted'):
                         shards.verify_reports(reports)
+                    emptied = {package: [] for package in json.loads(saved_inventory)}
+                    own_inventory.write_text(json.dumps(emptied))
+                    report.write_text(json.dumps(json.loads(saved_report) | {'inventory': emptied}))
+                    with self.assertRaisesRegex(ValueError, f'{name} inventory differs from raw events'):
+                        shards.verify_reports(reports)
                     own_inventory.write_text(saved_inventory)
+                    report.write_text(json.dumps(json.loads(saved_report) | {'goflags': '-skip=TestRest'}))
+                    with self.assertRaisesRegex(ValueError, f"GOFLAGS filtered the {name} shard"):
+                        shards.verify_reports(reports)
+                    report.write_text(saved_report)
+                for own, name in owned + [(freesided, 'freesided')]:
                     for each in reports:
                         (each.parent / 'packages.json').write_text(json.dumps([p for p in inventory if p != own]))
                     with self.assertRaisesRegex(ValueError, f'missing or ambiguous {name} package'):
@@ -1550,7 +1643,7 @@ sys.exit(entry.get('rc', 0))
                     for each in reports:
                         (each.parent / 'packages.json').write_text(saved_packages)
                 verify = [sys.executable, str(path), 'verify']
-                self.assertEqual(subprocess.run(verify + ['--shards', 'rest'] + list(map(str, reports[:5])),
+                self.assertEqual(subprocess.run(verify + ['--shards', 'rest'] + list(map(str, reports[:8])),
                                                 capture_output=True).returncode, 0)
                 self.assertNotEqual(subprocess.run(verify + ['--shards', 'integration'],
                                                    capture_output=True).returncode, 0)
@@ -1620,10 +1713,12 @@ sys.exit(entry.get('rc', 0))
                     lines = [line.split(' ') for line in result.stdout.splitlines()]
                     self.assertEqual([fields for fields in lines if fields[0] == 'rest'],
                                      [['rest', freesided], ['rest', store], ['rest', publish],
-                                      ['rest', engine], ['rest', 'module/rest'], ['rest', 'module/other']]
+                                      ['rest', engine], ['rest', daemoncompose], ['rest', signet],
+                                      ['rest', cordon], ['rest', 'module/rest'], ['rest', 'module/other']]
                                      if cordoned else
                                      [['rest', 'module/rest'], ['rest', freesided], ['rest', store],
-                                      ['rest', engine], ['rest', publish], ['rest', 'module/other']])
+                                      ['rest', engine], ['rest', publish], ['rest', daemoncompose],
+                                      ['rest', signet], ['rest', cordon], ['rest', 'module/other']])
                     partitions = [fields for fields in lines if fields[0] == 'integration']
                     self.assertEqual(len(partitions), count)
                     self.assertEqual(lines[-count:], partitions)
@@ -1784,12 +1879,12 @@ sys.exit(entry.get('rc', 0))
             reports = [p / 'execution.json' for p in (darwin, rest, stray)]
             with patch.dict(os.environ, GITHUB_SHA='head', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1'):
                 shards.verify_reports(reports[:1], 'darwin', directory)
-                with self.assertRaisesRegex(ValueError, 'darwin-only verification rejects a rest shard'):
+                with self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind: rest'):
                     shards.verify_reports(reports[:2], 'darwin', directory)
-                with self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
+                with self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind: integration'):
                     shards.verify_reports([reports[0], reports[2]], 'darwin', directory)
                 # A full-coverage gate never accepts the darwin selection.
-                with self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
+                with self.assertRaisesRegex(ValueError, 'missing or unexpected shard kind: .*darwin'):
                     shards.verify_reports(reports)
                 discovered = darwin / 'inventory.json'
                 saved = discovered.read_text()
