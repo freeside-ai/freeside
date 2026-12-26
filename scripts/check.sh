@@ -241,7 +241,9 @@
 #                        file fixes in SCRIPTS_SUITE_SECONDS (any other
 #                        suite weighs 1), then by name, each to the shard
 #                        with the least total weight so far, ties to the
-#                        lowest shard.
+#                        lowest shard. Shard 1 starts from
+#                        SCRIPTS_FIRST_SHARD_LINT_SECONDS, because that
+#                        shard's CI job also runs shellcheck.
 #                        Every suite lands in exactly one shard, so a stale
 #                        timing only skews the balance. A shard runs its
 #                        suites in name order, and the PASS line names the
@@ -327,7 +329,8 @@ PROG=$(basename "$0")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 APP_MACVERIFY=${APP_MACVERIFY:-}
-SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-freeside-update.sh:37 test-check.sh:33 test-dev-instance.sh:24 test-mac-release.sh:20 test-mac-release-build.sh:18 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
+SCRIPTS_SUITE_SECONDS='test-install-mac-app.sh:108 test-daemon-liveness-probe.sh:60 test-check.sh:36 test-exit-root.sh:31 test-dev-instance.sh:25 test-freeside-update.sh:25 test-install-ios-app.sh:23 test-exit-run-watchdog.sh:19 test-prod-onboard.sh:19 test-daemon-test-shards.sh:15 test-mac-release-build.sh:15 test-mac-release.sh:12 test-prune-actions-caches.sh:7 test-file-unit-batch.sh:5 test-check-proof-clauses.sh:4 test-daemon-test-report.sh:4 test-freeside-submit.sh:4 test-pre-commit.sh:4 test-read-prod.sh:4 test-check-recipe-selectors.sh:3 test-check-test-guards.sh:3 test-link-skills.sh:3 test-merge-result-audit.sh:3 test-move-app-authority-to-prod.sh:3 test-read-host.sh:3 test-swift-scratch.sh:3 test-check-checkpoint.sh:2 test-check-commit-messages.sh:2 test-check-migration-history.sh:2 test-check-vocabulary.sh:2 test-ci-run-durations.sh:2 test-go-cache-trim.sh:2 test-perf-bench.sh:2 test-run-repo-guards.sh:2 test-swift-build-times.sh:2 test-check-blame-ignore-revs.sh:1 test-check-credential-literals.sh:1 test-check-skill-mirrors.sh:1 test-check-tier-a-paths.sh:1 test-convergence-phases.sh:1 test-cordoned-verify-bench.sh:1 test-landing-measures.sh:1 test-link-plan-section-refs.sh:1 test-merge-result-audit-terminal.sh:1 test-mktemp-templates.sh:1 test-perf-xctrace.sh:1 test-record-screenshots.sh:1 test-rerun-unassigned-macs.sh:1 test-runtime-diff.sh:1 test-supervised-paths.sh:1 test-tier-a-lookup.sh:1 test-token-report.sh:1 test-verify-range-check.sh:1'
+SCRIPTS_FIRST_SHARD_LINT_SECONDS=24
 scripts_suite_shard=''
 scripts_suite_selected=()
 
@@ -1184,7 +1187,8 @@ scripts_suite_shard_members() { # <i/n>; prints shard i's suite names in name or
       { print ($0 in weight ? weight[$0] : 1), $0 }
     ' |
     LC_ALL=C sort -k1,1nr -k2,2 |
-    awk -v shard="${1%/*}" -v count="${1#*/}" '
+    awk -v shard="${1%/*}" -v count="${1#*/}" -v lint="$SCRIPTS_FIRST_SHARD_LINT_SECONDS" '
+      BEGIN { load[1] = lint }
       {
         best = 1
         for (s = 2; s <= count; s++) if (load[s] < load[best]) best = s

@@ -1934,6 +1934,16 @@ else
   report_failure "the shards' union is not every scripts/test-*.sh"
 fi
 
+begin_case "SCRIPTS_SUITE_SECONDS lists every scripts/test-*.sh once and nothing else"
+weighted_suites=$(sed -n "s/^SCRIPTS_SUITE_SECONDS='\(.*\)'\$/\1/p" "$CHECK" | tr ' ' '\n' |
+  sed -n 's/^\(test-[^:]*\.sh\):[1-9][0-9]*$/\1/p' | LC_ALL=C sort)
+if [ "$weighted_suites" = "$real_suites" ]; then
+  pass=$((pass + 1))
+else
+  OUT=$(diff <(printf '%s\n' "$weighted_suites") <(printf '%s\n' "$real_suites") || true)
+  report_failure "SCRIPTS_SUITE_SECONDS needs one test-<name>.sh:<seconds> entry per suite"
+fi
+
 begin_case "unset SCRIPTS_SUITE_SHARD runs every suite once, in name order"
 run_suite_check -u SCRIPTS_SUITE_SHARD
 assert_rc 0
