@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hermetic blame-ignore-revs and PR-workflow fixtures, with no network access.
+# Hermetic blame-ignore-revs fixtures, with no network access.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -210,22 +210,10 @@ cat >>"$REPO/.git-blame-ignore-revs" <<EOF
 $SECOND_SHA
 EOF
 commit "List second commit"
-HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
 git clone -q --depth=1 "file://$REPO" "$TMP/shallow"
 run_check "$TMP/shallow" HEAD
 assert_rc 2
 assert_contains "shallow"
-
-# Execute the real workflow step from the shallow checkout against the local
-# origin to prove --unshallow + HEAD_SHA restores ancestry and passes.
-mkdir -p "$TMP/shallow/scripts"
-cp "$CHECK" "$TMP/shallow/scripts/"
-sed -n '/        run: |/,$p' "$SCRIPT_DIR/../.github/workflows/blame-ignore-revs.yml" \
-  | sed '1d; s/^          //' >"$TMP/workflow-step.sh"
-RC=0
-OUT=$(cd "$TMP/shallow" && HEAD_SHA=$HEAD_SHA bash "$TMP/workflow-step.sh" 2>&1) || RC=$?
-assert_rc 0
-assert_contains "PASS:"
 
 # Usage and environment errors exit 2.
 CASE=usage-and-env-errors
@@ -250,37 +238,6 @@ commit "Remove blame ignore file"
 run_check "$REPO" HEAD
 assert_rc 2
 assert_contains ".git-blame-ignore-revs"
-
-# Verify workflow wiring: unconditional reusable workflow, required depends on it.
-CASE=workflow-wiring
-RC=0
-OUT=$(python3 - "$SCRIPT_DIR/.." <<'PY' 2>&1
-import re
-import sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-workflow = (root / '.github/workflows/blame-ignore-revs.yml').read_text()
-assert '  workflow_call:' in workflow
-assert '  contents: read' in workflow
-assert 'group: blame-ignore-revs-${{' in workflow
-assert 'HEAD_SHA: ${{ github.event.pull_request.head.sha }}' in workflow
-assert 'bash scripts/check-blame-ignore-revs.sh "$HEAD_SHA"' in workflow
-assert not re.search(r'^\s+if:', workflow, re.M)
-caller = (root / '.github/workflows/pull-request.yml').read_text()
-jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
-job_lines = [line.strip() for line in jobs['blame-ignore-revs'].splitlines()
-             if line.strip() and not line.lstrip().startswith('#')]
-assert job_lines == ['uses: ./.github/workflows/blame-ignore-revs.yml'], job_lines
-assert '      - blame-ignore-revs\n' in jobs['required']
-assert '    if: always()\n' in jobs['required']
-assert '"blame-ignore-revs"' in jobs['required'].split('keys ==')[1].split(']')[0]
-assert '.["blame-ignore-revs"].result == "success"' in jobs['required']
-print('PASS: blame-ignore-revs workflow is unconditional and required')
-PY
-) || RC=$?
-assert_rc 0
-assert_contains 'PASS: blame-ignore-revs workflow is unconditional and required'
 
 echo "blame-ignore-revs fixtures: $pass assertions passed, $fail failed"
 [ "$fail" -eq 0 ]

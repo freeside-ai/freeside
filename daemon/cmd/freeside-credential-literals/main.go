@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp/syntax"
+	"runtime"
+	"slices"
+	"sync"
 
 	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 )
@@ -19,17 +23,15 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "freeside-credential-literals:", err)
 		return 2
 	}
-	rules := credentialpattern.All()
 	matched := false
-	for _, path := range paths {
-		content, err := os.ReadFile(path) //nolint:gosec // G304: the caller names the files to scan
-		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "freeside-credential-literals:", err)
+	for i, result := range scanFiles(paths, credentialpattern.All()) {
+		if result.err != nil {
+			_, _ = fmt.Fprintln(stderr, "freeside-credential-literals:", result.err)
 			return 2
 		}
-		for _, m := range scan(content, rules) {
+		for _, m := range result.matches {
 			matched = true
-			_, _ = fmt.Fprintf(stdout, "%s:%d: %s\n", path, m.line, m.ruleID)
+			_, _ = fmt.Fprintf(stdout, "%s:%d: %s\n", paths[i], m.line, m.ruleID)
 		}
 	}
 	if matched {
@@ -57,11 +59,113 @@ type match struct {
 	ruleID string
 }
 
-func scan(content []byte, rules []credentialpattern.Rule) []match {
+type fileResult struct {
+	matches []match
+	err     error
+}
+
+func scanFiles(paths []string, rules []credentialpattern.Rule) []fileResult {
+	matchers := make([]matcher, len(rules))
+	for i, rule := range rules {
+		matchers[i] = newMatcher(rule)
+	}
+	results := make([]fileResult, len(paths))
+	indexes := make(chan int)
+	var workers sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		workers.Go(func() {
+			for i := range indexes {
+				results[i] = scanFile(paths[i], matchers)
+			}
+		})
+	}
+	for i := range paths {
+		indexes <- i
+	}
+	close(indexes)
+	workers.Wait()
+	return results
+}
+
+func scanFile(path string, matchers []matcher) fileResult {
+	content, err := os.ReadFile(path) //nolint:gosec // G304: the caller names the files to scan
+	if err != nil {
+		return fileResult{err: err}
+	}
+	return fileResult{matches: scan(content, matchers)}
+}
+
+type matcher struct {
+	rule           credentialpattern.Rule
+	anyMatchHasOne [][]byte
+}
+
+func newMatcher(rule credentialpattern.Rule) matcher {
+	m := matcher{rule: rule}
+	if parsed, err := syntax.Parse(rule.Pattern.String(), syntax.Perl); err == nil {
+		m.anyMatchHasOne = literalsAnyMatchHasOneOf(parsed)
+	}
+	return m
+}
+
+func (m matcher) canMatch(content []byte) bool {
+	return len(m.anyMatchHasOne) == 0 || slices.ContainsFunc(m.anyMatchHasOne, func(literal []byte) bool {
+		return bytes.Contains(content, literal)
+	})
+}
+
+func literalsAnyMatchHasOneOf(re *syntax.Regexp) [][]byte {
+	switch re.Op {
+	case syntax.OpLiteral:
+		if re.Flags&syntax.FoldCase != 0 {
+			return nil
+		}
+		return [][]byte{[]byte(string(re.Rune))}
+	case syntax.OpCapture, syntax.OpPlus:
+		return literalsAnyMatchHasOneOf(re.Sub[0])
+	case syntax.OpRepeat:
+		if re.Min == 0 {
+			return nil
+		}
+		return literalsAnyMatchHasOneOf(re.Sub[0])
+	case syntax.OpConcat:
+		var best [][]byte
+		for _, sub := range re.Sub {
+			if literals := literalsAnyMatchHasOneOf(sub); shortest(literals) > shortest(best) {
+				best = literals
+			}
+		}
+		return best
+	case syntax.OpAlternate:
+		var all [][]byte
+		for _, sub := range re.Sub {
+			literals := literalsAnyMatchHasOneOf(sub)
+			if len(literals) == 0 {
+				return nil
+			}
+			all = append(all, literals...)
+		}
+		return all
+	default:
+		return nil
+	}
+}
+
+func shortest(literals [][]byte) int {
+	if len(literals) == 0 {
+		return 0
+	}
+	return len(slices.MinFunc(literals, func(a, b []byte) int { return len(a) - len(b) }))
+}
+
+func scan(content []byte, matchers []matcher) []match {
 	var found []match
-	for _, rule := range rules {
-		for _, loc := range rule.Pattern.FindAllIndex(content, -1) {
-			found = append(found, match{line: 1 + bytes.Count(content[:loc[0]], []byte{'\n'}), ruleID: rule.ID})
+	for _, m := range matchers {
+		if !m.canMatch(content) {
+			continue
+		}
+		for _, loc := range m.rule.Pattern.FindAllIndex(content, -1) {
+			found = append(found, match{line: 1 + bytes.Count(content[:loc[0]], []byte{'\n'}), ruleID: m.rule.ID})
 		}
 	}
 	return found

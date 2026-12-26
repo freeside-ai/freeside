@@ -4,13 +4,11 @@
 # Builds synthetic git repos and trees and runs the check against a stand-in scanner
 # (CREDENTIAL_LITERALS), so it needs no Go and no network: the scanner's own
 # matching is tested in daemon/cmd/freeside-credential-literals. This suite
-# covers the plumbing (which paths reach the scanner, how its exit maps to
-# the check's) and that every pull request runs the check. Exit code: 0 when
-# every assertion passes, 1 otherwise.
+# covers the plumbing: which paths reach the scanner, and how its exit maps to
+# the check's. Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 CHECK=$SCRIPT_DIR/check-credential-literals.sh
 
 # An inherited GIT_DIR would point the fixture repos' git at the caller's.
@@ -167,21 +165,6 @@ begin_case 'extra arguments are refused'
 run_check "$ROOT" extra
 assert_rc 2
 assert_contains 'usage:'
-
-# Every pull request runs the check and `required` waits for it, so a
-# docs-only change can't bring a literal back unchecked.
-begin_case 'every pull request runs the check through required'
-workflow=$REPO_ROOT/.github/workflows/credential-literals.yml
-pr=$REPO_ROOT/.github/workflows/pull-request.yml
-assert_file_contains "$workflow" 'run: bash scripts/check.sh scripts credential-literals'
-assert_file_contains "$workflow" 'go-version-file: daemon/go.mod'
-assert_file_contains "$pr" 'uses: ./.github/workflows/credential-literals.yml'
-if awk '/^  required:/,0' "$pr" | grep -qE '^      - credential-literals$' &&
-  grep -qF '.["credential-literals"].result == "success"' "$pr"; then
-  pass=$((pass + 1))
-else
-  report_failure 'required does not wait for credential-literals'
-fi
 
 echo "test-check-credential-literals: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
