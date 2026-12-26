@@ -391,6 +391,8 @@ jobs:
           python3 scripts/daemon-test-shards.py metadata --evidence-dir evidence
           du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-before.txt
       - name: build (scripts/check.sh)
+        env:
+          DAEMON_BUILD_NATIVE_ONLY: '1'
         run: bash scripts/check.sh daemon build
       - name: test (scripts/check.sh)
         env:

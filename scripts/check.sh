@@ -102,6 +102,15 @@
 #   get CGO_CPPFLAGS as the caller left it. As with GOFLAGS, the variable
 #   shadows a CGO_CPPFLAGS set only with `go env -w`.
 #
+# Daemon build targets:
+#   DAEMON_BUILD_NATIVE_ONLY  non-empty limits `daemon build` to
+#                          `go build ./...` for this host and skips the
+#                          linux/arm64 cross-compiles of freeside-export and
+#                          freeside-commit-plan. CI sets it on the macOS
+#                          pull request jobs, because the Linux build job
+#                          compiles both on every daemon pull request. Unset
+#                          or empty, all three builds run.
+#
 # Go build cache cap:
 #   FREESIDE_GOCACHE_LIMIT_GB  cap on the Go build cache in whole gigabytes
 #                              of 10^9 bytes (default: 40, or 0 when CI is
@@ -449,6 +458,7 @@ use_pinned_tool() {
 
 daemon_build() {
   in_dir "$ROOT/daemon" go build ./...
+  [[ -z ${DAEMON_BUILD_NATIVE_ONLY:-} ]] || return 0
   in_dir "$ROOT/daemon" env CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
     go build -o /dev/null ./cmd/freeside-export
   in_dir "$ROOT/daemon" env CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
