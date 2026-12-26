@@ -12,14 +12,13 @@ name: convergence CI
 # five macOS jobs at once across every workflow, so each macOS job a PR
 # requests is queue time for every other run (#2248). When the caller
 # selects the app component, the same `swift test` invocation runs every
-# Darwin-only suite (FreesideCoreTests, the screenshot regressions) beside
-# the convergence suite, and the swift-format gate runs in the background
-# beside the setup and the build (#3292); the build is the same either
-# way. The job runs only through pull-request.yml: a
-# push to main carries a tree its PR tested under the up-to-date rule,
-# and the Go build cache and the convergence harness it restores are
-# saved by daemon-ci.yml's `macos-main` job, the SwiftPM mirror by
-# app-ci.yml's `generate` job.
+# Darwin-only suite (FreesideCoreTests, the screenshot regressions)
+# beside the convergence suite, and the swift-format gate runs in the
+# background beside the setup and the build (#3292). The job runs only
+# through pull-request.yml: a push to main carries a tree its PR tested
+# under the up-to-date rule, and the Go build cache and the convergence
+# harness it restores are saved by daemon-ci.yml's `macos-main` job, the
+# SwiftPM mirror by app-ci.yml's `generate` job.
 
 on:
   workflow_call:
