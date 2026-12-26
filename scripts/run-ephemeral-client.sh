@@ -24,6 +24,11 @@
 # (app/scripts/swift-scratch.sh), instead of compiling Swift. CI sets it right
 # after the convergence pass has built or restored that bundle.
 #
+# Every run passes `--test-product FreesideConvergenceTests`, the one bundle
+# that holds the suite. With --skip-build that lets the suite run after a
+# convergence pass that built no other test target, and without it only that
+# bundle is built (#5053).
+#
 # APP_MACVERIFY non-empty adds --disable-sandbox to swift test, since
 # SwiftPM's sandbox does not nest inside another. The suite still can't pass
 # in a cordoned run, whose rules deny the pairing socket directory its daemon
@@ -105,7 +110,7 @@ swift_args=(--only-use-versions-from-resolved-file)
 if [[ -n "$skip_build" ]]; then
   swift_args+=(--skip-build)
 fi
-swift_args+=(--filter EphemeralDaemonClientTests)
+swift_args+=(--test-product FreesideConvergenceTests --filter EphemeralDaemonClientTests)
 swift_args+=(${APP_MACVERIFY:+--disable-sandbox} ${app_scratch:+--scratch-path "$app_scratch"})
 
 test_log="$workdir/swift-test.log"

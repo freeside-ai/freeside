@@ -994,7 +994,14 @@ re-evaluate the manifests: each run carries its own variables, such as the
 convergence URLs and the screenshot slice. On an exact hit for a PR without
 the app component the job runs `swift test --skip-build` with no build
 (`CONVERGENCE_SKIP_BUILD`, `scripts/run-convergence.sh --skip-build`); an
-app PR always builds.
+app PR always builds. Without an exact hit, a PR without the app component
+builds only `FreesideConvergenceTests`
+(`swift build --target FreesideConvergenceTests`), the target that holds both
+suites that job runs, and leaves every other test target uncompiled (#5053).
+Both suites run with `swift test --skip-build --test-product
+FreesideConvergenceTests`, because SwiftPM otherwise fails on the test
+bundles that weren't built. The cache writers still build every test target,
+since an app PR restores the same entry.
 
 After a merge, hosted PRs may wait until the next successful scheduled
 save for an exact hit. A canceled mini build waits for the next qualifying
