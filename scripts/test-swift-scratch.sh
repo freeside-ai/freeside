@@ -146,6 +146,10 @@ in_tree() { # <command...>; runs it in TREE, sets OUT, RC, and LOG
 
 scratches() { cut -f 1 "$LOG" | sort -u; }
 swift_runs() { wc -l <"$LOG" | tr -d ' '; }
+logged() { grep -cF -- "$1" "$LOG" || true; }
+
+convergence_test='--test-product FreesideConvergenceTests --filter FreesideConvergenceTests --skip-build'
+ephemeral_test='--test-product FreesideConvergenceTests --filter EphemeralDaemonClientTests'
 
 built_only_in() { # <scratch>; every swift command used it and the checkout stayed clean
   check "exit $RC, want 0" equal "$RC" 0
@@ -182,13 +186,19 @@ begin_case "the ephemeral client suite reuses the app scratch's build"
 make_run ephemeral
 in_tree env EPHEMERAL_FREESIDED="$BIN/freesided" bash scripts/check.sh app ephemeral
 built_only_in "$RUN/tmp/swift-app"
+check 'the building run does not name its one test product' \
+  equal "$(logged "$ephemeral_test")" 1
 in_tree env EPHEMERAL_FREESIDED="$BIN/freesided" EPHEMERAL_SKIP_BUILD=1 bash scripts/check.sh app ephemeral
 built_only_in "$RUN/tmp/swift-app"
+check 'the --skip-build run does not name its one test product' \
+  equal "$(logged "$ephemeral_test")" 1
 
 begin_case "convergence builds in the app scratch and its slices link that build"
 make_run convergence
 in_tree env CONVERGENCE_HARNESS="$BIN/harness" bash scripts/check.sh convergence run
 built_only_in "$RUN/tmp/swift-app"
+check 'the pass is not one build of its target and one run of its product' \
+  equal "$(swift_runs):$(logged 'build --target FreesideConvergenceTests '):$(logged "$convergence_test")" 2:1:1
 in_tree env CONVERGENCE_HARNESS="$BIN/harness" CONVERGENCE_ALL_TESTS=1 CONVERGENCE_SCREENSHOT_SHARDS=2 \
   bash scripts/check.sh convergence run
 check "exit $RC, want 0" equal "$RC" 0
@@ -197,6 +207,8 @@ check 'two builds and the main run did not share the app scratch' \
   equal "$(grep -cF "$RUN/tmp/swift-app	" "$LOG")" 3
 check 'the two slices did not run on their own scratch paths' \
   equal "$(grep -c '^[^	]*/shard-[01]	' "$LOG")" 2
+check 'the --all-tests run did not build the libraries and then every test target' \
+  equal "$(logged 'build --target FreesideCore '):$(logged 'build --build-tests '):$(logged --test-product)" 1:1:0
 
 begin_case "concurrent runs build in their own tmp"
 make_run first

@@ -76,6 +76,13 @@ DAEMON_CACHE_HIT = '''\
 2026-12-26T03:52:18.4126620Z PASS: app ephemeral
 '''
 
+BACKGROUND_CHECKS = '''\
+2026-12-26T05:29:08.1924710Z PASS: daemon build
+2026-12-26T05:29:08.1924920Z daemon build: 29 s
+2026-12-26T05:29:08.7645680Z PASS: daemon test
+2026-12-26T05:29:08.7645760Z daemon test: 109 s
+'''
+
 DAEMON_BUILD = '''\
 2026-12-24T20:43:11.5552080Z ##[group]Run bash scripts/check.sh convergence
 2026-12-24T20:43:11.6005650Z == convergence run
@@ -246,6 +253,23 @@ class ParseLog(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(phases.LogError, reason):
                 phases.parse_daemon_log(phases.log_text(as_gh_log(text)))
 
+    def test_overlapped_daemon_checks_report_their_printed_seconds(self):
+        overlapped = DAEMON_CACHE_HIT + BACKGROUND_CHECKS
+        self.assertEqual({name: seconds for name, seconds
+                          in phases.parse_daemon_log(phases.log_text(as_gh_log(overlapped)), overlapped=True).items()
+                          if name in ('daemon build', 'darwin')}, {'daemon build': 29.0, 'darwin': 109.0})
+
+    def test_overlapped_timing_lines_may_repeat_but_not_differ(self):
+        def parse_overlapped(text):
+            return phases.parse_daemon_log(phases.log_text(as_gh_log(text)), overlapped=True)
+        self.assertEqual(parse_overlapped(BACKGROUND_CHECKS + DAEMON_CACHE_HIT + BACKGROUND_CHECKS)['darwin'], 109.0)
+        for text, values in [(without(DAEMON_CACHE_HIT + BACKGROUND_CHECKS, 'daemon test: '), r'\[\]'),
+                             (DAEMON_CACHE_HIT + BACKGROUND_CHECKS + BACKGROUND_CHECKS.replace('109 s', '7 s'),
+                              r"\['109', '7'\]")]:
+            with self.subTest(values=values), self.assertRaisesRegex(
+                    phases.LogError, f"phase 'darwin': printed seconds are {values}, need one value"):
+                parse_overlapped(text)
+
 
 HEADER = 'kind\trun\tattempt\tsha\tjob\tstep\tconclusion\tseconds\tsamples\tjob_id\n'
 
@@ -306,6 +330,18 @@ def daemon_job(run, job_id, attempt=1, runner='fleet-mini', app='skipped', darwi
     return ''.join(rows)
 
 
+def overlapped_job(run, job_id, collected='success'):
+    steps = [('Set up job', 'success', 5), ('Verify pinned swift-format version', 'skipped', 0),
+             ('Start the daemon checks (scripts/check.sh)', 'success', 115), ('Restore the Swift build', 'success', 7),
+             ('Run the convergence pass (scripts/check.sh)', 'success', 10),
+             ('Run the ephemeral client suite (scripts/check.sh)', 'success', 9),
+             ('Collect the daemon checks', collected, 40)]
+    rows = [f'job\t{run}\t1\tsha\t{JOB}\t\tsuccess\t90\t\tfleet-mini\t{job_id}\n']
+    rows += [f'step\t{run}\t1\tsha\t{JOB}\t{step}\t{result}\t{seconds}\t\tfleet-mini\t{job_id}\n'
+             for step, result, seconds in steps]
+    return ''.join(rows)
+
+
 class SelectDaemonOnlyJobs(unittest.TestCase):
     TSV = DAEMON_HEADER + daemon_job(6, 60, attempt=2) + daemon_job(5, 50, app='success', darwin='skipped') + \
         daemon_job(4, 40, runner='xcode-27') + daemon_job(3, 30, darwin='skipped') + daemon_job(2, 20)
@@ -327,6 +363,12 @@ class SelectDaemonOnlyJobs(unittest.TestCase):
         self.assertEqual(phases.select_jobs(self.TSV, 1, daemon_only=True, pool='fleet-mini'),
                          [{'run': '2', 'job_id': '20', 'total': 150.0, 'setup': 12.0, 'daemon build': 30.0,
                            'ephemeral': 9.0, 'darwin': 80.0}])
+
+    def test_overlapped_and_sequential_jobs_both_qualify(self):
+        tsv = DAEMON_HEADER + overlapped_job(9, 90) + overlapped_job(8, 80, collected='skipped') + daemon_job(2, 20)
+        overlapped, sequential = phases.select_jobs(tsv, 2, daemon_only=True)
+        self.assertEqual(overlapped, {'run': '9', 'job_id': '90', 'total': 90.0, 'setup': 12.0, 'ephemeral': 9.0})
+        self.assertEqual((sequential['job_id'], sequential['darwin']), ('20', 80.0))
 
     def test_missing_or_unfinished_step_phase_raises(self):
         ephemeral = 'Run the ephemeral client suite (scripts/check.sh)'
@@ -479,6 +521,20 @@ class WithStandInGh(unittest.TestCase):
                                    'build', 'tests', 'ephemeral', 'darwin'])
         self.assertEqual(rows[1], ['7', '98', '780.0', '2.0', '0.0', '3.7', '', '', '6.8', '10.0', '60.0'])
         self.assertIn(['build', '', '', '', '0'], rows)
+
+    def test_command_reports_overlapped_daemon_checks(self):
+        job = api_job(98, app='skipped', label='fleet-mini')
+        renamed = {'Build daemon (scripts/check.sh)': 'Start the daemon checks (scripts/check.sh)',
+                   'Test daemon darwin 1/1 (scripts/check.sh)': 'Collect the daemon checks'}
+        for step in job['steps']:
+            step['name'] = renamed.get(step['name'], step['name'])
+        (self.directory / 'jobs-7.json').write_text(json.dumps({'jobs': [job]}))
+        (self.directory / 'log-98').write_text(as_gh_log(DAEMON_CACHE_HIT + BACKGROUND_CHECKS))
+        result, _ = self.run_in_root(sys.executable, '-I', 'scripts/convergence-phases.py', '--jobs', '1',
+                                     '--daemon-only', '--pool', 'fleet-mini')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [line.split('\t') for line in result.stdout.splitlines()]
+        self.assertEqual(rows[1], ['7', '98', '780.0', '2.0', '29.0', '3.7', '', '', '6.8', '10.0', '109.0'])
 
     def test_command_fails_when_too_few_jobs(self):
         result, _ = self.run_in_root(sys.executable, '-I', 'scripts/convergence-phases.py', '--jobs', '2')

@@ -15,8 +15,7 @@
 #
 # --all-tests runs every Swift test suite, not only the convergence suite.
 # CI uses it so one macOS job covers the whole Darwin-only suite
-# (FreesideCoreTests, the screenshot regressions) and the convergence pass;
-# the build is the same either way, since `--filter` selects at run time
+# (FreesideCoreTests, the screenshot regressions) and the convergence pass
 # (#2248). It runs every suite but ScreenshotRegressionTests in one
 # `swift test` while the screenshot matrix renders as concurrent slices
 # beside it, each slice a `swift test` with
@@ -44,10 +43,18 @@
 # Ending itself guarantees the logs print even when an external cancel
 # signal would never let the EXIT trap finish (#3311).
 #
-# Both paths build the test bundle once, in two `swift build` steps with the
-# same flags, then run every `swift test` with --skip-build. The first step,
-# `--target FreesideCore`, builds the library targets; the second,
-# `--build-tests`, builds only the test targets. Asked to rebuild libraries
+# Both paths build first, then run every `swift test` with --skip-build.
+# Without --all-tests, one `swift build --target FreesideConvergenceTests`
+# builds only the bundle this pass and run-ephemeral-client.sh run, so no
+# other test target compiles (#5053). That leaves the other targets' bundles
+# missing, and `swift test --skip-build` fails on a missing bundle whatever
+# its --filter selects, so the run also passes
+# `--test-product FreesideConvergenceTests`. The flag is hidden from
+# SwiftPM's help; a toolchain that drops it fails the run.
+#
+# With --all-tests the build takes two `swift build` steps with the same
+# flags. The first step, `--target FreesideCore`, builds the library targets;
+# the second, `--build-tests`, builds only the test targets. Asked to rebuild libraries
 # and test targets in one invocation, Swift Build runs them one product after
 # another, while the library step schedules the libraries side by side; on a
 # restored build whose generated API client changed, the two steps took about
@@ -383,7 +390,7 @@ echo "harness ready: api=$api_url control=$control_url" >&2
 # build was skipped.
 swift_args=(--only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
 if [[ -z "$all_tests" ]]; then
-  swift_args+=(--filter FreesideConvergenceTests)
+  swift_args+=(--test-product FreesideConvergenceTests --filter FreesideConvergenceTests)
 fi
 if [[ -z "$skip_build" ]]; then
   build_env=()
@@ -399,10 +406,16 @@ if [[ -z "$skip_build" ]]; then
   }
   library_args=(--target FreesideCore --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
   build_args=(--build-tests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
+  convergence_build_args=(--target FreesideConvergenceTests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
   library_args+=(${app_scratch_args[@]+"${app_scratch_args[@]}"})
   build_args+=(${app_scratch_args[@]+"${app_scratch_args[@]}"})
-  swift_build "${library_args[@]}"
-  swift_build "${build_args[@]}"
+  convergence_build_args+=(${app_scratch_args[@]+"${app_scratch_args[@]}"})
+  if [[ -n "$all_tests" ]]; then
+    swift_build "${library_args[@]}"
+    swift_build "${build_args[@]}"
+  else
+    swift_build "${convergence_build_args[@]}"
+  fi
 fi
 swift_args+=(--skip-build)
 convergence_args=("${swift_args[@]}" ${app_scratch_args[@]+"${app_scratch_args[@]}"})
