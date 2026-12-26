@@ -38,6 +38,7 @@ jobs:
       api: ${{ steps.select.outputs.api }}
       docs: ${{ steps.select.outputs.docs }}
       scripts: ${{ steps.select.outputs.scripts }}
+      scripts_suites: ${{ steps.select.outputs.scripts_suites }}
       convergence: ${{ steps.select.outputs.convergence }}
       vocabulary: ${{ steps.select.outputs.vocabulary }}
       scripts_mac_installer: ${{ steps.select.outputs.scripts_mac_installer }}
@@ -68,20 +69,27 @@ jobs:
             select_all=true
           fi
 
+          matches_any() {
+            local file=$1 pattern
+            shift
+            for pattern in "$@"; do
+              [[ $pattern == "!$file" ]] && return 1
+            done
+            for pattern in "$@"; do
+              [[ $pattern == '!'* ]] && continue
+              if [[ $pattern == */ && $file == "$pattern"* ]] || [[ $file == "$pattern" ]]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
           changed_under() {
-            local file pattern excluded
+            local file
             for file in "${files[@]}"; do
-              excluded=false
-              for pattern in "$@"; do
-                [[ $pattern == "!$file" ]] && excluded=true
-              done
-              [[ $excluded == true ]] && continue
-              for pattern in .github/workflows/pull-request.yml "$@"; do
-                [[ $pattern == '!'* ]] && continue
-                if [[ $pattern == */ && $file == "$pattern"* ]] || [[ $file == "$pattern" ]]; then
-                  return 0
-                fi
-              done
+              if matches_any "$file" .github/workflows/pull-request.yml "$@"; then
+                return 0
+              fi
             done
             return 1
           }
@@ -89,8 +97,10 @@ jobs:
           selected_daemon=false
           selected_app=false
           selected_convergence=false
+          selected_scripts=false
+          scripts_files=()
           select_component() {
-            local component=$1 selected=false
+            local component=$1 selected=false file
             shift
             if [[ $select_all == true ]] || changed_under "$@"; then
               selected=true
@@ -99,6 +109,14 @@ jobs:
               daemon) selected_daemon=$selected ;;
               app) selected_app=$selected ;;
               convergence) selected_convergence=$selected ;;
+              scripts)
+                selected_scripts=$selected
+                for file in "${files[@]}"; do
+                  if matches_any "$file" "$@"; then
+                    scripts_files+=("$file")
+                  fi
+                done
+                ;;
             esac
             echo "$component=$selected" | tee -a "$GITHUB_OUTPUT"
           }
@@ -131,6 +149,87 @@ jobs:
             '!app/CommentTools/README.md' .github/workflows/convergence-ci.yml
           select_component vocabulary daemon/ api/ app/ prompts/ scripts/ \
             .github/workflows/vocabulary-ci.yml
+
+          suites=test-mktemp-templates.sh
+          mapped=()
+          select_suites() {
+            local names=$1 index matched=false
+            shift
+            for index in "${!scripts_files[@]}"; do
+              if matches_any "${scripts_files[$index]}" "$@"; then
+                mapped[index]=true
+                matched=true
+              fi
+            done
+            if [[ $matched == true ]]; then
+              suites+=" $names"
+            fi
+          }
+
+          select_suites "test-check-checkpoint.sh test-check-recipe-selectors.sh \
+            test-check-skill-mirrors.sh test-freeside-submit.sh test-link-skills.sh" \
+            .claude/skills/ .agents/skills/ skills/
+          select_suites "test-check-blame-ignore-revs.sh test-check-commit-messages.sh \
+            test-check-credential-literals.sh test-check-migration-history.sh \
+            test-check-recipe-selectors.sh test-check-skill-mirrors.sh test-check-test-guards.sh \
+            test-check-tier-a-paths.sh test-check.sh test-ci-run-durations.sh \
+            test-daemon-test-shards.sh test-prune-actions-caches.sh test-run-repo-guards.sh \
+            test-runtime-diff.sh" .github/workflows/ \
+            '!.github/workflows/scripts-ci.yml' '!.github/workflows/pull-request.yml'
+          select_suites "test-merge-result-audit.sh test-merge-result-audit-terminal.sh" \
+            scripts/merge-result-audit.sh scripts/test-merge-result-audit.sh
+          select_suites "test-merge-result-audit-terminal.sh" \
+            scripts/test-merge-result-audit-terminal.sh
+          select_suites "test-check-recipe-selectors.sh test-verify-range-check.sh" \
+            scripts/verify-range-check.sh scripts/test-verify-range-check.sh
+          select_suites "test-check-checkpoint.sh" scripts/check-checkpoint.py \
+            scripts/test-check-checkpoint.sh
+          select_suites "test-check-proof-clauses.sh" scripts/check-proof-clauses.py \
+            scripts/test-check-proof-clauses.sh
+          select_suites "test-convergence-phases.sh" scripts/convergence-phases.py \
+            scripts/test-convergence-phases.sh
+          select_suites "test-cordoned-verify-bench.sh" scripts/cordoned-verify-bench.py \
+            scripts/test-cordoned-verify-bench.sh
+          select_suites "test-daemon-liveness-probe.sh" scripts/daemon-liveness-probe.sh \
+            scripts/test-daemon-liveness-probe.sh
+          select_suites "test-exit-run-watchdog.sh" scripts/exit-run-watchdog.sh \
+            scripts/test-exit-run-watchdog.sh
+          select_suites "test-file-unit-batch.sh" scripts/file-unit-batch.py \
+            scripts/test-file-unit-batch.sh
+          select_suites "test-landing-measures.sh" scripts/landing-measures.py \
+            scripts/test-landing-measures.sh
+          select_suites "test-link-skills.sh" scripts/link-skills.sh scripts/test-link-skills.sh
+          select_suites "test-move-app-authority-to-prod.sh" \
+            scripts/move-app-authority-to-prod.sh scripts/test-move-app-authority-to-prod.sh
+          select_suites "test-prune-actions-caches.sh" scripts/prune-actions-caches.py \
+            scripts/test-prune-actions-caches.sh
+          select_suites "test-read-host.sh" scripts/read-host.py scripts/test-read-host.sh
+          select_suites "test-rerun-unassigned-macs.sh" scripts/rerun-unassigned-macs.py \
+            scripts/test-rerun-unassigned-macs.sh
+          select_suites "test-runtime-diff.sh" scripts/runtime-diff.sh \
+            scripts/test-runtime-diff.sh
+          select_suites "test-token-report.sh" scripts/token-report.py \
+            scripts/test-token-report.sh
+
+          full_run_cause=''
+          if [[ $select_all == true ]]; then
+            full_run_cause="$CHANGED_FILES changed files"
+          else
+            for index in "${!scripts_files[@]}"; do
+              if [[ ${mapped[$index]:-false} == false ]]; then
+                full_run_cause=${scripts_files[$index]}
+                break
+              fi
+            done
+          fi
+          scripts_suites=''
+          if [[ -n $full_run_cause ]]; then
+            printf 'every scripts suite runs because of: %s\n' "$full_run_cause"
+          elif [[ $selected_scripts == true ]]; then
+            scripts_suites=$(tr -s ' ' '\n' <<<"$suites" | LC_ALL=C sort -u | paste -sd ' ' -)
+          fi
+          echo "scripts_suites=$scripts_suites" | tee -a "$GITHUB_OUTPUT"
+
           scripts_mac_installer=false
           if [[ $select_all == true ]] || changed_under app/scripts/ \
             scripts/test-install-mac-app.sh scripts/test-install-ios-app.sh \
@@ -185,6 +284,7 @@ jobs:
     uses: ./.github/workflows/scripts-ci.yml
     with:
       mac_installer: ${{ needs.select.outputs.scripts_mac_installer == 'true' }}
+      suites: ${{ needs.select.outputs.scripts_suites }}
       macos_runner: ${{ needs.select.outputs.macos_runner }}
 
   convergence:

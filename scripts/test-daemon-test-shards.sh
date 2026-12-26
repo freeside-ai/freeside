@@ -845,6 +845,26 @@ exec {shlex.quote(sys.executable)} "$@"
                             self.assertFalse(runs(job.get('if'), called_context(file, event, given), state),
                                              (event, state, given))
 
+    def test_only_a_fully_mapped_pull_request_narrows_the_scripts_suites(self):
+        def shell_jobs(jobs):
+            return {name: (job, context) for file, name, job, context in jobs
+                    if file == 'scripts-ci.yml' and name != 'mac-installer'}
+        stem = 'token-report'
+        narrowed = shell_jobs(pull_request_jobs([f'scripts/{stem}.py']))
+        self.assertEqual(set(narrowed), {'targeted'})
+        job, context = narrowed['targeted']
+        step = step_running(job, 'scripts/check.sh scripts syntax skill-mirrors shellcheck suites -- $SUITES')
+        self.assertEqual(render(step['env']['SUITES'], context), f'test-mktemp-templates.sh test-{stem}.sh')
+        for event, jobs in (('pull_request', pull_request_jobs(['scripts/check.sh'])),
+                            ('push', push_jobs('scripts-ci.yml'))):
+            with self.subTest(event=event):
+                full = shell_jobs(jobs)
+                self.assertEqual(set(full), {'test', 'trackercollect'})
+                job, context = full['test']
+                step = step_running(job, 'scripts/check.sh scripts suites')
+                self.assertEqual([render(step['env']['SCRIPTS_SUITE_SHARD'], context | row)
+                                  for row in matrix_rows(job)], [f'{shard}/6' for shard in range(1, 7)])
+
     def test_convergence_never_tests_a_cached_build_of_another_tree(self):
         file, _, job, contexts = self.convergence_job(['daemon/main.go', 'app/Package.swift'])
         context = contexts[0]

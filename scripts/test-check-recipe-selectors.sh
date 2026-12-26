@@ -4,9 +4,9 @@
 # Writes a synthetic recipe and pull-request workflow per case, with no git
 # and no network, and runs scripts/check-recipe-selectors.py against them. It
 # also runs the real select step from pull-request.yml against stubbed file
-# lists to check README exclusions, per-workflow scoping, and
-# scripts_mac_installer wiring. Exit code: 0 when every assertion passes, 1
-# otherwise.
+# lists to check README exclusions, per-workflow scoping, scripts_mac_installer
+# wiring, and the suites each narrow scripts change runs. Exit code: 0 when
+# every assertion passes, 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -87,7 +87,7 @@ PY
 
 run_check() {
   set +e
-  OUT=$(python3 "$CHECK" --recipe "$DIR/recipe.json" --workflow "$DIR/workflow.yml" 2>&1)
+  OUT=$(python3 "$CHECK" --recipe "$DIR/recipe.json" --workflow "$DIR/workflow.yml" --root "$DIR" 2>&1)
   RC=$?
   set -e
 }
@@ -96,6 +96,25 @@ report_failure() {
   fail=$((fail + 1))
   echo "FAIL [$CASE]: $*"
   printf '%s\n' "$OUT" | sed 's/^/    | /'
+}
+
+mapped_tree() {
+  agreeing
+  mkdir -p "$DIR/scripts/lib" "$DIR/app/scripts" "$DIR/.githooks"
+  echo 'echo one' >"$DIR/scripts/one.sh"
+  echo 'bash scripts/one.sh' >"$DIR/scripts/test-one.sh"
+  echo 'echo lib' >"$DIR/scripts/lib/a.sh"
+  echo 'echo b' >"$DIR/scripts/lib/b.sh"
+  echo 'ls scripts/lib' >"$DIR/scripts/test-lib.sh"
+  echo 'suites: test-one.sh test-lib.sh' >"$DIR/scripts/runner.sh"
+  cat >>"$DIR/workflow.yml" <<'YML'
+          select_suites() {
+            local names=$1
+          }
+          select_suites "test-one.sh" scripts/one.sh \
+            scripts/test-one.sh
+          select_suites "test-lib.sh" scripts/lib/ '!scripts/lib/b.sh'
+YML
 }
 
 assert_rc() {
@@ -296,6 +315,87 @@ run_check
 assert_rc 2
 assert_contains 'recipe.json'
 
+begin_case "a suite map that matches the tree passes"
+mapped_tree
+run_check
+assert_rc 0
+assert_contains '2 suite map entries match the tree'
+
+begin_case "a mapped suite that doesn't exist fails"
+mapped_tree
+rm "$DIR/scripts/test-one.sh"
+run_check
+assert_rc 1
+assert_contains 'entry for scripts/one.sh lists scripts/test-one.sh, which is not a suite'
+assert_contains 'names scripts/test-one.sh, which is not an existing file'
+
+begin_case "a mapped script that doesn't exist fails"
+mapped_tree
+rm "$DIR/scripts/one.sh"
+run_check
+assert_rc 1
+assert_contains 'names scripts/one.sh, which is not an existing file'
+
+begin_case "a mapped directory that doesn't exist fails"
+mapped_tree
+rm -r "$DIR/scripts/lib"
+run_check
+assert_rc 1
+assert_contains 'names scripts/lib/, which is not an existing directory'
+assert_contains 'names !scripts/lib/b.sh, which is not an existing file'
+
+begin_case "a suite map exclusion naming a directory fails"
+mapped_tree
+sed -i.bak "s|'!scripts/lib/b.sh'|'!scripts/lib/'|" "$DIR/workflow.yml"
+run_check
+assert_rc 1
+assert_contains 'names !scripts/lib/, which is not an existing file'
+
+begin_case "a mapped path outside the scripts selector fails"
+mapped_tree
+mkdir -p "$DIR/docs"
+echo 'text' >"$DIR/docs/a.md"
+echo '          select_suites "test-one.sh" docs/a.md' >>"$DIR/workflow.yml"
+run_check
+assert_rc 1
+assert_contains 'names docs/a.md, which the scripts selector does not select'
+
+begin_case "a suite outside an entry that names its script fails"
+mapped_tree
+echo 'bash ./scripts/one.sh' >"$DIR/scripts/test-other.sh"
+run_check
+assert_rc 1
+assert_contains 'entry for scripts/one.sh lacks scripts/test-other.sh, which names scripts/one.sh'
+
+begin_case "a suite outside an entry that names its directory fails"
+mapped_tree
+echo 'find scripts/lib -type f' >"$DIR/scripts/test-other.sh"
+run_check
+assert_rc 1
+assert_contains 'entry for scripts/lib/ lacks scripts/test-other.sh, which names scripts/lib/'
+
+begin_case "a longer name that contains a mapped script's name passes"
+mapped_tree
+echo 'bash scripts/another-one.sh; bash scripts/one.shell' >"$DIR/scripts/test-other.sh"
+run_check
+assert_rc 0
+
+for user in scripts/user.py scripts/lib/a.sh app/scripts/user.sh .githooks/pre-commit; do
+  begin_case "a mapped script that $user names fails"
+  mapped_tree
+  echo 'scripts/one.sh' >"$DIR/$user"
+  run_check
+  assert_rc 1
+  assert_contains "maps scripts/one.sh, which $user names; remove the entry so CI runs every suite"
+done
+
+begin_case "a suite map entry with no paths is an input error"
+mapped_tree
+echo '          select_suites "test-one.sh"' >>"$DIR/workflow.yml"
+run_check
+assert_rc 2
+assert_contains 'lacks suites or paths'
+
 begin_case "the real select step skips component README files and nothing else"
 set +e
 OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
@@ -360,7 +460,7 @@ set -e
 assert_rc 0
 assert_contains 'PASS: select step skips exactly the listed README files'
 
-begin_case "the real select step scopes workflow files and scripts_mac_installer"
+begin_case "the real select step scopes workflow files, scripts_mac_installer, and scripts_suites"
 set +e
 OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
 import os
@@ -416,14 +516,62 @@ cases = [
     (['prompts/example.md'], None, {'daemon', 'vocabulary'}, False, False),
     (['README.md'], 3000, all_components, True, False),
 ]
-failures = []
+def suites_for(stems):
+    return {f'test-{stem}.sh' for stem in stems.split()}
+
+
+def script_path(stem, extension='sh'):
+    return f'scripts/{stem}.{extension}'
+
+
+skill_suites = suites_for('check-checkpoint check-recipe-selectors check-skill-mirrors freeside-submit link-skills')
+workflow_suites = suites_for('daemon-test-shards check-recipe-selectors prune-actions-caches '
+                             'check-credential-literals check-blame-ignore-revs check-migration-history '
+                             'check-tier-a-paths check-test-guards check-commit-messages check '
+                             'check-skill-mirrors runtime-diff ci-run-durations run-repo-guards')
+audit_suites = suites_for('merge-result-audit merge-result-audit-terminal')
+token_report = script_path('token-report', 'py')
+narrowed = [
+    (['.claude/skills/plan-wave/SKILL.md'], skill_suites),
+    (['.agents/skills/plan-wave/SKILL.md'], skill_suites),
+    (['skills/freeside-submit/SKILL.md'], skill_suites),
+    (['.github/workflows/daemon-ci.yml'], workflow_suites),
+    (['.github/workflows/new-check.yml'], workflow_suites),
+    ([token_report], suites_for('token-report')),
+    ([script_path('test-token-report')], suites_for('token-report')),
+    ([script_path('merge-result-audit')], audit_suites),
+    ([script_path('test-merge-result-audit')], audit_suites),
+    ([script_path('test-merge-result-audit-terminal')], suites_for('merge-result-audit-terminal')),
+    ([script_path('verify-range-check')], suites_for('verify-range-check check-recipe-selectors')),
+    (['skills/README.md', '.github/workflows/app-ci.yml', script_path('read-host', 'py')],
+     skill_suites | workflow_suites | suites_for('read-host')),
+    ([token_report, 'daemon/main.go', 'README.md', 'app/Sources/X.swift'], suites_for('token-report')),
+]
+full_run = [([path], None) for path in (
+    'scripts/check.sh', 'scripts/supervised-paths.sh', 'scripts/trackercollect/main.go',
+    'app/scripts/install-mac-app.sh', '.githooks/commit-msg', 'mise.toml', 'mise.lock',
+    'app/Apps/iOS/Info.plist', 'app/Freeside.xcodeproj/project.pbxproj',
+    '.github/workflows/pull-request.yml', '.github/workflows/scripts-ci.yml', 'scripts/new-script.sh')] + [
+    ([token_report, 'scripts/check.sh'], None),
+    (['scripts/new-name.py', token_report], None),
+    ([token_report, 'scripts/old-name.py'], None),
+    (['.github/workflows/app-ci.yml', '.github/workflows/scripts-ci.yml'], None),
+    ([token_report], 3000),
+]
+suite_cases = [(paths, None, 'true', ' '.join(sorted(suites | {'test-mktemp-templates.sh'})))
+               for paths, suites in narrowed]
+suite_cases += [(paths, count, 'true', '') for paths, count in full_run]
+suite_cases += [(['daemon/main.go', 'README.md'], None, 'false', '')]
+failures = [f'{suite} does not exist' for _, _, _, suites in suite_cases for suite in suites.split()
+            if not (root / 'scripts' / suite).is_file()]
 with tempfile.TemporaryDirectory() as temporary:
     directory = Path(temporary)
     fake = directory / 'gh'
     fake.write_text('#!/bin/sh\nprintf "%s\\n" "$CHANGED_PATHS"\n')
     fake.chmod(0o755)
     output = directory / 'outputs'
-    for paths, changed_count, wanted, mac_installer, darwin_in_convergence in cases:
+
+    def select(paths, changed_count):
         output.write_text('')
         count = len(paths) if changed_count is None else changed_count
         env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
@@ -432,25 +580,32 @@ with tempfile.TemporaryDirectory() as temporary:
         result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
         if result.returncode != 0:
             failures.append(f'{paths}: exit {result.returncode}: {result.stderr}')
-            continue
-        selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        return dict(line.split('=', 1) for line in output.read_text().splitlines())
+
+    for paths, changed_count, wanted, mac_installer, darwin_in_convergence in cases:
+        selected = select(paths, changed_count)
         expected = {c: str(c in wanted).lower() for c in components}
         expected['scripts_mac_installer'] = str(mac_installer).lower()
         expected['darwin_in_convergence'] = str(darwin_in_convergence).lower()
         for key, want in expected.items():
             if selected.get(key) != want:
                 failures.append(f'{paths}: {key}={selected.get(key)}, want {want}')
+    for paths, changed_count, scripts, suites in suite_cases:
+        selected = select(paths, changed_count)
+        actual = (selected.get('scripts'), selected.get('scripts_suites'))
+        if actual != (scripts, suites):
+            failures.append(f'{paths}: scripts, scripts_suites={actual}, want {(scripts, suites)}')
 for failure in failures:
     print('FAIL: ' + failure)
 if not failures:
-    print('PASS: select step scopes workflow files and scripts_mac_installer')
+    print('PASS: select step scopes workflow files, scripts_mac_installer, and scripts_suites')
 sys.exit(1 if failures else 0)
 PY
 )
 RC=$?
 set -e
 assert_rc 0
-assert_contains 'PASS: select step scopes workflow files and scripts_mac_installer'
+assert_contains 'PASS: select step scopes workflow files, scripts_mac_installer, and scripts_suites'
 
 begin_case "pull-request.yml and scripts-ci.yml wire mac_installer and keep narrowed installer-input parity"
 set +e
@@ -466,6 +621,7 @@ scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
 
 caller_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
 assert '      scripts_mac_installer: ${{ steps.select.outputs.scripts_mac_installer }}\n' in caller_jobs['select']
+assert '      scripts_suites: ${{ steps.select.outputs.scripts_suites }}\n' in caller_jobs['select']
 scripts_job = [line.strip() for line in caller_jobs['scripts'].splitlines()
                if line.strip() and not line.lstrip().startswith('#')]
 assert scripts_job == [
@@ -474,6 +630,7 @@ assert scripts_job == [
     'uses: ./.github/workflows/scripts-ci.yml',
     'with:',
     "mac_installer: ${{ needs.select.outputs.scripts_mac_installer == 'true' }}",
+    "suites: ${{ needs.select.outputs.scripts_suites }}",
     "macos_runner: ${{ needs.select.outputs.macos_runner }}",
 ], scripts_job
 
