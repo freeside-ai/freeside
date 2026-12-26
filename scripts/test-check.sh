@@ -765,8 +765,8 @@ xcode_room_options=$(printf '%s\n' -derivedDataPath "$app_job/derived-data" \
 xcode_settings=$'CODE_SIGNING_ALLOWED=NO\nCOMPILER_INDEX_STORE_ENABLE=NO'
 # shellcheck disable=SC2016 # $(inherited) is xcodebuild's, not the shell's
 xcode_room_setting='OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox'
-ios_settings=$'ARCHS=arm64\nONLY_ACTIVE_ARCH=YES'
-mac_settings=$'-configuration\nRelease\nARCHS=arm64\nONLY_ACTIVE_ARCH=YES'
+ios_settings=$'ARCHS=arm64\nONLY_ACTIVE_ARCH=YES\nDEBUG_INFORMATION_FORMAT=dwarf\nGCC_GENERATE_DEBUGGING_SYMBOLS=NO'
+mac_settings=$'-configuration\nRelease\nARCHS=arm64\nONLY_ACTIVE_ARCH=YES\nSWIFT_OPTIMIZATION_LEVEL=-Onone\nSWIFT_WHOLE_MODULE_OPTIMIZATION=YES'
 
 begin_case "app build-mac and build-ios use worktree DerivedData and app test adds nothing without APP_MACVERIFY"
 swift_stub=$(make_stub swift 0)

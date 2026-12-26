@@ -1114,7 +1114,8 @@ xcodebuild_scheme() {
 }
 app_build_mac() {
   xcodebuild_scheme FreesideMac 'platform=macOS' \
-    -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+    -configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+    SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_WHOLE_MODULE_OPTIMIZATION=YES
 }
 app_build_ios() {
   # The generic simulator destination compiles dependencies for both arm64
@@ -1122,7 +1123,8 @@ app_build_ios() {
   # compatibility and linkage on an arm64 host, not simulator distribution
   # (devlog/2026-07-15-2040-app-ci-runtime.md).
   xcodebuild_scheme FreesideIOS 'generic/platform=iOS Simulator' \
-    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+    DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO
 }
 
 # --- api -------------------------------------------------------------------

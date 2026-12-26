@@ -908,16 +908,35 @@ until it aborts; the dump names the largest function. Cut the type with
 each of its three layouts in its own `AnyView` for this reason.
 
 `bash scripts/check.sh app build-mac`, and so app CI's `apps-mac` job
-and Freeside's macOS verification, builds `FreesideMac` in Release for
-`arm64` only, while `build-ios`, in app CI's `apps` job, stays on Debug,
-so the shared targets compile in both configurations. The two run as
-parallel jobs because a cold Release build takes several minutes on a
-hosted runner. A Debug-only CI let #4882's Release
-crash reach `main`, where only a later install found it. The `arm64` pin
-keeps the build to one architecture, since the crash doesn't depend on
-it. Two gaps remain: CI no longer compiles the `#if DEBUG` blocks in
-`Apps/macOS/FreesideMacApp.swift`, and an `x86_64`-only failure still
-waits for an install, which builds universal.
+and Freeside's macOS verification, builds `FreesideMac` in the Release
+configuration for `arm64` only, with the Swift optimizer off and
+whole-module compilation forced on. The installers still build optimized.
+`build-ios`, in app CI's `apps` job, stays on Debug and makes no debug
+symbols, so the shared targets compile in both configurations. The two
+run as parallel jobs because a cold Release build takes minutes on a
+hosted runner. A Debug-only CI let #4882's Release crash reach `main`,
+where only a later install found it. The `arm64` pin keeps the build to
+one architecture, since the crash doesn't depend on it.
+
+The Mac build's two Swift settings go together.
+`SWIFT_OPTIMIZATION_LEVEL=-Onone` makes the build faster, but alone it
+drops the package targets to per-file compilation, and the "non-terminating
+type substitution" crash then goes unnoticed.
+`SWIFT_WHOLE_MODULE_OPTIMIZATION=YES` keeps them whole, so the crash still
+fails the build.
+
+Five gaps remain in what CI's app builds catch:
+
+- **Debug-only Mac code:** CI doesn't compile the `#if DEBUG` blocks in
+  `Apps/macOS/FreesideMacApp.swift`.
+- **Intel:** An `x86_64`-only failure waits for an install, which builds
+  universal.
+- **iOS-only code:** `build-ios` stays on Debug, so a Release-only failure
+  in an `#if os(iOS)` block waits for a device install.
+- **Optimized code:** An optimizer crash, or an error that only optimized
+  code generation raises, first shows in an installer or release build.
+- **iOS debug symbols:** A failure in `dsymutil` or in emitting debug info
+  first shows in a developer or installer build.
 
 On Linux, `Package.swift` declares only `FreesideAPI`, `FreesideModel`, and
 their tests. `bash scripts/check.sh app linux` from the repository root
