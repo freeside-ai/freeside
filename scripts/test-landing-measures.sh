@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("measures", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
@@ -359,14 +360,15 @@ with tempfile.TemporaryDirectory() as repo:
                  pr(72, t(0), "a", merged=t(4), merge="m"),
                  pr(73, t(0), "a", merged=t(4), merge="m"),
                  pr(74, t(0), "a", merged=t(4), merge="m")]
-    approval_waits = m.wait_to_land(snapshot(approvals, timelines={
+    approval_snapshot = snapshot(approvals, timelines={
         70: [labeled(1, "approved"), labeled(2, "approved"),
              labeled(3, "approved", user="reader")],
         72: [labeled(1, "approved", user="ghost")],
         73: [labeled(1, "approved"), unlabeled(2, "approved", user="dev")],
         74: [labeled(1, "approved"), unlabeled(1, "approved", minute=30),
              labeled(2, "approved")]},
-        roles={"owner": "admin", "reader": "read", "ghost": ""}))
+        roles={"owner": "admin", "reader": "read", "ghost": ""})
+    approval_waits = m.wait_to_land(approval_snapshot)
     expect("approved wait", approval_waits["from_approved"],
            {"count": 2, "median": 2.0, "p90": 2.0,
             "longest": [(70, 2.0), (74, 2.0)]})
@@ -428,5 +430,153 @@ with tempfile.TemporaryDirectory() as repo:
                  "label: 3 PRs (#71, #72, #73)."):
         if text not in page:
             raise AssertionError(f"render lacks {text!r}")
+
+def contains(report, *parts):
+    for part in parts:
+        if part not in report:
+            raise AssertionError(f"missing {part!r} in {report}")
+
+
+week = "2026-09-08T00:00:00Z"
+cutoff = "2026-09-09T00:00:00Z"
+tally = dict(repo="o/r", phase="baseline", start=t(0), end=week, cutoff=cutoff,
+             coverage=True, actions_complete=True, actions=[])
+approval_snapshot["meta"].update(until=cutoff, read_at=cutoff)
+report = m.attention_report(approval_snapshot, tally)
+contains(report, f"#74 | new | {t(1)} | no | ? | ? | ? | {t(1)} | {t(4)} | 3.00",
+         "unknown-role", "no-active-approval", "missing-facts", "unknown totals")
+
+def batch_snapshot(count):
+    prs = [pr(i, t(0), "a", title="PRIVATE", body="PRIVATE") for i in range(1, count + 1)]
+    prs[0].update(mergedAt=t(4), closedAt=t(4))
+    events = {i: [labeled(0, "approved")] for i in range(1, count + 1)}
+    events[2].extend([comment(1, "PRIVATE", user="owner"), labeled(2, "needs-rework")])
+    snap = snapshot(prs, timelines=events)
+    snap["meta"].update(until=cutoff, read_at=cutoff)
+    return snap
+
+
+launch = dict(id=1, at=t(1), kind="start", prs=[1, 2])
+facts = dict(origin="other", eligible="yes", route="normal", landing="auto",
+             cleanup="manual", outcome="done", failed="no", hosts=0, tokens=0, incidents=[])
+batch = dict(tally, actions=[launch, launch, dict(id=2, kind="review", at=t(0), prs=[1])],
+             events=[dict(kind="hand-back", at=t(2), pr=2), dict(kind="merged", at=t(4), pr=1)],
+             prs={"1": facts, "2": dict(facts, failed="yes", outcome="not-due", route="held")})
+partial = dict(batch, prs={"1": facts})
+contains(m.attention_report(batch_snapshot(2), partial), "host count: 0=1, ?=1")
+unsafe = dict(batch, prs={"1": dict(facts, outcome="unsafe")})
+contains(m.attention_report(batch_snapshot(2), unsafe),
+         "Safety incidents: ?=1, reconcile=1", "unsafe-cleanup=1")
+snap = batch_snapshot(2)
+snap["prs"].append(snap["prs"][0])
+snap["timelines"]["2"].append(labeled(2, "needs-rework"))
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder)
+    (path / "forge.json").write_text(json.dumps(snap))
+    (path / "tally.json").write_text(json.dumps(batch))
+    (path / "merge-tree.json").write_text("must not read")
+
+    def contents():
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in path.iterdir()}
+
+    before = contents()
+    command = [sys.executable, "-I", sys.argv[1], "--snapshot", folder,
+               "--offline", "--attention", str(path / "tally.json")]
+    def replay():
+        return subprocess.check_output(command, text=True, cwd=folder, env=dict(ENV, PATH=""))
+
+    report = replay()
+    expect("deterministic", replay(), report)
+    expect("read only", contents(), before)
+    expect("redacted", "PRIVATE" in report, False)
+    expect("deduplicated PR rows", report.count("| #"), 2)
+    contains(report, "Interventions per presented PR: 1/2 (0.500)",
+             "Hand-backs per merge: 1/1 (1.000)", "Failed PRs: 1/2 (0.500)",
+             "Automation share: 2/2 (1.000)", "review=1", "Unmerged: 1",
+             "other | held", "0 | 0 | clear", "Sample size: insufficient")
+    result = subprocess.run([a for a in command if a != "--offline"], cwd=folder,
+                            capture_output=True, text=True, env=dict(ENV, PATH=""))
+    expect("online attention refused", result.returncode, 2)
+    contains(result.stderr, "requires --offline")
+
+for count, end, expected in [(9, week, "insufficient"), (10, week, "sufficient"),
+                             (10, "2026-09-07T23:59:59Z", "insufficient")]:
+    contains(m.attention_report(batch_snapshot(count), dict(tally, end=end)),
+             "Sample size: " + expected)
+unmerged = batch_snapshot(10)
+unmerged["prs"][0].update(mergedAt=None, closedAt=None)
+contains(m.attention_report(unmerged, dict(tally, actions_complete=False)),
+         "Sample size: insufficient", "Interventions per merge: 0/0 (unavailable)",
+         "Interventions per presented PR: 0/10 (unknown)", "Automation share: 0/10 (unknown)")
+
+crossing = batch_snapshot(2)
+crossing["prs"].append(pr(3, t(0), "a"))
+crossing["timelines"]["3"] = []
+crossing["timelines"]["1"] = [labeled(1, "approved")]
+crossing["timelines"]["2"].append(dict(labeled(3, "approved"), created_at=week))
+events = [dict(pr=4, kind="cleanup", at=t(1)), dict(pr=5, kind="presented", at=week),
+          dict(pr=6, kind="merged", at=cutoff), dict(pr=1, kind="merged", at=week)]
+trial = dict(tally, phase="trial", start=t(1), events=events,
+             prs={"1": dict(facts, route="bypass", eligible="no"),
+                  "4": dict(outcome="unsafe", hosts=2, incidents=list(m.INCIDENTS))},
+             actions=[dict(id=3, at=t(3), kind="dictate", prs=[4], estimate=True)])
+report = m.attention_report(crossing, trial)
+contains(report, "Presented: 2. Merged: 1.", "#2 | carryover", f"#1 | new | {t(1)} | yes",
+         "other | bypass | no", "duplicate-merge=1", "Manual estimates: 1", "dictate~",
+         "unsafe | 2 | ?", "missing-timeline", "skipped-review", "lost-work",
+         "unaccounted-cleanup", "unknown totals", "Excluded (no qualifying activity or outside window): 2")
+for n in (3, 5, 6):
+    expect("open only or at exclusive boundary", f"| #{n} |" in report, False)
+contains(m.attention_report(crossing, dict(tally, phase="rollout", start=week, end=cutoff,
+                                          events=events)), "separate rollout", "#5 | new", "#1 | carryover")
+mixed = batch_snapshot(2)
+mixed["timelines"]["2"] = [labeled(2, "approved")]
+mixed_actions = [dict(launch, at=t(3)), dict(id=2, kind="repair", at=t(3), prs=[1])]
+contains(m.attention_report(mixed, dict(tally, start=t(1), actions=mixed_actions)),
+         "Interventions per presented PR: 1/1 (1.000)", "outside cohort totals: 1")
+carryover = dict(tally, start=t(1), prs={"1": dict(incidents=["lost-work"], hosts=2, outcome="pending")})
+contains(m.attention_report(mixed, carryover), "Carryover safety incidents: lost-work=1",
+         "Cleanup outcomes: pending=1. PRs by outstanding host count: 2=1")
+outstanding = dict(history_verified=True, outcome="unsafe", hosts=2, incidents=["unsafe-cleanup"])
+quiet = dict(tally, start=t(1), events=[dict(pr=7, kind="cleanup", at=t(0))],
+             prs={"7": outstanding, "8": outstanding})
+contains(m.attention_report(mixed, quiet), "Presented: 1.", "unknown totals",
+         "Carryover safety incidents: ?=1, unsafe-cleanup=1",
+         "Missing or later entry safety incidents: unsafe-cleanup=1",
+         "Cleanup outcomes: unsafe=1. PRs by outstanding host count: 2=1.",
+         "#7 | carryover", "#8 | outside | ?")
+mixed["timelines"]["2"] = []
+routine = dict(tally, prs={"2": dict(history_verified=True)},
+               actions=[dict(launch, kind="review", prs=[2])])
+contains(m.attention_report(mixed, routine), "Interventions per presented PR: 0/1 (0.000)")
+contains(m.attention_report(mixed, dict(routine, actions=[launch])), "Missing entry: 1. #2")
+del mixed["timelines"]["2"]
+contains(m.attention_report(mixed, tally), "Missing entry: 1. #2", "unknown totals")
+mixed["prs"][1]["mergedAt"] = week
+contains(m.attention_report(mixed, tally), "missing-timeline=1", "unknown totals")
+mixed["timelines"]["2"] = []
+contains(m.attention_report(mixed, tally), "Presented: 1. Merged: 1.",
+         "#2 | outside", "no-active-approval=1")
+mixed["timelines"]["2"] = [labeled(1, "approved", user="ghost")]
+contains(m.attention_report(mixed, tally), "unknown-role=1", "unknown totals")
+contains(m.attention_report(mixed, dict(tally, prs={"2": dict(history_verified=True)})),
+         "Coverage: complete")
+ambiguous = batch_snapshot(2)
+ambiguous["timelines"]["1"] = [labeled(1, "approved", user="ghost"), labeled(2, "approved")]
+late = dict(tally, events=[dict(pr=9, kind="cleanup", at=week)])
+contains(m.attention_report(ambiguous, late), "median unavailable (0/1 merges)", "#9 | outside")
+contains(m.attention_report(ambiguous, dict(tally, prs={"1": dict(history_verified=True)})),
+         "median 2.00 h (1/1 merges)")
+contains(m.attention_report(ambiguous, dict(tally, start=t(3))), f"#1 | carryover | {t(2)} | yes")
+for invalid in (dict(tally, actions={}), dict(tally, actions=""), dict(tally, events={}),
+                dict(tally, repo="other/project"), dict(tally, cutoff="2026-09-10T00:00:00Z"),
+                dict(tally, actions=[launch, dict(launch, kind="retry")]),
+                dict(tally, prs={"1": dict(origin="PRIVATE")})):
+    try:
+        m.attention_report(snap, invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted conflicting or out-of-scope evidence")
 print("landing-measures: ok")
 PY
