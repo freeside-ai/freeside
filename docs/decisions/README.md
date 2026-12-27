@@ -8,3 +8,4 @@ The decisions record remains the index: [`docs/plan.md` §13](../plan.md) for th
 - [`0002-publish-reviewer-instruction-edits-as-advisory.md`](0002-publish-reviewer-instruction-edits-as-advisory.md): Publish reviewer-instruction edits as advisory findings.
 - [`0003-author-client-pr-metadata-from-a-frozen-recipe.md`](0003-author-client-pr-metadata-from-a-frozen-recipe.md): Author client PR metadata from a frozen recipe.
 - [`0004-read-codex-account-facts-locally.md`](0004-read-codex-account-facts-locally.md): Read local account claims and bound network usage collection without credential mutation.
+- [`0005-repository-landing-and-cleanup.md`](0005-repository-landing-and-cleanup.md): Delegate repository landing and cleanup separately (proposed).
