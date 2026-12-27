@@ -11,6 +11,12 @@ directory named before it in the same bullet, and that directory then
 lists only the names resolved against it. Entries are relative to
 `daemon/`, so one outside it starts with `../`:
 
+- **Automation authority and recovery.** `internal/domain/automation.go`,
+  `internal/domain/automation_evidence.go`,
+  `internal/domain/automation_effect.go`, `internal/store/automation.go`,
+  `internal/store/automation_occurrence.go`, and
+  `internal/store/automation_attempt.go` bind role controls, evidence,
+  grants, attempts, and receipts to the designated repository and target.
 - **Runner containment, egress, and credential volumes:**
   `internal/daemonshell/tailscale_cli.go` (chooses the only Tailscale CLI
   the daemon starts, and refuses one a cordoned run on its host could

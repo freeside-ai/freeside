@@ -117,6 +117,51 @@ func discard2[T, U any](_ T, _ U, err error) error { return err }
 func discard3[T, U, V any](_ T, _ U, _ V, err error) error { return err }
 
 var storedRowKinds = []storedRowKind{
+	{"automation controls", []string{"automation_controls"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationControl], `SELECT id,body FROM automation_controls`))
+	})},
+	{"automation grants", []string{"automation_grants"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationGrant], `SELECT id,body FROM automation_grants`))
+	})},
+	{"automation snapshots", []string{"automation_snapshots"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationSnapshot], `SELECT id,body FROM automation_snapshots`))
+	})},
+	{"automation events", []string{"automation_events"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationEvent], `SELECT id,body FROM automation_events`))
+	})},
+	{"automation progress", []string{"automation_progress"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationProgress], `SELECT id,body FROM automation_progress`))
+	})},
+	{"automation transitions", []string{"automation_transitions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingTransition], `SELECT id,body FROM automation_transitions`))
+	})},
+	{"automation advice", []string{"automation_advice"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationAdvice], `SELECT id,body FROM automation_advice`))
+	})},
+	{"automation holds", []string{"automation_holds"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationHold], `SELECT id,body FROM automation_holds`))
+	})},
+	{"automation effects", []string{"automation_effects"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationEffect], `SELECT id,body FROM automation_effects`))
+	})},
+	{"automation obligations", []string{"automation_obligations"}, eachKey(`SELECT id FROM automation_obligations`, "s", func(ctx context.Context, tx *ReadTx, k rowKey) error {
+		return discard(tx.automationEffect(ctx, domain.Digest(k.s[0])))
+	})},
+	{"automation attempts", []string{"automation_attempts"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationIntent], `SELECT id,body FROM automation_attempts`))
+	})},
+	{"automation receipts", []string{"automation_receipts"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationReceipt], `SELECT id,body FROM automation_receipts`))
+	})},
+	{"automation occurrences", []string{"automation_occurrences"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomationOccurrence, automationOccurrencesSQL))
+	})},
+	{"automation dismissals", []string{"automation_dismissals"}, eachKey(`SELECT notice FROM automation_dismissals`, "s", func(ctx context.Context, tx *ReadTx, k rowKey) error {
+		return discard(scanAutomation[domain.AutomationHold](tx.tx.QueryRowContext(ctx, `SELECT id,body FROM automation_holds WHERE id=?`, k.s[0])))
+	})},
+	{"automation revocations", []string{"automation_revocations"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(tx.AutomationRevocations(ctx))
+	})},
 	{"server state", []string{"server_state"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.ServerState(ctx))
 	})},

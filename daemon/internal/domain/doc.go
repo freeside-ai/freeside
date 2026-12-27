@@ -202,6 +202,8 @@
 //   - registry_set.go project registry sets and the egress profile key
 //   - effect_proposal.go effect proposals: task proposals and image policy
 //     adoption, and their gates
+//   - automation.go, automation_evidence.go, automation_effect.go role
+//     controls, grants, observation and occurrence evidence, and replay (§5.20)
 //   - trust_profile.go automation trust profile and workflow audit (§5.5)
 //   - workflow_audit_evidence.go the canonical workflow-audit evidence body
 //   - authorization.go candidate authorization and finding classes (§5.6,
