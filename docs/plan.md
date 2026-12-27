@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 181
+revision: 182
 status: active
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 # Freeside
@@ -93,6 +93,10 @@ why.
     - [Landing Queue (Withdrawn)](#landing-queue-withdrawn)
     - [Managed Reachability Relay (Deferred, Unscheduled)](#managed-reachability-relay-deferred-unscheduled)
     - [Readiness Registry (Deferred)](#readiness-registry-deferred)
+  - [5.20 Automations](#520-automations)
+    - [One Installation per Role](#one-installation-per-role)
+    - [Land Approved PRs](#land-approved-prs)
+    - [Merge Cleanup](#merge-cleanup)
 - [6. Verification](#6-verification)
   - [The Verification State Algebra](#the-verification-state-algebra)
 - [7. Review Policy](#7-review-policy)
@@ -110,6 +114,7 @@ why.
 - [10. Operations and Onboarding](#10-operations-and-onboarding)
   - [Optional Signed Distribution](#optional-signed-distribution)
   - [Environments: Prod, Dev, and Ephemeral](#environments-prod-dev-and-ephemeral)
+  - [Automation Release and Recovery](#automation-release-and-recovery)
   - [GitHub App Agent Identity](#github-app-agent-identity)
 - [11. Roadmap, Build Order, and Coordination](#11-roadmap-build-order-and-coordination)
   - [The First Repository Is Deliberately Boring](#the-first-repository-is-deliberately-boring)
@@ -145,6 +150,14 @@ why.
 
 **Freeside is a local, durable workflow controller that grants agents the autonomy to turn tasks into evidence-backed pull requests and interrupts me only when judgment is required.**
 
+The plan also covers persistent **Automations**. A repository can delegate
+landing approved changes and cleaning up verified merges separately to a
+personal installation. Both roles are disabled by default. Today Freeside
+performs neither.
+This repository keeps its [Landing Record](../AGENTS.md#landing-record)
+and [cleanup procedure](../AGENTS.md#merge-cleanup) until the owner
+explicitly transfers each duty.
+
 **Freeside is an agentic development environment (ADE).** Harnesses such as
 Claude Code and Codex run the agent's inner loop. Freeside runs the outer
 loop. It controls:
@@ -169,7 +182,7 @@ Linux-portable under Section [3.3](#33-portability).
 
 A **task** is a requested piece of work tracked from intake through
 specification, execution, review, and completion. Its identity persists
-across specification revisions and retries. Three terms cover the work model,
+across specification revisions and retries. Three terms cover task work,
 and every document, command, screen, and contract uses them the same way:
 
 - **Task:** the named undertaking, with its source, project, and lifecycle.
@@ -210,13 +223,17 @@ and API name the entity `Task` and reference it by `task_id`.
    fresh checkout.
 6. A trusted recipe verifies the candidate and captures evidence as cordoned
    checks on a host, with no local clean room; the repository's CI and the
-   owner's merge on GitHub are the independent checks.
+   human decision on GitHub are the independent checks.
 7. Independent review, finding adjudication, and yield-driven remediation
    run within explicit emergency brakes.
 8. The daemon publishes the verified, reviewed candidate under an audited
    GitHub trust profile.
 9. A ready-for-final-review item appears on my phone with mechanical evidence.
-10. I review and merge the pull request on GitHub.
+10. I review the pull request on GitHub. Today I merge it or authorize my
+    project's lander. With [Land Approved PRs](#land-approved-prs), my
+    approval covers the change and bounded integration on the current tip.
+11. With [Merge Cleanup](#merge-cleanup), a verified merge triggers shared
+    upkeep and any local work I enabled, even when I merged by hand.
 
 The attention inbox is part of the control system, not a notification wrapper.
 The daemon owns its lifecycle, staleness, synchronization, and concurrency
@@ -224,8 +241,8 @@ rules.
 
 | Authority | Owns |
 | --- | --- |
-| GitHub | Source, issues, pull requests, reviews, checks, and merge |
-| Freeside | Workflow execution, durable decisions, routing, and approvals |
+| GitHub | Source, issues, pull requests, reviews, checks, human approval to land, and merge |
+| Freeside | Workflow execution, durable decisions, routing, and workflow approvals |
 
 Freeside is a personal-leverage tool. Useful, correct work must be worth more
 than the attention, maintenance, money, and risk it costs. The manual workflow
@@ -276,11 +293,11 @@ maintenance still decide whether Freeside creates a positive return.
    [5.5](#55-the-ci-trust-boundary)). A trust profile
    attests the authority a PR job actually holds.
 7. **Operate remotely from iPhone.** The human judges at gates, then performs
-   final review and merge on GitHub.
+   final review on GitHub and decides whether each PR may land.
 8. **Let chat author artifacts and the engine execute them.**
 9. **Let verification define completion.** It is deterministic and
    recipe-trusted: verification is defined by cordoned host checks, the
-   repository's CI, and the owner's merge on GitHub, with no local clean room
+   repository's CI, and the human decision on GitHub, with no local clean room
    (revisions 137, 150, and 163). Local verification is the agent's own work
    checked again on a host; the repository's CI and the owner's review on
    GitHub are the independent check. The verifier captures visual evidence;
@@ -295,11 +312,9 @@ maintenance still decide whether Freeside creates a positive return.
 
 ### Non-Goals
 
-1. Freeside is not an IDE or code-review surface. Code review and merging stay
-   on GitHub; Freeside owns workflow decisions and approvals. A human decision
-   on each PR is the accountability checkpoint. Today that decision is the
-   merge itself. Whether narrow, risk-bounded
-   classes of change ever earn automatic merge is deliberately left open.
+1. Freeside is not an IDE or code-review surface. Final review and merge
+   stay on GitHub. A person decides on every PR. Delegating the mechanical
+   steps after approval gives no automation the right to approve a change.
    The ready card's review guide (Section [9](#9-comprehension), Summary Provenance) orders a
    reading of the change and points into the PR. That is navigation, not
    review: no stop carries a verdict, a reply, or a resolution. The operator
@@ -333,6 +348,11 @@ maintenance still decide whether Freeside creates a positive return.
 
 Autonomy is the default. Gates exist only at trust-boundary crossings and the
 two designed judgment points.
+
+[Automations](#520-automations) are an explicit opt-in for one operator.
+They add no team administration, general workflow language, or new route
+to start tasks. The autonomous defaults below cannot turn on either role
+or waive its designation, consent, or per-PR decision.
 
 Repeated exceptional interruptions trigger a policy review. An eligible
 repetition may produce a policy-change proposal. Promoting a proposal to a
@@ -414,7 +434,8 @@ across repositories. Not yet built: #3145 builds the layers and the pane.
 
 Work on Freeside itself often touches control-plane paths. Freeside's trust
 profile protects no repository-specific path and marks automation-control
-advisory, so that work doesn't stop on those paths. The owner accepts that
+advisory, so publication doesn't stop on those paths. Delegated landing
+still excludes [protected controls](#58-control-plane-trust). The owner accepts that
 a candidate editing a check script is graded by its own edit, and that the
 plan's materiality gate rests on the owner's review of the pull request
 (Section [11](#11-roadmap-build-order-and-coordination); Freeside's profile
@@ -457,6 +478,11 @@ chores get skipped. Sections [8](#8-observability-and-optimization-telemetry) an
 telemetry and sampled decision audits.
 
 ## 4. The Attention Model
+
+An [automation](#520-automations) can need attention without a task.
+Raise a durable project item for an exception that needs a person. Show
+the role, affected PR or host, blocked action, evidence, and safe next
+step. Coalesce repeats. Dismissing a notice never clears the hold.
 
 ### Core Records
 
@@ -511,8 +537,8 @@ it.
 
 **Pull request closure.** When the current episode's published pull
 request closes, end active work even if verification failed or the merge
-cannot earn completion. Allow an outstanding rebase proof for the merged
-head to settle first. Where completion is still absent, use the task
+cannot earn completion. Allow an outstanding rebase or [successor proof](#518-the-world-model-post-merge-recompute-and-frontier-projection)
+for the merged head to settle first. Where completion is still absent, use the task
 cancellation fence and wait for confirmed teardown before releasing WIP,
 unless the operator explicitly abandons the episode.
 Show whether the pull request merged or closed unmerged. Neither outcome
@@ -1207,6 +1233,13 @@ spawn. If they are not enough, the stage emits a typed request and exits.
 
 **No GitHub write credential ever enters any workspace.**
 
+[Automation](#520-automations) judgment uses the same admitted subscription
+lines, routing, quota, host memory, and pool concurrency limits as task
+work. Bound calls, usage, and concurrent work per role and project within
+the global limits. Reserve capacity before launch and release it while
+waiting. Exhaustion parks work or raises attention. It never authorizes
+a provider switch, a wider grant, or a skipped review.
+
 Every run declares and records one credential mode:
 
 | Mode | Meaning |
@@ -1318,7 +1351,7 @@ sit above the credential-mode floor and represent different risk classes:
 
 | Profile | Access and risk |
 | --- | --- |
-| `host_open` | The one egress profile a built-in runner realizes, for every role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) and every cordoned check of every task (revisions 134, 137, 150, and 163). The run's processes have the host's open network, so anything a tool can read, it can send. None is recorded as `provider_only` or `provider_registry`. The owner explicitly accepts `host_open`, together with the repository's CI and the owner's GitHub merge gate, for all tasks under the personal-leverage model (revision 163). |
+| `host_open` | The one egress profile a built-in runner realizes, for every role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) and every cordoned check of every task (revisions 134, 137, 150, and 163). The run's processes have the host's open network, so anything a tool can read, it can send. None is recorded as `provider_only` or `provider_registry`. The owner explicitly accepts `host_open`, together with the repository's CI and the human GitHub approval gate, for all tasks under the personal-leverage model (revision 163). |
 | `host_web_read` | Optional later hardening (#3476 and #3477), fenced as optional and not required for Ward retirement or cutover: search and read anything, send nothing. No built-in runner proves it until those optional units land. |
 | `provider_only` | Retained egress-profile vocabulary for a later VM-class runner (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes)). No built-in backend proves `supports_enforced_provider_egress`, so admission refuses a run that requires it. |
 | `provider_registry` | Retained egress-profile vocabulary for a later VM-class runner, extending `provider_only` with the project's declared package registries. No built-in backend proves it, so admission refuses a run that requires it. |
@@ -1328,7 +1361,7 @@ sit above the credential-mode floor and represent different risk classes:
 163; #3472). Every role (specifier, researcher, implementer, remediator,
 reviewer, and shadow reviewer) and every cordoned check of every task runs on
 the host's open network and records `host_open`. The owner explicitly accepts
-`host_open`, paired with the repository's CI and the owner's GitHub merge
+`host_open`, paired with the repository's CI and the human GitHub approval
 gate, for every task under the personal-leverage model (revision 163). Each
 launch still keeps its own tool shape: the specifier has no web tool (#1657),
 the researcher has search as its only tool, and reviewers keep their review
@@ -2050,7 +2083,7 @@ call: the admission snapshot names the selection, the launch, and what
 selected them, and the run record shows what the agent did.
 What bounds a bad new selection is what bounded it under the mark: the runner
 boundary (the cordon), the hostile import, cordoned verification, review, the
-repository's CI, and the human merge gate.
+repository's CI, and the human approval gate.
 An operator who wants the look first runs the deployment in `attended_dev`,
 or runs a new reviewer or judgment line as a shadow first (Section
 [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)); neither is a gate.
@@ -2827,8 +2860,8 @@ advisory section included, so the ready card is the advisory record the
 daemon relies on. The advisory for a workflow change also lists each job
 the change adds or alters that runs on a non-pull-request trigger,
 including triggers covered by the limits, with the token permissions it asks for and whether it
-reads secrets or asks for an identity token, and the owner's merge is the
-review of those jobs. Not yet built: #3140 builds the job list.
+reads secrets or asks for an identity token. The owner reviews those jobs
+before merge. Not yet built: #3140 builds the job list.
 
 **Publication checks the limits, not the files.** Before each publication,
 including a repair and a publication the recovery drain resumes, the daemon
@@ -2934,6 +2967,38 @@ edits only the comment whose ID it stored from that create's response. It
 makes no other call, and only the publisher's own code keeps it from editing
 any other comment. No agent-run process ever receives it.
 
+**Automation credentials.** For [each delegated role](#520-automations),
+only the daemon's trusted dispatcher may mint and use a short-lived token
+under the same repository, permission, and expiry checks. Require the
+operator's own bound App and machine key. Verify metadata read and only
+the permissions needed for the operation. Refuse missing authority.
+
+| Operation | Additional App Permission |
+| --- | --- |
+| Inspect PRs, commits, and rules | Pull requests and contents read, issues read for issues, administration read where needed for protection. Check collaborator permission with metadata read. |
+| Inspect CI | Actions read. Checks or commit statuses read only for separately supported sources. |
+| Retry an eligible job | Separately granted Actions write under [review policy](#7-review-policy). |
+| Update a supported PR ref or merge | Landing only, contents write. Require a lease on the old head for updates. Exclude workflow changes even under advisory publication. |
+| Report and withdraw approval on hand-back, or clear rework when ready | Pull requests write, respectively for landing or authorized rework. Neither may add approval. |
+| Edit open trackers or conditionally remove a merged branch | Cleanup only, issues write for the edit or contents write for the ref. |
+
+GitHub permissions cover more than these actions. The dispatcher restricts
+each call to its authorized target and operation. No model, skill, client,
+workspace, or extra host receives the credential. Local cleanup needs none.
+
+**A delegated merge must fail closed.** Recheck the live trust profile,
+audit, protection, approval, and [review gates](#7-review-policy) immediately
+before requesting a merge commit with the expected head SHA. Require server
+rules that restrict this writer to the intended target and enforce strict
+up-to-date checks there, without bypass. A PR can be retargeted with the
+same head between read and write. The merge request cannot condition on
+the base, so protection on the default branch alone is insufficient.
+
+Even then, label withdrawal, permission changes, revocation, or a rules
+change can race the call. Record and reconcile what actually merged and
+any late change before proceeding. Where enforcement is unproven or the
+owner cannot accept that residual race, hold for a drained owner merge.
+
 **CI Runners on Execution Hosts:** the daemon's host is never a self-hosted
 Actions runner for a managed repository, and no runner on any execution host
 runs as that host's run account, because each run's provider token passes
@@ -2958,7 +3023,7 @@ repository can reach the host before the owner reviews it (Section
 **A repository's CI is the independent check.** No local clean room runs for
 any candidate: every candidate's own verification is a set of cordoned checks
 on a host (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
-Cordoned Verification), so the repository's CI and the owner's merge on GitHub
+Cordoned Verification), so the repository's CI and the human decision on GitHub
 are what check every candidate independently (revisions 137, 150, and 163). A
 project with no CI gets the same host checks, and the publisher's Verification
 section on its pull request says that no independent check ran (Section
@@ -2981,7 +3046,7 @@ fresh checkout ──▶ verification workspace (no credentials; trusted recipe
 verified candidate ──▶ required review pass (Section 7; pre-publication,
    adjudicated findings drive remediation and reverification)
 reviewed candidate ──▶ git/publish ──▶ GitHub PR (under trust profile;
-   repository CI and the owner's merge on GitHub are the independent checks)
+   repository CI and the human decision on GitHub are the independent checks)
 ```
 
 The handoff is the cordon's handoff gate (Section
@@ -2991,7 +3056,7 @@ run is alive (revisions 134 and 163). A run may execute on an extra host,
 whose export crosses to the daemon's host as untrusted input (revision 137).
 No local clean room runs: every candidate is verified by cordoned checks on a
 host, an adopted hand-back head included, and the repository's CI and the
-owner's merge on GitHub are the independent checks (Section
+human decision on GitHub are the independent checks (Section
 [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
 Verification; revisions 137, 150, and 163).
 
@@ -3652,7 +3717,7 @@ in #3863, and for uncordoned candidates in #3628). Local verification is a
 self-check on a host: the agent's own work checked again. Its verdict proves
 that the recipe's commands passed on that host for that commit, and no more:
 it doesn't prove a clean room. The independent check is the repository's CI
-and the owner's merge on GitHub
+and the human decision on GitHub
 ([cordoned hosts note](../devlog/2026-11-25-0151-cordoned-runs-on-hosts.md);
 [cordon every role](../devlog/2026-12-09-0934-cordon-every-role.md);
 [retire Ward and images](../devlog/2026-12-11-0129-retire-ward-and-images.md)).
@@ -3837,6 +3902,15 @@ Bootstrap exception (historical): SwiftUI work that needed a macOS writer was
 exempt until the cordoned class was admitted (revision 134).
 
 #### Execution Hosts
+
+**Local merge cleanup.** The operator can opt in one or more registered
+hosts, including the daemon's, by repository and operation. Authenticate
+the host and request. At execution, prove local ownership and identity of
+the checkout, worktree, and refs, the unchanged merged head, and inactivity.
+Preserve dirty work (including untracked files), active runs, and changed
+or reused paths and refs. If safe conditional removal cannot be proved,
+leave the work in place. Report the result to the daemon. Keep offline
+or uncertain obligations visible and repeat all checks on reconnect.
 
 An execution host is a machine that runs cordoned launches for exactly one
 daemon (revision 137, replacing revision 94's ward runners; not built yet,
@@ -4183,8 +4257,37 @@ The following are control-plane content:
 - prompts and policy;
 - egress and trust profiles;
 - verification recipes;
-- materiality rules; and
+- materiality rules;
+- admitted automation guidance and the controls that govern it; and
 - vendor auto-loaded instructions.
+
+**Automation guidance.** For each project the operator may enroll
+`land-approved-prs` and `merge-cleanup` separately. Admit only the named
+guidance export from the enrolled publisher's reviewed default branch
+under its version policy. Bind the source, exact commit, bytes, verified
+digest, and evaluator version to each occurrence. A compatible update may
+enter the next occurrence. Recheck admission and revocation before every
+effect, even a pinned retry. Missing or incompatible required guidance
+holds that role. An unenrolled source contributes nothing.
+
+Pass the admitted text explicitly as read-only input under safe mode.
+Never discover skills from a candidate or installed directory. Standalone
+use remains available outside the delegated duty. Maintainers can influence
+judgment within a grant. They cannot change gates, verification, or release
+authority. Executable changes and privilege changes each require independent
+admission.
+
+**Protect the writer's controls.** Freeze the full
+[ADR 0005 exclusion inventory](decisions/0005-repository-landing-and-cleanup.md#keep-guidance-policy-and-release-independent)
+in trusted configuration outside the candidate. Include every import policy
+category and project addition, even advisory instructions and workflows,
+plus plan and policy, CI and release inputs, skills, role records, grants,
+source pins, the inventory itself, and trust roots inside or outside git.
+The publication blocking list omits advisory paths. Check additions,
+deletions, aliases, and both sides of renames across the whole change and
+integration. Hold unknown controls or incomplete coverage. For excluded
+changes, drain the affected writer and record an owner merge. Independently
+authorize any change of authority, including outside the tree.
 
 Freeside loads every class only from an approved default-branch commit,
 except host vendor instructions and recipe approval (and, for the retained
@@ -4341,7 +4444,7 @@ the candidate's files could run, not only instruct, because its CLI executes
 a workspace's hooks and MCP servers; so its launch removes them from the tree
 it reviews, and the advisory detection stays (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
 Sign-In the CLI Holds). A merged edit
-governs later runs, and the human merge gate, reading the surfaced advisory, is
+governs later runs, and the human approval gate, reading the surfaced advisory, is
 the judgment point for that. Automation-control follows the trust profile
 (Section [5.5](#55-the-ci-trust-boundary)). Every other control-plane category
 is publish-blocking and non-waivable on the paths the profile protects
@@ -4363,6 +4466,14 @@ Every external action uses inbox/outbox discipline. Committed workflow
 decisions survive restart. Deterministic identities, reconciliation, and
 bounded retry make external effects converge on one intended result. Anything
 that cannot be safely retried waits for me.
+
+For [Automations](#520-automations), commit the exact intent and reserve
+use, cost, and concurrency atomically under the current grant and fence
+([scoped consent](#scoped-consent-grants-deferred-past-1b)). After a crash,
+timeout, or lost response, reconcile the forge or host against the attempted
+effect. Adopt a proven result once. Retry only proven absence, with fresh
+authority and a new intent, bounded backoff, and a finite attempt limit.
+Uncertain results and exhausted retries stay visible for intervention.
 
 Administrative workflow closure is durable authority separate from slot
 release and provider termination. It binds the admitted start ordinal and
@@ -4666,6 +4777,13 @@ Freeside reconciles each active GitHub resource independently with conditional
 requests. Intake scanners discover new work with overlapping scans and
 idempotent identities. Webhooks wait until Phase 2 and are added only if
 latency becomes a problem.
+
+For [Automations](#520-automations), reconciliation observes repository-wide
+approvals and verified merges across publishers, including manual merges.
+Recover gaps and deduplicate observations before acting. An observation
+neither authorizes a write nor admits a task. Missing history holds the
+affected decision. Reconcile shared effects and each host's obligations
+independently.
 
 The same reconciliation reads each issue that a submitted task waits for
 (`depends_on_issues`, Section [5.12](#512-workflow-definition-initiators-and-artifacts)), until that task
@@ -4987,9 +5105,10 @@ the daemon's store. Not yet built: #1433 through #1439 build the comment, and
 
 ### 5.12 Workflow Definition, Initiators, and Artifacts
 
-The workflow is a Go state machine. YAML supplies policy only. Crash retry and
-agent remediation are separate mechanisms. A pipeline DSL waits until Freeside
-has three genuinely different workflow shapes.
+Task execution and the two [Automations](#520-automations) are built-in
+Go state machines. YAML supplies policy only. Crash retry and agent
+remediation are separate mechanisms. Adding these workflows introduces
+no workflow authoring or general scheduling surface.
 
 Task cancellation is a separate workflow input. #1367 defines acceptance,
 fence persistence, sync, and daemon-only acknowledgement helpers. #1368 owns
@@ -5621,7 +5740,8 @@ surface, or daemon-side inference asks the daemon to do. They exist only as
 typed, digest-addressed proposal artifacts that target a closed registry of
 effect kinds. Each kind has a fixed Go type, a trusted constructor, and a gate.
 Effects the trusted workflow performs itself (publication, the
-specification comment, notifications, installation maintenance) stay
+specification comment, notifications, installation maintenance, and
+[delegated repository duties](#520-automations)) stay
 engine-run under Section [5.9](#59-durability-effectively-once) and the
 deterministic-jobs list above; they are not proposal-gated. Publishing a pull
 request stays ungated on this path; only whether that pull request closes its
@@ -5695,6 +5815,13 @@ the issue the task is bound to is not this kind and takes no
 `gates.issue_comment` key.
 
 ### 5.14 Client Synchronization and Conversations
+
+The CLI and both operator clients (Mac and iPhone) share
+[automation controls](#520-automations) and evidence. Show each role's
+holder, enabled state, effective grants and revisions, current work,
+waits, capacity use, exceptions, and history. Bind enable, pause, resume,
+and revocation to the observed revision. Reject stale commands. These
+controls never edit the repository designation or widen consent.
 
 #### Authority and Consistency
 
@@ -6001,6 +6128,12 @@ has not finished.
 
 ### 5.15 Evidence and Images
 
+For each [automation occurrence](#520-automations), preserve the chain
+from observation through authority, attempts, and actual outcome. Show
+which evidence covers each head, target tip, or host. Distinguish observed
+facts and proposed judgments. Keep refusals, partial effects, and recovery
+visible alongside successes.
+
 Four machine-enforced rules govern evidence:
 
 1. **Capture belongs to the verifier.** The trusted recipe defines capture.
@@ -6256,9 +6389,10 @@ The proposed-watch, scan-sweep, and grant-expiry kinds are planned extensions
 that arrive with their consumers. Proposed watches wait past the three 1B timer
 kinds, and an approved watch proposal is representable only once its kind and
 consumer land. Scan activation stays Phase 2.
-Landing is neither a schedule kind nor a scan, and Freeside doesn't land
-(Section [5.19](#519-deferred-subsystems-provisional-contracts),
-[Landing Queue](#landing-queue-withdrawn)).
+For [Automations](#520-automations), the scheduler delivers durable,
+subject-bound waits and retries. A wake carries no authority. The workflow
+rechecks current conditions before acting. Landing itself is neither a
+timer nor an intake scan.
 
 Stateless process heartbeats stay plain tickers. Active-resource reconciliation
 (Section [5.11](#511-github-integration-reconciliation-plus-intake)) also stays outside the kind union. Per-resource
@@ -6436,6 +6570,19 @@ branch's first-parent line held, as the daemon's own fetch shows it. Everything
 else the completion criterion asks still applies, issue closure included. A
 head the daemon can't prove completes nothing.
 
+**An integrated successor needs separate proof.** Under
+[delegated landing](#land-approved-prs), retain the original binding and
+prove each authorized transition to the actual merged head and target.
+A repair cannot use the unchanged-rebase shortcut. Require the complete
+integration, verification, and review record against the current binding
+and its completion criterion, including required issue closure. Approval,
+a push, and cleanup each prove no completion on their own.
+
+**Shared cleanup is separate from recomputation.** The
+[Merge Cleanup](#merge-cleanup) role owns delegated project obligations.
+Updating a local projection cannot refresh a shared tracker or prove that
+any host finished maintenance.
+
 **A task waits until its declared prerequisites merge.** Before its first
 launch, a task whose submission names prerequisite issues is held with nothing
 spent: no agent runs, and no issue text is read. Two facts clear a
@@ -6466,6 +6613,9 @@ scope serializes. The planner judgment call waits past 1B.
 
 The contracts below are design constraints for deferred subsystems, recorded
 now and re-reviewed at implementation. None is scheduled inside 1B.
+[Automations](#520-automations) bring forward only the scoped grants
+their two roles need, outside the waves. General consent and its UI stay
+deferred.
 
 #### Scoped Consent Grants (Deferred past 1B)
 
@@ -6552,23 +6702,14 @@ deferred.
 
 #### Landing Queue (Withdrawn)
 
-Freeside builds no lander (revision 153). Merging stays on GitHub, outside
-Freeside. How a project merges is its own process, whether by hand or with a
-lander it runs, such as the `land-approved-prs` skill under this
-repository's Landing Record in `AGENTS.md`, and nothing here changes Goal 7
-or the merge Section [5.5](#55-the-ci-trust-boundary) relies on. Freeside's part ends at the ready card, and
-resumes when a PR is handed back: Section [7](#7-review-policy)'s hand-back cycle reworks it
-on the current tip.
-
-A lander serves a whole repository and holds authority over every PR in it,
-whoever opened it, while Freeside acts for one operator (Section [1](#1-what-freeside-is)). A lander
-inside the daemon would either run beside another lander, with no single
-approval order, or need authority across operators that this plan doesn't
-grant: whose approvals count, whose hand-backs another operator's daemon
-trusts, and whose App merges everyone's work. The
-[decision note](../devlog/2026-12-10-1030-withdraw-landing-queue.md) records
-the options rejected, the findings a later design starts from, and when to
-revisit.
+[Revision 142](history/decisions.md#revision-142-landing-queue)'s combined
+queue stays withdrawn. Revision 182 supersedes
+[revision 153](history/decisions.md#revision-153-freeside-builds-no-lander)'s
+decision to build no lander. Repeated manual batch starts cost attention
+even when approval-to-merge time is short. [ADR 0005](decisions/0005-repository-landing-and-cleanup.md)
+resolves who may act across publishers without sharing operator accounts.
+Today the standalone `land-approved-prs` skill remains this repository's
+sole lander.
 
 #### Managed Reachability Relay (Deferred, Unscheduled)
 
@@ -6641,17 +6782,129 @@ When built, it is a projection over current
 typed proofs, recomputed on read, never a stored ready bit. The Section [10](#10-operations-and-onboarding)
 doctor consumes it.
 
+### 5.20 Automations
+
+An **automation** is a persistent workflow for one project. Freeside will
+build two. **Land Approved PRs** integrates changes a human approved.
+**Merge Cleanup** carries out the project's obligations after a verified
+merge. Each starts disabled and works without the other. This plan grants
+neither role and changes no live procedure.
+
+Keep the configuration and its revision separate from each occurrence
+(one approval to process or merge to reconcile). Record observations,
+grants, individual attempts, evidence, and outcomes separately. Repeated
+observations and retries continue the same obligation. The operator can
+pause either role to prevent new dispatch, account for calls in flight,
+and resume after revalidation. Either authority can revoke immediately,
+including queued retries. Resume cannot restore a revoked grant.
+
+Only deterministic daemon code authorizes and performs forge effects.
+A subscription-backed agent may propose a repair or assess evidence.
+It cannot choose authority or declare a gate passed. At every dispatch
+and retry check the live holder and generation, designation, operator
+consent, effect grant, target, admitted build and guidance, budgets, and
+[CI and App policy](#55-the-ci-trust-boundary).
+Apply the [durable effect rules](#59-durability-effectively-once). After
+revocation reconcile past calls under least authority and send no new
+effect under the revoked grant.
+
+#### One Installation per Role
+
+The repository owner or authorized administrator designates one installation
+in a protected decision. Its operator must consent outside the workspace to
+that exact designation. Match numeric repository and owner IDs, role,
+operator, installation and generation, and numeric App, bot, and GitHub
+App installation IDs. Require independent live proof of the machine and
+generation. A copied database or installed App proves neither. Stop both
+copies if indistinguishable. A restore requires fresh admission.
+
+For this repository the intended holder is the same for both duties.
+Transfer or reverse one role at a time, including to or from standalone use.
+If cleanup moves first, disable the standalone lander's cleanup step
+before the new writer starts. Defer transfer if the duties cannot be separated.
+
+1. Stop intake and retries. Drain outstanding calls and reconcile forge
+   and host outcomes. Hold unknowns.
+2. Disable the old dispatch path and prove exclusion. Retire role credentials,
+   including outstanding tokens and mint access as needed. Stop standalone
+   batches and prevent restarts. Isolate a disconnected holder at the
+   repository and credential boundaries. Record the cutoff, confirmed effects, pending
+   approvals, hand-backs, and unfinished cleanup.
+3. Confirm both authorities on a fresh generation. Reconcile from the
+   cutoff before resuming. Never replay completed work or infer succession
+   from a timeout.
+
+#### Land Approved PRs
+
+Consider eligible PRs across the repository, including those opened outside
+Freeside. Take one at a time in approval order unless the owner specifies
+the order. Reread candidates after each merge. Hold incomplete ordering,
+non-default stacks, unmet prerequisites, unsupported forks, and missing
+or ambiguous scope. Never infer scope from the files a candidate changed.
+
+Require the latest `approved` label grant by a collaborator with at least
+write permission. Prove the actor and permission, repository, PR, base,
+exact head at that event, and current work-unit binding where one exists.
+Recheck permission, label, and binding before acting. A present label
+and commit timestamps cannot establish event order. An unknown approved
+head or unrelated push requires fresh approval.
+
+The decision covers only the approved change and a provable continuation.
+Record who made each transition, both heads, target tip, and complete tree
+changes. A clean rebase must preserve the approved change. A landed rename
+with one possible replacement can dictate a repair. Two plausible APIs
+require a decision even for a one-line edit. A range diff alone proves
+neither identity nor equivalence. Enforce declared scope and
+[protected controls](#58-control-plane-trust) across the entire result,
+then apply [review and verification](#7-review-policy) and the
+[merge conditions](#55-the-ci-trust-boundary).
+
+**Hand back a decision once.** Invalidate approval even on an unchanged
+head. Post the reason on that PR and head, remove `approved`, and apply `needs-rework`.
+Block through partial writes and reconcile them. Follow the
+[hand-back rules](#7-review-policy). Clearing rework never restores approval.
+
+**Today agents may never add `approved`.** The proposed standalone
+exception requires an explicit owner direction to re-approve. Only that
+fixer session, using the owner's authorized identity outside Freeside,
+may restore the label on handed-back heads it repaired and verified in
+that run. A request to fix alone is insufficient. Neither the private
+direction nor owner credentials enter Freeside. No automation may approve.
+
+A label write has no expected SHA. Keep landing blocked until independently
+verifiable evidence binds the run, PR, verified head, and new label event.
+The lander must check it. If B replaced verified A during labeling, or
+ordering is uncertain, invalidate the attempt and hold for the owner.
+GitHub identifies the account but cannot attest who directed it. Demand
+the same proof for indistinguishable restorations from a shared account.
+The owner must accept the remaining attribution risk or keep landing off.
+
+#### Merge Cleanup
+
+A manual merge or another lander's merge suffices. Verify the repository,
+PR, merged head, exact refs, merge commit, and closing relations on GitHub.
+Apply trusted project rules once per repository, PR, merge commit, and
+obligation. Remove a remote branch only conditionally on its unchanged,
+unreused merged ref. Preserve concurrent edits. Here, refresh every open
+containing tracker of the verified closing issue, leave closed trackers
+alone, and report newly unblocked work without claiming or starting it.
+Zero open trackers is a valid outcome.
+
+Track [local maintenance](#execution-hosts) separately per opted-in host.
+A disconnected host leaves its work pending without repeating shared
+edits. Cleanup cannot order, repair, or merge PRs.
+
 ## 6. Verification
 
 Verification defines “done.” It is deterministic, engine-run, and controlled
 by a trusted recipe, and includes evidence capture. No local clean room runs:
 verification is defined by cordoned checks on a host, the repository's CI,
-and the owner's merge on GitHub (revisions 137, 150, and 163). Every
+and the human decision on GitHub (revisions 137, 150, and 163). Every
 candidate's local verification runs as cordoned checks on an eligible host,
 under the cordon as the run account with the host's open network (`host_open`),
 proving that the recipe's commands passed there for that commit, with the
 weaker promises Section [14](#14-risks) lists; the repository's CI and the
-owner's merge on GitHub are the independent checks. A verdict records the
+human decision on GitHub are the independent checks. A verdict records the
 class and host that ran each of its commands (Section
 [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
 Verification). Its outputs are run-bound artifacts cited by AttentionItems.
@@ -6684,6 +6937,10 @@ it, so the head the forge shows stays the candidate head. A handoff proof
 satisfies only a handoff at the same tip and merge, and when the tip differs
 from the evidence base, a proof that names no merge never satisfies the handoff
 check.
+
+[Delegated landing](#land-approved-prs) adds a separate verification gate.
+Bind fresh proof to the integrated head, current default-branch tip, and
+that tip's trusted recipe. A valid handoff snapshot alone cannot satisfy it.
 
 Waivers exist only inside Failed and NotRun. They apply only to required checks
 in registered waiver-eligible classes. Each one names the waived dimension and
@@ -6768,9 +7025,10 @@ Sign-In the CLI Holds).
 **Review covers the head; handoff checks it against the current tip**
 (decider: user, 2026-11-04; revision 110; #2629). Each review pass binds the
 exact candidate head it reviewed and records the base it ran against as
-evidence. A new candidate head invalidates the pass and requires re-review,
-with one exception for completion below. A later advance of the target branch
-never invalidates a pass, a verification proof, or a ready state (Section
+evidence. A new candidate head invalidates the pass and requires re-review.
+The unchanged-rebase completion exception below confers no review pass.
+A later advance of the target branch never invalidates a pass, a
+verification proof, or a ready state (Section
 [6](#6-verification)).
 
 **An unchanged rebase needs no new review to complete its task** (revision
@@ -6826,16 +7084,24 @@ conflict.
 After handoff, a changed head is verified and reviewed again and handed off
 under the same check. That covers a feedback return, a remediation
 continuation, and a head someone else pushed. A target-branch advance alone
-starts nothing: no check or review reruns, and the run does not re-enter.
+never restarts the task's checks, review, or run.
 
-A pull request the lander hands back is reworked on the current target tip.
-Freeside adopts its current head, even one it did not push, only while the
+**External hand-back.** Rework on the current target tip.
+Freeside adopts the current head, even one it did not push, only while the
 pull request carries the configured hand-back label and an admitted account
 has commented on that head, and only to verify and review that head in full
 before any remediation or publication. The adopted head is then handed off on
 the current tip as any head is. Freeside removes the label when the pull
 request is ready again and leaves it when the cycle ends on a person; the
 owner's earlier approval does not carry over to the reworked head.
+
+**Delegated hand-back.** A durable internal record bound to the authorized
+writer, generation, PR, and head may trigger local rework after the
+hand-back is confirmed. Keep the App's own comments excluded from external
+findings. Another installation treats the comment as a report unless its
+policy already admits the source and action. External adoption still
+requires both the label and an admitted comment on that head. Both routes
+require full verification and review before remediation or publication.
 
 **While the ready card is open, Freeside reads the required check on the head
 it handed off** (revision 136). The required check is every check the target
@@ -6861,15 +7127,29 @@ text reaches GitHub. While the pull request carries the hand-back label, the
 hand-back cycle owns the check. A required check that GitHub Actions doesn't
 produce stays pending, because the App reads no other check or status.
 
-**After the ready card closes, and against a target branch that advanced
-after handoff, nothing in Freeside checks the PR.** Only the merge-time checks
-the target repository enforces, such as required checks on an up-to-date
-branch, cover that interval, and the lander's hand-back returns a failure
-there. This is a named gap, not a commitment to close it: Freeside builds
-no lander ([Landing Queue](#landing-queue-withdrawn)). A ready card
-claims only the tip its handoff checked, so a later
-advance makes none of its facts stale or false (Section
-[12](#12-exit-criteria-definitions)).
+**The ready card is a snapshot.** It claims only the tip checked at
+handoff ([exit criteria](#12-exit-criteria-definitions)). Today a later
+base advance leaves integration to the project's lander and forge rules.
+After the card closes, Freeside stops that check watch. Hand-back can
+still start rework.
+
+**Delegated landing checks the current tip independently of the card.**
+Coordinate with any active rework or check cycle so only one writer acts.
+Require fresh verification of the resulting head against that tip and a
+fresh-context independent review of all new work, including dictated
+repairs. For an external PR, establish equivalent evidence for the whole
+change before integration. Keep trusted-base instructions and recipes,
+review and remediation bounds, and the unresolved-thread gate. Require
+evidence that the human approver reviewed every advisory. A new advisory
+needs fresh scrutiny.
+Advisory publication never permits landing excluded controls.
+
+Require at least one passing required check and every required result
+passing from its trusted producer on that exact head. Unknown sources,
+incomplete evidence, unresolved threads, or an unverified tip block merge.
+Only a job never assigned a runner may be rerun, within the same two
+retries per head across both watches. Re-evaluate a moved tip before
+merging. Hand back work beyond the approved continuation.
 
 The pass runs cordoned on an eligible host with fresh context independent of
 the implementing invocation, in a read-only checkout, with no publication
@@ -6890,7 +7170,7 @@ writer and no compromised host. It would not block a candidate steering its
 own reviewer through what it wrote, a compromised host forging the review
 of any candidate it is sent, or an uncordoned run reaching another
 candidate's review that runs beside it, and the credential that review
-holds. The repository's CI and the owner's merge on GitHub
+holds. The repository's CI and the human decision on GitHub
 are the independent checks. This is the accepted shared-host review
 residual (Section
 [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs
@@ -7212,7 +7492,7 @@ is missing, conflicting, stale, or low-confidence fails conservatively to
 fix would collapse to `unknown` and park the loop. On the deterministic path, a
 rule that is affirmatively implicated reaches adjudication only through the
 structured residue signals below or the captured repository facts. That residual
-is accepted by decision: the downstream human merge gate backstops it, not
+is accepted by decision: the downstream human approval gate backstops it, not
 fast-path rule interpretation.
 
 The stage is engine-run with a model residue (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry): deterministic policy
@@ -8431,6 +8711,23 @@ other SQLite connection to the live database while the daemon runs, apart
 from a brief gap if the store reconnects; neither applies while `prod` is
 stopped.
 
+### Automation Release and Recovery
+
+Ordinary executor code outside [protected controls](#58-control-plane-trust)
+may land under the previously admitted build and gates. Merging source
+never activates it. An independent release authority must verify and admit
+the exact build. Verify the installed identity before dispatch. Admission,
+installation, and explicit role activation are separate decisions.
+
+On suspected compromise stop dispatch, independently revoke affected
+sources, builds, and credentials, and reconcile since the last trusted
+point. Independently readmit known-good guidance or a recovery build.
+Only a failed checkpointed update still under drain may restore the prior
+bundle and database. After drain lift ship a newer compatible recovery
+build, preserving current state and revocations. Reconfirm authority
+before resuming. For manual intervention, show the blocked action and
+evidence, drain the affected writer, and reconcile before restarting.
+
 ### GitHub App Agent Identity
 
 Each Freeside operator is a distinct agent principal and holds their own GitHub
@@ -8637,6 +8934,13 @@ the 1B.1 exit, is undecided. These timing targets remain the acceptance targets
 for #428; no clean-machine result is claimed.
 
 ## 11. Roadmap, Build Order, and Coordination
+
+[Automations](#520-automations) advance on the ad hoc
+[#5099 track](https://github.com/freeside-ai/freeside/issues/5099)
+outside the numbered waves. They change no Phase 1B exit, schedule
+nothing in Wave 11, and require neither #5020 nor Fleet. Upstream export,
+release, independent-switch, and pilot fences remain in place. Only an
+explicit owner transfer can replace either incumbent duty.
 
 ### The First Repository Is Deliberately Boring
 
@@ -8899,7 +9203,7 @@ implementation → gauntlet → Freeside-invoked review (Section [7](#7-review-p
 pre-publication) → finding adjudication → yield-driven remediation and
 pattern sweeps → diminishing-returns or dispute item → clean: PR under a
 trust profile, carrying the Section [7](#7-review-policy) review outcome and its declined and deferred findings → checks →
-ready-for-final-review with yield history → human GitHub merge`
+ready-for-final-review with yield history → human GitHub decision → merge`
 
 External review activity on the published PR re-enters the workflow
 asynchronously when it arrives (wave 8; #524, sharing the
@@ -9008,7 +9312,7 @@ The following are deferred past 1B, with provisional contracts where Section
 [5.19](#519-deferred-subsystems-provisional-contracts) records one:
 
 - The planner judgment call.
-- Scoped consent grants.
+- General scoped consent grants beyond the two [automations](#520-automations).
 - External findings ingestion.
 - The pre-publication adversarial pass.
 - The readiness registry.
@@ -9339,6 +9643,12 @@ Safety failures are:
 - a portable checkpoint, journal, artifact blob, or workspace capture
   replicates off-host without its required encryption.
 
+Evaluate [Automations](#520-automations) separately from Phase 1B.
+Compare manual interventions per presented PR in comparable live windows,
+including starts, holds, hand-backs, re-approvals, manual merges, recovery,
+and outstanding cleanup. A later base advance alone makes no ready claim
+false. It cannot satisfy current-tip landing checks either.
+
 **Kill criterion:** stop if agents work acceptably in the manual workflow but
 Freeside does not materially raise useful, correct work per unit of attention.
 Specifier weakness alone is not a kill criterion.
@@ -9356,57 +9666,40 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 181 ("Prove Execution Readiness Before Lifting an Update Drain")
+Revision 182 ("Delegate Landing and Merge Cleanup Separately")
 
-1. **A checkpointed update holds the update drain until execution readiness
-   is proven** (Sections [5.2](#52-the-daemon-and-its-supervisor), Update
-   drain, and [10](#10-operations-and-onboarding), Optional Signed Distribution
-   and Environments). On a v2 checkpointed update, the new build keeps HTTP,
-   the control socket, background loops, kept-run collection, and review
-   collection closed until host checks, driver composition, and cordoned
-   conformance pass, and refuses driverless fallback when the replaced daemon
-   executed. Ordinary restarts outside a checkpointed update still serve
-   clients during start-up checks.
-2. **Rollback preserves late pre-migration writes and unresolved mint holds.**
-   Under the daemon lock and before opening the store, the new build seals one
-   final pre-migration database copy, and `undo-update` preserves unresolved
-   mint holds recorded by a failed candidate without migrating the restored
-   schema. Stopped-daemon database commands
-   refuse direct access while update recovery is pending.
-3. **Once the drain lifts, nothing is restored.** The single post-check drain
-   lift remains the irreversible commit boundary, and legacy v1 checkpoints
-   keep their existing recovery path for upgrades from older builds.
+1. **Build two opt-in [Automations](#520-automations)** under
+   [ADR 0005](decisions/0005-repository-landing-and-cleanup.md), superseding
+   [revision 153](history/decisions.md#revision-153-freeside-builds-no-lander).
+   One designated installation per duty can integrate human-approved PRs
+   or reconcile verified merges. Today's procedures remain in force until
+   separate owner handovers.
 
-Rejected: lifting the drain before start-up checks on a checkpointed update,
-which stranded an executing deployment on a non-executing build after failed
-host checks, composition, or conformance; rolling back after serving client
-writes, which would lose operator decisions; and migrating the restored
-database schema during undo to absorb candidate tables.
-
-(Planned in #5017; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-24-0800-prove-execution-readiness-before-lifting-update-drain.md).)
+(Owner decision on merge of the #5076 plan revision.
+[Decision note](../devlog/2026-12-27-0557-automation-plan.md).)
 
 ## 14. Risks
 
 | Risk | Current response |
 | --- | --- |
+| Delegated landing or cleanup | Stop the affected role on an unauthorized or duplicate merge, lost work, skipped gate, or silent cleanup failure. Uncertain holders, approval races, or untrusted CI require a hold. Drain and reconcile before manual fallback. [ADR 0005](decisions/0005-repository-landing-and-cleanup.md) describes the remaining races. |
 | Provider credentials in `subscription_contained` | Document the residual; every stage role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs cordoned on an eligible host under `host_open` with the Claude setup token passed to the CLI alone on an inherited descriptor and never placed in argv, environment, or worktree (the token store sits in the daemon's state directory, which the cordon denies as a protected root and the conformance suite probes, #4621; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency); revisions 134, 137, 150, and 163). `subscription_injected`, held by owner decision (revision 103) and requiring a VM-class backend, would remove the token from the writer and bound a leak to the run's own provider use on declared paths. An Antigravity run's CLI holds and renews its own sign-in in a Freeside-owned home read-only to runs, whose credential no Freeside code reads; its residuals have their own row (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). On an extra host a Claude token travels with each launch on an inherited pipe and is stored on none, and the one credential a host stores is an Antigravity sign-in the owner makes there, held until a cordoned launch passes conformance (#4638; Execution host trust, below; revisions 155 and 163). |
 | Provider traffic terminated at the control plane under `subscription_injected` | Held by owner decision (revision 103) and requires a VM-class runner backend that no built-in runner provides after revision 163: nothing runs this design until a revision lifts the hold and adds such a backend, and the rest of this row is the held design's response. The proxy holds no durable key: a per-run CA, discarded at teardown; the identity's token stays in the daemon's host store and in the run's proxy memory. It substitutes the placeholder on the declared provider authorities and paths only, refuses credential shape anywhere else and every refresh or account path, verifies the provider's certificate against the system roots with the server name pinned, admits only the run's network, and records every substitution without bodies. The owner accepts what the provider now sees: the daemon's TLS and HTTP client in place of the vendor CLI's, which a provider's bot defence may treat differently; the egress address is unchanged, since the daemon host already originates every tunnel. Residual: a compromised writer still spends the run's identity, request by request, visibly. The subscription-terms judgment on a substituting proxy is the owner's, per vendor. For Claude it is one reason for the hold: with a subscription token, Anthropic would see the daemon's TLS and HTTP client sending Claude Code's requests, close to the Usage Policy's bar on services that "route requests through consumer subscriptions or misrepresent the product or client being used" (effective 2026-11-12). |
 | Registry egress under `subscription_contained` | Retained policy vocabulary for a later VM-class backend or optional `host_web_read` hardening (#3477); no built-in runner enforces registry egress after revision 163, because every role and check runs on `host_open` (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). When a backend proves `supports_enforced_provider_egress`, admit `provider_registry` only per project policy through the per-authority proxy allowlist with TLS server-name pinning and no DNS, to public package registries consumed read-only, with any other authority routed to the `provider_web_read` record. Residual for that design: the tunnel cannot constrain method or path, so a registry that co-hosts a write endpoint accepts an attacker-credentialed publish; exclude such hosts per project where the residual is not acceptable. |
 | Live view of a running writer or reviewer | Show a running writer's transcript, or a running reviewer's own output, only under the conditions in Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it with a fixed read of its own that runs nothing the agent can change, follows no link, and never reads the run's credential or a reviewer's home (for a reviewer, no link at any path component; the Ward reviewer's read excepted below), scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132 for a writer): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Residual for a reviewer, accepted by the owner (revision 152): the same reaches the operator's clients while the reviewer runs, and the reviewer's output can carry the review credential its run holds, an Antigravity sign-in included; a credential whose shape no rule names, such as a Codex sign-in today, passes the scan even in plain form. For a shadow reviewer, and for a routed one whose output isn't kept, such as one stopped or lost mid-run, no client would otherwise see that raw output, so the exposure is new. A routed reviewer's kept output is screened by the same credential rules on read and withheld whole on a match (revision 157), so a credential the rules match in the kept events or result never reaches clients from the kept copy; the same best-effort limits remain, so shapes no rule names and raw-byte misses such as JSON-escaped tokens still pass. Residual for the Ward reviewer's read, accepted by the owner (revision 161) and kept until that read's removal unit lands (revision 163): the read runs as root inside the reviewer's own container, so a program the reviewer replaced, a directory it linked, or a file it swapped after the link check can change what the read returns, the reviewer's credential or home included; that is only what the reviewer could already print into its own output, and the scan still screens it. No cordoned reviewer has a live view yet. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, changes none of these conditions, and never reaches a reviewer. |
-| CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed when the default branch's CI crosses a profile limit, a platform `dynamic/` workflow turns on, an environment changes while environment secrets are allowed, an unreviewed runner appears while self-hosted CI is allowed, or a ruleset newly requires a workflow, and let any workflow change inside the limits publish (Section [5.5](#55-the-ci-trust-boundary); revision 170); keep CI runners off the daemon's host and off every host's run account, and let an extra host run CI only as a separate account under the conditions in Section [5.5](#55-the-ci-trust-boundary), CI Runners on Execution Hosts (revisions 137 and 167). Residual of such a runner: code from any branch of the repository can run on that host before the owner reviews it. A branch can edit a workflow to send its jobs there, whether Freeside under an `advisory` profile or an agent session the owner runs wrote it; a commit pushed while a pull request is marked approved or handed back runs there; and an edited workflow's job can hold a token that pushes commits or adds the mark. Those jobs run as the runner's account, with no cordon, beside the jobs of any other repository that account serves. They can use the host's network and local ports, change what a later job on that account finds, slow the runs beside them, and, through a flaw in macOS's separation of accounts, reach a running launch's provider token or forge the host's reports. The owner accepts this on owner-held hosts (revision 167). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, and merging out of reach of pull-request jobs before opting in, and runners too, except one the conditions above allow, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's merge are the check on those. Residuals of checking limits rather than files (revision 170): a script a workflow runs and a remote action named by a mutable ref can change unseen, as before, a job on an event that runs default-branch code (`issue_comment`, a check, or a status event) and checks out a pull request's head runs it with whatever that job holds, and a change to branch protection, other ruleset rules, or the Actions policy no longer stops publication. |
-| Reviewer-instruction poisoning | Compose agent and reviewer instructions, and the verification recipe, from the daemon-observed trusted default-branch base (on a hand-back, the pull request's merge base once proven on the default branch), never the candidate; detect control-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust); revision 160). In a private repository without branch protection, a person with direct push access to the default branch can change instructions or the cordoned verification recipe without a pull request review; under the personal-leverage model, writers hold no push authority to the default branch and direct pushers already hold merge authority (accepted by the owner on 2026-12-10, revision 160). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). A cordoned reviewer requires fresh context, a checkout it can't write, instructions from the trusted base, and isolation from its task's writer worktree and any writer run's saved session, and may share a host, the daemon's or an extra one, with the writers it judges (revisions 150, 155, and 163); the owner accepts that shared-host review residual (as the owner accepted for cordoned checks, revision 137; Cordoned runs on a shared account, below), so code a writer planted on the host outside the cordon's denials (such as in shared tool caches or version-manager directories) can still influence a cordoned reviewer. |
+| CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed when the default branch's CI crosses a profile limit, a platform `dynamic/` workflow turns on, an environment changes while environment secrets are allowed, an unreviewed runner appears while self-hosted CI is allowed, or a ruleset newly requires a workflow, and let any workflow change inside the limits publish (Section [5.5](#55-the-ci-trust-boundary); revision 170); keep CI runners off the daemon's host and off every host's run account, and let an extra host run CI only as a separate account under the conditions in Section [5.5](#55-the-ci-trust-boundary), CI Runners on Execution Hosts (revisions 137 and 167). Residual of such a runner: code from any branch of the repository can run on that host before the owner reviews it. A branch can edit a workflow to send its jobs there, whether Freeside under an `advisory` profile or an agent session the owner runs wrote it; a commit pushed while a pull request is marked approved or handed back runs there; and an edited workflow's job can hold a token that pushes commits or adds the mark. Those jobs run as the runner's account, with no cordon, beside the jobs of any other repository that account serves. They can use the host's network and local ports, change what a later job on that account finds, slow the runs beside them, and, through a flaw in macOS's separation of accounts, reach a running launch's provider token or forge the host's reports. The owner accepts this on owner-held hosts (revision 167). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, and merging out of reach of pull-request jobs before opting in, and runners too, except one the conditions above allow, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's review are the check on those. Residuals of checking limits rather than files (revision 170): a script a workflow runs and a remote action named by a mutable ref can change unseen, as before, a job on an event that runs default-branch code (`issue_comment`, a check, or a status event) and checks out a pull request's head runs it with whatever that job holds, and a change to branch protection, other ruleset rules, or the Actions policy no longer stops publication. |
+| Reviewer-instruction poisoning | Compose agent and reviewer instructions, and the verification recipe, from the daemon-observed trusted default-branch base (on a hand-back, the pull request's merge base once proven on the default branch), never the candidate; detect control-path edits mechanically and surface them as advisories that the human approval gate reads (Section [5.8](#58-control-plane-trust); revision 160). In a private repository without branch protection, a person with direct push access to the default branch can change instructions or the cordoned verification recipe without a pull request review; under the personal-leverage model, writers hold no push authority to the default branch and direct pushers already hold merge authority (accepted by the owner on 2026-12-10, revision 160). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). A cordoned reviewer requires fresh context, a checkout it can't write, instructions from the trusted base, and isolation from its task's writer worktree and any writer run's saved session, and may share a host, the daemon's or an extra one, with the writers it judges (revisions 150, 155, and 163); the owner accepts that shared-host review residual (as the owner accepted for cordoned checks, revision 137; Cordoned runs on a shared account, below), so code a writer planted on the host outside the cordon's denials (such as in shared tool caches or version-manager directories) can still influence a cordoned reviewer. |
 | **Rendered agent Markdown in a public PR** | Recipes v2 and v3 (Section [5.15](#515-evidence-and-images)) render authored prose as live Markdown only through a screen at least as strict as v1's: it rejects closing and automation directives at the body source, rejects secrets and control characters, neutralizes cross-reference, bare-URL, commit-reference and mention autolinks, renders raw HTML inert, and resolves links and images only to existing publishable (`publish_eligible`) evidence artifacts. The author's evidence inputs are likewise restricted to policy-approved publishable evidence, so it cannot paraphrase sensitive evidence past the publication gate. On any screen or inference failure it falls back to frozen v1 escaped-text rendering, adding no new publication block. The author's control-plane inputs (the target repository's template and AGENTS.md) resolve from the trusted base, never the candidate head (Section [5.8](#58-control-plane-trust)). The publisher, not agent text, writes any close directive; the closure is an effect proposal whose digest-bound approval is recorded by the project's policy actor, or by the `effect_proposal` action when policy keeps the human gate on, before any `Closes` is written; a same-repository client-supplied source URL is approved as a recommendation whose provenance is recorded on the proposal and shown on the human-gate card. |
 | **Agent text in a public issue comment** | The specification comment (Section [5.11](#511-github-integration-reconciliation-plus-intake)) posts a digest-bound public plan inside a daemon-written frame, screened under `github-issue-comment/1`, which rejects directives, secrets, mentions, reserved Freeside markers, and command shapes. It posts when the daemon accepts the specification, so screened agent text reaches a public issue before a person reads it, and with `gates.spec_approval` off a person may never read it first; the screen, not a reader, is the check. One comment per task is edited in place, and a revision whose public plan the screen refuses shows the frame alone. Residual: an edit that is refused or hasn't landed leaves the earlier rendering, and an ambiguous create can leave a comment and claim the daemon cannot edit, which the `system_health` item asks a person to delete. The workflow audit gates it on `issue_comment` triggers, and only the daemon's publisher holds the `issues: write` token, which edits only the comment whose ID the daemon stored. The workflow set, with a content digest of each workflow and its local dependencies, is rechecked at the default-branch tip before each create and each edit. Residual: a remote action or reusable workflow named by a mutable ref, a script a listed workflow runs from the checkout, or a workflow chained by `workflow_run` can change unseen by the digests. Also residual: a webhook-driven App that reacts to any comment or to a plain phrase cannot be enumerated, and a comment, and possibly an edit, resets stale-issue timers; each sees one screened comment per task, and each state change is another `issue_comment` event with the `edited` action. |
 | **Call roles on a host** | A judgment role runs as a call launch. On the daemon's host nothing sandboxes it; on an extra host the cordon holds it, as it holds every cordoned launch there (revision 155, not built yet); and on neither does an egress proxy sit in front of its harness. Its safety rests on the call launch, which an adapter proves per build against the real harness; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission, holds the launch's clauses, the interim hand-audit exception, and credential handling on the host. The answer is schema-validated and bounded by its site's authority contract on the daemon's host, wherever the call ran, the model sees only the site's allowlisted, redacted fields, and a shadow's output reaches only the advisory store. The daemon's host stays able to run every call, so a call never waits for the fleet, though one lost with its host still fails and returns its site's fail-safe. Residual: a harness update can change what a launch flag means, which is why the proof is per pinned build and not per harness; a host administrator policy file that no launch flag switches off is outside that per-build proof, so an extra host takes a harness's call launches only while its own proof shows the file absent, which is as fresh as that proof and no fresher, so a file that appears between proofs governs calls until the next one, and the daemon's host keeps the residual until #1424 settles it (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); a call on an extra host puts the site's allowlisted fields, the role's prompt, and the call's credential on that host, and the host supplies the answer, so a compromised host can return any answer inside the site's bounds (Execution host trust, below); and a shadow whose enrollment shares its primary's usage pool draws on a vendor quota that Freeside does not meter (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)). |
-| **Cordoned runs on a shared account** | Every agent role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs on an eligible host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job (revisions 134, 137, 150, 155, and 163). The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; no read or write of another run's checkout or its CLI configuration and saved sessions (whether on the same task or another); and, for a cordoned reviewer, a checkout it can't write and no read of its task's writer worktree or any writer run's saved session, shown by both the host's proof and the adapter build's conformance record before any cordoned review runs (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). The daemon-owned host Claude token store (`#4621`) sits inside the daemon's state directory, so the existing denial of daemon state covers it and the conformance suite probes it. One pending denial extends this list: `#3686` must prove and enforce `launchctl setenv` containment before the `prod` cutover (`#4617`). The Claude token reaches the CLI alone on an inherited descriptor and travels to an extra host with each launch on an inherited pipe, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; import and publication are unchanged, and a specifier's, researcher's, and reviewer's outputs cross to the daemon through the same gates. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134, 137, 150, and 163), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and every role and check runs on the host's open network (`host_open`), which the owner accepts for all tasks under the personal-leverage model with `#3476`/`#3477` fenced as optional later hardening, so anything a tool can read, it can send. Specifier, researcher, and reviewer residuals on any host under `host_open`: a cordoned specifier reads untrusted issue and task text while holding the repository and its token on a host with no network wall (its launch withholds web tools under #1657, but nothing keeps it off the web), so an injected specifier can reach the web through its shell or any other tool and send anything it reads outside the denials anywhere; a cordoned researcher reads untrusted open-web search results on a host with no VM and no network wall (only its launch shape keeps it to questions and search), so an injected researcher can likewise reach the web through any tool that sends traffic, read whatever the run account can read outside the denials, and send it anywhere; and a cordoned reviewer or shadow reviewer reads untrusted candidate code and attachments on a host under `host_open`, so an injected reviewer can read and send anything outside the denials. What sits outside the denials differs by host: on the daemon's host the App key and the owner's credentials are on the same account, behind the denials alone, and on an extra host the owner's unconfined sessions share `agent`, so such a run reads their environment and whatever else on `agent` the list doesn't name. The shared-host review residual: a reviewer may run on the host that wrote the candidate it judges, the daemon's or an extra one, and no placement rule separates them (owner decision of 2026-12-09, revision 155; as the owner accepted for cordoned checks, revision 137). It shares that host's caches and tools with the writers, so a writer, an earlier run, or an owner's session there could plant what a review's tools run. On a host that honors the Simulator or desktop-control setting the reach is wider: what an uncordoned run starts outside the rule file reaches everything `agent` can, under no denial, so an injected uncordoned writer can plant what the later review of its own candidate runs, or reach another candidate's review running beside it and the credential that review holds, with no host compromised. Before revision 155 every review ran on the daemon's host, which never honors those settings. A rule that kept each review off the hosts that wrote and checked its candidate would block those, and would keep one compromised host from supplying both a candidate's checks and its review (Execution host trust, below), but not a candidate steering its own reviewer through what it wrote, so the repository's CI and the owner's merge on GitHub stay the independent checks. In addition, what a cordoned specifier or reviewer reads outside the denials can also leave through text Freeside publishes for it, such as a specification or a review reply, whose screens catch credential shapes but not other private data, and this channel survives even if optional `#3477` lands. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's run directories; the clipboard is open, and so are the screen and input to a run started plainly by a program that holds their approvals, which is why an approved host runs only projects with the setting until its own current proof shows that its cordoned runs are kept from them, and why the daemon's host runs no cordoned work while the program that starts runs there holds either, whatever a proof shows; a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting covering writers and checks only and honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run it starts plainly, and an approved host's cordoned pass shows only that the routes it tries, which rest on those approvals, are refused to its cordoned runs, not System Events, which acts with its own approvals and was refused when #3602 measured it; two Simulator launchd services outlive each Simulator run's device shutdown; a stopped Simulator device without its run's prefix stays, with whatever the run put in it, and a device already running when a run started isn't covered, so a run could use one of the owner's and leave its app there (revision 141); and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). Cordoned work on an approved host carries two more accepted risks, beside the limits the [#3602 note](../devlog/2026-11-29-1648-approval-reach-measurement.md) records, such as a desktop-control run that helps a cordoned one. First, a cordoned run there can leave code, in the version-manager directories for one, that a later desktop-control run on that host executes with the approvals, and no pass sees it; the owner accepted this on 2026-11-30, as that note records. Second, a cordoned run there is charged to its own program, so a screen-recording or accessibility approval given to the agent CLI, a shell, or another program a run can start, such as an older approved copy of the program that starts runs, would reach cordoned runs, and answering Allow to a prompt in such a program's name would give one. Allowing one to control System Events may open that route the same way. That is inferred from how macOS charges a program started this way, not measured. Neither the pass nor the probe before each unattended job is shown to find such an approval, the shell's included, since macOS charges the probe to itself, and no rule refuses it. So the operator approves none of those programs, and the owner accepts this risk by merging revision 145, while #3912 is open. #3912 is to measure it for the agent CLI, `sh`, `bash`, and `zsh`, and to refuse a launch while one of them holds an approval that reaches it; what it doesn't cover, such as any other program, an approval given during a run, or System Events, stays accepted after it. On any host, approved or not, a run can start a program charged to itself, which #3602's planning measured that the rules allow. Started that way by a run on an approved host, the program that starts runs gave the run its approvals when #3602 measured it, which is why cordoned runs there are denied it; what any other approved program would give a run, and what a run on an unapproved host would get, is unmeasured. Both risks assume that a host is approved while it runs nothing and that the program that starts runs is restarted after: a run already started plainly gains the approvals, and whether that program sees an approval given while it runs is unmeasured. |
-| **Cordoned checks on a host** | Every candidate (including an adopted hand-back head that no Freeside run wrote) is checked after import on an eligible host with no local clean room: a fresh checkout of the imported commit, under the cordon as the run account, with no credential and no agent, a fresh workspace per command, the recipe read from the daemon-observed default-branch commit that anchors the cycle (or the audited tip for a handoff merge check), and a verdict bound to that commit and recipe digest (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Verification; revisions 137, 150, 160, and 163). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's open network (`host_open`), so a writer, an earlier run, or an owner's session could plant what a check runs. An adopted hand-back head carries code no Freeside run wrote and is checked on the host, not in a clean room. A failed required command still blocks publication at the re-gate, and a default-branch commit whose recipe is absent, not a regular file, or over the size limit stops without retrying or publishing (an unparseable default-branch recipe instead fails verification with a parse refusal without running checks or publishing). The repository's CI and the owner's merge on GitHub are the independent check; a project with no CI gets the same host checks, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). The owner accepts the residual (revisions 137, 150, 160, and 163). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; in a private repository without branch protection, direct pushes to the default branch can alter the cordoned recipe without pull request review (accepted under the personal-leverage model, Reviewer-instruction poisoning above); and no check has run on an extra host yet, since #3596 used stand-ins. |
+| **Cordoned runs on a shared account** | Every agent role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs on an eligible host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job (revisions 134, 137, 150, 155, and 163). The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; no read or write of another run's checkout or its CLI configuration and saved sessions (whether on the same task or another); and, for a cordoned reviewer, a checkout it can't write and no read of its task's writer worktree or any writer run's saved session, shown by both the host's proof and the adapter build's conformance record before any cordoned review runs (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). The daemon-owned host Claude token store (`#4621`) sits inside the daemon's state directory, so the existing denial of daemon state covers it and the conformance suite probes it. One pending denial extends this list: `#3686` must prove and enforce `launchctl setenv` containment before the `prod` cutover (`#4617`). The Claude token reaches the CLI alone on an inherited descriptor and travels to an extra host with each launch on an inherited pipe, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; import and publication are unchanged, and a specifier's, researcher's, and reviewer's outputs cross to the daemon through the same gates. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134, 137, 150, and 163), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and every role and check runs on the host's open network (`host_open`), which the owner accepts for all tasks under the personal-leverage model with `#3476`/`#3477` fenced as optional later hardening, so anything a tool can read, it can send. Specifier, researcher, and reviewer residuals on any host under `host_open`: a cordoned specifier reads untrusted issue and task text while holding the repository and its token on a host with no network wall (its launch withholds web tools under #1657, but nothing keeps it off the web), so an injected specifier can reach the web through its shell or any other tool and send anything it reads outside the denials anywhere; a cordoned researcher reads untrusted open-web search results on a host with no VM and no network wall (only its launch shape keeps it to questions and search), so an injected researcher can likewise reach the web through any tool that sends traffic, read whatever the run account can read outside the denials, and send it anywhere; and a cordoned reviewer or shadow reviewer reads untrusted candidate code and attachments on a host under `host_open`, so an injected reviewer can read and send anything outside the denials. What sits outside the denials differs by host: on the daemon's host the App key and the owner's credentials are on the same account, behind the denials alone, and on an extra host the owner's unconfined sessions share `agent`, so such a run reads their environment and whatever else on `agent` the list doesn't name. The shared-host review residual: a reviewer may run on the host that wrote the candidate it judges, the daemon's or an extra one, and no placement rule separates them (owner decision of 2026-12-09, revision 155; as the owner accepted for cordoned checks, revision 137). It shares that host's caches and tools with the writers, so a writer, an earlier run, or an owner's session there could plant what a review's tools run. On a host that honors the Simulator or desktop-control setting the reach is wider: what an uncordoned run starts outside the rule file reaches everything `agent` can, under no denial, so an injected uncordoned writer can plant what the later review of its own candidate runs, or reach another candidate's review running beside it and the credential that review holds, with no host compromised. Before revision 155 every review ran on the daemon's host, which never honors those settings. A rule that kept each review off the hosts that wrote and checked its candidate would block those, and would keep one compromised host from supplying both a candidate's checks and its review (Execution host trust, below), but not a candidate steering its own reviewer through what it wrote, so the repository's CI and the human decision on GitHub stay the independent checks. In addition, what a cordoned specifier or reviewer reads outside the denials can also leave through text Freeside publishes for it, such as a specification or a review reply, whose screens catch credential shapes but not other private data, and this channel survives even if optional `#3477` lands. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's run directories; the clipboard is open, and so are the screen and input to a run started plainly by a program that holds their approvals, which is why an approved host runs only projects with the setting until its own current proof shows that its cordoned runs are kept from them, and why the daemon's host runs no cordoned work while the program that starts runs there holds either, whatever a proof shows; a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting covering writers and checks only and honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run it starts plainly, and an approved host's cordoned pass shows only that the routes it tries, which rest on those approvals, are refused to its cordoned runs, not System Events, which acts with its own approvals and was refused when #3602 measured it; two Simulator launchd services outlive each Simulator run's device shutdown; a stopped Simulator device without its run's prefix stays, with whatever the run put in it, and a device already running when a run started isn't covered, so a run could use one of the owner's and leave its app there (revision 141); and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). Cordoned work on an approved host carries two more accepted risks, beside the limits the [#3602 note](../devlog/2026-11-29-1648-approval-reach-measurement.md) records, such as a desktop-control run that helps a cordoned one. First, a cordoned run there can leave code, in the version-manager directories for one, that a later desktop-control run on that host executes with the approvals, and no pass sees it; the owner accepted this on 2026-11-30, as that note records. Second, a cordoned run there is charged to its own program, so a screen-recording or accessibility approval given to the agent CLI, a shell, or another program a run can start, such as an older approved copy of the program that starts runs, would reach cordoned runs, and answering Allow to a prompt in such a program's name would give one. Allowing one to control System Events may open that route the same way. That is inferred from how macOS charges a program started this way, not measured. Neither the pass nor the probe before each unattended job is shown to find such an approval, the shell's included, since macOS charges the probe to itself, and no rule refuses it. So the operator approves none of those programs, and the owner accepts this risk by merging revision 145, while #3912 is open. #3912 is to measure it for the agent CLI, `sh`, `bash`, and `zsh`, and to refuse a launch while one of them holds an approval that reaches it; what it doesn't cover, such as any other program, an approval given during a run, or System Events, stays accepted after it. On any host, approved or not, a run can start a program charged to itself, which #3602's planning measured that the rules allow. Started that way by a run on an approved host, the program that starts runs gave the run its approvals when #3602 measured it, which is why cordoned runs there are denied it; what any other approved program would give a run, and what a run on an unapproved host would get, is unmeasured. Both risks assume that a host is approved while it runs nothing and that the program that starts runs is restarted after: a run already started plainly gains the approvals, and whether that program sees an approval given while it runs is unmeasured. |
+| **Cordoned checks on a host** | Every candidate (including an adopted hand-back head that no Freeside run wrote) is checked after import on an eligible host with no local clean room: a fresh checkout of the imported commit, under the cordon as the run account, with no credential and no agent, a fresh workspace per command, the recipe read from the daemon-observed default-branch commit that anchors the cycle (or the audited tip for a handoff merge check), and a verdict bound to that commit and recipe digest (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Verification; revisions 137, 150, 160, and 163). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's open network (`host_open`), so a writer, an earlier run, or an owner's session could plant what a check runs. An adopted hand-back head carries code no Freeside run wrote and is checked on the host, not in a clean room. A failed required command still blocks publication at the re-gate, and a default-branch commit whose recipe is absent, not a regular file, or over the size limit stops without retrying or publishing (an unparseable default-branch recipe instead fails verification with a parse refusal without running checks or publishing). The repository's CI and the human decision on GitHub are the independent check; a project with no CI gets the same host checks, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). The owner accepts the residual (revisions 137, 150, 160, and 163). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; in a private repository without branch protection, direct pushes to the default branch can alter the cordoned recipe without pull request review (accepted under the personal-leverage model, Reviewer-instruction poisoning above); and no check has run on an extra host yet, since #3596 used stand-ins. |
 | **Authority-only no-image onboarding** | A no-image onboarding approval binds authority only (the trust profile, installation, and project identity, base ref, and allowed paths), never the commit or `.freeside/verify.json`, and seeds the project's unset settings (`repository`, `allowed_paths`, `approved_recipe`, `recipe_binding`, and `enabled` after activation) without touching `simulator` or `desktop_control` (Sections [5.5](#55-the-ci-trust-boundary) and [10](#10-operations-and-onboarding); revision 164). Residual: an approval no longer pins the first verification recipe, so a recipe change on the default branch between review and approval, or after approval, takes effect without a fresh onboarding approval; this follows revision 160's rule that the default branch is the cordoned recipe authority (Cordoned checks on a host, above), while approval still refuses a missing, unreadable, or unparseable tip recipe when `recipe_binding` must be written (when `recipe_binding` is already stored, an unset `approved_recipe` takes the stored binding's digest without reading the tip). Also residual: once stored, `allowed_paths` can change through `freesided settings set` without a new onboarding approval, and a later review carries forward against the stored value. |
-| **Retired Ward guarantees (accepted residuals)** | Retiring Ward, project images, and `macverify` in revision 163 ends every guarantee only Ward gave, and the owner explicitly accepts each as a residual under the personal-leverage model: (1) **no local clean-room verification** (local checks run under the cordon on a host with shared caches and `host_open`; the repository's CI and the owner's merge on GitHub are the independent checks); (2) **no VM wall for a task whose material the owner doesn't trust** (Freeside has no built-in place to run untrusted material; admission refuses `ward` mode and any VM-class request until a cleaner VM runner slots into the six preserved seams); (3) **no network wall or enforced egress allowlist for any role or check** (every role and check runs on `host_open`, with `#3476` and `#3477` fenced as optional later hardening and `#3686` required before cutover `#4617`); (4) **no read-only container root filesystem or proved read-only volume remount at handoff** (handoff rests on the cordon's run-end process proof, per-run directory isolation, and never following links out of the worktree); and (5) **no cross-provider review until another cordoned reviewer qualifies** if Ward retirement takes Codex review offline first. Claude-only review is then accepted temporarily and marked same-lineage when Claude also writes (revisions 65 and 177). |
+| **Retired Ward guarantees (accepted residuals)** | Retiring Ward, project images, and `macverify` in revision 163 ends every guarantee only Ward gave, and the owner explicitly accepts each as a residual under the personal-leverage model: (1) **no local clean-room verification** (local checks run under the cordon on a host with shared caches and `host_open`; the repository's CI and the human decision on GitHub are the independent checks); (2) **no VM wall for a task whose material the owner doesn't trust** (Freeside has no built-in place to run untrusted material; admission refuses `ward` mode and any VM-class request until a cleaner VM runner slots into the six preserved seams); (3) **no network wall or enforced egress allowlist for any role or check** (every role and check runs on `host_open`, with `#3476` and `#3477` fenced as optional later hardening and `#3686` required before cutover `#4617`); (4) **no read-only container root filesystem or proved read-only volume remount at handoff** (handoff rests on the cordon's run-end process proof, per-run directory isolation, and never following links out of the worktree); and (5) **no cross-provider review until another cordoned reviewer qualifies** if Ward retirement takes Codex review offline first. Claude-only review is then accepted temporarily and marked same-lineage when Claude also writes (revisions 65 and 177). |
 | **Codex cloud review as a load-bearing dependency** | Realized 2026-07-31: the live-run trigger falsification (#427) showed no App-visible trigger path. The dependency is removed. Review is Freeside-invoked (Section [7](#7-review-policy)), and native review is best-effort extra evidence. |
 | Host capacity | One count per instance and per host bounds every cordoned launch (every role and every cordoned check) together, with a built-in default the operator may override, waiting launches go oldest task first, and a host whose memory pressure isn't normal takes no new launch (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity; revisions 134, 137, 150, and 163). Residual: the count can't see what each run's builds use, and instances that share a host add their counts, with the host's memory-pressure hold holding them together. |
-| Execution host trust | Freeside stores no provider credential on an extra host: each Claude launch's token travels with its launch on an inherited pipe and lives on the host only while the launch does, and Freeside puts no GitHub credential, App key, or daemon state on an extra host (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts; revisions 137, 155, and 163). Codex review can pause during Ward retirement. Both native Codex roles require a per-launch access-only file and proof that commands cannot read it (#4394, #407). The one provider credential a host stores is an Antigravity sign-in the owner makes at its console, once that harness's hold lifts (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). The daemon sends a launch only to a host it has authenticated, and every host is owner-held. Residual: a host holds each running launch's credential, so a compromised host can spend it; a host's report of a run's end and of a cordoned check's verdict is trusted as far as the host is; from revision 155 a host also supplies a specification, a research report, a reviewer's findings, and a judgment answer, which the daemon validates on its own host but can't tell from an honest one, so a compromised host can report a clean review or return any answer inside its site's bounds; a check's verdict is already the host's, so one compromised host can pass a candidate through both its checks and its review, with import's gates on the daemon's host, the repository's CI, and the owner's merge on GitHub behind them; a host that stores an Antigravity sign-in exposes it to everything inside the host's trust for as long as it lasts, not only while a run lives, and one account signed in on every host is exposed by any one compromised host; the owner's own credentials sit on the run account behind the denials; and the owner's unconfined sessions on the run account are inside the host's trust, and so is code a cordoned run plants for them, such as a shell startup file, which can spend a later run's token, read a stored sign-in, or forge a host's report, a review, or an answer. A host the owner does not hold would need `subscription_injected` (revision 95), which is held (revision 103) and needs a VM-class backend, so no such host is enrolled (#3421). |
-| **A `submit_only` device credential** | A `submit_only` device (Section [5.14](#514-client-synchronization-and-conversations), Devices, Commands, and Caches) reads the revision and submits tasks, and nothing else: it can't decide a card, stop a task, read a transcript or conversation, list or revoke a device, or receive a notification. On a Mac its token lives only in the login keychain, which the cordon denies a cordoned run (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). Residual, accepted by the owner (revision 154): any process that can read the token can submit tasks as that device. That includes the owner's own unconfined agent sessions on a paired machine, and code a cordoned run plants for them to run later, such as a shell startup file (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts); an uncordoned run on an extra host whose run account holds the token, since its device processes and typed commands reach what that account can (Cordoned Runs); and, on Linux, any process running as the user, since #4498 keeps the token there in a file only the user can read. With duplicate refusal it can also learn whether an unfinished task holds a given source, and that task's id. Such a process may be steered by issue or repository text, and the task lines it may send choose which admitted credential runs (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents). A submitted task is an ordinary operator task: before a person acts, and as far as the project's gates allow, it spends provider allowance, runs its roles, opens a pull request, and, where the gates for them are off, files follow-up issues or comments on issues. It posts no specification comment, because a submitted task binds no issue, but a same-repository issue URL as its source can become a `Closes` reference under the default policy (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). Merging still needs a person. An operator device can revoke the device to end its access. |
+| Execution host trust | Freeside stores no provider credential on an extra host: each Claude launch's token travels with its launch on an inherited pipe and lives on the host only while the launch does, and Freeside puts no GitHub credential, App key, or daemon state on an extra host (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts; revisions 137, 155, and 163). Codex review can pause during Ward retirement. Both native Codex roles require a per-launch access-only file and proof that commands cannot read it (#4394, #407). The one provider credential a host stores is an Antigravity sign-in the owner makes at its console, once that harness's hold lifts (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). The daemon sends a launch only to a host it has authenticated, and every host is owner-held. Residual: a host holds each running launch's credential, so a compromised host can spend it; a host's report of a run's end and of a cordoned check's verdict is trusted as far as the host is; from revision 155 a host also supplies a specification, a research report, a reviewer's findings, and a judgment answer, which the daemon validates on its own host but can't tell from an honest one, so a compromised host can report a clean review or return any answer inside its site's bounds; a check's verdict is already the host's, so one compromised host can pass a candidate through both its checks and its review, with import's gates on the daemon's host, the repository's CI, and the human decision on GitHub behind them; a host that stores an Antigravity sign-in exposes it to everything inside the host's trust for as long as it lasts, not only while a run lives, and one account signed in on every host is exposed by any one compromised host; the owner's own credentials sit on the run account behind the denials; and the owner's unconfined sessions on the run account are inside the host's trust, and so is code a cordoned run plants for them, such as a shell startup file, which can spend a later run's token, read a stored sign-in, or forge a host's report, a review, or an answer. A host the owner does not hold would need `subscription_injected` (revision 95), which is held (revision 103) and needs a VM-class backend, so no such host is enrolled (#3421). |
+| **A `submit_only` device credential** | A `submit_only` device (Section [5.14](#514-client-synchronization-and-conversations), Devices, Commands, and Caches) reads the revision and submits tasks, and nothing else: it can't decide a card, stop a task, read a transcript or conversation, list or revoke a device, or receive a notification. On a Mac its token lives only in the login keychain, which the cordon denies a cordoned run (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). Residual, accepted by the owner (revision 154): any process that can read the token can submit tasks as that device. That includes the owner's own unconfined agent sessions on a paired machine, and code a cordoned run plants for them to run later, such as a shell startup file (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution Hosts); an uncordoned run on an extra host whose run account holds the token, since its device processes and typed commands reach what that account can (Cordoned Runs); and, on Linux, any process running as the user, since #4498 keeps the token there in a file only the user can read. With duplicate refusal it can also learn whether an unfinished task holds a given source, and that task's id. Such a process may be steered by issue or repository text, and the task lines it may send choose which admitted credential runs (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents). A submitted task is an ordinary operator task: before a person acts, and as far as the project's gates allow, it spends provider allowance, runs its roles, opens a pull request, and, where the gates for them are off, files follow-up issues or comments on issues. It posts no specification comment, because a submitted task binds no issue, but a same-repository issue URL as its source can become a `Closes` reference under the default policy (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). A human still decides whether to merge. An operator device can revoke the device to end its access. |
 | Single-provider execution capacity | Claude usage limits can stall real work. From revision 99 the hedge is a second Claude subscription under a routing policy (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), routing policy), which covers quota windows but leaves a provider outage exposed. Revision 177 prioritizes two additional writers to address that risk. The router picks a subscription only at a new task's first admission, records the selection with its policy revision, and keeps every role of the task with a selection on that pool there; a quota failure parks the task until its window resets instead of moving it (Section [4](#4-the-attention-model); revision 103). A task in flight moves to another subscription only by the operator's explicit choice on the alternate-agent card or a task line change (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents), never silently and never automatically. Usage remains observed telemetry (Section [8](#8-observability-and-optimization-telemetry)); an allowance observation shows the stall coming (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), usage observation) and may mark a window exhausted or report its weekly reset, which the router reads to rank and pick a new task's pool and the quota park reads to time a parked task's next attempt; admission never reads one. |
 | Classifier mislabeling | Preserve immutable raw findings; require second adjudication for the safety case; enforce ceilings. |
 | Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. Antigravity's terms have their own row. |
@@ -9421,7 +9714,7 @@ database schema during undo to absorb candidate tables.
 | Backup confidentiality | Require encryption policy and exclude credentials by default. |
 | Large Phase 1A scope | Order it into three internal exits. |
 | Reviewer monoculture | Require a fresh-context adversarial review at every implementation wave exit. |
-| Prompt injection, the organizing threat | Keep write credentials out of workspaces; prove handoff; import through the out-of-process two-channel gauntlet; use trusted-base overlays; block automation paths by default, or surface them as advisories where the trust profile says so, and surface instruction-path edits; keep web tools off the specifier, with allowlisted sources fetched by the daemon and web search done by a researcher that sees only the research questions (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); gate irreversible actions; use budgets and brakes; rely on the repository's CI and the owner's merge on GitHub as the independent checks. Residual: search results come from the open web, not an allowlist, so a research report can carry injected text to the specifier. The report is input and never authority. Every role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) and every check runs cordoned on an eligible host under `host_open` (revisions 150, 155, and 163; `#3476`/`#3477` fenced as optional later hardening): the specifier keeps no web tool (#1657), the researcher keeps search as its only tool, and reviewers keep their review tools unchanged, but none has a network wall, so an injected specifier or researcher can reach the web through its shell or any other tool, and anything an injected run can read on the host outside the fixed denials can be sent anywhere. Also residual: an injected specifier can write task or repository text into its research questions, which leave as search queries; the daemon bounds and secret-scans the questions, which narrows that channel without closing it. Implementer and remediator launches offer search and the host's open network, so their search queries and anything a tool sends are outward channels (revisions 134, 137, and 163; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). An Antigravity review keeps Google's web search and subagents by the owner's acceptance, so their results can carry outside text into its findings (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). |
+| Prompt injection, the organizing threat | Keep write credentials out of workspaces; prove handoff; import through the out-of-process two-channel gauntlet; use trusted-base overlays; block automation paths by default, or surface them as advisories where the trust profile says so, and surface instruction-path edits; keep web tools off the specifier, with allowlisted sources fetched by the daemon and web search done by a researcher that sees only the research questions (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); gate irreversible actions; use budgets and brakes; rely on the repository's CI and the human decision on GitHub as the independent checks. Residual: search results come from the open web, not an allowlist, so a research report can carry injected text to the specifier. The report is input and never authority. Every role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) and every check runs cordoned on an eligible host under `host_open` (revisions 150, 155, and 163; `#3476`/`#3477` fenced as optional later hardening): the specifier keeps no web tool (#1657), the researcher keeps search as its only tool, and reviewers keep their review tools unchanged, but none has a network wall, so an injected specifier or researcher can reach the web through its shell or any other tool, and anything an injected run can read on the host outside the fixed denials can be sent anywhere. Also residual: an injected specifier can write task or repository text into its research questions, which leave as search queries; the daemon bounds and secret-scans the questions, which narrows that channel without closing it. Implementer and remediator launches offer search and the host's open network, so their search queries and anything a tool sends are outward channels (revisions 134, 137, and 163; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). An Antigravity review keeps Google's web search and subagents by the owner's acceptance, so their results can carry outside text into its findings (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). |
 
 ## 15. Naming and References
 

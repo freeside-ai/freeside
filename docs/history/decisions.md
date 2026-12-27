@@ -6023,3 +6023,33 @@ janitor lockouts or per-pass mint-and-revoke churn.
 (Owner decisions, 2026-12-24; tracked in #5025 and #5032; the owner accepts
 the revision by merging its pull request;
 [decision note](../../devlog/2026-12-24-0108-handover-updates-and-janitor-reuse.md).)
+
+## Revision 181 ("Prove Execution Readiness Before Lifting an Update Drain"):
+
+1. **A checkpointed update holds the update drain until execution readiness
+   is proven** (Sections [5.2](../plan.md#52-the-daemon-and-its-supervisor), Update
+   drain, and [10](../plan.md#10-operations-and-onboarding), Optional Signed Distribution
+   and Environments). On a v2 checkpointed update, the new build keeps HTTP,
+   the control socket, background loops, kept-run collection, and review
+   collection closed until host checks, driver composition, and cordoned
+   conformance pass, and refuses driverless fallback when the replaced daemon
+   executed. Ordinary restarts outside a checkpointed update still serve
+   clients during start-up checks.
+2. **Rollback preserves late pre-migration writes and unresolved mint holds.**
+   Under the daemon lock and before opening the store, the new build seals one
+   final pre-migration database copy, and `undo-update` preserves unresolved
+   mint holds recorded by a failed candidate without migrating the restored
+   schema. Stopped-daemon database commands
+   refuse direct access while update recovery is pending.
+3. **Once the drain lifts, nothing is restored.** The single post-check drain
+   lift remains the irreversible commit boundary, and legacy v1 checkpoints
+   keep their existing recovery path for upgrades from older builds.
+
+Rejected: lifting the drain before start-up checks on a checkpointed update,
+which stranded an executing deployment on a non-executing build after failed
+host checks, composition, or conformance; rolling back after serving client
+writes, which would lose operator decisions; and migrating the restored
+database schema during undo to absorb candidate tables.
+
+(Planned in #5017; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-24-0800-prove-execution-readiness-before-lifting-update-drain.md).)
