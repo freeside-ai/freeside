@@ -12,6 +12,10 @@ Usage, from the repository root:
   python3 -I scripts/landing-measures.py --since 2026-09-14 \\
       [--until 2026-10-13] [--repo-path DIR] [--snapshot DIR] [--top N]
   python3 -I scripts/landing-measures.py --snapshot DIR --offline
+  python3 -I scripts/landing-measures.py --snapshot DIR --offline --attention TALLY.json
+
+--attention reads only forge.json and the private tally described in
+docs/performance.md. It replaces the four measures for this invocation.
 
 --until is an inclusive date (default: now). --snapshot writes every forge
 read to DIR/forge.json and the merge-tree results to DIR/merge-tree.json;
@@ -973,6 +977,303 @@ def render(snapshot, failures, conflicts, records, waits, discards, top):
 
 # --- command line -----------------------------------------------------------
 
+ENTRY_EVENTS = ("presented", "approved", "hand-back", "merged", "cleanup")
+ACTION_KINDS = ("start", "retry", "repair", "dictate", "decide", "finish")
+INCIDENTS = ("unapproved", "duplicate", "skipped-review", "skipped-checks",
+             "lost-work", "unaccounted-cleanup", "unsafe-cleanup")
+FACETS = {
+    "origin": ("freeside", "other"),
+    "eligible": ("yes", "no"),
+    "route": ("normal", "held", "unsupported", "bypass", "direct", "external", "takeover"),
+    "landing": ("auto", "manual", "mixed", "none"),
+    "cleanup": ("auto", "manual", "mixed", "none"),
+    "failed": ("yes", "no"),
+    "outcome": ("done", "pending", "unsafe", "unaccounted", "not-due"),
+}
+
+
+def attention_time(value):
+    moment = parse_time(value)
+    if iso(moment) != value:
+        raise ValueError
+    return moment
+
+
+def number(value, minimum=0):
+    if type(value) is not int or value < minimum:
+        raise ValueError
+    return value
+
+
+def attention_events(snapshot, tally, cutoff):
+    history = collections.defaultdict(lambda: collections.defaultdict(set))
+    gaps = collections.defaultdict(set)
+    for pr in snapshot["prs"]:
+        n = number(pr["number"], 1)
+        if str(n) not in snapshot["timelines"]:
+            gaps[n].add("missing-timeline")
+        if pr["mergedAt"]:
+            at = attention_time(pr["mergedAt"])
+            if at < cutoff:
+                history[n]["merged"].add(at)
+    for key, events in snapshot["timelines"].items():
+        n = number(int(key), 1)
+        for label, _ in hand_back_pairs(events):
+            at = attention_time(label["created_at"])
+            if at < cutoff:
+                history[n]["hand-back"].add(at)
+        for event in events:
+            if event.get("label") != APPROVAL_LABEL:
+                continue
+            at = attention_time(event["created_at"])
+            if at >= cutoff:
+                continue
+            if event["event"] == "unlabeled":
+                history[n]["withdrawn"].add(at)
+            elif event["event"] == "labeled":
+                role = snapshot["roles"].get(event["user"])
+                if role in APPROVER_ROLES:
+                    history[n]["approved"].add(at)
+                elif not role:
+                    gaps[n].add("unknown-role")
+                    history[n]["uncertain"].add(at)
+    for event in tally.get("events", []):
+        kind = event["kind"]
+        if kind not in (*ENTRY_EVENTS, "withdrawn"):
+            raise ValueError
+        at = attention_time(event["at"])
+        if at < cutoff:
+            history[number(event["pr"], 1)][kind].add(at)
+    return history, gaps
+
+
+def attention_actions(tally, cutoff):
+    actions = {}
+    for action in tally.get("actions", []):
+        key = number(action["id"], 1)
+        kind = action["kind"]
+        at = attention_time(action["at"])
+        linked = frozenset(number(n, 1) for n in action["prs"])
+        estimate = action.get("estimate", False)
+        if not linked or kind not in (*ACTION_KINDS, "review", "approve") or type(estimate) is not bool:
+            raise ValueError
+        if at < cutoff:
+            record = (at, kind, linked, estimate)
+            if actions.setdefault(key, record) != record:
+                raise ValueError
+    return actions
+
+
+def attention_facts(facts):
+    row = {}
+    for field, choices in FACETS.items():
+        row[field] = facts.get(field, "?")
+        if row[field] not in (*choices, "?"):
+            raise ValueError
+    for field in ("hosts", "tokens"):
+        row[field] = number(facts[field]) if field in facts else "?"
+    incidents = facts.get("incidents")
+    if incidents is not None:
+        if not isinstance(incidents, list) or not set(incidents) <= set(INCIDENTS):
+            raise ValueError
+        row["incidents"] = ",".join(sorted(set(incidents))) or "clear"
+    else:
+        row["incidents"] = "?"
+    return row
+
+
+def attention_rows(snapshot, tally, start, end, cutoff):
+    if not all(isinstance(tally.get(key, []), list) for key in ("events", "actions")):
+        raise ValueError
+    history, gaps = attention_events(snapshot, tally, cutoff)
+    actions = attention_actions(tally, cutoff)
+    facts = {}
+    for key, value in tally.get("prs", {}).items():
+        n = number(int(key), 1)
+        if key != str(n):
+            raise ValueError
+        facts[n] = value
+    linked = collections.defaultdict(set)
+    for key, (_, _, prs, _) in actions.items():
+        for n in prs:
+            linked[n].add(key)
+    entries = {}
+    for n, events in history.items():
+        times = [at for kind in ENTRY_EVENTS for at in events[kind]]
+        if times:
+            entries[n] = min(times)
+    rows = {}
+    for n in sorted(set(entries) | set(linked) | set(gaps) | set(facts)):
+        events = history[n]
+        entry = entries.get(n)
+        times = {at for dates in events.values() for at in dates}
+        times.update(actions[key][0] for key in linked[n])
+        verified = facts.get(n, {}).get("history_verified") is True
+        row = attention_facts(facts.get(n, {}))
+        if str(n) not in snapshot["timelines"]:
+            gaps[n].add("missing-timeline")
+        if verified:
+            gaps[n].add("owner-verified-history")
+        if entry is None:
+            routine_only = all(actions[k][1] in ("review", "approve") for k in linked[n])
+            if verified and routine_only and facts[n].keys() == {"history_verified"}:
+                gaps.pop(n, None)
+                continue
+            gaps[n].add("missing-entry")
+        elif n not in facts and max(times) < start:
+            continue
+        elif (entry >= end and n not in facts and not linked[n]
+              and all(not events[kind] for kind in ENTRY_EVENTS if kind != "presented")):
+            continue
+        merged = min(events["merged"], default=None)
+        approved = min(events["approved"], default=None)
+        if not verified and ("missing-timeline" in gaps[n] or
+                             (approved and any(at < approved for at in events["uncertain"]))):
+            approved = None
+        if len(events["merged"]) > 1:
+            gaps[n].add("duplicate-merge")
+        if merged:
+            active = [at for at in events["approved"] if at <= merged]
+            withdrawn = [at for at in events["withdrawn"] if at <= merged]
+            if not active or (withdrawn and max(withdrawn) >= max(active)):
+                gaps[n].add("no-active-approval")
+            if approved and approved > merged:
+                gaps[n].add("approval-after-merge")
+        if row["outcome"] in ("unsafe", "unaccounted"):
+            gaps[n].add(row["outcome"] + "-cleanup")
+        if row["incidents"] == "clear" and gaps[n] & {
+                "unsafe-cleanup", "unaccounted-cleanup", "duplicate-merge", "no-active-approval"}:
+            row["incidents"] = "reconcile"
+        if "?" in row.values():
+            gaps[n].add("missing-facts")
+        latency = ((merged - approved).total_seconds() / 3600
+                   if merged and approved and approved <= merged else None)
+        boundary = start if entry and entry < start else end
+        rows[n] = dict(row, entry=entry, later=any(at >= boundary for at in times),
+                       approved=approved, merged=merged, latency=latency,
+                       backs=len(events["hand-back"]), actions=linked[n])
+    charged = {}
+    for key, (_, kind, prs, estimate) in actions.items():
+        known = prs & entries.keys()
+        if known and start <= max(entries[n] for n in known) < end:
+            charged[key] = (kind, estimate)
+    return rows, gaps, actions, charged, set(entries)
+
+
+def attention_report(snapshot, tally):
+    meta = snapshot["meta"]
+    if tally["repo"].lower() != meta["repo"].lower():
+        raise ValueError
+    phase = tally["phase"]
+    start, end, cutoff = (attention_time(tally[k]) for k in ("start", "end", "cutoff"))
+    since, until = window(snapshot)
+    if phase not in ("baseline", "rollout", "trial") or not (
+            since <= start < end <= cutoff <= min(until, parse_time(meta["read_at"]))):
+        raise ValueError
+    rows, gaps, actions, charged, entries = attention_rows(snapshot, tally, start, end, cutoff)
+    cohort = {n: r for n, r in rows.items() if r["entry"] and start <= r["entry"] < end}
+    carryovers = {n: r for n, r in rows.items() if r["entry"] and r["entry"] < start}
+    outside = [r for n, r in rows.items() if n not in cohort and n not in carryovers]
+    total = len(cohort)
+    merges = sum(bool(r["merged"]) for r in cohort.values())
+    eligible = [r for r in cohort.values() if r["eligible"] == "yes"]
+    interventions = {k for k, (kind, _) in charged.items() if kind in ACTION_KINDS}
+    uncharged = sum(at >= start and kind in ACTION_KINDS and key not in charged
+                    for key, (at, kind, _, _) in actions.items())
+    eligible_actions = {k for r in eligible for k in r["actions"]} & interventions
+    backs = sum(r["backs"] for r in cohort.values())
+    complete = tally.get("coverage") is True and not any(
+        "missing-entry" in flags or ("owner-verified-history" not in flags
+                                      and flags & {"unknown-role", "missing-timeline"})
+        for flags in gaps.values())
+    counted = tally.get("actions_complete") is True and "actions" in tally
+    estimates = sum(estimate for _, estimate in charged.values())
+
+    def rate(n, d, known=True):
+        value = f"{n / d:.3f}" if d else "unavailable"
+        if d and not (known and complete):
+            value = "unknown"
+        return f"{n}/{d} ({value})"
+
+    def mix(field, records=cohort.values()):
+        counts = collections.Counter(str(r[field]) for r in records)
+        return ", ".join(f"{k}={counts[k]}" for k in sorted(counts)) or "none"
+
+    automated = sum(any(r[f] in ("auto", "mixed") for f in ("landing", "cleanup"))
+                    for r in cohort.values())
+    populated = end - start >= dt.timedelta(days=7) and total >= 10 and merges
+    sample = "sufficient" if populated else "insufficient"
+    if phase == "rollout":
+        sample = "separate rollout"
+    waits = [r["latency"] for r in cohort.values() if r["latency"] is not None]
+    median = f"{statistics.median(waits):.2f} h" if waits else "unavailable"
+    eligible_known = all(r["eligible"] != "?" for r in cohort.values())
+    kinds = collections.Counter(kind for kind, _ in charged.values())
+    flags = collections.Counter(flag for issues in gaps.values() for flag in issues)
+    evidence = ", ".join(f"{k}={flags[k]}" for k in sorted(flags)) or "none"
+    lines = [
+        f"# Landing Attention ({phase})",
+        "",
+        f"Interventions per presented PR: {rate(len(interventions), total, counted)}",
+        f"UTC [{iso(start)}, {iso(end)}), observed before {iso(cutoff)}. Sample size: {sample}.",
+        f"Coverage: {'complete' if complete else 'unknown totals'}. "
+        f"Actions: {'recorded' if counted else 'unknown total'}. Manual estimates: {estimates}.",
+        "Observed actions: " + ", ".join(f"{k}={kinds[k]}" for k in (*ACTION_KINDS, "review", "approve")),
+        f"Presented: {total}. Merged: {merges}. Unmerged: {total - merges}.",
+        f"Interventions per eligible PR: {rate(len(eligible_actions), len(eligible), counted and eligible_known)}",
+        f"Interventions per merge: {rate(len(interventions), merges, counted)}",
+        f"Hand-backs per eligible PR: {rate(sum(r['backs'] for r in eligible), len(eligible), eligible_known)}",
+        f"Hand-backs per merge: {rate(backs, merges)}",
+        f"PRs handed back: {rate(sum(r['backs'] > 0 for r in cohort.values()), total)}",
+        "Failed PRs: " + rate(sum(r["failed"] == "yes" for r in cohort.values()), total,
+                              all(r["failed"] != "?" for r in cohort.values())),
+        "Automation share: " + rate(automated, total, all(
+            "?" not in (r["landing"], r["cleanup"]) for r in cohort.values())),
+        f"First approval to merge: median {median} ({len(waits)}/{merges} merges).",
+        "Approval labels use current roles. Historical permission is unknown.",
+        *(f"{field.title()}: {mix(field)}" for field in FACETS),
+        f"PRs by outstanding host count: {mix('hosts')}. Safety incidents: {mix('incidents')}.",
+    ]
+    for label, records in (("Carryover", carryovers.values()), ("Missing or later entry", outside)):
+        lines.append(f"{label} safety incidents: {mix('incidents', records)}. "
+                     f"Cleanup outcomes: {mix('outcome', records)}. "
+                     f"PRs by outstanding host count: {mix('hosts', records)}.")
+    lines.append(f"Evidence flags including carryovers and missing entries: {evidence}.")
+    lines[3:] = ["- " + line for line in lines[3:]]
+    lines.extend([
+        "",
+        "| PR | Cohort | Entry | Later | Origin | Route | Eligible | First approval | Merge | Hours | "
+        "Actions | Hand-backs | Failed | Landing | Cleanup | Outcome | Hosts | Tokens | Incidents | Flags |",
+        "|" + "---|" * 20,
+    ])
+    for n, r in rows.items():
+        def stamp(field):
+            return iso(r[field]) if r[field] else "?"
+
+        labels = [actions[k][1] + ("~" if actions[k][3] else "") for k in sorted(r["actions"])]
+        if not counted:
+            labels.append("?")
+        membership = "new" if n in cohort else "carryover" if n in carryovers else "outside"
+        cells = [f"#{n}", membership, stamp("entry"),
+                 "yes" if r["later"] else "no", r["origin"], r["route"], r["eligible"],
+                 stamp("approved"), stamp("merged"),
+                 f"{r['latency']:.2f}" if r["latency"] is not None else "?",
+                 ",".join(labels) or "0", r["backs"], r["failed"], r["landing"], r["cleanup"],
+                 r["outcome"], r["hosts"], r["tokens"], r["incidents"],
+                 ",".join(sorted(gaps[n])) or "none"]
+        lines.append("| " + " | ".join(map(str, cells)) + " |")
+    missing = sorted(n for n, flags in gaps.items() if "missing-entry" in flags)
+    observed = {pr["number"] for pr in snapshot["prs"]} | entries
+    excluded = observed - rows.keys() - set(missing)
+    lines.extend(["", f"- Missing entry: {len(missing)}. {pr_list(missing) or 'None'}",
+                  f"- Excluded (no qualifying activity or outside window): {len(excluded)}.",
+                  f"- Carryovers excluded from rates: {len(carryovers)}.",
+                  f"- Missing or later entries excluded from rates: {len(outside)}.",
+                  f"- Interventions observed since start outside cohort totals: {uncharged}.", "",
+                  "Review unresolved work, safety, and gaps before comparing windows."])
+    return "\n".join(lines) + "\n"
+
+
 def day(text):
     return dt.datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
 
@@ -985,12 +1286,15 @@ def main(argv):
     parser.add_argument("--repo-path", default=".")
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--attention", type=Path, help="offline landing and cleanup tally JSON")
     parser.add_argument("--top", type=int, default=20)
     args = parser.parse_args(argv)
     forge_file = args.snapshot / "forge.json" if args.snapshot else None
     tree_file = args.snapshot / "merge-tree.json" if args.snapshot else None
+    if args.attention and not args.offline:
+        parser.error("--attention requires --offline --snapshot DIR")
     cache = (json.loads(tree_file.read_text())
-             if tree_file and tree_file.is_file() else {})
+             if not args.attention and tree_file and tree_file.is_file() else {})
     if args.offline:
         if not forge_file or not forge_file.is_file():
             parser.error("--offline needs --snapshot DIR holding forge.json")
@@ -1003,6 +1307,13 @@ def main(argv):
         if (args.since and args.since != since) or (args.until and
                                                     args.until + dt.timedelta(days=1) != until):
             parser.error("--since/--until differ from the snapshot's window")
+        if args.attention:
+            try:
+                report = attention_report(snapshot, json.loads(args.attention.read_text()))
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                parser.error("invalid attention evidence, repository, or window outside snapshot coverage")
+            sys.stdout.write(report)
+            return
     else:
         if not args.since:
             parser.error("--since is required unless --offline")

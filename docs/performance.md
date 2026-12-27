@@ -227,6 +227,147 @@ calls are counted separately as output tokens.
   one #4818 tuning case spread from 2.43M to 2.93M tokens, so one candidate
   run inside that spread proves nothing.
 
+## Measuring Landing and Cleanup Attention
+
+For #5099, compare **deliberate human interventions per PR presented**
+on Freeside. Count actions, never sessions or minutes. Use the same
+sampling, counting, and safety rules on both sides. Only the owner judges
+the result (#5098). A populated sample, a lower count, or a passing
+fixture alone cannot establish success.
+
+### Freeze the Sample Before Activation
+
+1. Freeze UTC boundaries and follow-up in #5096 before either switch.
+   Include the start and exclude the end. Take seven days ending at first
+   activation and seven starting when both responsibilities are active.
+   Extend the baseline earlier and the trial later by whole days until
+   each has ten or more presented PRs and at least one merge among them.
+   Report any intervening rollout separately.
+2. Observe until the window end, or predeclare the same additional
+   follow-up duration for both windows. Exclude the cutoff itself.
+   Preserve the original baseline and flag later activity under a
+   different regime. If records are incomplete, collect prospectively
+   and delay first activation until the baseline is usable. Never switch
+   a writer to recreate history.
+3. Reconcile presentations, approvals, hand-backs, merges, and cleanup
+   entries by base repository and PR number. Look back before the start.
+   Check every host for cleanup on PRs closed before snapshot coverage.
+   The earliest qualifying event assigns the PR once. An open PR alone
+   doesn't qualify. Include all origins and routes, even unsuccessful
+   work, bypasses, external merges, and owner takeovers. Carryovers
+   appear for reconciliation only. Later activity stays with the
+   original cohort. The Later column marks activity from the window
+   start for carryovers and from the end for new PRs.
+
+### Replay One Window
+
+Keep snapshots and tallies private and outside git. Use an existing
+`forge.json` with roles and timelines covering the window through the
+cutoff, read no earlier than the cutoff. Run once per window, including
+the baseline alone before activation. Replay needs neither network nor
+git and leaves both files and the merge cache untouched.
+
+```sh
+python3 -I scripts/landing-measures.py --offline --snapshot "$snapshot" \
+  --attention "$tally"
+```
+
+Use one tally per repository and phase (`baseline`, `rollout`, or `trial`).
+This incomplete example shows a batch start and an exceptional decision.
+Use UTC seconds and record facts as of the cutoff.
+
+```json
+{
+  "repo": "freeside-ai/freeside",
+  "phase": "baseline",
+  "start": "2026-09-01T00:00:00Z",
+  "end": "2026-09-08T00:00:00Z",
+  "cutoff": "2026-09-08T00:00:00Z",
+  "coverage": false,
+  "actions_complete": true,
+  "events": [
+    {"pr": 12, "kind": "presented", "at": "2026-09-01T10:00:00Z"},
+    {"pr": 13, "kind": "cleanup", "at": "2026-09-01T10:00:00Z"}
+  ],
+  "actions": [
+    {"id": 1, "kind": "start", "prs": [12, 13], "at": "2026-09-01T10:00:00Z"},
+    {"id": 2, "kind": "decide", "prs": [12], "at": "2026-09-01T11:00:00Z", "estimate": true}
+  ],
+  "prs": {
+    "12": {"origin": "other", "route": "held", "eligible": "yes",
+           "landing": "mixed", "cleanup": "none", "failed": "yes",
+           "outcome": "not-due", "hosts": 0, "incidents": []}
+  }
+}
+```
+
+- **Events** supplement the snapshot. Use `presented`, `approved`,
+  `withdrawn`, `hand-back`, `merged`, or `cleanup`. Match exact event times
+  to deduplicate. Distinct merge times flag a possible duplicate. The
+  report uses the first qualifying approval for latency even after
+  withdrawal and renewal. It flags merges without an active approval.
+  Current write, maintain, or admin roles are proxies for historical
+  permissions. A missing timeline or earlier unknown-role approval
+  leaves latency unknown until independently reconciled. Neither a label nor this report
+  grants authority, proves automation, or establishes human action.
+- **Actions** count one deliberate human act to initiate, retry, repair,
+  or finish either responsibility. Use `start`, `retry`, `repair`, `dictate`
+  (specify a fix), `decide` (exceptional decision), or `finish`. Routine
+  `review` and `approve` are separate. Give each act a stable positive
+  integer ID and all affected PRs. Repeat the same record for duplicate
+  evidence. Conflicting IDs require reconciliation. Rows show linked
+  actions, with `~` for manual estimates. Charge each act once to the
+  latest affected cohort, even on unsuccessful work. This keeps a batch
+  launched for new PRs and carryovers from disappearing after the earlier
+  cutoff. Reconcile actions outside cohort totals separately, including
+  late work solely on carryovers. Never add carryovers to the denominator.
+- **Coverage** means all entries and outcomes through cutoff have been
+  reconciled. Set `coverage` and `actions_complete` independently. Only
+  an explicit complete actions list establishes zero. For a missing
+  timeline or unknown role, supply missing events and set that PR's
+  `history_verified` to true only after independent reconciliation.
+  Use that flag alone as the PR's record to confirm that routine review
+  or approval never led to landing or cleanup. Missing entries
+  for interventions still leave totals unknown. Resolve conflicts before
+  comparing. Omit unknown facts (`?`) and record observed zeros explicitly.
+
+Use structured facts per PR. Never paste chats or provider output.
+
+| Field | Owner Observation |
+| --- | --- |
+| `origin`, `route` | Authored by `freeside` or `other`. Record the principal route as `normal`, `held`, `unsupported`, `bypass`, `direct`, `external`, or `takeover`. |
+| `eligible`, `failed` | `yes` or `no` for supported work under the same predeclared rules on both sides, and for any failed landing or cleanup attempt, even if recovered. |
+| `landing`, `cleanup` | Independently observed `auto`, `manual`, `mixed`, or `none` (no attempt). Automation share counts any automatic participation, including mixed. |
+| `outcome`, `hosts` | Cleanup `done`, `pending`, `unsafe`, `unaccounted`, or `not-due`, and number of hosts still owed cleanup. |
+| `tokens` | Observable provider tokens for both responsibilities, including retries. Omit if attribution is incomplete. |
+| `incidents` | List verified exceptions from `unapproved`, `duplicate`, `skipped-review`, `skipped-checks`, `lost-work`, `unaccounted-cleanup`, and `unsafe-cleanup`. Use `[]` only after checking all seven against approvals, merge records, reviews, required checks, and host evidence. |
+
+### Redacted Comparison
+
+Copy aggregate counts and gaps only. Eligible rates count distinct
+charged actions touching an eligible PR and hand-back events on eligible
+PRs. Per-merge cost divides **all** cohort effort and hand-backs by
+distinct merged PRs, including effort on PRs that never merged. Failure
+and hand-back shares count affected PRs once. Report observed counts
+even with unknown totals or zero denominators. Investigate missing
+evidence, unsafe cleanup, and safety incidents before crediting a reduction.
+Include outstanding obligations even when no new event occurred. Copy
+safety and cleanup counts separately for carryovers and for missing or
+later entries, along with the evidence flags. A clean owner checklist alongside a possible
+duplicate merge, missing active approval, or unsafe or unaccounted cleanup
+shows as `reconcile` until the owner checks the discrepancy.
+
+| Measure | Baseline | Rollout (Separate) | Trial |
+| --- | --- | --- | --- |
+| UTC bounds, cutoff, sample size, and coverage gaps | ? | ? | ? |
+| Interventions / presented PRs, estimates, routine reviews and approvals | ? | ? | ? |
+| Automated / presented, origin, route, and responsibility mix | ? | ? | ? |
+| Failed and handed-back PRs / presented | ? | ? | ? |
+| Interventions and hand-backs / eligible PRs, then / merges | ? | ? | ? |
+| First approval to merge, median hours and observed / merged | ? | ? | ? |
+| Carryovers, crossovers, exclusions, unresolved PRs, and provider use | ? | ? | ? |
+| Safety exceptions, missing proof, cleanup outcomes, and hosts owed | ? | ? | ? |
+
 ## Measurement Traps
 
 Eleven Freeside-specific behaviors mislead naive profiling or timing if ignored:
