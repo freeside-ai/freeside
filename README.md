@@ -16,9 +16,14 @@ evidence so you can make your own call.
 Before the change reaches you as a pull request, Freeside runs the checks and
 arranges an independent review. The pull request includes the evidence and
 tells you what happened to each finding, whether it was fixed, declined, or
-left for later. If the code changes or the target branch moves, Freeside runs
-the checks and review again. That way, when you decide whether to merge, you
-know the evidence applies to the change in front of you.
+left for later. The ready card shows which target commit Freeside checked.
+A later advance alone leaves that snapshot intact. You review the change
+on GitHub and decide whether it should land.
+
+[Automations](docs/plan.md#520-automations) are planned. You will be able
+to delegate landing approved pull requests and cleaning up after verified
+merges separately. Both will be disabled by default. Today your project's
+existing landing and cleanup procedures apply.
 
 **Freeside is still under development. Expect rough edges.** The pinned wave
 tracker shows what's landed and what's coming next. You can find it in
