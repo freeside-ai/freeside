@@ -511,6 +511,16 @@ func TestAutomationStoredVariants(t *testing.T) {
 					}))
 				case domain.RemoveBranch:
 					x.Branch = &f.occurrence.Cleanup.HeadRef
+				case domain.FastForwardLocalBase:
+					x = baseMaintenanceEffect(f.occurrence, e.Occurrence)
+					wrong := x
+					wrong.Branch = new("refs/heads/other")
+					comparison := *x.Maintenance
+					comparison.BaseRef = *wrong.Branch
+					wrong.Maintenance = &comparison
+					if !errors.Is(tx.RecordAutomationEffect(ctx, wrong), domain.ErrAutomationDenied) {
+						t.Fatal("accepted unmerged base")
+					}
 				case domain.PruneLocalRef, domain.RemoveCheckout:
 					x.Host = &domain.AutomationHost{ID: "mac", Account: domain.HostRunAccount{Name: new("agent")}, Checkout: "work"}
 					if a == domain.PruneLocalRef {
@@ -660,6 +670,19 @@ func TestAutomationDismissalKeepsHold(t *testing.T) {
 	}))
 }
 
+func baseMaintenanceEffect(o domain.AutomationOccurrence, id domain.Digest) domain.AutomationEffect {
+	m := o.Event.Merge
+	return domain.AutomationEffect{
+		Occurrence: id, Action: domain.FastForwardLocalBase, Head: m.HeadSHA, Branch: &m.BaseRef,
+		Host: &domain.AutomationHost{ID: "mac", Account: domain.HostRunAccount{Name: new("agent")}, Checkout: "work"},
+		Maintenance: &domain.MaintenanceComparison{
+			Registration: domain.MaintenanceRegistration{Scope: domain.MaintenanceScope{Scope: o.Event.Scope, Host: "mac", Name: "agent", UID: 501, Action: domain.FastForwardLocalBase}, Checkout: "work", Root: "root", Clone: "clone", Worktree: "tree", Revision: 1},
+			HeadRef:      o.Cleanup.HeadRef, BaseRef: m.BaseRef, MergeCommit: m.MergeCommitSHA,
+			Base: &domain.MaintenanceBase{Old: strings.Repeat("c", 40), Target: m.MergeCommitSHA},
+		},
+	}
+}
+
 func TestAutomationManualForkCleanup(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -681,6 +704,11 @@ func TestAutomationManualForkCleanup(t *testing.T) {
 		remove := domain.AutomationEffect{Occurrence: e.Occurrence, Action: domain.RemoveBranch, Head: e.Head, Branch: &o.Cleanup.HeadRef}
 		if !errors.Is(tx.RecordAutomationEffect(ctx, remove), domain.ErrAutomationDenied) {
 			t.Fatal("fork branch treated as local")
+		}
+		base := baseMaintenanceEffect(o, id)
+		base.Maintenance.HeadRef = "refs/heads/feature"
+		if base.Validate() != nil || !errors.Is(tx.RecordAutomationEffect(ctx, base), domain.ErrAutomationDenied) {
+			t.Fatal("fork allowed a base update")
 		}
 		return nil
 	}))

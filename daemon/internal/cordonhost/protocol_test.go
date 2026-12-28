@@ -18,6 +18,8 @@ import (
 func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	t.Parallel()
 	good := []frame{
+		{Kind: kindMaintenance, Maintenance: &maintenanceBody{}},
+		{Kind: kindMaintenanceResult, MaintenanceResult: &maintenanceResultBody{}},
 		{Kind: kindHello, Hello: &helloBody{LauncherBuild: "b"}},
 		{Kind: kindStarted, RunID: "run-1"},
 		{Kind: kindDeviceHold, RunID: "run-1"},
@@ -47,6 +49,8 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		}
 	}
 	bad := []frame{
+		{Kind: kindMaintenance, Maintenance: &maintenanceBody{}, RunID: "run"},
+		{Kind: kindMaintenanceResult, MaintenanceResult: &maintenanceResultBody{}, Reply: &replyBody{}},
 		{Kind: "launch_now"},
 		{Kind: kindStarted},
 		{Kind: kindDeviceHold},

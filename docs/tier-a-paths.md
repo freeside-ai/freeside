@@ -13,7 +13,8 @@ lists only the names resolved against it. Entries are relative to
 
 - **Automation authority and recovery.** `internal/domain/automation.go`,
   `internal/domain/automation_evidence.go`,
-  `internal/domain/automation_effect.go`, `internal/store/automation.go`,
+  `internal/domain/automation_effect.go`, `internal/domain/maintenance.go`,
+  `internal/daemoncompose/maintenance.go`, `internal/store/automation.go`,
   `internal/store/automation_occurrence.go`, and
   `internal/store/automation_attempt.go` bind role controls, evidence,
   grants, attempts, and receipts to the designated repository and target.

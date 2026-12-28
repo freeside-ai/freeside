@@ -50,6 +50,7 @@ type backendAndSuite struct {
 }
 
 type ServerConfig struct {
+	Maintenance   *MaintenanceGate
 	LauncherBuild string
 	Classes       []ServedClass
 	Account       Account
@@ -63,6 +64,7 @@ type ServedClass struct {
 }
 
 type Server struct {
+	maintenance   *MaintenanceGate
 	launcherBuild string
 	launcher      string
 	backends      []served
@@ -94,7 +96,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		}
 		backends = append(backends, backendAndSuite{c.Backend, c.Suite})
 	}
-	return newServer(cfg.LauncherBuild, backends, cfg.Account, cfg.SeedRoot, cfg.Logger)
+	s, err := newServer(cfg.LauncherBuild, backends, cfg.Account, cfg.SeedRoot, cfg.Logger)
+	if err == nil {
+		s.maintenance = cfg.Maintenance
+	}
+	return s, err
 }
 
 func newServer(launcherBuild string, backends []served, account Account, seedRoot string, logger *slog.Logger) (*Server, error) {
@@ -281,7 +287,13 @@ func (s *Server) serveConn(conn net.Conn) {
 		_ = c.write(frame{Kind: kindHello, Hello: &helloBody{LauncherBuild: s.launcherBuild}})
 		return
 	}
-	if err := c.write(frame{Kind: kindHello, Hello: s.hello()}); err != nil {
+	answer := s.hello()
+	if hello.Hello.MaintenanceVersion == maintenanceVersion && s.maintenance.enabled(s.account) && s.maintenance.Host != domain.DaemonHostID {
+		answer.MaintenanceVersion = maintenanceVersion
+		answer.MaintenanceHost = s.maintenance.Host
+		answer.Challenge = rand.Text()
+	}
+	if err := c.write(frame{Kind: kindHello, Hello: answer}); err != nil {
 		return
 	}
 	req, err := readFrame(conn, false)
@@ -292,6 +304,10 @@ func (s *Server) serveConn(conn net.Conn) {
 		return
 	}
 	s.saw(req.Kind)
+	if req.Kind == kindMaintenance {
+		s.serveMaintenance(c, answer.Challenge, *req.Maintenance)
+		return
+	}
 	if req.Kind == kindRecover || req.Kind == kindExport {
 		release := s.awake.hold()
 		defer release()
@@ -352,7 +368,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		staged, writer, refusal = s.receiveAntigravityWriter(c.conn, req.Writer)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
 		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-		kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindReply:
+		kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindReply, kindMaintenance, kindMaintenanceResult:
 	}
 	if refusal != nil {
 		return refusal, ""
@@ -406,7 +422,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		return s.prove(req.RunnerClass, func(b served) error { return s.full(ctx, b) }), ""
 	case kindProbeBeforeJob:
 		return s.prove(req.RunnerClass, func(b served) error { return b.ProbeBeforeJob(ctx) }), ""
-	case kindHello, kindCancel, kindRecord, kindRecorded, kindReply:
+	case kindHello, kindCancel, kindRecord, kindRecorded, kindReply, kindMaintenance, kindMaintenanceResult:
 	}
 	return refuse(fmt.Errorf("%w: a %s frame is not a request", ErrProtocol, req.Kind)), ""
 }

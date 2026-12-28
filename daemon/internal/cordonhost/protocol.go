@@ -69,19 +69,21 @@ const (
 	kindAntigravityCall     kind = "antigravity_call"
 	kindAntigravityWriter   kind = "antigravity_writer"
 	kindReply               kind = "reply"
+	kindMaintenance         kind = "maintenance"
+	kindMaintenanceResult   kind = "maintenance_result"
 )
 
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindMessage,
-	kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindReply,
+	kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindReply, kindMaintenance, kindMaintenanceResult,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers,
-		kindMessage, kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindReply:
+		kindMessage, kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindReply, kindMaintenance, kindMaintenanceResult:
 		return true
 	default:
 		return false
@@ -89,32 +91,37 @@ func (k kind) valid() bool {
 }
 
 type frame struct {
-	Kind           kind                      `json:"kind"`
-	Hello          *helloBody                `json:"hello,omitempty"`
-	Launch         *launchBody               `json:"launch,omitempty"`
-	Check          *checkBody                `json:"check,omitempty"`
-	Recover        *exportRequestBody        `json:"recover,omitempty"`
-	RecoverCheck   *recoverCheckBody         `json:"recover_check,omitempty"`
-	Export         *exportRequestBody        `json:"export,omitempty"`
-	ReadTranscript *transcriptReadBody       `json:"read_transcript,omitempty"`
-	Antigravity    *antigravityCallBody      `json:"antigravity,omitempty"`
-	Writer         *antigravityWriterBody    `json:"antigravity_writer,omitempty"`
-	RunID          string                    `json:"run_id,omitempty"`
-	RunIDs         []string                  `json:"run_ids,omitempty"`
-	RunnerClass    domain.RunnerBackendClass `json:"runner_class,omitempty"`
-	Record         *recordBody               `json:"record,omitempty"`
-	Recorded       *recordedBody             `json:"recorded,omitempty"`
-	Message        *messageBody              `json:"message,omitempty"`
-	Reply          *replyBody                `json:"reply,omitempty"`
+	Maintenance       *maintenanceBody          `json:"maintenance,omitempty"`
+	MaintenanceResult *maintenanceResultBody    `json:"maintenance_result,omitempty"`
+	Kind              kind                      `json:"kind"`
+	Hello             *helloBody                `json:"hello,omitempty"`
+	Launch            *launchBody               `json:"launch,omitempty"`
+	Check             *checkBody                `json:"check,omitempty"`
+	Recover           *exportRequestBody        `json:"recover,omitempty"`
+	RecoverCheck      *recoverCheckBody         `json:"recover_check,omitempty"`
+	Export            *exportRequestBody        `json:"export,omitempty"`
+	ReadTranscript    *transcriptReadBody       `json:"read_transcript,omitempty"`
+	Antigravity       *antigravityCallBody      `json:"antigravity,omitempty"`
+	Writer            *antigravityWriterBody    `json:"antigravity_writer,omitempty"`
+	RunID             string                    `json:"run_id,omitempty"`
+	RunIDs            []string                  `json:"run_ids,omitempty"`
+	RunnerClass       domain.RunnerBackendClass `json:"runner_class,omitempty"`
+	Record            *recordBody               `json:"record,omitempty"`
+	Recorded          *recordedBody             `json:"recorded,omitempty"`
+	Message           *messageBody              `json:"message,omitempty"`
+	Reply             *replyBody                `json:"reply,omitempty"`
 }
 
 type helloBody struct {
-	LauncherBuild  string              `json:"launcher_build"`
-	Launcher       string              `json:"launcher,omitempty"`
-	Configurations []configurationBody `json:"configurations,omitempty"`
-	Account        *Account            `json:"account,omitempty"`
-	Facts          *factsBody          `json:"facts,omitempty"`
-	MemoryPressure *int                `json:"memory_pressure,omitempty"`
+	MaintenanceVersion int                    `json:"maintenance_version,omitempty"`
+	MaintenanceHost    domain.ExecutionHostID `json:"maintenance_host,omitempty"`
+	Challenge          string                 `json:"challenge,omitempty"`
+	LauncherBuild      string                 `json:"launcher_build"`
+	Launcher           string                 `json:"launcher,omitempty"`
+	Configurations     []configurationBody    `json:"configurations,omitempty"`
+	Account            *Account               `json:"account,omitempty"`
+	Facts              *factsBody             `json:"facts,omitempty"`
+	MemoryPressure     *int                   `json:"memory_pressure,omitempty"`
 }
 
 type configurationBody struct {
@@ -299,6 +306,10 @@ type failureBody struct {
 
 func fieldsOf(k kind) []string {
 	switch k {
+	case kindMaintenance:
+		return []string{"maintenance"}
+	case kindMaintenanceResult:
+		return []string{"maintenance_result"}
 	case kindHello:
 		return []string{"hello"}
 	case kindLaunch:
@@ -343,6 +354,8 @@ func (f frame) present() []string {
 		name string
 		set  bool
 	}{
+		{"maintenance", f.Maintenance != nil},
+		{"maintenance_result", f.MaintenanceResult != nil},
 		{"hello", f.Hello != nil},
 		{"launch", f.Launch != nil},
 		{"check", f.Check != nil},
@@ -421,6 +434,12 @@ func readFrame(r io.Reader, lenient bool) (frame, error) {
 			return frame{}, fmt.Errorf("%w: a %s frame where a hello belongs", ErrProtocol, f.Kind)
 		}
 		return f, nil
+	}
+	if f.Kind == kindMaintenance || f.Kind == kindMaintenanceResult {
+		canonical, err := json.Marshal(f)
+		if err != nil || !slices.Equal(canonical, body) {
+			return frame{}, ErrProtocol
+		}
 	}
 	if err := f.validate(); err != nil {
 		return frame{}, err

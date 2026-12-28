@@ -29,16 +29,17 @@ type AutomationTrackerEdit struct {
 }
 
 type AutomationEffect struct {
-	Occurrence Digest                 `json:"occurrence"`
-	Action     AutomationAction       `json:"action"`
-	Head       string                 `json:"head"`
-	Job        *AutomationCIJob       `json:"job"`
-	Update     *AutomationRefUpdate   `json:"update"`
-	Report     *Digest                `json:"report"`
-	Merge      *AutomationMerge       `json:"merge"`
-	Tracker    *AutomationTrackerEdit `json:"tracker"`
-	Branch     *string                `json:"branch"`
-	Host       *AutomationHost        `json:"host"`
+	Occurrence  Digest                 `json:"occurrence"`
+	Action      AutomationAction       `json:"action"`
+	Head        string                 `json:"head"`
+	Job         *AutomationCIJob       `json:"job"`
+	Update      *AutomationRefUpdate   `json:"update"`
+	Report      *Digest                `json:"report"`
+	Merge       *AutomationMerge       `json:"merge"`
+	Tracker     *AutomationTrackerEdit `json:"tracker"`
+	Branch      *string                `json:"branch"`
+	Host        *AutomationHost        `json:"host"`
+	Maintenance *MaintenanceComparison `json:"maintenance,omitempty"`
 }
 
 func (e AutomationEffect) Validate() error {
@@ -48,15 +49,18 @@ func (e AutomationEffect) Validate() error {
 	if !automationDigests(e.Occurrence) || !pathfold.ValidSHA1Hex(e.Head) {
 		return errors.New("invalid effect subject")
 	}
-	local := e.Action == RemoveCheckout || e.Action == PruneLocalRef
+	local := e.Action.localMaintenance()
 	if (e.Job != nil) != (e.Action == RetryCI) || (e.Update != nil) != (e.Action == UpdatePRRef) ||
 		(e.Report != nil) != (e.Action == ReportHandBack) || (e.Merge != nil) != (e.Action == MergePR) ||
 		(e.Tracker != nil) != (e.Action == EditTracker) || (e.Branch != nil) != (e.Action == RemoveBranch ||
-		e.Action == PruneLocalRef) || (e.Host != nil) != local {
+		e.Action == PruneLocalRef || e.Action == FastForwardLocalBase) || (e.Host != nil) != local {
 		return errors.New("mismatched effect payload")
 	}
 	if local && !e.Host.valid() {
 		return errors.New("invalid checkout")
+	}
+	if e.Maintenance != nil && (!local || !e.Maintenance.valid(e)) || e.Action == FastForwardLocalBase && e.Maintenance == nil {
+		return ErrAutomationDenied
 	}
 	switch e.Action {
 	case RetryCI:
@@ -79,7 +83,7 @@ func (e AutomationEffect) Validate() error {
 		if e.Tracker.Number < 1 || !automationDigests(e.Tracker.Previous, e.Tracker.Replacement) {
 			return errors.New("invalid tracker edit")
 		}
-	case RemoveBranch, PruneLocalRef:
+	case RemoveBranch, PruneLocalRef, FastForwardLocalBase:
 		if !automationRef(*e.Branch) {
 			return errors.New("invalid branch")
 		}
@@ -150,8 +154,9 @@ type LandingReceipt struct {
 }
 
 type CleanupReceipt struct {
-	Evidence Digest          `json:"evidence"`
-	Host     ExecutionHostID `json:"host"`
+	Maintenance *MaintenanceOutcome `json:"maintenance,omitempty"`
+	Evidence    Digest              `json:"evidence"`
+	Host        ExecutionHostID     `json:"host"`
 }
 
 type AutomationReceipt struct {
@@ -206,7 +211,14 @@ func (r AutomationReceipt) Matches(i AutomationIntent, e AutomationEffect) bool 
 		if e.Host != nil {
 			host = e.Host.ID
 		}
-		return r.Cleanup != nil && r.Cleanup.Host == host
+		if r.Cleanup == nil || r.Cleanup.Host != host {
+			return false
+		}
+		if e.Maintenance == nil {
+			return r.Cleanup.Maintenance == nil
+		}
+		m := r.Cleanup.Maintenance
+		return m != nil && m.Payload == i.Payload && m.Settles(e, attempt) && r.Cleanup.Evidence == m.Evidence
 	}
 	return false
 }

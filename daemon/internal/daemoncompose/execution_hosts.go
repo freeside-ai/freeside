@@ -211,6 +211,7 @@ func composeNamedHost(
 				logger.Error("execution host's conformance pass", "host", string(host.ID), "class", string(class), "error", err)
 			}
 		})
+	observer.maintenance = namedMaintenance(host, client.Maintenance)
 	proofs.Desktop(host.ID).facts = observer.facts
 	if gates.hostsChanged != nil {
 		observer.changed = gates.hostsChanged
@@ -256,6 +257,7 @@ type hostConditionStore interface {
 }
 
 type hostObserver struct {
+	maintenance     maintenanceCall
 	host            domain.ExecutionHostID
 	hello           func(context.Context) (cordonhost.Hello, error)
 	left            hostLeftovers

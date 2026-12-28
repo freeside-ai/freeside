@@ -543,6 +543,34 @@ func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
 	}
 }
 
+func TestMaintenanceUsesOnlyEnrolledRoute(t *testing.T) {
+	t.Parallel()
+	host := domain.ExecutionHost{ID: namedTestHost, Name: "studio", RunAccount: domain.HostRunAccount{Name: new("run")}, Reach: &domain.HostReach{Address: "studio.lan", HostKey: testHostKey}}
+	calls := 0
+	route := namedMaintenance(host, func(context.Context, domain.MaintenanceRequest, cordonhost.MaintenanceAuthority) (domain.MaintenanceResult, error) {
+		calls++
+		return domain.MaintenanceResult{Discovery: &domain.MaintenanceDiscovery{Complete: true, Registrations: []domain.MaintenanceRegistration{}}}, nil
+	})
+	hosts := &namedHosts{observers: map[domain.ExecutionHostID]*hostObserver{host.ID: {maintenance: route}}}
+	q := domain.MaintenanceRequest{Scope: domain.MaintenanceScope{Scope: domain.AutomationScope{Project: "project", RepositoryID: 12, Role: domain.MergeCleanup}, Host: host.ID, Name: "run", UID: 501, Action: domain.RemoveCheckout}, Discover: true}
+	if r, err := hosts.Maintenance(t.Context(), nil, q, nil); err != nil || !r.Matches(q) {
+		t.Fatal(err)
+	}
+	q.Scope.Name = "other"
+	if _, err := hosts.Maintenance(t.Context(), nil, q, nil); !errors.Is(err, domain.ErrAutomationDenied) {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.ExecutionHostID{domain.DaemonHostID, "unavailable"} {
+		q.Scope.Host = id
+		if _, err := hosts.Maintenance(t.Context(), nil, q, nil); !errors.Is(err, domain.ErrAutomationUnsupported) {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("sent %d requests", calls)
+	}
+}
+
 func TestComposeNamedHostsWithoutALauncherSocketComposesNone(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
