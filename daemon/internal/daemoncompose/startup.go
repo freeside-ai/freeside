@@ -599,11 +599,13 @@ func ComposeClaudeLoops(
 		return nil, err
 	}
 	tipWatches := func() []repositoryTipWatch { return startWatches }
+	automationProjects := claudeWiring.served.served
 	if claudeWiring.readiness != nil && claudeWiring.served.SettingsRevisions != nil {
 		live = newLiveServedProjects(st, claudeWiring.served, claudeWiring.readiness, moves,
 			claudeWiring.observeRepositoryTip, doctorConvergenceLock,
 			func() time.Time { return time.Now().UTC() }, logger.With("subsystem", "served_projects"))
 		tipWatches = live.watches
+		automationProjects = live.automationProjects
 	}
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
@@ -620,6 +622,8 @@ func ComposeClaudeLoops(
 		mergeBase:           claudeWiring.mergeBase,
 		evictConcluded:      claudeWiring.evictConcluded,
 		tipWatches:          tipWatches,
+		automationProjects:  automationProjects,
+		discoverAutomation:  claudeWiring.automationReader.Discover,
 		observeTip:          claudeWiring.observeRepositoryTip,
 		prerequisiteWatches: workflow.PrerequisiteWatches,
 		observeRepositoryID: claudeWiring.observeRepositoryID,

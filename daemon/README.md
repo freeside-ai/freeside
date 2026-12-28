@@ -840,8 +840,9 @@ ones. Renaming a declared test needs its declaration renamed too.
 
 Land Approved PRs and Merge Cleanup have independent histories for each
 registered project. Missing controls mean revision zero, disabled. Migration
-0182 creates no settings or grants. No scheduler or live adapter uses these
-records. Existing landing and cleanup procedures still apply.
+0182 creates no settings or grants. The active-resource loop observes
+enabled, unpaused roles through the issue-read token. Existing landing
+and cleanup procedures still apply.
 
 Write through `Store.WriteInternal` and return any error from the callback.
 Each control revision replaces the preceding revision for one role. A change
@@ -851,7 +852,32 @@ operator consents to the same numeric identities as the
 designation. Pause stops new starts. Keep the old records to reconcile calls
 that already started.
 
-The observer assigns a stable position in each role's repository stream.
+Before enabling a role, seed its progress with the adoption cutoff in
+Unix seconds or supply the proven transfer cutoff. An empty scan preserves
+that boundary. A missing cutoff stops the scan. A merge in the cutoff
+second stays visible at the cutoff and cannot start cleanup. Earlier merges
+are excluded. An open approval from that interval requires
+explicit adoption and keeps its original position.
+After a transfer, compare outstanding grants to the current holder's
+transfer cutoff as well. Keep the original stream cutoff for replay.
+
+Every pass rereads the updated PR pages back to the cutoff, including the
+whole boundary page, and checks each page again before accepting coverage.
+Landing also reads every open PR and revisits known PRs independently.
+GitHub event seconds give the same position across projects. Timeline node
+IDs and PR plus merge commit identify distinct events, including ties.
+Never use delivery order or event ID to break a tie. Hold uncertain order.
+The timeline proves actors and force-push endpoints. It supplies no head
+at label time, so the grant head stays empty. Reconcile current candidates
+again after closure, reopening, or a target change.
+
+Coverage ends at the last whole second before the scan began. A newer
+event can be stored while waiting for coverage. The local observation
+time is separate from the GitHub merge time.
+A partial scan can retain verified events with a gap covering the entire
+post-cutoff range. Retry from the cutoff after a gap, pause, or restart.
+Read `AutomationEvents` together with `AutomationProgress` and recheck
+the current source repository, refs, and closing relations before effects.
 Pass the next progress revision with the observation that advances coverage,
 or nil to retain a late event alone. Use `AdvanceAutomationProgress` for
 an empty scan, including the initial adoption cutoff and any gaps.

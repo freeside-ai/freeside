@@ -48,6 +48,8 @@ type ActiveResourceReconciler struct {
 	reactionsRefusalReported map[domain.ItemID]bool
 	projects                 *activeResourceProjects
 	tipWatches               func() []repositoryTipWatch
+	automationProjects       func() []ServedProject
+	discoverAutomation       func(context.Context, publish.AutomationWatch) ([]publish.AutomationPull, error)
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)
 	prerequisiteWatches      prerequisiteWatchSource
 	observeRepositoryID      repositoryIDObserver
@@ -65,6 +67,7 @@ type activeResourceProjects struct {
 	state         map[domain.ProjectID]*activeResourceProjectState
 	runs          keyedrun.Group[domain.ProjectID]
 	tips          keyedrun.Group[int64]
+	automations   keyedrun.Group[domain.AutomationScope]
 	prerequisites keyedrun.Group[prerequisiteRepository]
 }
 
@@ -149,6 +152,7 @@ type completionRecoveryState struct {
 }
 
 type activeResourceReconcileResult struct {
+	candidates       []automationCandidate
 	operatorActive   bool
 	Failures         []error
 	Skipped          []error
@@ -322,6 +326,12 @@ func (r ActiveResourceReconciler) Run(
 		}
 		for _, failure := range result.Failures {
 			logger.Error("active resource observation failed", "error", failure)
+		}
+		for _, candidate := range result.candidates {
+			if candidate.NeedsAdoption {
+				logger.Info("outstanding approval needs explicit adoption", "project", candidate.Grant.Scope.Project,
+					"pr", candidate.Grant.PR, "grant", candidate.Grant.ID)
+			}
 		}
 		for _, skip := range result.Skipped {
 			logger.Warn("external review activity skipped", "error", skip)
@@ -549,6 +559,25 @@ func (r *ActiveResourceReconciler) Reconcile(
 		fatal []error
 		done  []<-chan struct{}
 	)
+	if r.automationProjects != nil && r.discoverAutomation != nil {
+		for _, project := range r.automationProjects() {
+			if project.ProjectID == "" {
+				continue
+			}
+			for _, role := range domain.AllAutomationRoles {
+				scope := domain.AutomationScope{Project: project.ProjectID, RepositoryID: project.RepositoryID, Role: role}
+				done = append(done, r.projects.automations.Go(scope, func() {
+					candidates, err := r.reconcileAutomation(ctx, project, scope)
+					mu.Lock()
+					defer mu.Unlock()
+					if err != nil {
+						result.Failures = append(result.Failures, fmt.Errorf("observe %s for %s: %w", role, project.ProjectID, err))
+					}
+					result.candidates = append(result.candidates, candidates...)
+				}))
+			}
+		}
+	}
 	for _, watch := range watches {
 		done = append(done, r.projects.tips.Go(watch.RepositoryID, func() {
 			if err := r.observeRepositoryTip(ctx, watch); err != nil {

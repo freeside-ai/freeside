@@ -350,6 +350,12 @@ func (l *liveServedProjects) projects() []domain.ProjectID {
 	return slices.Sorted(maps.Keys(l.served))
 }
 
+func (l *liveServedProjects) automationProjects() []ServedProject {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Collect(maps.Values(l.served))
+}
+
 func (l *liveServedProjects) watches() []repositoryTipWatch {
 	l.mu.Lock()
 	defer l.mu.Unlock()
