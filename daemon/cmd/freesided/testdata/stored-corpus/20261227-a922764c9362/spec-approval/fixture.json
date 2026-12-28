@@ -1,9 +1,0 @@
-{
-  "build_commit": "a922764c93627f8e4d46d651dc8caba171dcb16b",
-  "schema_version": 181,
-  "case": "spec-approval",
-  "produced_at": "2026-12-27T15:37:20Z",
-  "produced_by": "FREESIDE_STORED_CORPUS_OUT=<corpus> go test ./cmd/freesided -run '^TestWriteStoredCorpus$' -count=1",
-  "task_id": "task-YTEZP3J6MCG4AYX2M3FS76IIT2",
-  "run_id": "run-73d387ce0c9a06721bbeca88043fcc40048890a60a5576539f75a8cc6f4f3cf8"
-}
