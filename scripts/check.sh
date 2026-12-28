@@ -237,15 +237,14 @@
 #                        unset runs every suite. A malformed value is a
 #                        usage error, checked only when `suites` is among
 #                        the steps. The shards partition the discovered
-#                        suites: longest first by the measured seconds this
-#                        file fixes in SCRIPTS_SUITE_SECONDS (any other
-#                        suite weighs 1), then by name, each to the shard
+#                        suites: longest first by the measured seconds in
+#                        scripts/suite-timings.txt (an unlisted suite
+#                        weighs 1), then by name, each to the shard
 #                        with the least total weight so far, ties to the
 #                        lowest shard. A split suite's seconds count four
 #                        times, because it fills all four lanes of a CI
-#                        runner. So do SCRIPTS_FIRST_SHARD_LINT_SECONDS,
-#                        which shard 1 starts from because its CI job also
-#                        runs shellcheck.
+#                        runner. Shard 1 starts with four times the lint
+#                        estimate because its CI job also runs shellcheck.
 #                        Every suite lands in exactly one shard, so a stale
 #                        timing only skews the balance. The PASS line names
 #                        the shard so a shard's pass never reads as a full
@@ -255,8 +254,12 @@
 #                        value is a usage error, checked only on a sharded
 #                        run. Unsharded and `--` runs ignore it: they run one
 #                        suite at a time and stop at the first failure.
-#   A sharded run starts with its split suites (SCRIPTS_SPLIT_SUITES), which
-#   run their own cases side by side. It runs them one at a time, each with
+#   Only sharded runs read scripts/suite-timings.txt. Its first line is
+#   "first-shard-lint <seconds>", followed by one "test-<name>.sh <seconds>"
+#   per suite, with " split" appended for split suites. Seconds are positive
+#   whole numbers without leading zeros.
+#   A sharded run starts with its split suites, which run their own cases
+#   side by side. It runs them one at a time, each with
 #   FREESIDE_SUITE_WORKERS and FREESIDE_UPDATE_TEST_JOBS set to the whole
 #   limit; test-mac-release.sh reads neither and always uses six threads. Then
 #   it runs the rest side by side, longest first, each with both set to 1.
@@ -265,7 +268,7 @@
 #   Each suite's start prints at once, so a hung run shows which suites it
 #   was running. After the last suite ends, it prints each suite's
 #   output whole, in name order, followed by the seconds it took, which is
-#   where to read new values for SCRIPTS_SUITE_SECONDS. A failing suite stops
+#   where to read new values for scripts/suite-timings.txt. A failing suite stops
 #   no other; the failed ones are named at the end and the step exits 1. A
 #   hangup, interrupt, or termination signal passes on to the running suites,
 #   and the run ends once they have cleaned up.
@@ -336,8 +339,8 @@
 #
 # Exit codes:
 #   0  every requested step passed
-#   1  a step failed (its command's output says which), or no binary
-#      of a pinned tool the steps need could be found
+#   1  a step failed, a required pinned tool was unavailable, or a sharded
+#      run found scripts/suite-timings.txt missing, unreadable, or malformed
 #   2  usage error: unknown component or step, malformed daemon test limit,
 #      partition count, sandbox setting, or Go cache limit, a malformed
 #      SCRIPTS_SUITE_SHARD or SCRIPTS_SUITE_JOBS, an unknown or invalid
@@ -350,10 +353,10 @@ PROG=$(basename "$0")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 APP_MACVERIFY=${APP_MACVERIFY:-}
-SCRIPTS_SUITE_SECONDS='test-prod-onboard.sh:55 test-exit-root.sh:48 test-install-mac-app.sh:48 test-check.sh:41 test-freeside-update.sh:39 test-dev-instance.sh:26 test-daemon-test-shards.sh:25 test-exit-run-watchdog.sh:25 test-mac-release-build.sh:25 test-daemon-liveness-probe.sh:24 test-mac-release.sh:13 test-prune-actions-caches.sh:13 test-link-skills.sh:11 test-install-ios-app.sh:10 test-daemon-test-report.sh:9 test-freeside-submit.sh:7 test-check-proof-clauses.sh:6 test-file-unit-batch.sh:6 test-check-test-guards.sh:5 test-pre-commit.sh:5 test-read-host.sh:5 test-check-recipe-selectors.sh:4 test-move-app-authority-to-prod.sh:4 test-check-checkpoint.sh:3 test-check-migration-history.sh:3 test-go-cache-trim.sh:3 test-merge-result-audit.sh:3 test-perf-bench.sh:3 test-swift-scratch.sh:3 test-check-commit-messages.sh:2 test-check-vocabulary.sh:2 test-ci-run-durations.sh:2 test-link-plan-section-refs.sh:2 test-read-prod.sh:2 test-record-screenshots.sh:2 test-run-repo-guards.sh:2 test-supervised-paths.sh:2 test-swift-build-times.sh:2 test-check-blame-ignore-revs.sh:1 test-check-credential-literals.sh:1 test-check-skill-mirrors.sh:1 test-check-tier-a-paths.sh:1 test-convergence-phases.sh:1 test-cordoned-verify-bench.sh:1 test-landing-measures.sh:1 test-merge-result-audit-terminal.sh:1 test-mktemp-templates.sh:1 test-perf-xctrace.sh:1 test-rerun-unassigned-macs.sh:1 test-runtime-diff.sh:1 test-tier-a-lookup.sh:1 test-token-report.sh:1 test-verify-range-check.sh:1'
-SCRIPTS_FIRST_SHARD_LINT_SECONDS=28
-SCRIPTS_SPLIT_SUITES='test-install-mac-app.sh test-freeside-update.sh test-daemon-liveness-probe.sh test-mac-release.sh'
 scripts_suite_shard=''
+scripts_suite_seconds=''
+scripts_first_shard_lint_seconds=''
+scripts_split_suites=''
 scripts_suite_jobs=1
 scripts_suite_selected=()
 
@@ -1212,8 +1215,38 @@ scripts_suite_read_jobs() {
   fi
   scripts_suite_jobs=$SCRIPTS_SUITE_JOBS
 }
-scripts_suites_longest_first() { # reads suite names; prints "<weight> <name>" lines
-  awk -v seconds="$SCRIPTS_SUITE_SECONDS" -v split_suites="$SCRIPTS_SPLIT_SUITES" '
+scripts_suite_read_timings() {
+  local file=$ROOT/scripts/suite-timings.txt line
+  local lint='^first-shard-lint ([1-9][0-9]*)$'
+  local suite='^(test-[a-zA-Z0-9._-]+\.sh) ([1-9][0-9]*)( split)?$'
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    echo "$PROG: cannot read $file" >&2
+    exit 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -z "$scripts_first_shard_lint_seconds" ] && [[ $line =~ $lint ]]; then
+      scripts_first_shard_lint_seconds=${BASH_REMATCH[1]}
+    elif [ -n "$scripts_first_shard_lint_seconds" ] && [[ $line =~ $suite ]]; then
+      if [[ " $scripts_suite_seconds" == *" ${BASH_REMATCH[1]}:"* ]]; then
+        echo "$PROG: duplicate suite ${BASH_REMATCH[1]} in $file" >&2
+        exit 1
+      fi
+      scripts_suite_seconds+="${BASH_REMATCH[1]}:${BASH_REMATCH[2]} "
+      if [ -n "${BASH_REMATCH[3]:-}" ]; then
+        scripts_split_suites+="${BASH_REMATCH[1]} "
+      fi
+    else
+      echo "$PROG: malformed line in $file: $line" >&2
+      exit 1
+    fi
+  done <"$file"
+  if [ -z "$scripts_first_shard_lint_seconds" ]; then
+    echo "$PROG: missing first-shard-lint in $file" >&2
+    exit 1
+  fi
+}
+scripts_suites_longest_first() {
+  awk -v seconds="$scripts_suite_seconds" -v split_suites="$scripts_split_suites" '
     BEGIN {
       n = split(seconds, pairs, " ")
       for (i = 1; i <= n; i++) {
@@ -1227,11 +1260,11 @@ scripts_suites_longest_first() { # reads suite names; prints "<weight> <name>" l
   ' |
     LC_ALL=C sort -k1,1nr -k2,2
 }
-scripts_suite_shard_members() { # <i/n>; prints shard i's suite names, longest first
+scripts_suite_shard_members() {
   local t
   for t in "$ROOT"/scripts/test-*.sh; do basename "$t"; done |
     scripts_suites_longest_first |
-    awk -v shard="${1%/*}" -v count="${1#*/}" -v lint="$SCRIPTS_FIRST_SHARD_LINT_SECONDS" '
+    awk -v shard="${1%/*}" -v count="${1#*/}" -v lint="$scripts_first_shard_lint_seconds" '
       BEGIN { load[1] = lint * 4 }
       {
         best = 1
@@ -1336,7 +1369,7 @@ scripts_suites_sharded() {
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     names+=("$name")
-    case " $SCRIPTS_SPLIT_SUITES " in
+    case " $scripts_split_suites " in
       *" $name "*) split+=("$name") ;;
       *) whole+=("$name") ;;
     esac
@@ -1503,6 +1536,9 @@ if [ "$component" = scripts ]; then
       exit 2
     fi
     scripts_suite_resolve_args "${scripts_suite_args[@]}"
+  fi
+  if [ -n "$scripts_suite_shard" ]; then
+    scripts_suite_read_timings
   fi
 fi
 case "$component $* " in

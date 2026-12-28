@@ -1907,6 +1907,38 @@ run_suite_check() { # <env assignment or -u NAME>...; sets OUT and RC
   set -e
 }
 
+begin_case "unset SCRIPTS_SUITE_SHARD runs every suite once, in name order, without timings"
+run_suite_check -u SCRIPTS_SUITE_SHARD
+assert_rc 0
+assert_contains 'PASS: scripts suites'
+case $OUT in
+  *'(suites shard'*) report_failure "unsharded PASS line names a shard" ;;
+  *) pass=$((pass + 1)) ;;
+esac
+glob_order=$(for t in "$suite_root"/scripts/test-*.sh; do basename "$t"; done)
+if [ "$(cat "$suite_record")" = "$glob_order" ]; then
+  pass=$((pass + 1))
+else
+  OUT=$(diff "$suite_record" <(printf '%s\n' "$glob_order") || true)
+  report_failure "unsharded run did not run every suite once in name order"
+fi
+
+begin_case "missing or malformed suite timings fail before the first step"
+timings=$suite_root/scripts/suite-timings.txt
+for bad in missing 'first-shard-lint 28\ntest-x.sh 05' 'test-x.sh 5' \
+    'first-shard-lint 28\nfirst-shard-lint 1' 'first-shard-lint 28\ntest-x:5.sh 1' \
+    'first-shard-lint 28\ntest-x.sh 10 split\ntest-x.sh 8 split'; do
+  if [ "$bad" != missing ]; then
+    printf '%b\n' "$bad" >"$timings"
+  fi
+  run_suite_check SCRIPTS_SUITE_SHARD=1/1
+  assert_rc 1
+  assert_contains 'suite-timings.txt'
+  assert_no_step_ran
+  [ ! -s "$suite_record" ] || report_failure "invalid timings ran a suite: $bad"
+done
+cp "$SCRIPT_DIR/suite-timings.txt" "$timings"
+
 begin_case "scripts suites shards 1/3..3/3 partition every suite once"
 : >"$TMP/suite-union"
 for shard in 1/3 2/3 3/3; do
@@ -1934,30 +1966,17 @@ else
   report_failure "the shards' union is not every scripts/test-*.sh"
 fi
 
-begin_case "SCRIPTS_SUITE_SECONDS lists every scripts/test-*.sh once and nothing else"
-weighted_suites=$(sed -n "s/^SCRIPTS_SUITE_SECONDS='\(.*\)'\$/\1/p" "$CHECK" | tr ' ' '\n' |
-  sed -n 's/^\(test-[^:]*\.sh\):[1-9][0-9]*$/\1/p' | LC_ALL=C sort)
+begin_case "suite-timings.txt lists every scripts/test-*.sh once and nothing else"
+weighted_suites=$(awk '
+  NR == 1 && /^first-shard-lint [1-9][0-9]*$/ { next }
+  NR > 1 && /^test-[a-zA-Z0-9._-]+\.sh [1-9][0-9]*( split)?$/ { print $1; next }
+  { print "invalid line " NR ": " $0 }
+' "$SCRIPT_DIR/suite-timings.txt" | LC_ALL=C sort)
 if [ "$weighted_suites" = "$real_suites" ]; then
   pass=$((pass + 1))
 else
   OUT=$(diff <(printf '%s\n' "$weighted_suites") <(printf '%s\n' "$real_suites") || true)
-  report_failure "SCRIPTS_SUITE_SECONDS needs one test-<name>.sh:<seconds> entry per suite"
-fi
-
-begin_case "unset SCRIPTS_SUITE_SHARD runs every suite once, in name order"
-run_suite_check -u SCRIPTS_SUITE_SHARD
-assert_rc 0
-assert_contains 'PASS: scripts suites'
-case $OUT in
-  *'(suites shard'*) report_failure "unsharded PASS line names a shard" ;;
-  *) pass=$((pass + 1)) ;;
-esac
-glob_order=$(for t in "$suite_root"/scripts/test-*.sh; do basename "$t"; done)
-if [ "$(cat "$suite_record")" = "$glob_order" ]; then
-  pass=$((pass + 1))
-else
-  OUT=$(diff "$suite_record" <(printf '%s\n' "$glob_order") || true)
-  report_failure "unsharded run did not run every suite once in name order"
+  report_failure "suite-timings.txt needs one test-<name>.sh entry per suite"
 fi
 
 begin_case "malformed SCRIPTS_SUITE_SHARD is a usage error before any suite runs"
@@ -1992,7 +2011,7 @@ write_jobs_suites() { # <suite name>...; each stand-in runs the shell code on st
   body=$(cat)
   rm -rf "$jobs_dir"
   mkdir -p "$jobs_dir/root/scripts" "$jobs_dir/state"
-  cp "$CHECK" "$jobs_dir/root/scripts/check.sh"
+  cp "$CHECK" "$SCRIPT_DIR/suite-timings.txt" "$jobs_dir/root/scripts/"
   for name in "$@"; do
     printf '%s\n' "name=\${BASH_SOURCE[0]##*/}" "$body" >"$jobs_dir/root/scripts/$name"
   done

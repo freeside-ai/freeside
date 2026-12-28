@@ -494,6 +494,7 @@ cases = [
     (['.github/workflows/daemon-vuln.yml'], None, {'scripts'}, False, False),
     (['.github/workflows/new-check.yml'], None, {'scripts'}, False, False),
     (['scripts/check.sh'], None, all_components, False, False),
+    (['scripts/suite-timings.txt'], None, {'scripts', 'vocabulary'}, False, False),
     (['app/scripts/install-mac-app.sh'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
     (['scripts/test-install-mac-app.sh'], None, {'scripts', 'vocabulary'}, True, False),
     (['scripts/test-install-ios-app.sh'], None, {'scripts', 'vocabulary'}, True, False),
@@ -549,6 +550,7 @@ narrowed = [
 ]
 full_run = [([path], None) for path in (
     'scripts/check.sh', 'scripts/supervised-paths.sh', 'scripts/trackercollect/main.go',
+    'scripts/suite-timings.txt',
     'app/scripts/install-mac-app.sh', '.githooks/commit-msg', 'mise.toml', 'mise.lock',
     'app/Apps/iOS/Info.plist', 'app/Freeside.xcodeproj/project.pbxproj',
     '.github/workflows/pull-request.yml', '.github/workflows/scripts-ci.yml', 'scripts/new-script.sh')] + [
@@ -606,6 +608,39 @@ RC=$?
 set -e
 assert_rc 0
 assert_contains 'PASS: select step scopes workflow files, scripts_mac_installer, and scripts_suites'
+
+begin_case "the real recipe runs only scripts commands for timings and every command for check.sh"
+set +e
+OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
+import json
+import runpy
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+selects = runpy.run_path(str(root / 'scripts/check-recipe-selectors.py'))['selects']
+recipe = json.loads((root / '.freeside/verify.json').read_text())
+
+def selected(path):
+    run_all = selects(recipe['run_all_on'], path)
+    for command in recipe['commands']:
+        if isinstance(command, list):
+            yield command
+        elif run_all or 'paths' not in command or selects(command['paths'], path):
+            yield command['argv']
+
+steps = set()
+for argv in selected('scripts/suite-timings.txt'):
+    runner = argv.index('scripts/check.sh')
+    assert argv[runner + 1] == 'scripts', argv
+    steps.update(argv[runner + 2:])
+assert {'suites', 'vocabulary'} <= steps, steps
+assert len(list(selected('scripts/check.sh'))) == len(recipe['commands'])
+PY
+)
+RC=$?
+set -e
+assert_rc 0
 
 begin_case "pull-request.yml and scripts-ci.yml wire mac_installer and keep narrowed installer-input parity"
 set +e
