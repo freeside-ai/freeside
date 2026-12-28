@@ -52,9 +52,8 @@ Suite map rules:
   a path a suite builds from parts, which only a full run catches.
 - No other file under scripts/, app/scripts/, or .githooks/ names a mapped
   script, because a change to the script could then break something its suites
-  don't cover. Mapped suites are exempt, because check.sh lists suite names in
-  its timing table. Directories are too, so this can't see a suite that reads
-  a mapped directory only by running another script.
+  don't cover. Mapped suites and directories are exempt, so this can't see a
+  suite that reads a mapped directory only by running another script.
 
 Exit codes: 0 when they agree, 1 on a disagreement, 2 on a usage error or a
 file it can't read.
