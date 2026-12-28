@@ -485,11 +485,18 @@ func (tx *ReadTx) completionSupported(ctx context.Context, c domain.WorkUnitComp
 		}
 	}
 	for _, pull := range pulls {
-		if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, binding, pull, nil); ok && derived.Equal(c) {
+		if !pull.Merged || pull.MergeCommitSHA != c.MergeCommitSHA {
+			continue
+		}
+		effective, _, err := tx.bindingForPull(ctx, binding, pull)
+		if err != nil {
+			return false, err
+		}
+		if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, effective, pull, nil); ok && derived.Equal(c) {
 			return true, nil
 		}
 		for i := range issues {
-			if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, binding, pull, &issues[i]); ok && derived.Equal(c) {
+			if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, effective, pull, &issues[i]); ok && derived.Equal(c) {
 				return true, nil
 			}
 		}

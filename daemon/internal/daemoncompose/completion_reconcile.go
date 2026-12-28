@@ -79,17 +79,29 @@ func reconcileWorkUnitCompletionMilestones(ctx context.Context, st *store.Store,
 	if len(pending) == 0 {
 		return nil
 	}
+	appended := 0
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for _, milestone := range pending {
+			completion, err := tx.GetWorkUnitCompletion(ctx, domain.WorkUnitIDForRun(milestone.RunID))
+			if store.IsRowVerdict(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !completion.RecordedAt.Equal(milestone.RecordedAt) {
+				continue
+			}
 			if err := tx.AppendRunMilestone(ctx, milestone); err != nil {
 				return err
 			}
+			appended++
 		}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("reconcile work unit completion milestones: %w", err)
 	}
-	logger.Info("appended work_unit_completed milestones for pre-existing completions", "runs", len(pending))
+	logger.Info("appended work_unit_completed milestones for pre-existing completions", "runs", appended)
 	return nil
 }
 

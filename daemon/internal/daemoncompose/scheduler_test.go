@@ -524,11 +524,20 @@ func seedCaptureRun(t *testing.T, st *store.Store, runID domain.RunID) {
 
 func seedCaptureRunIn(t *testing.T, st *store.Store, runID domain.RunID, project domain.ProjectID) {
 	t.Helper()
+	seedCapturePolicy(t, st, runID, project, nil)
+}
+
+func seedCapturePolicy(t *testing.T, st *store.Store, runID domain.RunID, project domain.ProjectID, paths []string) {
+	t.Helper()
 	ctx := context.Background()
-	policy, err := domain.NewResolvedPolicy(runID, []domain.PolicyKey{{
+	keys := []domain.PolicyKey{{
 		Key: "driver", Value: "claude",
 		Provenance: domain.KeyProvenance{Source: "override", Digest: domain.Digest("sha256:" + strings.Repeat("ab", 32))},
-	}})
+	}}
+	if len(paths) != 0 {
+		keys = append(keys, domain.PolicyKey{Key: "paths", Value: strings.Join(paths, ","), Provenance: keys[0].Provenance})
+	}
+	policy, err := domain.NewResolvedPolicy(runID, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,14 +693,15 @@ func capturedRunWithCriterion(
 
 func capturedRunAtHead(
 	t *testing.T, st *store.Store, runID domain.RunID, itemID domain.ItemID,
-	criterion domain.CompletionCriterionKind, boundIssue *int, head string,
+	criterion domain.CompletionCriterionKind, boundIssue *int, head string, paths ...string,
 ) domain.AttentionItem {
 	t.Helper()
 	ctx := context.Background()
-	seedCaptureRun(t, st, runID)
+	seedCapturePolicy(t, st, runID, "project-1", paths)
 	declaration, err := domain.NewWorkUnitDeclaration(domain.WorkUnitDeclarationInput{
 		CompletionCriterion: criterion,
 		BoundIssue:          boundIssue,
+		DeclaredPaths:       paths,
 	}, runID, "project-1", time.Date(2026, 2, 3, 3, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
