@@ -115,6 +115,10 @@ func TestOpenAPIEnumsMatchDomain(t *testing.T) {
 		"WorkflowPolicyKey":          enumStrings(domain.AllWorkflowPolicyKeys),
 		"WorkflowPolicyScope":        enumStrings(domain.AllWorkflowPolicyScopes),
 		"WorkflowPolicyOrigin":       enumStrings(domain.AllWorkflowPolicyOrigins),
+		"AutomationRole":             enumStrings(domain.AllAutomationRoles),
+		"AutomationAction":           enumStrings(domain.AllAutomationActions),
+		"AutomationControlAction":    enumStrings(domain.AllAutomationControlActions),
+		"AutomationEventKind":        enumStrings(domain.AllAutomationEventKinds),
 		"DaemonFeature":              enumStrings(domain.AllDaemonFeatures),
 
 		"CommandRequestRejectionReason": enumStrings(domain.AllCommandRequestRejectionReasons),

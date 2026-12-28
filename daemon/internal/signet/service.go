@@ -32,6 +32,7 @@ type Service struct {
 	usageOperator            UsageOperator
 	taskLineChanger          TaskLineChanger
 	routingPolicySetter      RoutingPolicySetter
+	automationOperator       AutomationOperator
 	workflowPolicySetter     WorkflowPolicySetter
 	servedProjects           []domain.ProjectID
 	parkedTaskMover          ParkedTaskMover
@@ -251,6 +252,8 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 		return s.setRoutingPolicy(ctx, in)
 	case domain.CommandKindMoveParkedTask:
 		return s.moveParkedTask(ctx, in)
+	case domain.CommandKindControlAutomation:
+		return s.controlAutomation(ctx, in)
 	case domain.CommandKindSetWorkflowPolicy:
 		return s.setWorkflowPolicy(ctx, in)
 	case domain.CommandKindSendWriterMessage:

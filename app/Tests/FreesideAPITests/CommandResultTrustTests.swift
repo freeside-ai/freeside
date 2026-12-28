@@ -4,6 +4,38 @@ import Testing
 @testable import FreesideAPI
 
 @Suite struct CommandResultTrustTests {
+    @Test func automationReceiptBindsEveryObservedField() throws {
+        let command = Components.Schemas.ClientCommand(
+            command_id: "control", device_id: "device",
+            payload: .control_automation(
+                .init(
+                    kind: .control_automation, sync_epoch: "epoch", project_id: "project", repository_id: 12,
+                    role: .merge_hyphen_cleanup, generation: 2, control_revision: 4, action: .pause)))
+        let record = Components.Schemas.AutomationControlRecord(
+            kind: .control_automation, command_id: "control", device_id: "device", sync_epoch: "epoch",
+            project_id: "project", repository_id: 12, role: .merge_hyphen_cleanup, generation: 2,
+            control_revision: 4, action: .pause)
+        func accepts(_ record: Components.Schemas.AutomationControlRecord) -> Bool {
+            CommandResultTrust.accepts(.init(record: .control_automation(record), revision: 7), for: command)
+        }
+        #expect(accepts(record))
+        let changes: [(inout Components.Schemas.AutomationControlRecord) -> Void] = [
+            { $0.command_id = "other" }, { $0.device_id = "other" }, { $0.sync_epoch = "other" },
+            { $0.project_id = "other" }, { $0.repository_id += 1 }, { $0.role = .land_hyphen_approved_hyphen_prs },
+            { $0.generation += 1 }, { $0.control_revision += 1 }, { $0.action = .resume },
+        ]
+        for change in changes {
+            var changed = record
+            change(&changed)
+            #expect(!accepts(changed))
+        }
+        let data = try JSONEncoder().encode(command)
+        let unsupported = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "pause", with: "enable")
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(Components.Schemas.ClientCommand.self, from: Data(unsupported.utf8))
+        }
+    }
+
     @Test func sha256DigestMatchesTheKnownVector() {
         #expect(
             MockContractValidation.sha256Digest(of: "abc")

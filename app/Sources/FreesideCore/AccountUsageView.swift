@@ -392,7 +392,7 @@ struct AccountUsageView: View {
         case .set_pool_limit(let payload): "changing limits for \(payload.pool)"
         case .reassign_collector(let payload): "making \(payload.enrollment_id) the collector for \(payload.pool)"
         case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
-            .move_parked_task, .set_workflow_policy, .send_writer_message:
+            .move_parked_task, .set_workflow_policy, .send_writer_message, .control_automation:
             "the usage command"
         }
     }

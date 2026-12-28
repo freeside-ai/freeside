@@ -15,6 +15,7 @@ type CommandReceipt struct {
 	TaskLineChange        *TaskLineChangeReceipt
 	RoutingPolicyChange   *RoutingPolicyChangeReceipt
 	ParkedTaskMove        *ParkedTaskMoveReceipt
+	AutomationControl     *AutomationControlReceipt
 	WorkflowPolicyChange  *WorkflowPolicyChangeReceipt
 }
 
@@ -37,6 +38,9 @@ func (r CommandReceipt) Kind() CommandKind {
 	}
 	if r.ParkedTaskMove != nil {
 		kinds = append(kinds, CommandKindMoveParkedTask)
+	}
+	if r.AutomationControl != nil {
+		kinds = append(kinds, CommandKindControlAutomation)
 	}
 	if r.WorkflowPolicyChange != nil {
 		kinds = append(kinds, CommandKindSetWorkflowPolicy)
@@ -61,6 +65,8 @@ func (r CommandReceipt) CommandID() string {
 		return r.RoutingPolicyChange.CommandID
 	case CommandKindMoveParkedTask:
 		return r.ParkedTaskMove.CommandID
+	case CommandKindControlAutomation:
+		return r.AutomationControl.CommandID
 	case CommandKindSetWorkflowPolicy:
 		return r.WorkflowPolicyChange.CommandID
 	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindDeleteTask,
@@ -83,6 +89,8 @@ func (r CommandReceipt) Validate() error {
 		return r.RoutingPolicyChange.Validate()
 	case CommandKindMoveParkedTask:
 		return r.ParkedTaskMove.Validate()
+	case CommandKindControlAutomation:
+		return r.AutomationControl.Validate()
 	case CommandKindSetWorkflowPolicy:
 		return r.WorkflowPolicyChange.Validate()
 	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindDeleteTask,
@@ -101,6 +109,52 @@ func (c CommandIdentity) validate() error {
 		return ErrEmptyID
 	}
 	return nil
+}
+
+type AutomationControlAction string
+
+const (
+	PauseAutomation     AutomationControlAction = "pause"
+	ResumeAutomation    AutomationControlAction = "resume"
+	RevokeAutomation    AutomationControlAction = "revoke"
+	ReconcileAutomation AutomationControlAction = "reconcile"
+)
+
+var AllAutomationControlActions = []AutomationControlAction{PauseAutomation, ResumeAutomation, RevokeAutomation, ReconcileAutomation}
+
+func (a AutomationControlAction) valid() bool {
+	switch a {
+	case PauseAutomation, ResumeAutomation, RevokeAutomation, ReconcileAutomation:
+		return true
+	default:
+		return false
+	}
+}
+
+type AutomationControlRequest struct {
+	SyncEpoch       string                  `json:"sync_epoch,case:strict"`
+	ProjectID       ProjectID               `json:"project_id,case:strict"`
+	RepositoryID    int64                   `json:"repository_id,case:strict"`
+	Role            AutomationRole          `json:"role,case:strict"`
+	Generation      int64                   `json:"generation,case:strict"`
+	ControlRevision int64                   `json:"control_revision,case:strict"`
+	Action          AutomationControlAction `json:"action,case:strict"`
+}
+
+func (r AutomationControlRequest) Scope() AutomationScope {
+	return AutomationScope{Project: r.ProjectID, RepositoryID: r.RepositoryID, Role: r.Role}
+}
+
+type AutomationControlReceipt struct {
+	CommandIdentity
+	AutomationControlRequest
+}
+
+func (r AutomationControlReceipt) Validate() error {
+	if r.validate() != nil || !automationLine(r.SyncEpoch) || r.Generation < 1 || r.ControlRevision < 1 || !r.Action.valid() {
+		return ErrAutomationDenied
+	}
+	return r.Scope().Validate()
 }
 
 type UsageRefreshRequest struct {

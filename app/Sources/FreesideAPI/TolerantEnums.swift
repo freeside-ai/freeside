@@ -57,6 +57,21 @@ extension Components.Schemas.ScheduleResolutionReason: UnknownTolerantEnum {}
 extension Components.Schemas.ScheduleSubjectType: UnknownTolerantEnum {}
 extension Components.Schemas.ExecutionHostCondition: UnknownTolerantEnum {}
 extension Components.Schemas.RestartBlockerKind: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationRole: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationAction: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationEventKind: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationControlAction: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationRoleStatus.authorityPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationRoleStatus.progress_freshnessPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationRoleStatus.activityPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationRoleStatus.skipsPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationGuidanceStatus.pending_statusPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationGuidanceStatus.freshnessPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationGuidanceStatus.source_holdPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationGuidanceStatus.rollbackPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationAttention.next_stepPayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationEffectStatus.statePayload: UnknownTolerantEnum {}
+extension Components.Schemas.AutomationAttemptStatus.outcomePayload: UnknownTolerantEnum {}
 extension Components.Schemas.OperatorMessageState: UnknownTolerantEnum {}
 extension Components.Schemas.OperatorMessageRefusal: UnknownTolerantEnum {}
 extension Components.Schemas.AlternateAgentQualification: UnknownTolerantEnum {}
@@ -183,6 +198,21 @@ public enum TolerantEnums {
         Components.Schemas.ScheduleSubjectType.self,
         Components.Schemas.ExecutionHostCondition.self,
         Components.Schemas.RestartBlockerKind.self,
+        Components.Schemas.AutomationRole.self,
+        Components.Schemas.AutomationAction.self,
+        Components.Schemas.AutomationEventKind.self,
+        Components.Schemas.AutomationControlAction.self,
+        Components.Schemas.AutomationRoleStatus.authorityPayload.self,
+        Components.Schemas.AutomationRoleStatus.progress_freshnessPayload.self,
+        Components.Schemas.AutomationRoleStatus.activityPayload.self,
+        Components.Schemas.AutomationRoleStatus.skipsPayload.self,
+        Components.Schemas.AutomationGuidanceStatus.pending_statusPayload.self,
+        Components.Schemas.AutomationGuidanceStatus.freshnessPayload.self,
+        Components.Schemas.AutomationGuidanceStatus.source_holdPayload.self,
+        Components.Schemas.AutomationGuidanceStatus.rollbackPayload.self,
+        Components.Schemas.AutomationAttention.next_stepPayload.self,
+        Components.Schemas.AutomationEffectStatus.statePayload.self,
+        Components.Schemas.AutomationAttemptStatus.outcomePayload.self,
         Components.Schemas.OperatorMessageState.self,
         Components.Schemas.OperatorMessageRefusal.self,
         Components.Schemas.AlternateAgentQualification.self,

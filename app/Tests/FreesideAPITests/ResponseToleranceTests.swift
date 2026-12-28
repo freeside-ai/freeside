@@ -74,6 +74,31 @@ private struct NewerDaemonTransport: ClientTransport {
         }
     }
 
+    @Test func automationStatusToleratesNewValuesAndKeepsItsOwnConflictArm() async throws {
+        let server = MockServer()
+        let client = APIClientFactory.mock(server: server)
+        var status = try await client.listAutomations().ok.body.json
+        #expect(!status.roles.isEmpty && status.roles.allSatisfy { $0.available_controls.isEmpty })
+        status.roles[0].guidance.pending = .init(
+            source_id: "source", commit: "commit", version: "2", version_digest: "version", digest: "bytes")
+        status.roles[0].guidance.pending_status = .incompatible
+        status.roles[0].guidance.source_hold = .held
+        status.roles[0].guidance.rollback = .rolled_back
+        status.roles[0].guidance.freshness = .stale
+        let rejection = Components.Schemas.AutomationRejection(message: "stale", current_automations: status)
+        let data = try JSONEncoder().encode(rejection)
+        let future = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "merge-cleanup", with: "future")
+        let decoded = try JSONDecoder().decode(Components.Schemas.CommandRejection.self, from: Data(future.utf8))
+        guard case .AutomationRejection(let replacement) = decoded else {
+            Issue.record("Automation conflict decoded as another command")
+            return
+        }
+        #expect(replacement.current_automations.roles.contains { $0.role == .unknown })
+        #expect(replacement.current_automations.roles[0].guidance == status.roles[0].guidance)
+        await server.setHealthFeatures(nil)
+        #expect(try await client.getHealth().ok.body.json.features == nil)
+    }
+
     @Test func aWorkflowRefusalDecodesAsItsOwnArm() throws {
         let rejection = Components.Schemas.WorkflowPolicyRejection(
             message: "the workflow policy changed",

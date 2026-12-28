@@ -70,6 +70,12 @@ WHERE project=? AND role=? ORDER BY revision`,
 		s.Project, s.Role)
 }
 
+func (tx *ReadTx) LatestAutomationControl(ctx context.Context, repositoryID int64, role domain.AutomationRole) (domain.AutomationControl, error) {
+	return scanAutomation[domain.AutomationControl](tx.tx.QueryRowContext(ctx,
+		`SELECT id,body FROM automation_controls WHERE repository=? AND role=?
+ORDER BY generation DESC,revision DESC LIMIT 1`, repositoryID, role))
+}
+
 func (tx *InternalTx) SetAutomationControl(ctx context.Context, c domain.AutomationControl) error {
 	old, err := tx.AutomationControl(ctx, c.Designation.Scope)
 	if err != nil {
@@ -79,9 +85,7 @@ func (tx *InternalTx) SetAutomationControl(ctx context.Context, c domain.Automat
 		return ErrStaleWrite
 	}
 	s := c.Designation.Scope
-	holder, err := scanAutomation[domain.AutomationControl](tx.tx.QueryRowContext(ctx,
-		`SELECT id,body FROM automation_controls WHERE repository=? AND role=?
-ORDER BY generation DESC,revision DESC LIMIT 1`, s.RepositoryID, s.Role))
+	holder, err := tx.LatestAutomationControl(ctx, s.RepositoryID, s.Role)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -181,6 +185,17 @@ func (tx *ReadTx) AutomationRevoked(ctx context.Context, subject domain.Digest) 
 }
 
 func (tx *ReadTx) checkAutomationRevocations(ctx context.Context, p domain.AutomationSnapshot, grant domain.AutomationGrantID) error {
+	if err := tx.CheckAutomationSnapshotRevocations(ctx, p); err != nil {
+		return err
+	}
+	revoked, err := tx.AutomationRevoked(ctx, domain.Digest(grant))
+	if revoked {
+		return domain.ErrAutomationDenied
+	}
+	return err
+}
+
+func (tx *ReadTx) CheckAutomationSnapshotRevocations(ctx context.Context, p domain.AutomationSnapshot) error {
 	holder, err := domain.AutomationDigest(p.Holder)
 	if err != nil {
 		return err
@@ -189,7 +204,7 @@ func (tx *ReadTx) checkAutomationRevocations(ctx context.Context, p domain.Autom
 	if err != nil {
 		return err
 	}
-	subjects := []domain.Digest{holder, pin, domain.Digest(grant), p.Build, p.Lineage, p.Evaluator, p.Capabilities}
+	subjects := []domain.Digest{holder, pin, p.Build, p.Lineage, p.Evaluator, p.Capabilities}
 	if p.Guidance != nil {
 		source, err := domain.AutomationDigest(p.Guidance.Source)
 		if err != nil {
