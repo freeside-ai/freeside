@@ -699,6 +699,7 @@ type ClaudeComposition struct {
 	evictConcluded             func(domain.ReadyItemPRBinding, *int)
 	readiness                  *projectReadinessSet
 	issueReadTokens            publish.TokenSource
+	automationReader           *publish.AutomationReader
 	openIssues                 *publish.OpenIssueLister
 	issueClaims                issueClaimSource
 	releasePreLiftHold         func(context.Context)
@@ -1146,6 +1147,7 @@ func composeClaudeDriver(
 		HandBackLabels:         sweepers.handBackLabels,
 		CheckReruns:            sweepers.checkReruns,
 		issueReadTokens:        issueReadTokens,
+		automationReader:       publish.NewAutomationReader(issueReadTokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase),
 		openIssues: publish.NewOpenIssueLister(
 			issueReadTokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase),
 		issueClaims: publish.NewIssueClaimReader(
