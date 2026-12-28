@@ -341,6 +341,20 @@ func (tx *InternalTx) RecordWorkUnitCompletion(ctx context.Context, c domain.Wor
 	if err != nil {
 		return fmt.Errorf("put work unit completion: %w", err)
 	}
+	supported, err := tx.completionSupported(ctx, c)
+	if err != nil {
+		return err
+	}
+	if !supported {
+		stored, err := tx.existingBody(ctx, selectWorkUnitCompletionBodySQL, c.UnitID)
+		if err != nil {
+			return err
+		}
+		if stored != nil && string(stored) != body {
+			return ErrImmutableConflict
+		}
+		return ErrCompletionUnsupported
+	}
 	if err := tx.putImmutable(ctx, insertWorkUnitCompletionSQL,
 		[]any{c.UnitID, body, formatTime(c.RecordedAt)},
 		selectWorkUnitCompletionBodySQL, []any{c.UnitID}, body); err != nil {

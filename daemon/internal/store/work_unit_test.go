@@ -954,14 +954,22 @@ func TestUnmergedPrerequisitesClearOnlyOnAMerge(t *testing.T) {
 		if err := tx.RecordWorkUnitPRBinding(ctx, binding); err != nil {
 			return err
 		}
-		return tx.RecordWorkUnitCompletion(ctx, completion)
+		if err := tx.RecordWorkUnitCompletion(ctx, completion); !errors.Is(err, store.ErrCompletionUnsupported) {
+			t.Fatalf("record without a merge = %v, want ErrCompletionUnsupported", err)
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	require("a completion no merge supports", issue.RepositoryID, closedUnmerged)
 	if err := writeInternal(t, s, func(tx *store.InternalTx) error {
-		_, err := tx.AppendPullMergeFact(ctx, pull)
-		return err
+		if _, err := tx.AppendPullMergeFact(ctx, pull); err != nil {
+			return err
+		}
+		if _, err := tx.GetWorkUnitCompletion(ctx, decl.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refused completion resurfaced after merge: %v", err)
+		}
+		return tx.RecordWorkUnitCompletion(ctx, completion)
 	}); err != nil {
 		t.Fatal(err)
 	}
