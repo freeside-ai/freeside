@@ -218,6 +218,11 @@ func (b *syncBuffer) String() string {
 
 func serve(t *testing.T, build string, fakes ...*fakeServed) *testLauncher {
 	t.Helper()
+	return serveWithGate(t, build, Account{Name: "run", UID: 501}, nil, fakes...)
+}
+
+func serveWithGate(t *testing.T, build string, account Account, gate *MaintenanceGate, fakes ...*fakeServed) *testLauncher {
+	t.Helper()
 	var backends []served
 	for _, f := range fakes {
 		backends = append(backends, f)
@@ -227,10 +232,11 @@ func serve(t *testing.T, build string, fakes ...*fakeServed) *testLauncher {
 		socket: filepath.Join(dir, "l.sock"), seeds: filepath.Join(dir, "seeds"), log: &syncBuffer{},
 		pressure: cordon.MemoryPressureNormal,
 	}
-	server, err := newServer(build, backends, Account{Name: "run", UID: 501}, s.seeds, slog.New(slog.NewTextHandler(s.log, nil)))
+	server, err := newServer(build, backends, account, s.seeds, slog.New(slog.NewTextHandler(s.log, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	server.maintenance = gate
 	server.awake.prevent = func() (func() error, error) { return func() error { return nil }, nil }
 	server.readPressure = s.readPressure
 	server.onFrame = func(k kind) {
@@ -1589,6 +1595,11 @@ func replyingLauncher(t *testing.T, reply *replyBody) string {
 
 func launcherThat(t *testing.T, answer func(net.Conn)) string {
 	t.Helper()
+	return launcherWithHello(t, &helloBody{LauncherBuild: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}, answer)
+}
+
+func launcherWithHello(t *testing.T, hello *helloBody, answer func(net.Conn)) string {
+	t.Helper()
 	socket := filepath.Join(shortDir(t), "l.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -1604,9 +1615,7 @@ func launcherThat(t *testing.T, answer func(net.Conn)) string {
 		if _, err := readFrame(conn, true); err != nil {
 			return
 		}
-		_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
-			LauncherBuild: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
-		}})
+		_ = writeFrame(conn, frame{Kind: kindHello, Hello: hello})
 		if _, err := readFrame(conn, false); err != nil {
 			return
 		}

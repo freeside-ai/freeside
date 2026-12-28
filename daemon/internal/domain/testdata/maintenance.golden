@@ -1,0 +1,83 @@
+{
+  "scope": {
+    "scope": {
+      "project": "project",
+      "repository_id": 12,
+      "role": "merge-cleanup"
+    },
+    "host": "mac",
+    "name": "run",
+    "uid": 501,
+    "action": "fast_forward_local_base"
+  },
+  "discover": false,
+  "inspect": null,
+  "apply": {
+    "effect": {
+      "occurrence": "sha256:1c34f88707b55e6104c4eb20e71ffa3d33e414b71ef689a15fad0640d0ac58cb",
+      "action": "fast_forward_local_base",
+      "head": "cccccccccccccccccccccccccccccccccccccccc",
+      "job": null,
+      "update": null,
+      "report": null,
+      "merge": null,
+      "tracker": null,
+      "branch": "refs/heads/main",
+      "host": {
+        "id": "mac",
+        "account": {
+          "name": "run",
+          "daemon_owner": false
+        },
+        "checkout": "work"
+      },
+      "maintenance": {
+        "registration": {
+          "scope": {
+            "scope": {
+              "project": "project",
+              "repository_id": 12,
+              "role": "merge-cleanup"
+            },
+            "host": "mac",
+            "name": "run",
+            "uid": 501,
+            "action": "fast_forward_local_base"
+          },
+          "checkout": "work",
+          "root": "root",
+          "clone": "clone",
+          "worktree": "tree",
+          "revision": 1
+        },
+        "head_ref": "refs/heads/change",
+        "base_ref": "refs/heads/main",
+        "merge_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base": {
+          "old": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "target": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bundle": {
+            "prerequisites": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "bytes": 8,
+            "digest": "sha256:1c34f88707b55e6104c4eb20e71ffa3d33e414b71ef689a15fad0640d0ac58cb"
+          }
+        }
+      }
+    },
+    "intent": {
+      "obligation": "sha256:dcc1b9004c31fd8587eb5dd67a66de9bdf4103566291b1edb204649c65dfd5c2",
+      "payload": "sha256:bf48fe612c3e3cc5038973f59597c94d6955829fa7012d6f6745a79524409626",
+      "grant": "sha256:1c34f88707b55e6104c4eb20e71ffa3d33e414b71ef689a15fad0640d0ac58cb",
+      "control_revision": 1,
+      "epoch": 2,
+      "fence": 3,
+      "number": 1,
+      "cost": 0,
+      "started": "2026-12-28T00:00:00Z"
+    },
+    "attempt": "sha256:ad7473b745774357eca346a4748544df5e4c603732022f5102d5541108b8adc2",
+    "generation": 4
+  }
+}

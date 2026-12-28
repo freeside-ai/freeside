@@ -261,7 +261,7 @@ type AutomationHold struct {
 
 func (h AutomationHold) Validate() error {
 	if h.Scope.Validate() != nil || h.Action.Role() != h.Scope.Role || !automationDigests(h.Evidence) ||
-		!automationLine(h.NextStep) || h.PR < 0 || (h.PR == 0 && h.Host == nil) || (h.Host != nil && (!h.Host.valid() || (h.Action != RemoveCheckout && h.Action != PruneLocalRef))) {
+		!automationLine(h.NextStep) || h.PR < 0 || (h.PR == 0 && h.Host == nil) || (h.Host != nil && (!h.Host.valid() || !h.Action.localMaintenance())) {
 		return errors.New("invalid automation hold")
 	}
 	return nil

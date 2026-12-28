@@ -29,12 +29,15 @@ type ClientConfig struct {
 }
 
 type Hello struct {
-	LauncherBuild  string
-	Launcher       string
-	Configurations []ClassConfiguration
-	Account        Account
-	Facts          *cordon.HostFacts
-	MemoryPressure *cordon.MemoryPressure
+	maintenanceVersion int
+	maintenanceHost    domain.ExecutionHostID
+	challenge          string
+	LauncherBuild      string
+	Launcher           string
+	Configurations     []ClassConfiguration
+	Account            Account
+	Facts              *cordon.HostFacts
+	MemoryPressure     *cordon.MemoryPressure
 }
 
 type ClassConfiguration struct {
@@ -84,6 +87,10 @@ func (cc *clientConn) write(f frame) error {
 }
 
 func (c *Client) dial(ctx context.Context) (*clientConn, error) {
+	return c.dialVersion(ctx, 0)
+}
+
+func (c *Client) dialVersion(ctx context.Context, version int) (*clientConn, error) {
 	c.mu.Lock()
 	detached := c.detached
 	c.mu.Unlock()
@@ -105,7 +112,7 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 	c.mu.Unlock()
 	cc := &clientConn{c: c, conn: conn}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	cc.hello, err = exchangeHellos(conn, c.cfg.LauncherBuild)
+	cc.hello, err = exchangeVersion(conn, c.cfg.LauncherBuild, version)
 	if !stop() {
 		cc.close()
 		return nil, ctx.Err()
@@ -118,7 +125,11 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 }
 
 func exchangeHellos(conn net.Conn, launcherBuild string) (Hello, error) {
-	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{LauncherBuild: launcherBuild}}); err != nil {
+	return exchangeVersion(conn, launcherBuild, 0)
+}
+
+func exchangeVersion(conn net.Conn, launcherBuild string, version int) (Hello, error) {
+	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{LauncherBuild: launcherBuild, MaintenanceVersion: version}}); err != nil {
 		return Hello{}, err
 	}
 	f, err := readFrame(conn, true)
@@ -141,7 +152,7 @@ func exchangeHellos(conn net.Conn, launcherBuild string) (Hello, error) {
 	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
 		return Hello{}, fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
 	}
-	hello := Hello{LauncherBuild: h.LauncherBuild, Launcher: h.Launcher, Account: *h.Account}
+	hello := Hello{maintenanceVersion: h.MaintenanceVersion, maintenanceHost: h.MaintenanceHost, challenge: h.Challenge, LauncherBuild: h.LauncherBuild, Launcher: h.Launcher, Account: *h.Account}
 	for _, c := range h.Configurations {
 		hello.Configurations = append(hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
 	}
@@ -206,7 +217,7 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
 			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-			kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindAntigravityWriter:
+			kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindAntigravityWriter, kindMaintenance, kindMaintenanceResult:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}

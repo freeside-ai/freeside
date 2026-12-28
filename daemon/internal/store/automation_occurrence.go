@@ -217,7 +217,12 @@ func (tx *ReadTx) checkAutomationTarget(ctx context.Context, o domain.Automation
 		if o.Cleanup.HeadRepositoryID != o.Event.Scope.RepositoryID && e.Action != domain.EditTracker {
 			return domain.ErrAutomationDenied
 		}
-		if e.Head != o.Event.Merge.HeadSHA || (e.Branch != nil && *e.Branch != o.Cleanup.HeadRef) {
+		ref := o.Cleanup.HeadRef
+		if e.Action == domain.FastForwardLocalBase {
+			ref = o.Event.Merge.BaseRef
+		}
+		if e.Head != o.Event.Merge.HeadSHA || (e.Branch != nil && *e.Branch != ref) ||
+			(e.Maintenance != nil && !e.Maintenance.Matches(o)) {
 			return domain.ErrAutomationDenied
 		}
 		return nil
@@ -243,7 +248,7 @@ func (tx *ReadTx) checkAutomationTarget(ctx context.Context, o domain.Automation
 			(e.Update != nil && e.Update.Ref != o.Landing.HeadRef) {
 			return domain.ErrAutomationDenied
 		}
-	case domain.RemoveBranch, domain.RemoveCheckout, domain.PruneLocalRef, domain.EditTracker:
+	case domain.RemoveBranch, domain.RemoveCheckout, domain.PruneLocalRef, domain.FastForwardLocalBase, domain.EditTracker:
 		return domain.ErrAutomationDenied
 	}
 	if targetHead != e.Head {

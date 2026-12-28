@@ -884,6 +884,23 @@ agent advice. The store matches the proof to the recorded grant, controls,
 pin, and effect. Each committed intent spends one use and its reserved cost,
 and occupies a concurrency slot until a receipt arrives.
 
+Local cleanup needs a separate grant for each operation on each checkout.
+`FastForwardLocalBase` compares the merge's base ref with an expected old
+OID and an exact target. Neither checkout removal nor pruning the head ref
+allows that update. Keep the opaque checkout ID stable when refreshing a
+registration or comparison. The effect payload binds the registered root,
+clone, worktree, revision, actual account, refs, and any bundle. Legacy
+effects retain their digests but cannot pass maintenance admission.
+
+`MaintenanceAuthority.Current` must read the outstanding intent and current
+proof independently of the request, including revocations and supersession.
+Only the daemon supplies bundle bytes from its verified fetch. Use sorted,
+unique prerequisite OIDs including the expected old base. A bundle is
+limited to 16 MiB. Verify the length, digest, and end marker before admitting
+the attempt. Missing prerequisites and uncertain transfers leave work open.
+The host never fetches. Git verification and conditional changes belong to
+#5087. Dispatch and durable reconciliation belong to #5089.
+
 After interruption, read `UnfinishedAutomation`. Reconcile an uncertain call
 before issuing another. A matching receipt settles only its own attempt.
 Only proven absence permits a retry after backoff, under the same limits
@@ -9946,6 +9963,24 @@ hello, and refuses a launch of any other class. The protocol and its rules are i
 `internal/cordonhost`'s doc comments; the decision records are
 `devlog/2026-11-26-0409-cordon-host-launcher.md` and
 `devlog/2026-11-26-0848-cordon-host-export.md`.
+
+Maintenance is dormant. The launcher has no production registry or
+operation handler. Keep the trusted registry under the launcher's protected
+control root or the daemon's protected state directory locally. Register
+each project, repository, checkout, and operation outside the workspace.
+Discovery reports only those registrations. A complete empty list and
+incomplete coverage have different meanings. Dry inspection has no apply
+authority.
+
+Named hosts use the pinned SSH forward. The current hello must agree on
+launcher build, maintenance version, host, account, and UID. Each connection
+carries one challenge and one request. Local requests use the same admission
+gate with the daemon owner's actual account. `AdmitOnce` must atomically
+recheck the registration and current attempt, including holder generation,
+and consume it across reconnects before the handler runs. Only a matching
+completed or already-complete outcome with evidence of absence or the exact
+base target can settle the action. A lost reply, refusal, partial result,
+or preserved checkout proves neither success nor permission to retry.
 
 The fleet repository installs this layout on each host; Freeside installs
 nothing there:

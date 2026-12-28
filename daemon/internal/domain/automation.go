@@ -36,28 +36,29 @@ func (v AutomationRole) valid() bool {
 type AutomationAction string
 
 const (
-	RetryCI          AutomationAction = "retry_ci"
-	UpdatePRRef      AutomationAction = "update_pr_ref"
-	ReportHandBack   AutomationAction = "report_hand_back"
-	WithdrawApproval AutomationAction = "withdraw_approval"
-	MarkRework       AutomationAction = "mark_rework"
-	ClearRework      AutomationAction = "clear_rework"
-	MergePR          AutomationAction = "merge_pr"
-	EditTracker      AutomationAction = "edit_tracker"
-	RemoveBranch     AutomationAction = "remove_branch"
-	RemoveCheckout   AutomationAction = "remove_checkout"
-	PruneLocalRef    AutomationAction = "prune_local_ref"
+	RetryCI              AutomationAction = "retry_ci"
+	UpdatePRRef          AutomationAction = "update_pr_ref"
+	ReportHandBack       AutomationAction = "report_hand_back"
+	WithdrawApproval     AutomationAction = "withdraw_approval"
+	MarkRework           AutomationAction = "mark_rework"
+	ClearRework          AutomationAction = "clear_rework"
+	MergePR              AutomationAction = "merge_pr"
+	EditTracker          AutomationAction = "edit_tracker"
+	RemoveBranch         AutomationAction = "remove_branch"
+	RemoveCheckout       AutomationAction = "remove_checkout"
+	PruneLocalRef        AutomationAction = "prune_local_ref"
+	FastForwardLocalBase AutomationAction = "fast_forward_local_base"
 )
 
 var AllAutomationActions = []AutomationAction{
 	RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework,
 	ClearRework, MergePR, EditTracker, RemoveBranch, RemoveCheckout,
-	PruneLocalRef,
+	PruneLocalRef, FastForwardLocalBase,
 }
 
 func (v AutomationAction) valid() bool {
 	switch v {
-	case RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework, ClearRework, MergePR, EditTracker, RemoveBranch, RemoveCheckout, PruneLocalRef:
+	case RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework, ClearRework, MergePR, EditTracker, RemoveBranch, RemoveCheckout, PruneLocalRef, FastForwardLocalBase:
 		return true
 	default:
 		return false
@@ -68,7 +69,7 @@ func (a AutomationAction) Role() AutomationRole {
 	switch a {
 	case RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework, ClearRework, MergePR:
 		return LandApprovedPRs
-	case EditTracker, RemoveBranch, RemoveCheckout, PruneLocalRef:
+	case EditTracker, RemoveBranch, RemoveCheckout, PruneLocalRef, FastForwardLocalBase:
 		return MergeCleanup
 	}
 	return ""
@@ -220,7 +221,7 @@ func (g AutomationGrant) Validate() error {
 	if err := g.Holder.Validate(); err != nil {
 		return err
 	}
-	local := g.Action == RemoveCheckout || g.Action == PruneLocalRef
+	local := g.Action.localMaintenance()
 	if !g.Action.valid() || g.Action.Role() != g.Holder.Scope.Role || (g.Host != nil) != local ||
 		(local && !g.Host.valid()) || !g.Bounds.valid() {
 		return ErrAutomationDenied
@@ -340,6 +341,7 @@ func (g AutomationGrant) Match(c AutomationControl, p AutomationSnapshot, e Auto
 	}
 	effect, err := AutomationDigest(e)
 	if err != nil || effect != live.AuthorizedEffect || e.Action != g.Action ||
+		(e.Maintenance != nil && e.Maintenance.Registration.Scope.Scope != g.Holder.Scope) ||
 		!reflect.DeepEqual(e.Host, g.Host) || !reflect.DeepEqual(live.Host, g.Host) {
 		return ErrAutomationDenied
 	}
