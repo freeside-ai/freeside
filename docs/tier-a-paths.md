@@ -11,6 +11,12 @@ directory named before it in the same bullet, and that directory then
 lists only the names resolved against it. Entries are relative to
 `daemon/`, so one outside it starts with `../`:
 
+- **Paired automation controls.** `internal/signet/automations.go`,
+  `internal/signet/automation_wire.go`, `internal/signet/automation_history.go`,
+  `internal/signet/automation_control.go`, `internal/domain/command_receipt.go`,
+  `internal/store/command_receipt.go`, and
+  `../app/Sources/FreesideAPI/CommandResultTrust.swift` bind operator
+  requests and receipts and limit the evidence exposed to clients.
 - **Automation authority and recovery.** `internal/domain/automation.go`,
   `internal/domain/automation_evidence.go`,
   `internal/domain/automation_effect.go`, `internal/domain/maintenance.go`,

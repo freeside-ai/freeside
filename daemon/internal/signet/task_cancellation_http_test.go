@@ -103,12 +103,20 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 					t.Fatal(err)
 				}
 				svc := signet.NewService(f.store, signet.WithBlobStore(blobs), signet.WithTaskSubmitter(&fakeTaskSubmitter{}),
+					signet.WithAutomationOperator(&automationOperator{}), signet.WithServedProjects([]domain.ProjectID{servedProject}),
 					signet.WithUsageOperator(&recordingUsageOperator{}), signet.WithTaskLineChanger(engineTaskLineChanger),
 					signet.WithRoutingPolicySetter(engineRoutingPolicySetter), withOperatorCatalog,
 					signet.WithParkedTaskMover(fakeParkedTaskMover), signet.WithWorkflowPolicySetter(engineWorkflowPolicySetter),
 					signet.WithWriterMessages(func() signet.WriterMessageSender { return &fakeWriterSender{} }))
+				if firstKind == domain.CommandKindControlAutomation {
+					seedAutomation(t, f.store, domain.MergeCleanup)
+				}
 				command := func(kind domain.CommandKind) signet.ClientCommand {
 					switch kind {
+					case domain.CommandKindControlAutomation:
+						state, err := f.store.ServerState(t.Context())
+						automationOK(t, err)
+						return automationCommand("shared", state.SyncEpoch, domain.PauseAutomation)
 					case domain.CommandKindDecision:
 						return f.command("shared", domain.ActionOpenPR)
 					case domain.CommandKindSubmitTask:

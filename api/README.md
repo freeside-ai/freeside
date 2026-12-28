@@ -72,6 +72,14 @@ daemon and the app beside the digest, and `GET /health` reports them as
   breaking change raises it to the new level, unless the daemon
   deliberately keeps serving the old shape. It never goes down and never
   exceeds the level.
+- **Level 10 keeps the floor at 8.** Only `control_automation` can receive
+  the new receipt or conflict. Older commands keep their response shapes.
+  The `automations` feature advertises the operator-only partial read.
+  Refetch on reconnect, after controls, and periodically while viewing
+  even at equal revision. Internal writes can leave the heartbeat unchanged.
+  Only bootstrap makes the full cache current. Recorded grants and accepted
+  guidance never prove live authority. Enable requires its own revision-bound
+  admission and is unavailable here.
 - **Level 9 keeps the floor at 8.** Run holds omit image upkeep details,
   and effect proposals omit image-policy adoption facts. The generated
   level 8 client decoded both responses without those keys. The daemon
@@ -295,6 +303,30 @@ revision. A `command_id` names one command of any kind.
   the move set: the implementer on that selection, and each other role the
   routing policy orders an agent on that pool for, unless an operator set
   its line (`daemon/README.md`, Retry Or Move A Task To Another Agent).
+
+## Automation Control Contract
+
+Use `GET /automations` to choose one served project and role. The holder
+digest and grants describe recorded configuration. Superseded holders,
+missing proof, and unsupported controls offer no action. A partial result
+can include a confirmed tracker edit, an uncertain call, and a pending host.
+Only the individual confirmed effect has succeeded.
+
+Send `control_automation` with the displayed epoch, project ID, numeric
+repository ID, role, generation, and control revision. Signet rechecks the
+operator and the selected control in the receipt transaction. A stale
+binding returns 409 with `current_automations`. Inspect the replacement
+before issuing a new command. Retry a lost response with the same device,
+command ID, and payload to recover the original receipt and revision.
+
+- **Pause** prevents new dispatch and keeps in-flight attempts visible.
+- **Resume** requires a paused, enabled role and revalidated grants.
+- **Revoke** disables the role and revokes the holder generation.
+- **Reconcile** requests another look at uncertain attempts under the
+  current snapshot and grants. Acceptance leaves their outcomes unknown.
+
+Production has no control adapter. None of these requests can enable a
+role, change a designation, enroll a source, or expand a grant.
 
 ## Workflow Policy Command Contract
 

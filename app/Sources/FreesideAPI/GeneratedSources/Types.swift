@@ -100,6 +100,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /restart-readiness`.
     /// - Remark: Generated from `#/paths//restart-readiness/get(getRestartReadiness)`.
     func getRestartReadiness(_ input: Operations.getRestartReadiness.Input) async throws -> Operations.getRestartReadiness.Output
+    /// Read both automation roles for every served project
+    ///
+    /// Operator only. Refresh on reconnect, after a control, and periodically
+    /// while viewing, even at the same revision. Only bootstrap advances
+    /// the full cache. This read never dispatches work or fetches guidance.
+    ///
+    ///
+    /// - Remark: HTTP `GET /automations`.
+    /// - Remark: Generated from `#/paths//automations/get(listAutomations)`.
+    func listAutomations(_ input: Operations.listAutomations.Input) async throws -> Operations.listAutomations.Output
     /// List the execution hosts
     ///
     /// Lists every execution host (plan §5.7): its id, name, the account
@@ -383,7 +393,7 @@ public protocol APIProtocol: Sendable {
     /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
-    /// set_workflow_policy carry neither envelope field
+    /// set_workflow_policy and control_automation carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
     /// the transaction that applies it, and a replay returns that receipt and
     /// its revision. A request for the line or the role orders already held
@@ -698,6 +708,18 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//restart-readiness/get(getRestartReadiness)`.
     public func getRestartReadiness(headers: Operations.getRestartReadiness.Input.Headers = .init()) async throws -> Operations.getRestartReadiness.Output {
         try await getRestartReadiness(Operations.getRestartReadiness.Input(headers: headers))
+    }
+    /// Read both automation roles for every served project
+    ///
+    /// Operator only. Refresh on reconnect, after a control, and periodically
+    /// while viewing, even at the same revision. Only bootstrap advances
+    /// the full cache. This read never dispatches work or fetches guidance.
+    ///
+    ///
+    /// - Remark: HTTP `GET /automations`.
+    /// - Remark: Generated from `#/paths//automations/get(listAutomations)`.
+    public func listAutomations(headers: Operations.listAutomations.Input.Headers = .init()) async throws -> Operations.listAutomations.Output {
+        try await listAutomations(Operations.listAutomations.Input(headers: headers))
     }
     /// List the execution hosts
     ///
@@ -1098,7 +1120,7 @@ extension APIProtocol {
     /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
-    /// set_workflow_policy carry neither envelope field
+    /// set_workflow_policy and control_automation carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
     /// the transaction that applies it, and a replay returns that receipt and
     /// its revision. A request for the line or the role orders already held
@@ -9667,7 +9689,7 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/EntityVersion`.
         public typealias EntityVersion = Swift.Int64
-        /// Every client mutation. The payload's kind discriminates the command type: a decision command (the first exercised type) decides an attention item and carries expected_entity_version and expected_bindings; a submit_task command creates a new task from source text and binds to no entity, so it carries neither envelope field and is rejected as malformed if it does, as are the operator commands refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, and send_writer_message. New command types are typed as the signet/saddle pair exercises the surface, via kind:contract changes. The daemon rejects an unknown field anywhere in a request, including inside the schemas that responses also use (AlternateAgentChoice, AlternativeChoice, TaskLineSelection, TaskProposalScope), which leave additionalProperties open only so that a client tolerates fields a newer daemon adds to responses.
+        /// Every client mutation. The payload's kind discriminates the command type: a decision command (the first exercised type) decides an attention item and carries expected_entity_version and expected_bindings; a submit_task command creates a new task from source text and binds to no entity, so it carries neither envelope field and is rejected as malformed if it does, as are the operator commands refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, control_automation, and send_writer_message. New command types are typed as the signet/saddle pair exercises the surface, via kind:contract changes. The daemon rejects an unknown field anywhere in a request, including inside the schemas that responses also use (AlternateAgentChoice, AlternativeChoice, TaskLineSelection, TaskProposalScope), which leave additionalProperties open only so that a client tolerates fields a newer daemon adds to responses.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ClientCommand`.
@@ -9681,7 +9703,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/device_id`.
             public var device_id: Swift.String
-            /// Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
+            /// Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, control_automation, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/expected_entity_version`.
@@ -9718,6 +9740,8 @@ public enum Components {
                 case change_task_line(Components.Schemas.ChangeTaskLinePayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/CompleteTaskPayload`.
                 case complete_task(Components.Schemas.CompleteTaskPayload)
+                /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/ControlAutomationPayload`.
+                case control_automation(Components.Schemas.ControlAutomationPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/DecisionPayload`.
                 case decision(Components.Schemas.DecisionPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/DeleteTaskPayload`.
@@ -9754,6 +9778,8 @@ public enum Components {
                         self = .change_task_line(try .init(from: decoder))
                     case "complete_task":
                         self = .complete_task(try .init(from: decoder))
+                    case "control_automation":
+                        self = .control_automation(try .init(from: decoder))
                     case "decision":
                         self = .decision(try .init(from: decoder))
                     case "delete_task":
@@ -9790,6 +9816,8 @@ public enum Components {
                         try value.encode(to: encoder)
                     case let .complete_task(value):
                         try value.encode(to: encoder)
+                    case let .control_automation(value):
+                        try value.encode(to: encoder)
                     case let .decision(value):
                         try value.encode(to: encoder)
                     case let .delete_task(value):
@@ -9822,7 +9850,7 @@ public enum Components {
             /// - Parameters:
             ///   - command_id: Client-generated idempotency key; a retry with the same command_id returns the original recorded result. A command_id is unique across command kinds.
             ///   - device_id: The paired device submitting the command.
-            ///   - expected_entity_version: Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
+            ///   - expected_entity_version: Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, control_automation, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
             ///   - expected_bindings: Required for decision; forbidden for every other kind. The digest-bound inputs the command was prepared against, keyed by binding name; checked with expected_entity_version. For a decision command the authoritative binding set is the payload's item_version, pr_head_sha, and artifact_digests (the daemon cross-checks those against the live item); this map stays for command types that name individual bindings.
             ///   - payload:
             public init(
@@ -10645,6 +10673,1201 @@ public enum Components {
                     "invocation_id",
                     "text"
                 ])
+            }
+        }
+        /// Independently designated repository duty.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationRole`.
+        @frozen public enum AutomationRole: String, Codable, Hashable, Sendable, CaseIterable {
+            case land_hyphen_approved_hyphen_prs = "land-approved-prs"
+            case merge_hyphen_cleanup = "merge-cleanup"
+            case unknown = "unknown"
+        }
+        /// Effect covered by a recorded grant or obligation.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationAction`.
+        @frozen public enum AutomationAction: String, Codable, Hashable, Sendable, CaseIterable {
+            case retry_ci = "retry_ci"
+            case update_pr_ref = "update_pr_ref"
+            case report_hand_back = "report_hand_back"
+            case withdraw_approval = "withdraw_approval"
+            case mark_rework = "mark_rework"
+            case clear_rework = "clear_rework"
+            case merge_pr = "merge_pr"
+            case edit_tracker = "edit_tracker"
+            case remove_branch = "remove_branch"
+            case remove_checkout = "remove_checkout"
+            case prune_local_ref = "prune_local_ref"
+            case fast_forward_local_base = "fast_forward_local_base"
+            case unknown = "unknown"
+        }
+        /// Observed repository event that started the occurrence.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationEventKind`.
+        @frozen public enum AutomationEventKind: String, Codable, Hashable, Sendable, CaseIterable {
+            case approval = "approval"
+            case withdrawal = "withdrawal"
+            case head_change = "head_change"
+            case merge = "merge"
+            case unknown = "unknown"
+        }
+        /// Operator control offered for one exact role binding.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationControlAction`.
+        @frozen public enum AutomationControlAction: String, Codable, Hashable, Sendable, CaseIterable {
+            case pause = "pause"
+            case resume = "resume"
+            case revoke = "revoke"
+            case reconcile = "reconcile"
+            case unknown = "unknown"
+        }
+        /// A partial read at one server revision. Internal observations can change without moving that revision.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationStatus`.
+        public struct AutomationStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationStatus/sync_epoch`.
+            public var sync_epoch: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationStatus/as_of_revision`.
+            public var as_of_revision: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationStatus/read_at`.
+            public var read_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AutomationStatus/roles`.
+            public var roles: [Components.Schemas.AutomationRoleStatus]
+            /// Creates a new `AutomationStatus`.
+            ///
+            /// - Parameters:
+            ///   - sync_epoch:
+            ///   - as_of_revision:
+            ///   - read_at:
+            ///   - roles:
+            public init(
+                sync_epoch: Swift.String,
+                as_of_revision: Swift.Int64,
+                read_at: Foundation.Date,
+                roles: [Components.Schemas.AutomationRoleStatus]
+            ) {
+                self.sync_epoch = sync_epoch
+                self.as_of_revision = as_of_revision
+                self.read_at = read_at
+                self.roles = roles
+            }
+            public enum CodingKeys: String, CodingKey {
+                case sync_epoch
+                case as_of_revision
+                case read_at
+                case roles
+            }
+        }
+        /// One served project and role. Zero control revision means unconfigured. Holder is a digest of the designation. Grants and effective guidance are recorded facts only. Only verified authority and an offered control permit a request.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus`.
+        public struct AutomationRoleStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/repository_id`.
+            public var repository_id: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/role`.
+            public var role: Components.Schemas.AutomationRole
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/holder`.
+            public var holder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/generation`.
+            public var generation: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/control_revision`.
+            public var control_revision: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/enabled`.
+            public var enabled: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/paused`.
+            public var paused: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/revoked`.
+            public var revoked: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/authority`.
+            @frozen public enum authorityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case verified = "verified"
+                case superseded = "superseded"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/authority`.
+            public var authority: Components.Schemas.AutomationRoleStatus.authorityPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/available_controls`.
+            public var available_controls: [Components.Schemas.AutomationControlAction]
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/grants`.
+            public var grants: [Components.Schemas.AutomationGrantStatus]
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/guidance`.
+            public var guidance: Components.Schemas.AutomationGuidanceStatus
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/progress`.
+            public var progress: Components.Schemas.AutomationProgressStatus?
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/progress_freshness`.
+            @frozen public enum progress_freshnessPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case partial = "partial"
+                case stale = "stale"
+                case current = "current"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/progress_freshness`.
+            public var progress_freshness: Components.Schemas.AutomationRoleStatus.progress_freshnessPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/activity`.
+            @frozen public enum activityPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case pending = "pending"
+                case uncertain = "uncertain"
+                case waiting = "waiting"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/activity`.
+            public var activity: Components.Schemas.AutomationRoleStatus.activityPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/skips`.
+            @frozen public enum skipsPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/skips`.
+            public var skips: Components.Schemas.AutomationRoleStatus.skipsPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/attention`.
+            public var attention: [Components.Schemas.AutomationAttention]
+            /// - Remark: Generated from `#/components/schemas/AutomationRoleStatus/history`.
+            public var history: [Components.Schemas.AutomationHistory]
+            /// Creates a new `AutomationRoleStatus`.
+            ///
+            /// - Parameters:
+            ///   - project_id:
+            ///   - repository_id:
+            ///   - role:
+            ///   - holder:
+            ///   - generation:
+            ///   - control_revision:
+            ///   - enabled:
+            ///   - paused:
+            ///   - revoked:
+            ///   - authority:
+            ///   - available_controls:
+            ///   - grants:
+            ///   - guidance:
+            ///   - progress:
+            ///   - progress_freshness:
+            ///   - activity:
+            ///   - skips:
+            ///   - attention:
+            ///   - history:
+            public init(
+                project_id: Swift.String,
+                repository_id: Swift.Int64? = nil,
+                role: Components.Schemas.AutomationRole,
+                holder: Swift.String? = nil,
+                generation: Swift.Int64? = nil,
+                control_revision: Swift.Int64,
+                enabled: Swift.Bool,
+                paused: Swift.Bool,
+                revoked: Swift.Bool,
+                authority: Components.Schemas.AutomationRoleStatus.authorityPayload,
+                available_controls: [Components.Schemas.AutomationControlAction],
+                grants: [Components.Schemas.AutomationGrantStatus],
+                guidance: Components.Schemas.AutomationGuidanceStatus,
+                progress: Components.Schemas.AutomationProgressStatus? = nil,
+                progress_freshness: Components.Schemas.AutomationRoleStatus.progress_freshnessPayload,
+                activity: Components.Schemas.AutomationRoleStatus.activityPayload,
+                skips: Components.Schemas.AutomationRoleStatus.skipsPayload,
+                attention: [Components.Schemas.AutomationAttention],
+                history: [Components.Schemas.AutomationHistory]
+            ) {
+                self.project_id = project_id
+                self.repository_id = repository_id
+                self.role = role
+                self.holder = holder
+                self.generation = generation
+                self.control_revision = control_revision
+                self.enabled = enabled
+                self.paused = paused
+                self.revoked = revoked
+                self.authority = authority
+                self.available_controls = available_controls
+                self.grants = grants
+                self.guidance = guidance
+                self.progress = progress
+                self.progress_freshness = progress_freshness
+                self.activity = activity
+                self.skips = skips
+                self.attention = attention
+                self.history = history
+            }
+            public enum CodingKeys: String, CodingKey {
+                case project_id
+                case repository_id
+                case role
+                case holder
+                case generation
+                case control_revision
+                case enabled
+                case paused
+                case revoked
+                case authority
+                case available_controls
+                case grants
+                case guidance
+                case progress
+                case progress_freshness
+                case activity
+                case skips
+                case attention
+                case history
+            }
+        }
+        /// Source identity excludes origin and raw guidance. Effective identifies the last accepted matching snapshot. Pending, compatibility, source holds, and rollback need separate observations.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus`.
+        public struct AutomationGuidanceStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/source_repository_id`.
+            public var source_repository_id: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/source_id`.
+            public var source_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/source_revoked`.
+            public var source_revoked: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/effective`.
+            public var effective: Components.Schemas.AutomationPin?
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/pending`.
+            public var pending: Components.Schemas.AutomationSkill?
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/pending_status`.
+            @frozen public enum pending_statusPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case pending = "pending"
+                case incompatible = "incompatible"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/pending_status`.
+            public var pending_status: Components.Schemas.AutomationGuidanceStatus.pending_statusPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/freshness`.
+            @frozen public enum freshnessPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case current = "current"
+                case stale = "stale"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/freshness`.
+            public var freshness: Components.Schemas.AutomationGuidanceStatus.freshnessPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/source_hold`.
+            @frozen public enum source_holdPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case held = "held"
+                case clear = "clear"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/source_hold`.
+            public var source_hold: Components.Schemas.AutomationGuidanceStatus.source_holdPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/rollback`.
+            @frozen public enum rollbackPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unavailable = "unavailable"
+                case pending = "pending"
+                case rolled_back = "rolled_back"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationGuidanceStatus/rollback`.
+            public var rollback: Components.Schemas.AutomationGuidanceStatus.rollbackPayload
+            /// Creates a new `AutomationGuidanceStatus`.
+            ///
+            /// - Parameters:
+            ///   - source_repository_id:
+            ///   - source_id:
+            ///   - source_revoked:
+            ///   - effective:
+            ///   - pending:
+            ///   - pending_status:
+            ///   - freshness:
+            ///   - source_hold:
+            ///   - rollback:
+            public init(
+                source_repository_id: Swift.Int64? = nil,
+                source_id: Swift.String? = nil,
+                source_revoked: Swift.Bool,
+                effective: Components.Schemas.AutomationPin? = nil,
+                pending: Components.Schemas.AutomationSkill? = nil,
+                pending_status: Components.Schemas.AutomationGuidanceStatus.pending_statusPayload,
+                freshness: Components.Schemas.AutomationGuidanceStatus.freshnessPayload,
+                source_hold: Components.Schemas.AutomationGuidanceStatus.source_holdPayload,
+                rollback: Components.Schemas.AutomationGuidanceStatus.rollbackPayload
+            ) {
+                self.source_repository_id = source_repository_id
+                self.source_id = source_id
+                self.source_revoked = source_revoked
+                self.effective = effective
+                self.pending = pending
+                self.pending_status = pending_status
+                self.freshness = freshness
+                self.source_hold = source_hold
+                self.rollback = rollback
+            }
+            public enum CodingKeys: String, CodingKey {
+                case source_repository_id
+                case source_id
+                case source_revoked
+                case effective
+                case pending
+                case pending_status
+                case freshness
+                case source_hold
+                case rollback
+            }
+        }
+        /// Version is present only for a numeric release. The digest identifies the exact version even when its label is withheld.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationSkill`.
+        public struct AutomationSkill: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationSkill/source_id`.
+            public var source_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationSkill/commit`.
+            public var commit: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationSkill/version`.
+            public var version: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationSkill/version_digest`.
+            public var version_digest: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationSkill/digest`.
+            public var digest: Swift.String
+            /// Creates a new `AutomationSkill`.
+            ///
+            /// - Parameters:
+            ///   - source_id:
+            ///   - commit:
+            ///   - version:
+            ///   - version_digest:
+            ///   - digest:
+            public init(
+                source_id: Swift.String,
+                commit: Swift.String,
+                version: Swift.String? = nil,
+                version_digest: Swift.String,
+                digest: Swift.String
+            ) {
+                self.source_id = source_id
+                self.commit = commit
+                self.version = version
+                self.version_digest = version_digest
+                self.digest = digest
+            }
+            public enum CodingKeys: String, CodingKey {
+                case source_id
+                case commit
+                case version
+                case version_digest
+                case digest
+            }
+        }
+        /// Immutable evidence for this generation. Revocation reflects the time of this read.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationPin`.
+        public struct AutomationPin: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationPin/snapshot_id`.
+            public var snapshot_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationPin/generation`.
+            public var generation: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationPin/revision`.
+            public var revision: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationPin/build`.
+            public var build: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationPin/revoked`.
+            public var revoked: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationPin/skill`.
+            public var skill: Components.Schemas.AutomationSkill?
+            /// Creates a new `AutomationPin`.
+            ///
+            /// - Parameters:
+            ///   - snapshot_id:
+            ///   - generation:
+            ///   - revision:
+            ///   - build:
+            ///   - revoked:
+            ///   - skill:
+            public init(
+                snapshot_id: Swift.String,
+                generation: Swift.Int64,
+                revision: Swift.Int64,
+                build: Swift.String,
+                revoked: Swift.Bool,
+                skill: Components.Schemas.AutomationSkill? = nil
+            ) {
+                self.snapshot_id = snapshot_id
+                self.generation = generation
+                self.revision = revision
+                self.build = build
+                self.revoked = revoked
+                self.skill = skill
+            }
+            public enum CodingKeys: String, CodingKey {
+                case snapshot_id
+                case generation
+                case revision
+                case build
+                case revoked
+                case skill
+            }
+        }
+        /// Grant limits and consumption, including calls still awaiting a receipt. Revoked includes revocation of a prerequisite.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus`.
+        public struct AutomationGrantStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/grant_id`.
+            public var grant_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/action`.
+            public var action: Components.Schemas.AutomationAction
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/host_id`.
+            public var host_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/revoked`.
+            public var revoked: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/valid_from`.
+            public var valid_from: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/valid_until`.
+            public var valid_until: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/uses`.
+            public var uses: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/use_limit`.
+            public var use_limit: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/cost`.
+            public var cost: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/cost_limit`.
+            public var cost_limit: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/in_flight`.
+            public var in_flight: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/concurrency_limit`.
+            public var concurrency_limit: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGrantStatus/attempt_limit`.
+            public var attempt_limit: Swift.Int
+            /// Creates a new `AutomationGrantStatus`.
+            ///
+            /// - Parameters:
+            ///   - grant_id:
+            ///   - action:
+            ///   - host_id:
+            ///   - revoked:
+            ///   - valid_from:
+            ///   - valid_until:
+            ///   - uses:
+            ///   - use_limit:
+            ///   - cost:
+            ///   - cost_limit:
+            ///   - in_flight:
+            ///   - concurrency_limit:
+            ///   - attempt_limit:
+            public init(
+                grant_id: Swift.String,
+                action: Components.Schemas.AutomationAction,
+                host_id: Swift.String? = nil,
+                revoked: Swift.Bool,
+                valid_from: Foundation.Date,
+                valid_until: Foundation.Date,
+                uses: Swift.Int64,
+                use_limit: Swift.Int64,
+                cost: Swift.Int64,
+                cost_limit: Swift.Int64,
+                in_flight: Swift.Int64,
+                concurrency_limit: Swift.Int64,
+                attempt_limit: Swift.Int
+            ) {
+                self.grant_id = grant_id
+                self.action = action
+                self.host_id = host_id
+                self.revoked = revoked
+                self.valid_from = valid_from
+                self.valid_until = valid_until
+                self.uses = uses
+                self.use_limit = use_limit
+                self.cost = cost
+                self.cost_limit = cost_limit
+                self.in_flight = in_flight
+                self.concurrency_limit = concurrency_limit
+                self.attempt_limit = attempt_limit
+            }
+            public enum CodingKeys: String, CodingKey {
+                case grant_id
+                case action
+                case host_id
+                case revoked
+                case valid_from
+                case valid_until
+                case uses
+                case use_limit
+                case cost
+                case cost_limit
+                case in_flight
+                case concurrency_limit
+                case attempt_limit
+            }
+        }
+        /// Recorded event cursor with gaps. Last event time does not attest to observation freshness.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationProgressStatus`.
+        public struct AutomationProgressStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationProgressStatus/revision`.
+            public var revision: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationProgressStatus/cutoff`.
+            public var cutoff: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationProgressStatus/through`.
+            public var through: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationProgressStatus/gaps`.
+            public var gaps: [Components.Schemas.AutomationGap]
+            /// - Remark: Generated from `#/components/schemas/AutomationProgressStatus/last_event_at`.
+            public var last_event_at: Foundation.Date?
+            /// Creates a new `AutomationProgressStatus`.
+            ///
+            /// - Parameters:
+            ///   - revision:
+            ///   - cutoff:
+            ///   - through:
+            ///   - gaps:
+            ///   - last_event_at:
+            public init(
+                revision: Swift.Int64,
+                cutoff: Swift.Int64,
+                through: Swift.Int64,
+                gaps: [Components.Schemas.AutomationGap],
+                last_event_at: Foundation.Date? = nil
+            ) {
+                self.revision = revision
+                self.cutoff = cutoff
+                self.through = through
+                self.gaps = gaps
+                self.last_event_at = last_event_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case revision
+                case cutoff
+                case through
+                case gaps
+                case last_event_at
+            }
+        }
+        /// An inclusive interval of missing positions.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationGap`.
+        public struct AutomationGap: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationGap/first`.
+            public var first: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationGap/last`.
+            public var last: Swift.Int64
+            /// Creates a new `AutomationGap`.
+            ///
+            /// - Parameters:
+            ///   - first:
+            ///   - last:
+            public init(
+                first: Swift.Int64,
+                last: Swift.Int64
+            ) {
+                self.first = first
+                self.last = last
+            }
+            public enum CodingKeys: String, CodingKey {
+                case first
+                case last
+            }
+        }
+        /// A recorded hold remains relevant after dismissal.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationAttention`.
+        public struct AutomationAttention: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/pr`.
+            public var pr: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/action`.
+            public var action: Components.Schemas.AutomationAction
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/host_id`.
+            public var host_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/evidence`.
+            public var evidence: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/dismissed`.
+            public var dismissed: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/next_step`.
+            @frozen public enum next_stepPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case review_evidence = "review_evidence"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationAttention/next_step`.
+            public var next_step: Components.Schemas.AutomationAttention.next_stepPayload
+            /// Creates a new `AutomationAttention`.
+            ///
+            /// - Parameters:
+            ///   - pr:
+            ///   - action:
+            ///   - host_id:
+            ///   - evidence:
+            ///   - dismissed:
+            ///   - next_step:
+            public init(
+                pr: Swift.Int,
+                action: Components.Schemas.AutomationAction,
+                host_id: Swift.String? = nil,
+                evidence: Swift.String,
+                dismissed: Swift.Bool,
+                next_step: Components.Schemas.AutomationAttention.next_stepPayload
+            ) {
+                self.pr = pr
+                self.action = action
+                self.host_id = host_id
+                self.evidence = evidence
+                self.dismissed = dismissed
+                self.next_step = next_step
+            }
+            public enum CodingKeys: String, CodingKey {
+                case pr
+                case action
+                case host_id
+                case evidence
+                case dismissed
+                case next_step
+            }
+        }
+        /// An approval or verified merge, including merges outside Freeside. No effects or an incomplete list never proves overall success.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationHistory`.
+        public struct AutomationHistory: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/occurrence_id`.
+            public var occurrence_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/pr`.
+            public var pr: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/event`.
+            public var event: Components.Schemas.AutomationEventKind
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/event_at`.
+            public var event_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/head`.
+            public var head: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/merge_commit`.
+            public var merge_commit: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/evidence`.
+            public var evidence: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/pin`.
+            public var pin: Components.Schemas.AutomationPin
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/verification`.
+            public var verification: [Components.Schemas.AutomationVerification]
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/advice`.
+            public var advice: [Components.Schemas.AutomationAdviceStatus]
+            /// - Remark: Generated from `#/components/schemas/AutomationHistory/effects`.
+            public var effects: [Components.Schemas.AutomationEffectStatus]
+            /// Creates a new `AutomationHistory`.
+            ///
+            /// - Parameters:
+            ///   - occurrence_id:
+            ///   - pr:
+            ///   - event:
+            ///   - event_at:
+            ///   - head:
+            ///   - merge_commit:
+            ///   - evidence:
+            ///   - pin:
+            ///   - verification:
+            ///   - advice:
+            ///   - effects:
+            public init(
+                occurrence_id: Swift.String,
+                pr: Swift.Int,
+                event: Components.Schemas.AutomationEventKind,
+                event_at: Foundation.Date,
+                head: Swift.String,
+                merge_commit: Swift.String? = nil,
+                evidence: Swift.String,
+                pin: Components.Schemas.AutomationPin,
+                verification: [Components.Schemas.AutomationVerification],
+                advice: [Components.Schemas.AutomationAdviceStatus],
+                effects: [Components.Schemas.AutomationEffectStatus]
+            ) {
+                self.occurrence_id = occurrence_id
+                self.pr = pr
+                self.event = event
+                self.event_at = event_at
+                self.head = head
+                self.merge_commit = merge_commit
+                self.evidence = evidence
+                self.pin = pin
+                self.verification = verification
+                self.advice = advice
+                self.effects = effects
+            }
+            public enum CodingKeys: String, CodingKey {
+                case occurrence_id
+                case pr
+                case event
+                case event_at
+                case head
+                case merge_commit
+                case evidence
+                case pin
+                case verification
+                case advice
+                case effects
+            }
+        }
+        /// Evidence at each landing transition, including hand-backs.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationVerification`.
+        public struct AutomationVerification: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/sequence`.
+            public var sequence: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/head`.
+            public var head: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/tip`.
+            public var tip: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/verification`.
+            public var verification: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/review`.
+            public var review: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/hand_back`.
+            public var hand_back: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationVerification/rework`.
+            public var rework: Swift.Bool
+            /// Creates a new `AutomationVerification`.
+            ///
+            /// - Parameters:
+            ///   - sequence:
+            ///   - head:
+            ///   - tip:
+            ///   - verification:
+            ///   - review:
+            ///   - hand_back:
+            ///   - rework:
+            public init(
+                sequence: Swift.Int64,
+                head: Swift.String,
+                tip: Swift.String,
+                verification: Swift.String,
+                review: Swift.String,
+                hand_back: Swift.String? = nil,
+                rework: Swift.Bool
+            ) {
+                self.sequence = sequence
+                self.head = head
+                self.tip = tip
+                self.verification = verification
+                self.review = review
+                self.hand_back = hand_back
+                self.rework = rework
+            }
+            public enum CodingKeys: String, CodingKey {
+                case sequence
+                case head
+                case tip
+                case verification
+                case review
+                case hand_back
+                case rework
+            }
+        }
+        /// Usage and wait recorded for a judgment call.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationAdviceStatus`.
+        public struct AutomationAdviceStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationAdviceStatus/facts`.
+            public var facts: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationAdviceStatus/usage`.
+            public var usage: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationAdviceStatus/wait_until`.
+            public var wait_until: Foundation.Date?
+            /// Creates a new `AutomationAdviceStatus`.
+            ///
+            /// - Parameters:
+            ///   - facts:
+            ///   - usage:
+            ///   - wait_until:
+            public init(
+                facts: Swift.String,
+                usage: Swift.Int64,
+                wait_until: Foundation.Date? = nil
+            ) {
+                self.facts = facts
+                self.usage = usage
+                self.wait_until = wait_until
+            }
+            public enum CodingKeys: String, CodingKey {
+                case facts
+                case usage
+                case wait_until
+            }
+        }
+        /// One shared or host-specific obligation and its current target. Only a positive receipt proves this individual outcome. Private paths and refs stay opaque.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus`.
+        public struct AutomationEffectStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/obligation`.
+            public var obligation: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/action`.
+            public var action: Components.Schemas.AutomationAction
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/head`.
+            public var head: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/tip`.
+            public var tip: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/new_head`.
+            public var new_head: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/tracker_number`.
+            public var tracker_number: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/ci_run_id`.
+            public var ci_run_id: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/ci_job_id`.
+            public var ci_job_id: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/host_id`.
+            public var host_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/state`.
+            @frozen public enum statePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case pending = "pending"
+                case uncertain = "uncertain"
+                case waiting = "waiting"
+                case exhausted = "exhausted"
+                case confirmed = "confirmed"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/state`.
+            public var state: Components.Schemas.AutomationEffectStatus.statePayload
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/retry_at`.
+            public var retry_at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/attempts`.
+            public var attempts: [Components.Schemas.AutomationAttemptStatus]
+            /// Creates a new `AutomationEffectStatus`.
+            ///
+            /// - Parameters:
+            ///   - obligation:
+            ///   - action:
+            ///   - head:
+            ///   - tip:
+            ///   - new_head:
+            ///   - tracker_number:
+            ///   - ci_run_id:
+            ///   - ci_job_id:
+            ///   - host_id:
+            ///   - state:
+            ///   - retry_at:
+            ///   - attempts:
+            public init(
+                obligation: Swift.String,
+                action: Components.Schemas.AutomationAction,
+                head: Swift.String,
+                tip: Swift.String? = nil,
+                new_head: Swift.String? = nil,
+                tracker_number: Swift.Int? = nil,
+                ci_run_id: Swift.Int64? = nil,
+                ci_job_id: Swift.Int64? = nil,
+                host_id: Swift.String? = nil,
+                state: Components.Schemas.AutomationEffectStatus.statePayload,
+                retry_at: Foundation.Date? = nil,
+                attempts: [Components.Schemas.AutomationAttemptStatus]
+            ) {
+                self.obligation = obligation
+                self.action = action
+                self.head = head
+                self.tip = tip
+                self.new_head = new_head
+                self.tracker_number = tracker_number
+                self.ci_run_id = ci_run_id
+                self.ci_job_id = ci_job_id
+                self.host_id = host_id
+                self.state = state
+                self.retry_at = retry_at
+                self.attempts = attempts
+            }
+            public enum CodingKeys: String, CodingKey {
+                case obligation
+                case action
+                case head
+                case tip
+                case new_head
+                case tracker_number
+                case ci_run_id
+                case ci_job_id
+                case host_id
+                case state
+                case retry_at
+                case attempts
+            }
+        }
+        /// The head, merge target tip, and proposed ref update belong to this attempt even after a retry. An attempt without a receipt is uncertain. Confirmed absence is distinct from success.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus`.
+        public struct AutomationAttemptStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/grant_id`.
+            public var grant_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/attempt_id`.
+            public var attempt_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/head`.
+            public var head: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/tip`.
+            public var tip: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/new_head`.
+            public var new_head: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/started`.
+            public var started: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/observed`.
+            public var observed: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/outcome`.
+            @frozen public enum outcomePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case uncertain = "uncertain"
+                case absent = "absent"
+                case confirmed = "confirmed"
+                case unknown = "unknown"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/outcome`.
+            public var outcome: Components.Schemas.AutomationAttemptStatus.outcomePayload
+            /// - Remark: Generated from `#/components/schemas/AutomationAttemptStatus/evidence`.
+            public var evidence: Swift.String?
+            /// Creates a new `AutomationAttemptStatus`.
+            ///
+            /// - Parameters:
+            ///   - grant_id:
+            ///   - attempt_id:
+            ///   - head:
+            ///   - tip:
+            ///   - new_head:
+            ///   - started:
+            ///   - observed:
+            ///   - outcome:
+            ///   - evidence:
+            public init(
+                grant_id: Swift.String,
+                attempt_id: Swift.String,
+                head: Swift.String,
+                tip: Swift.String? = nil,
+                new_head: Swift.String? = nil,
+                started: Foundation.Date,
+                observed: Foundation.Date? = nil,
+                outcome: Components.Schemas.AutomationAttemptStatus.outcomePayload,
+                evidence: Swift.String? = nil
+            ) {
+                self.grant_id = grant_id
+                self.attempt_id = attempt_id
+                self.head = head
+                self.tip = tip
+                self.new_head = new_head
+                self.started = started
+                self.observed = observed
+                self.outcome = outcome
+                self.evidence = evidence
+            }
+            public enum CodingKeys: String, CodingKey {
+                case grant_id
+                case attempt_id
+                case head
+                case tip
+                case new_head
+                case started
+                case observed
+                case outcome
+                case evidence
+            }
+        }
+        /// Stale binding. Replace only the partial automation view.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationRejection`.
+        public struct AutomationRejection: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationRejection/message`.
+            public var message: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationRejection/current_automations`.
+            public var current_automations: Components.Schemas.AutomationStatus
+            /// Creates a new `AutomationRejection`.
+            ///
+            /// - Parameters:
+            ///   - message:
+            ///   - current_automations:
+            public init(
+                message: Swift.String,
+                current_automations: Components.Schemas.AutomationStatus
+            ) {
+                self.message = message
+                self.current_automations = current_automations
+            }
+            public enum CodingKeys: String, CodingKey {
+                case message
+                case current_automations
+            }
+        }
+        /// Request one offered control for the observed role. No enable, designation, source, or grant changes. Reconcile only revisits existing obligations.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload`.
+        public struct ControlAutomationPayload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case control_automation = "control_automation"
+            }
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/kind`.
+            public var kind: Components.Schemas.ControlAutomationPayload.kindPayload
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/sync_epoch`.
+            public var sync_epoch: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/repository_id`.
+            public var repository_id: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/role`.
+            @frozen public enum rolePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case land_hyphen_approved_hyphen_prs = "land-approved-prs"
+                case merge_hyphen_cleanup = "merge-cleanup"
+            }
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/role`.
+            public var role: Components.Schemas.ControlAutomationPayload.rolePayload
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/generation`.
+            public var generation: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/control_revision`.
+            public var control_revision: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/action`.
+            @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case pause = "pause"
+                case resume = "resume"
+                case revoke = "revoke"
+                case reconcile = "reconcile"
+            }
+            /// - Remark: Generated from `#/components/schemas/ControlAutomationPayload/action`.
+            public var action: Components.Schemas.ControlAutomationPayload.actionPayload
+            /// Creates a new `ControlAutomationPayload`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - sync_epoch:
+            ///   - project_id:
+            ///   - repository_id:
+            ///   - role:
+            ///   - generation:
+            ///   - control_revision:
+            ///   - action:
+            public init(
+                kind: Components.Schemas.ControlAutomationPayload.kindPayload,
+                sync_epoch: Swift.String,
+                project_id: Swift.String,
+                repository_id: Swift.Int64,
+                role: Components.Schemas.ControlAutomationPayload.rolePayload,
+                generation: Swift.Int64,
+                control_revision: Swift.Int64,
+                action: Components.Schemas.ControlAutomationPayload.actionPayload
+            ) {
+                self.kind = kind
+                self.sync_epoch = sync_epoch
+                self.project_id = project_id
+                self.repository_id = repository_id
+                self.role = role
+                self.generation = generation
+                self.control_revision = control_revision
+                self.action = action
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case sync_epoch
+                case project_id
+                case repository_id
+                case role
+                case generation
+                case control_revision
+                case action
+            }
+            public init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.kind = try container.decode(
+                    Components.Schemas.ControlAutomationPayload.kindPayload.self,
+                    forKey: .kind
+                )
+                self.sync_epoch = try container.decode(
+                    Swift.String.self,
+                    forKey: .sync_epoch
+                )
+                self.project_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .project_id
+                )
+                self.repository_id = try container.decode(
+                    Swift.Int64.self,
+                    forKey: .repository_id
+                )
+                self.role = try container.decode(
+                    Components.Schemas.ControlAutomationPayload.rolePayload.self,
+                    forKey: .role
+                )
+                self.generation = try container.decode(
+                    Swift.Int64.self,
+                    forKey: .generation
+                )
+                self.control_revision = try container.decode(
+                    Swift.Int64.self,
+                    forKey: .control_revision
+                )
+                self.action = try container.decode(
+                    Components.Schemas.ControlAutomationPayload.actionPayload.self,
+                    forKey: .action
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "kind",
+                    "sync_epoch",
+                    "project_id",
+                    "repository_id",
+                    "role",
+                    "generation",
+                    "control_revision",
+                    "action"
+                ])
+            }
+        }
+        /// Acceptance of the bound request. This does not attest to completion of any effect.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AutomationControlRecord`.
+        public struct AutomationControlRecord: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case control_automation = "control_automation"
+            }
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/kind`.
+            public var kind: Components.Schemas.AutomationControlRecord.kindPayload
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/command_id`.
+            public var command_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/device_id`.
+            public var device_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/sync_epoch`.
+            public var sync_epoch: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/repository_id`.
+            public var repository_id: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/role`.
+            public var role: Components.Schemas.AutomationRole
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/generation`.
+            public var generation: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/control_revision`.
+            public var control_revision: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/AutomationControlRecord/action`.
+            public var action: Components.Schemas.AutomationControlAction
+            /// Creates a new `AutomationControlRecord`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - command_id:
+            ///   - device_id:
+            ///   - sync_epoch:
+            ///   - project_id:
+            ///   - repository_id:
+            ///   - role:
+            ///   - generation:
+            ///   - control_revision:
+            ///   - action:
+            public init(
+                kind: Components.Schemas.AutomationControlRecord.kindPayload,
+                command_id: Swift.String,
+                device_id: Swift.String,
+                sync_epoch: Swift.String,
+                project_id: Swift.String,
+                repository_id: Swift.Int64,
+                role: Components.Schemas.AutomationRole,
+                generation: Swift.Int64,
+                control_revision: Swift.Int64,
+                action: Components.Schemas.AutomationControlAction
+            ) {
+                self.kind = kind
+                self.command_id = command_id
+                self.device_id = device_id
+                self.sync_epoch = sync_epoch
+                self.project_id = project_id
+                self.repository_id = repository_id
+                self.role = role
+                self.generation = generation
+                self.control_revision = control_revision
+                self.action = action
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case command_id
+                case device_id
+                case sync_epoch
+                case project_id
+                case repository_id
+                case role
+                case generation
+                case control_revision
+                case action
             }
         }
         /// Set or clear one layer of one workflow setting. scope general sets the value every project inherits; scope project, with project_id naming a project the daemon serves, overrides it for that project. project_id is null exactly for scope general. A null value clears the layer, so the key falls back to the general value or the default. A request for the value the layer already holds records nothing. expected_revision is the workflow policy revision the client saw, null when it saw none; any other current revision refuses the change. The new revision's set_by is device:<device_id>. Only tasks created after the change resolve it.
@@ -11746,10 +12969,12 @@ public enum Components {
             /// - Remark: Generated from `#/components/schemas/CommandRejection/case3`.
             case StaleTaskRejection(Components.Schemas.StaleTaskRejection)
             /// - Remark: Generated from `#/components/schemas/CommandRejection/case4`.
-            case WorkflowPolicyRejection(Components.Schemas.WorkflowPolicyRejection)
+            case AutomationRejection(Components.Schemas.AutomationRejection)
             /// - Remark: Generated from `#/components/schemas/CommandRejection/case5`.
-            case UnfinishedDuplicateRejection(Components.Schemas.UnfinishedDuplicateRejection)
+            case WorkflowPolicyRejection(Components.Schemas.WorkflowPolicyRejection)
             /// - Remark: Generated from `#/components/schemas/CommandRejection/case6`.
+            case UnfinishedDuplicateRejection(Components.Schemas.UnfinishedDuplicateRejection)
+            /// - Remark: Generated from `#/components/schemas/CommandRejection/case7`.
             case RoutingPolicyRejection(Components.Schemas.RoutingPolicyRejection)
             public init(from decoder: any Swift.Decoder) throws {
                 var errors: [any Swift.Error] = []
@@ -11767,6 +12992,12 @@ public enum Components {
                 }
                 do {
                     self = .StaleTaskRejection(try .init(from: decoder))
+                    return
+                } catch {
+                    errors.append(error)
+                }
+                do {
+                    self = .AutomationRejection(try .init(from: decoder))
                     return
                 } catch {
                     errors.append(error)
@@ -11802,6 +13033,8 @@ public enum Components {
                 case let .TaskLineChangeRejection(value):
                     try value.encode(to: encoder)
                 case let .StaleTaskRejection(value):
+                    try value.encode(to: encoder)
+                case let .AutomationRejection(value):
                     try value.encode(to: encoder)
                 case let .WorkflowPolicyRejection(value):
                     try value.encode(to: encoder)
@@ -12896,6 +14129,8 @@ public enum Components {
                 case change_task_line(Components.Schemas.TaskLineChangeRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/CompleteTaskRecord`.
                 case complete_task(Components.Schemas.CompleteTaskRecord)
+                /// - Remark: Generated from `#/components/schemas/CommandResult/record/AutomationControlRecord`.
+                case control_automation(Components.Schemas.AutomationControlRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/CommandRecord`.
                 case decision(Components.Schemas.CommandRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/DeleteTaskRecord`.
@@ -12932,6 +14167,8 @@ public enum Components {
                         self = .change_task_line(try .init(from: decoder))
                     case "complete_task":
                         self = .complete_task(try .init(from: decoder))
+                    case "control_automation":
+                        self = .control_automation(try .init(from: decoder))
                     case "decision":
                         self = .decision(try .init(from: decoder))
                     case "delete_task":
@@ -12967,6 +14204,8 @@ public enum Components {
                     case let .change_task_line(value):
                         try value.encode(to: encoder)
                     case let .complete_task(value):
+                        try value.encode(to: encoder)
+                    case let .control_automation(value):
                         try value.encode(to: encoder)
                     case let .decision(value):
                         try value.encode(to: encoder)
@@ -13124,7 +14363,7 @@ public enum Components {
                 case started_at
             }
         }
-        /// A feature a daemon build may serve, named in `/health`'s `features` so an app can turn off what an older daemon lacks. A name is registered here once, by the unit that adds an app-visible surface a newer app would otherwise send to a daemon that refuses it. `parked_task_move`: the `move_parked_task` command (plan §4, quota park). `work_hours`: the `GET /work-hours` read. `question_option_answers`: `question_answers` on an agent_question answer. `execution_hosts`: the `GET /execution-hosts` read. `device_test_notification`: `POST /devices/{device_id}/test-notification`. `settings`: the `GET /settings` read. `task_delete`: the `delete_task` command and the `deleting` task lifecycle.
+        /// A feature a daemon build may serve, named in `/health`'s `features` so an app can turn off what an older daemon lacks. A name is registered here once, by the unit that adds an app-visible surface a newer app would otherwise send to a daemon that refuses it. `parked_task_move`: the `move_parked_task` command (plan §4, quota park). `work_hours`: the `GET /work-hours` read. `question_option_answers`: `question_answers` on an agent_question answer. `execution_hosts`: the `GET /execution-hosts` read. `device_test_notification`: `POST /devices/{device_id}/test-notification`. `settings`: the `GET /settings` read. `task_delete`: the `delete_task` command and the `deleting` task lifecycle. `automations`: the operator read. Consult each role for controls.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/DaemonFeature`.
@@ -13136,6 +14375,7 @@ public enum Components {
             case device_test_notification = "device_test_notification"
             case settings = "settings"
             case task_delete = "task_delete"
+            case automations = "automations"
             case unknown = "unknown"
         }
         /// The pairing exchange's input: the short-lived code read off the daemon host and the human label the new device will carry.
@@ -21379,6 +22619,145 @@ public enum Operations {
             }
         }
     }
+    /// Read both automation roles for every served project
+    ///
+    /// Operator only. Refresh on reconnect, after a control, and periodically
+    /// while viewing, even at the same revision. Only bootstrap advances
+    /// the full cache. This read never dispatches work or fetches guidance.
+    ///
+    ///
+    /// - Remark: HTTP `GET /automations`.
+    /// - Remark: Generated from `#/paths//automations/get(listAutomations)`.
+    public enum listAutomations {
+        public static let id: Swift.String = "listAutomations"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/automations/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAutomations.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAutomations.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listAutomations.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            public init(headers: Operations.listAutomations.Input.Headers = .init()) {
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/automations/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/automations/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AutomationStatus)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AutomationStatus {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAutomations.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAutomations.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Recorded status and evidence, including unbound projects.
+            ///
+            /// - Remark: Generated from `#/paths//automations/get(listAutomations)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listAutomations.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listAutomations.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//automations/get(listAutomations)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List the execution hosts
     ///
     /// Lists every execution host (plan §5.7): its id, name, the account
@@ -24880,7 +26259,7 @@ public enum Operations {
     /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
-    /// set_workflow_policy carry neither envelope field
+    /// set_workflow_policy and control_automation carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
     /// the transaction that applies it, and a replay returns that receipt and
     /// its revision. A request for the line or the role orders already held

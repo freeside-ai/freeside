@@ -6,6 +6,27 @@ import Testing
 @Suite(.serialized, .enabled(if: ConvergenceEnvironment.isConfigured))
 @MainActor
 struct RealDaemonConvergenceTests {
+    @Test func automationReadAndStaleControlLeaveTheRevisionAlone() async throws {
+        let device = try await ConvergenceHarness.pairDevice(displayName: "Automation inspection")
+        let status = try await device.client.listAutomations().ok.body.json
+        #expect(status.roles.map(\.role) == [.land_hyphen_approved_hyphen_prs, .merge_hyphen_cleanup])
+        #expect(status.roles.allSatisfy { $0.available_controls.isEmpty && $0.authority == .unavailable })
+        let command = Components.Schemas.ClientCommand(
+            command_id: UUID().uuidString, device_id: device.identity.deviceID,
+            payload: .control_automation(
+                .init(
+                    kind: .control_automation, sync_epoch: status.sync_epoch, project_id: "submission-convergence",
+                    repository_id: 12, role: .merge_hyphen_cleanup, generation: 2, control_revision: 1, action: .pause))
+        )
+        let rejection = try await device.client.submitCommand(body: .json(command)).conflict.body.json
+        guard case .AutomationRejection(let conflict) = rejection else {
+            Issue.record("Expected a replacement automation view")
+            return
+        }
+        #expect(conflict.current_automations.roles == status.roles)
+        #expect(try await device.client.getSyncRevision().ok.body.json.revision == status.as_of_revision)
+    }
+
     @Test func taskSubmissionRestoresForManualRetryAndNewWorkStaysDistinct() async throws {
         let device = try await ConvergenceHarness.pairDevice(displayName: "Submission recovery")
         let cache = InMemoryCacheStore()

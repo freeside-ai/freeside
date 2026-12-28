@@ -131,7 +131,7 @@ func (in ClientCommand) operatorArmOnly() bool {
 	for _, arm := range []any{
 		in.Payload, in.StopTask, in.CompleteTask, in.DeleteTask, in.SubmitTask,
 		in.RefreshUsage, in.SetPoolLimit, in.ReassignCollector, in.ChangeTaskLine, in.SetRoutingPolicy, in.MoveParkedTask,
-		in.SetWorkflowPolicy, in.SendWriterMessage,
+		in.SetWorkflowPolicy, in.SendWriterMessage, in.ControlAutomation,
 	} {
 		if !reflect.ValueOf(arm).IsZero() {
 			set++

@@ -479,6 +479,93 @@ public struct Client: APIProtocol {
             }
         )
     }
+    /// Read both automation roles for every served project
+    ///
+    /// Operator only. Refresh on reconnect, after a control, and periodically
+    /// while viewing, even at the same revision. Only bootstrap advances
+    /// the full cache. This read never dispatches work or fetches guidance.
+    ///
+    ///
+    /// - Remark: HTTP `GET /automations`.
+    /// - Remark: Generated from `#/paths//automations/get(listAutomations)`.
+    public func listAutomations(_ input: Operations.listAutomations.Input) async throws -> Operations.listAutomations.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.listAutomations.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/automations",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.listAutomations.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.AutomationStatus.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 403:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Components.Responses.ScopeRefused.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas._Error.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .forbidden(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// List the execution hosts
     ///
     /// Lists every execution host (plan §5.7): its id, name, the account
@@ -2592,7 +2679,7 @@ public struct Client: APIProtocol {
     /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
-    /// set_workflow_policy carry neither envelope field
+    /// set_workflow_policy and control_automation carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
     /// the transaction that applies it, and a replay returns that receipt and
     /// its revision. A request for the line or the role orders already held

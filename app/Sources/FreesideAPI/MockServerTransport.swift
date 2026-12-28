@@ -80,6 +80,8 @@ public struct MockServerTransport: ClientTransport {
             return try Self.json(status: .ok, body: await server.serverRevision(after: after))
         case "getRestartReadiness":
             return try Self.json(status: .ok, body: await server.restartReadiness())
+        case "listAutomations":
+            return try Self.json(status: .ok, body: await server.listAutomations())
         case "listExecutionHosts":
             return try Self.json(status: .ok, body: await server.listExecutionHosts())
         case "getSettings":

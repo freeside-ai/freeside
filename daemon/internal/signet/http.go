@@ -78,6 +78,7 @@ func (h httpHandler) routes() []httpRoute {
 		{"GET /sync/bootstrap", h.authenticated(h.getBootstrap)},
 		{"GET /sync/revision", h.openToSubmitOnly(h.getRevision)},
 		{"GET /restart-readiness", h.authenticated(h.getRestartReadiness)},
+		{"GET /automations", h.authenticated(h.listAutomations)},
 		{"GET /execution-hosts", h.authenticated(h.listExecutionHosts)},
 		{"GET /settings", h.authenticated(h.getSettings)},
 		{"GET /work-hours", h.authenticated(h.getWorkHours)},
@@ -452,13 +453,17 @@ type submitTaskPayloadRequest struct {
 
 func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authenticatedDevice AuthorizedDevice) {
 	var request clientCommandRequest
-	if err := decodeRequest(w, r, &request); err != nil {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCommandBodyBytes))
+	if err == nil {
+		err = strictjson.Decode(raw, &request, strictjson.TolerateInvalidUTF8, strictjson.Limit(maxCommandBodyBytes))
+	}
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Message: "request body is too large"})
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
+		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "malformed command envelope"})
 		return
 	}
 	if request.DeviceID != authenticatedDevice.ID {
@@ -481,6 +486,9 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 		return
 	}
 	switch kindProbe.Kind {
+	case domain.CommandKindControlAutomation:
+		h.automationCommand(w, r, raw)
+		return
 	case domain.CommandKindStopTask:
 		h.stopTaskCommand(w, r, request)
 		return
@@ -784,7 +792,7 @@ func (h httpHandler) operatorCommand(
 			*SendWriterMessagePayload
 		}{SendWriterMessagePayload: &in.SendWriterMessage}
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
+		domain.CommandKindCompleteTask, domain.CommandKindDeleteTask, domain.CommandKindControlAutomation:
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "internal server error"})
 		return
 	}

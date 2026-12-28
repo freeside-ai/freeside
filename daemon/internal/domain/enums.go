@@ -372,6 +372,7 @@ const (
 	CommandKindChangeTaskLine    CommandKind = "change_task_line"
 	CommandKindSetRoutingPolicy  CommandKind = "set_routing_policy"
 	CommandKindMoveParkedTask    CommandKind = "move_parked_task"
+	CommandKindControlAutomation CommandKind = "control_automation"
 	CommandKindSetWorkflowPolicy CommandKind = "set_workflow_policy"
 	CommandKindSendWriterMessage CommandKind = "send_writer_message"
 )
@@ -388,6 +389,7 @@ var AllCommandKinds = []CommandKind{
 	CommandKindChangeTaskLine,
 	CommandKindSetRoutingPolicy,
 	CommandKindMoveParkedTask,
+	CommandKindControlAutomation,
 	CommandKindSetWorkflowPolicy,
 	CommandKindSendWriterMessage,
 }
@@ -2229,6 +2231,7 @@ const (
 	DaemonFeatureExecutionHosts         DaemonFeature = "execution_hosts"
 	DaemonFeatureDeviceTestNotification DaemonFeature = "device_test_notification"
 	DaemonFeatureSettings               DaemonFeature = "settings"
+	DaemonFeatureAutomations            DaemonFeature = "automations"
 	DaemonFeatureTaskDelete             DaemonFeature = "task_delete"
 )
 
@@ -2239,6 +2242,7 @@ var AllDaemonFeatures = []DaemonFeature{
 	DaemonFeatureExecutionHosts,
 	DaemonFeatureDeviceTestNotification,
 	DaemonFeatureSettings,
+	DaemonFeatureAutomations,
 	DaemonFeatureTaskDelete,
 }
 

@@ -387,6 +387,24 @@ public actor MockServer {
         }
     }
 
+    func listAutomations() -> Components.Schemas.AutomationStatus {
+        let roles: [Components.Schemas.AutomationRole] = [.land_hyphen_approved_hyphen_prs, .merge_hyphen_cleanup]
+        return .init(
+            sync_epoch: syncEpoch, as_of_revision: revision, read_at: currentTime,
+            roles: workflowProjects.flatMap { project in
+                roles.map { role in
+                    .init(
+                        project_id: project, role: role, control_revision: 0, enabled: false, paused: false,
+                        revoked: false, authority: .unavailable, available_controls: [], grants: [],
+                        guidance: .init(
+                            source_revoked: false, pending_status: .unavailable, freshness: .unavailable,
+                            source_hold: .unavailable, rollback: .unavailable),
+                        progress_freshness: .unavailable, activity: .unavailable, skips: .unavailable,
+                        attention: [], history: [])
+                }
+            })
+    }
+
     func listExecutionHosts() -> [Components.Schemas.ExecutionHost] {
         executionHosts
     }
@@ -808,7 +826,7 @@ public actor MockServer {
             return resultsByCommandID[command.command_id]
         case .stop_task, .complete_task, .delete_task, .refresh_usage, .set_pool_limit, .reassign_collector,
             .change_task_line,
-            .set_routing_policy, .move_parked_task, .set_workflow_policy, .send_writer_message:
+            .set_routing_policy, .move_parked_task, .set_workflow_policy, .send_writer_message, .control_automation:
             return nil
         case .submit_task:
             guard let recorded = resultsByCommandID[command.command_id],
@@ -1527,6 +1545,7 @@ public actor MockServer {
         switch payload {
         case .move_parked_task: .parked_task_move
         case .delete_task: .task_delete
+        case .control_automation: .automations
         case .stop_task, .complete_task, .submit_task, .decision, .refresh_usage, .set_pool_limit, .reassign_collector,
             .change_task_line, .set_routing_policy, .set_workflow_policy, .send_writer_message:
             nil
@@ -1565,6 +1584,8 @@ public actor MockServer {
             return try submitChangeTaskLineCommand(command, payload)
         case .set_routing_policy(let payload):
             return try submitSetRoutingPolicyCommand(command, payload)
+        case .control_automation:
+            throw MalformedCommandError(commandID: command.command_id, reason: "automation control refused")
         case .set_workflow_policy(let payload):
             return try submitSetWorkflowPolicyCommand(command, payload)
         case .move_parked_task(let payload):

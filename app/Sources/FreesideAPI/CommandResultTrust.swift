@@ -139,6 +139,15 @@ public enum CommandResultTrust {
                 && record.policy.drain_first_account == payload.drain_first_account
                 && record.policy.revision == (record.recorded ? expected + 1 : expected)
                 && (!record.recorded || record.policy.source == .client_routing_set)
+        case .control_automation(let payload):
+            guard case .control_automation(let record) = result.record else { return false }
+            return record.command_id.utf8.elementsEqual(command.command_id.utf8)
+                && record.device_id.utf8.elementsEqual(command.device_id.utf8)
+                && record.sync_epoch.utf8.elementsEqual(payload.sync_epoch.utf8)
+                && record.project_id.utf8.elementsEqual(payload.project_id.utf8)
+                && record.repository_id == payload.repository_id && record.role.rawValue == payload.role.rawValue
+                && record.generation == payload.generation && record.control_revision == payload.control_revision
+                && record.action.rawValue == payload.action.rawValue
         case .set_workflow_policy(let payload):
             guard case .set_workflow_policy(let record) = result.record else { return false }
             let expected = payload.expected_revision ?? 0

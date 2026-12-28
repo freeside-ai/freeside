@@ -1616,7 +1616,7 @@ enum MockContractValidation {
             }
         case .refresh_usage, .set_pool_limit, .reassign_collector, .change_task_line, .set_routing_policy,
             .move_parked_task,
-            .set_workflow_policy, .send_writer_message:
+            .set_workflow_policy, .send_writer_message, .control_automation:
             guard command.expected_entity_version == nil, command.expected_bindings == nil else {
                 throw malformed("operator command must not carry expected_entity_version or expected_bindings")
             }
@@ -1646,6 +1646,10 @@ enum MockContractValidation {
                 guard !payload.task_id.isEmpty, validAlternateAgentChoice(payload.choice) else {
                     throw malformed("empty task or invalid choice")
                 }
+            case .control_automation(let payload):
+                guard !payload.sync_epoch.isEmpty, !payload.project_id.isEmpty, payload.repository_id > 0,
+                    payload.generation > 0, payload.control_revision > 0
+                else { throw malformed("invalid automation binding") }
             case .set_workflow_policy(let payload):
                 guard (payload.expected_revision ?? 1) >= 1 else { throw malformed("non-positive expected_revision") }
                 if let reason = workflowPolicyChangeFault(payload) { throw malformed(reason) }

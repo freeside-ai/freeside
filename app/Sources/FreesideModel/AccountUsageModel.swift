@@ -17,7 +17,7 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
             else { return false }
         case .refresh_usage, .reassign_collector: break
         case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
-            .move_parked_task, .set_workflow_policy, .send_writer_message:
+            .move_parked_task, .set_workflow_policy, .send_writer_message, .control_automation:
             return false
         }
         if let receipt, !CommandResultTrust.accepts(receipt, for: command) { return false }
@@ -31,7 +31,7 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
         case .set_pool_limit(let payload): payload.pool
         case .reassign_collector(let payload): payload.pool
         case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
-            .move_parked_task, .set_workflow_policy, .send_writer_message:
+            .move_parked_task, .set_workflow_policy, .send_writer_message, .control_automation:
             nil
         }
     }

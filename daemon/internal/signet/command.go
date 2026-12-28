@@ -25,6 +25,7 @@ type ClientCommand struct {
 	ChangeTaskLine        ChangeTaskLinePayload
 	SetRoutingPolicy      SetRoutingPolicyPayload
 	MoveParkedTask        MoveParkedTaskPayload
+	ControlAutomation     domain.AutomationControlRequest
 	SetWorkflowPolicy     SetWorkflowPolicyPayload
 	SendWriterMessage     SendWriterMessagePayload
 }
@@ -306,6 +307,11 @@ func kindedReceiptRecord(receipt domain.CommandReceipt) (any, error) {
 			*domain.RoutingPolicyChangeReceipt
 			Policy RoutingPolicyWire `json:"policy"`
 		}{kind, receipt.RoutingPolicyChange, renderRoutingPolicy(receipt.RoutingPolicyChange.Policy)}, nil
+	case domain.CommandKindControlAutomation:
+		return struct {
+			Kind domain.CommandKind `json:"kind"`
+			*domain.AutomationControlReceipt
+		}{kind, receipt.AutomationControl}, nil
 	case domain.CommandKindSetWorkflowPolicy:
 		return struct {
 			Kind domain.CommandKind `json:"kind"`

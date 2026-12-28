@@ -25,7 +25,7 @@ info:
   # - Raise the floor with the level, unless the daemon deliberately keeps
   #   serving the old shape; an app below the floor refuses to sync.
   # Keep each on its own line in exactly this form; the scripts read them.
-  x-compatibility-level: 9
+  x-compatibility-level: 10
   x-compatibility-floor: 8
   description: |
     **Provisional.** This schema is provisional until exercised by real
@@ -292,6 +292,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RestartReadiness"
+        "403":
+          $ref: "#/components/responses/ScopeRefused"
+
+  /automations:
+    get:
+      operationId: listAutomations
+      tags: [settings]
+      summary: Read both automation roles for every served project
+      description: |
+        Operator only. Refresh on reconnect, after a control, and periodically
+        while viewing, even at the same revision. Only bootstrap advances
+        the full cache. This read never dispatches work or fetches guidance.
+      responses:
+        "200":
+          description: Recorded status and evidence, including unbound projects.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutomationStatus"
         "403":
           $ref: "#/components/responses/ScopeRefused"
 
@@ -971,7 +990,7 @@ paths:
         unknown_command_kind.
         The operator commands refresh_usage, reassign_collector, set_pool_limit,
         change_task_line, set_routing_policy, move_parked_task, and
-        set_workflow_policy carry neither envelope field
+        set_workflow_policy and control_automation carry neither envelope field
         and are rejected as malformed if they do. Each records a receipt in
         the transaction that applies it, and a replay returns that receipt and
         its revision. A request for the line or the role orders already held
@@ -6541,7 +6560,7 @@ components:
         from source text and binds to no entity, so it carries neither
         envelope field and is rejected as malformed if it does, as are the
         operator commands refresh_usage, reassign_collector, set_pool_limit, change_task_line,
-        set_routing_policy, move_parked_task, set_workflow_policy, and
+        set_routing_policy, move_parked_task, set_workflow_policy, control_automation, and
         send_writer_message. New command
         types are typed as the signet/saddle pair exercises the surface, via
         kind:contract changes. The daemon rejects an unknown field anywhere
@@ -6575,7 +6594,7 @@ components:
             submit_task and the
             operator commands (refresh_usage, reassign_collector, set_pool_limit,
             change_task_line, set_routing_policy, move_parked_task,
-            set_workflow_policy, send_writer_message).
+            set_workflow_policy, control_automation, send_writer_message).
             For a decision command this is the entity_version of the target
             entity the command was prepared against; a mismatch rejects the
             command with the replacement state. For Stop this is the observed
@@ -6609,6 +6628,7 @@ components:
             - $ref: "#/components/schemas/ChangeTaskLinePayload"
             - $ref: "#/components/schemas/SetRoutingPolicyPayload"
             - $ref: "#/components/schemas/MoveParkedTaskPayload"
+            - $ref: "#/components/schemas/ControlAutomationPayload"
             - $ref: "#/components/schemas/SetWorkflowPolicyPayload"
             - $ref: "#/components/schemas/SendWriterMessagePayload"
           discriminator:
@@ -6625,6 +6645,7 @@ components:
               change_task_line: "#/components/schemas/ChangeTaskLinePayload"
               set_routing_policy: "#/components/schemas/SetRoutingPolicyPayload"
               move_parked_task: "#/components/schemas/MoveParkedTaskPayload"
+              control_automation: "#/components/schemas/ControlAutomationPayload"
               set_workflow_policy: "#/components/schemas/SetWorkflowPolicyPayload"
               send_writer_message: "#/components/schemas/SendWriterMessagePayload"
       example:
@@ -6956,6 +6977,280 @@ components:
           description: >
             The message, UTF-8 of at most 8192 bytes. maxLength counts
             characters, so the daemon's byte bound is the stricter one.
+
+    AutomationRole:
+      description: Independently designated repository duty.
+      type: string
+      enum: [land-approved-prs, merge-cleanup, unknown]
+
+    AutomationAction:
+      description: Effect covered by a recorded grant or obligation.
+      type: string
+      enum: [retry_ci, update_pr_ref, report_hand_back, withdraw_approval, mark_rework, clear_rework, merge_pr, edit_tracker, remove_branch, remove_checkout, prune_local_ref, fast_forward_local_base, unknown]
+
+    AutomationEventKind:
+      description: Observed repository event that started the occurrence.
+      type: string
+      enum: [approval, withdrawal, head_change, merge, unknown]
+
+    AutomationControlAction:
+      description: Operator control offered for one exact role binding.
+      type: string
+      enum: [pause, resume, revoke, reconcile, unknown]
+
+    AutomationStatus:
+      type: object
+      description: A partial read at one server revision. Internal observations can change without moving that revision.
+      required: [sync_epoch, as_of_revision, read_at, roles]
+      properties:
+        sync_epoch: {type: string}
+        as_of_revision: {type: integer, format: int64}
+        read_at: {type: string, format: date-time}
+        roles:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationRoleStatus"}
+
+    AutomationRoleStatus:
+      type: object
+      description: One served project and role. Zero control revision means unconfigured. Holder is a digest of the designation. Grants and effective guidance are recorded facts only. Only verified authority and an offered control permit a request.
+      required: [project_id, role, control_revision, enabled, paused, revoked, authority, available_controls, grants, guidance, progress_freshness, activity, skips, attention, history]
+      properties:
+        project_id: {type: string}
+        repository_id: {type: integer, format: int64}
+        role: {$ref: "#/components/schemas/AutomationRole"}
+        holder: {type: string}
+        generation: {type: integer, format: int64}
+        control_revision: {type: integer, format: int64}
+        enabled: {type: boolean}
+        paused: {type: boolean}
+        revoked: {type: boolean}
+        authority: {type: string, enum: [unavailable, verified, superseded, unknown]}
+        available_controls:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationControlAction"}
+        grants:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationGrantStatus"}
+        guidance: {$ref: "#/components/schemas/AutomationGuidanceStatus"}
+        progress: {$ref: "#/components/schemas/AutomationProgressStatus"}
+        progress_freshness: {type: string, enum: [unavailable, partial, stale, current, unknown]}
+        activity: {type: string, enum: [unavailable, pending, uncertain, waiting, unknown]}
+        skips: {type: string, enum: [unavailable, unknown]}
+        attention:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationAttention"}
+        history:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationHistory"}
+
+    AutomationGuidanceStatus:
+      type: object
+      description: Source identity excludes origin and raw guidance. Effective identifies the last accepted matching snapshot. Pending, compatibility, source holds, and rollback need separate observations.
+      required: [source_revoked, pending_status, freshness, source_hold, rollback]
+      properties:
+        source_repository_id: {type: integer, format: int64}
+        source_id: {type: string}
+        source_revoked: {type: boolean}
+        effective: {$ref: "#/components/schemas/AutomationPin"}
+        pending: {$ref: "#/components/schemas/AutomationSkill"}
+        pending_status: {type: string, enum: [unavailable, pending, incompatible, unknown]}
+        freshness: {type: string, enum: [unavailable, current, stale, unknown]}
+        source_hold: {type: string, enum: [unavailable, held, clear, unknown]}
+        rollback: {type: string, enum: [unavailable, pending, rolled_back, unknown]}
+
+    AutomationSkill:
+      type: object
+      description: Version is present only for a numeric release. The digest identifies the exact version even when its label is withheld.
+      required: [source_id, commit, version_digest, digest]
+      properties:
+        source_id: {type: string}
+        commit: {type: string}
+        version: {type: string}
+        version_digest: {type: string}
+        digest: {type: string}
+
+    AutomationPin:
+      type: object
+      description: Immutable evidence for this generation. Revocation reflects the time of this read.
+      required: [snapshot_id, generation, revision, build, revoked]
+      properties:
+        snapshot_id: {type: string}
+        generation: {type: integer, format: int64}
+        revision: {type: integer, format: int64}
+        build: {type: string}
+        revoked: {type: boolean}
+        skill: {$ref: "#/components/schemas/AutomationSkill"}
+
+    AutomationGrantStatus:
+      type: object
+      description: Grant limits and consumption, including calls still awaiting a receipt. Revoked includes revocation of a prerequisite.
+      required: [grant_id, action, revoked, valid_from, valid_until, uses, use_limit, cost, cost_limit, in_flight, concurrency_limit, attempt_limit]
+      properties:
+        grant_id: {type: string}
+        action: {$ref: "#/components/schemas/AutomationAction"}
+        host_id: {type: string}
+        revoked: {type: boolean}
+        valid_from: {type: string, format: date-time}
+        valid_until: {type: string, format: date-time}
+        uses: {type: integer, format: int64}
+        use_limit: {type: integer, format: int64}
+        cost: {type: integer, format: int64}
+        cost_limit: {type: integer, format: int64}
+        in_flight: {type: integer, format: int64}
+        concurrency_limit: {type: integer, format: int64}
+        attempt_limit: {type: integer}
+
+    AutomationProgressStatus:
+      type: object
+      description: Recorded event cursor with gaps. Last event time does not attest to observation freshness.
+      required: [revision, cutoff, through, gaps]
+      properties:
+        revision: {type: integer, format: int64}
+        cutoff: {type: integer, format: int64}
+        through: {type: integer, format: int64}
+        gaps:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationGap"}
+        last_event_at: {type: string, format: date-time}
+
+    AutomationGap:
+      type: object
+      description: An inclusive interval of missing positions.
+      required: [first, last]
+      properties:
+        first: {type: integer, format: int64}
+        last: {type: integer, format: int64}
+
+    AutomationAttention:
+      type: object
+      description: A recorded hold remains relevant after dismissal.
+      required: [pr, action, evidence, dismissed, next_step]
+      properties:
+        pr: {type: integer}
+        action: {$ref: "#/components/schemas/AutomationAction"}
+        host_id: {type: string}
+        evidence: {type: string}
+        dismissed: {type: boolean}
+        next_step: {type: string, enum: [review_evidence, unknown]}
+
+    AutomationHistory:
+      type: object
+      description: An approval or verified merge, including merges outside Freeside. No effects or an incomplete list never proves overall success.
+      required: [occurrence_id, pr, event, event_at, head, evidence, pin, verification, advice, effects]
+      properties:
+        occurrence_id: {type: string}
+        pr: {type: integer}
+        event: {$ref: "#/components/schemas/AutomationEventKind"}
+        event_at: {type: string, format: date-time}
+        head: {type: string}
+        merge_commit: {type: string}
+        evidence: {type: string}
+        pin: {$ref: "#/components/schemas/AutomationPin"}
+        verification:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationVerification"}
+        advice:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationAdviceStatus"}
+        effects:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationEffectStatus"}
+
+    AutomationVerification:
+      type: object
+      description: Evidence at each landing transition, including hand-backs.
+      required: [sequence, head, tip, verification, review, rework]
+      properties:
+        sequence: {type: integer, format: int64}
+        head: {type: string}
+        tip: {type: string}
+        verification: {type: string}
+        review: {type: string}
+        hand_back: {type: string}
+        rework: {type: boolean}
+
+    AutomationAdviceStatus:
+      type: object
+      description: Usage and wait recorded for a judgment call.
+      required: [facts, usage]
+      properties:
+        facts: {type: string}
+        usage: {type: integer, format: int64}
+        wait_until: {type: string, format: date-time}
+
+    AutomationEffectStatus:
+      type: object
+      description: One shared or host-specific obligation and its current target. Only a positive receipt proves this individual outcome. Private paths and refs stay opaque.
+      required: [obligation, action, head, state, attempts]
+      properties:
+        obligation: {type: string}
+        action: {$ref: "#/components/schemas/AutomationAction"}
+        head: {type: string}
+        tip: {type: string}
+        new_head: {type: string}
+        tracker_number: {type: integer}
+        ci_run_id: {type: integer, format: int64}
+        ci_job_id: {type: integer, format: int64}
+        host_id: {type: string}
+        state: {type: string, enum: [pending, uncertain, waiting, exhausted, confirmed, unknown]}
+        retry_at: {type: string, format: date-time}
+        attempts:
+          type: array
+          items: {$ref: "#/components/schemas/AutomationAttemptStatus"}
+
+    AutomationAttemptStatus:
+      type: object
+      description: The head, merge target tip, and proposed ref update belong to this attempt even after a retry. An attempt without a receipt is uncertain. Confirmed absence is distinct from success.
+      required: [attempt_id, grant_id, head, started, outcome]
+      properties:
+        grant_id: {type: string}
+        attempt_id: {type: string}
+        head: {type: string}
+        tip: {type: string}
+        new_head: {type: string}
+        started: {type: string, format: date-time}
+        observed: {type: string, format: date-time}
+        outcome: {type: string, enum: [uncertain, absent, confirmed, unknown]}
+        evidence: {type: string}
+
+    AutomationRejection:
+      type: object
+      description: Stale binding. Replace only the partial automation view.
+      required: [message, current_automations]
+      properties:
+        message: {type: string}
+        current_automations: {$ref: "#/components/schemas/AutomationStatus"}
+
+    ControlAutomationPayload:
+      type: object
+      description: Request one offered control for the observed role. No enable, designation, source, or grant changes. Reconcile only revisits existing obligations.
+      additionalProperties: false
+      required: [kind, sync_epoch, project_id, repository_id, role, generation, control_revision, action]
+      properties:
+        kind: {type: string, enum: [control_automation]}
+        sync_epoch: {type: string, minLength: 1}
+        project_id: {type: string, minLength: 1}
+        repository_id: {type: integer, format: int64, minimum: 1}
+        role: {type: string, enum: [land-approved-prs, merge-cleanup]}
+        generation: {type: integer, format: int64, minimum: 1}
+        control_revision: {type: integer, format: int64, minimum: 1}
+        action: {type: string, enum: [pause, resume, revoke, reconcile]}
+
+    AutomationControlRecord:
+      type: object
+      description: Acceptance of the bound request. This does not attest to completion of any effect.
+      required: [kind, command_id, device_id, sync_epoch, project_id, repository_id, role, generation, control_revision, action]
+      properties:
+        kind: {type: string, enum: [control_automation]}
+        command_id: {type: string, minLength: 1}
+        device_id: {type: string, minLength: 1}
+        sync_epoch: {type: string, minLength: 1}
+        project_id: {type: string, minLength: 1}
+        repository_id: {type: integer, format: int64, minimum: 1}
+        role: {$ref: "#/components/schemas/AutomationRole"}
+        generation: {type: integer, format: int64, minimum: 1}
+        control_revision: {type: integer, format: int64, minimum: 1}
+        action: {$ref: "#/components/schemas/AutomationControlAction"}
 
     SetWorkflowPolicyPayload:
       type: object
@@ -7507,6 +7802,7 @@ components:
         - $ref: "#/components/schemas/StaleVersionRejection"
         - $ref: "#/components/schemas/TaskLineChangeRejection"
         - $ref: "#/components/schemas/StaleTaskRejection"
+        - $ref: "#/components/schemas/AutomationRejection"
         - $ref: "#/components/schemas/WorkflowPolicyRejection"
         - $ref: "#/components/schemas/UnfinishedDuplicateRejection"
         - $ref: "#/components/schemas/RoutingPolicyRejection"
@@ -8166,6 +8462,7 @@ components:
             - $ref: "#/components/schemas/TaskLineChangeRecord"
             - $ref: "#/components/schemas/RoutingPolicyChangeRecord"
             - $ref: "#/components/schemas/ParkedTaskMoveRecord"
+            - $ref: "#/components/schemas/AutomationControlRecord"
             - $ref: "#/components/schemas/WorkflowPolicyChangeRecord"
             - $ref: "#/components/schemas/OperatorMessageRecord"
           discriminator:
@@ -8182,6 +8479,7 @@ components:
               change_task_line: "#/components/schemas/TaskLineChangeRecord"
               set_routing_policy: "#/components/schemas/RoutingPolicyChangeRecord"
               move_parked_task: "#/components/schemas/ParkedTaskMoveRecord"
+              control_automation: "#/components/schemas/AutomationControlRecord"
               set_workflow_policy: "#/components/schemas/WorkflowPolicyChangeRecord"
               send_writer_message: "#/components/schemas/OperatorMessageRecord"
         revision:
@@ -8298,7 +8596,7 @@ components:
 
     DaemonFeature:
       type: string
-      enum: [parked_task_move, work_hours, question_option_answers, execution_hosts, device_test_notification, settings, task_delete, unknown]
+      enum: [parked_task_move, work_hours, question_option_answers, execution_hosts, device_test_notification, settings, task_delete, automations, unknown]
       description: >
         A feature a daemon build may serve, named in `/health`'s `features`
         so an app can turn off what an older daemon lacks. A name is
@@ -8311,6 +8609,7 @@ components:
         `device_test_notification`: `POST /devices/{device_id}/test-notification`.
         `settings`: the `GET /settings` read. `task_delete`: the
         `delete_task` command and the `deleting` task lifecycle.
+        `automations`: the operator read. Consult each role for controls.
 
     PairingRequest:
       type: object
