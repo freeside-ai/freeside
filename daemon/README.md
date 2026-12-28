@@ -10143,6 +10143,36 @@ completed or already-complete outcome with evidence of absence or the exact
 base target can settle the action. A lost reply, refusal, partial result,
 or preserved checkout proves neither success nor permission to retry.
 
+Only disposable tests connect `internal/checkoutmaintenance.Executor` to
+the gate. Its protected host must resolve the full current registration,
+pin the canonical root, primary clone, common directory, linked checkout,
+and administrative directory, and supply the actual account. The clone
+and checkout are distinct children of the root. The account must own the
+files. The host must exclude mounts, writers (including open handles),
+launches, and renames across the clone and checkout until release. Each
+lease check must confirm that exclusion, uninterrupted path and ref
+identity since registration, current registration, and keep policy. If the
+host cannot prove these facts it must deny the lease. A file lock alone
+cannot provide this guarantee.
+
+This executor supports ordinary SHA-1 repositories with loose objects and
+direct loose branches. It refuses packed stores, redirects, alternate
+object sources, incomplete registrations, locks, and unsupported layouts.
+Git reads a private copy. Each operation has a 30-second deadline, with
+16,384 objects and 128 MiB each of compressed and expanded local data.
+An incremental v2 bundle may advertise one branch at the approved target.
+Only its reachable objects can enter the clone, after strict validation
+against the declared prerequisites. The advertised name has no authority.
+
+Removal requires matching HEAD, branch, index, and raw tracked contents.
+Preserve entries with extended attributes, including macOS resource forks.
+Every extra entry, even an ignored file, needs individual authorization
+from the protected project's disposable-output policy. Removing a linked
+tree leaves the branch intact. Pruning or advancing a branch requires a
+separate request and checks every registered HEAD. An interruption can
+leave objects without a ref update or an administrative entry without a
+tree. An error leaves the attempt unresolved.
+
 The fleet repository installs this layout on each host; Freeside installs
 nothing there:
 

@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	mt "github.com/freeside-ai/freeside/daemon/internal/checkoutmaintenance/maintenancetest"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
@@ -112,6 +114,97 @@ func maintenanceCase(t *testing.T, id domain.ExecutionHostID) *maintenanceFixtur
 	proof := MaintenanceProof{Control: domain.AutomationControl{Designation: holder, Consent: holder, Revision: 1, Enabled: true}, Snapshot: pin, Grant: g, Occurrence: o, Intent: i, Live: live, VerifiedBundle: []byte(data)}
 	q := domain.MaintenanceRequest{Scope: s, Apply: &domain.MaintenanceApply{Effect: e, Intent: i, Attempt: digest(i), Generation: holder.Generation}}
 	return &maintenanceFixture{q: q, proof: proof, discovery: domain.MaintenanceDiscovery{Complete: true, Registrations: []domain.MaintenanceRegistration{reg}}, admitted: digest(i)}
+}
+
+func (f *maintenanceFixture) bindCheckout(t *testing.T, tree *mt.Fixture, missing bool, number int) {
+	t.Helper()
+	digest := func(v any) domain.Digest {
+		d, err := domain.AutomationDigest(v)
+		mt.Must(t, err)
+		return d
+	}
+	a := f.q.Apply
+	m := a.Effect.Maintenance
+	fact := f.proof.Occurrence.Event.Merge
+	fact.HeadSHA, fact.MergeCommitSHA = tree.Head, tree.Target
+	a.Effect.Head, m.MergeCommit = tree.Head, tree.Target
+	m.Base.Old, m.Base.Target = tree.Old, tree.Target
+	if f.q.Scope.Host == domain.DaemonHostID {
+		m.Base.Bundle, f.proof.VerifiedBundle = nil, nil
+	} else {
+		m.Base.Bundle = mt.Bundle(tree.Old, tree.Bundle)
+		f.proof.VerifiedBundle = tree.Bundle
+		if missing {
+			m.Base.Bundle.Prerequisites = append(m.Base.Bundle.Prerequisites, strings.Repeat("1", 40))
+			slices.Sort(m.Base.Bundle.Prerequisites)
+		}
+	}
+	a.Effect.Occurrence = digest(f.proof.Occurrence)
+	key, err := a.Effect.Key()
+	mt.Must(t, err)
+	a.Intent.Obligation, a.Intent.Payload, a.Intent.Number = key, digest(a.Effect), number
+	a.Attempt = digest(a.Intent)
+	f.proof.Live.AuthorizedEffect, f.proof.Intent, f.admitted = a.Intent.Payload, a.Intent, a.Attempt
+	mt.Must(t, f.q.Validate())
+}
+
+func TestMaintenanceGateUsesRegisteredGitCheckout(t *testing.T) {
+	t.Parallel()
+	for _, id := range []domain.ExecutionHostID{domain.DaemonHostID, "mac"} {
+		f := maintenanceCase(t, id)
+		tree := mt.New(t, f.discovery.Registrations[0], id == domain.DaemonHostID)
+		idle := tree.Git(t, "repo", "rev-parse", "idle")
+		runFor := func(f *maintenanceFixture) func(context.Context, domain.MaintenanceRequest, MaintenanceAuthority) (domain.MaintenanceResult, error) {
+			g := f.gate()
+			g.Operations = tree.Executor()
+			if id == domain.DaemonHostID {
+				return g.Local
+			}
+			s := serveWithGate(t, "build", maintenanceAccount(f.q), g, &fakeServed{digest: digestOf("config")})
+			return newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{}).Maintenance
+		}
+		run := runFor(f)
+		probe := domain.MaintenanceRequest{Scope: f.q.Scope, Inspect: &domain.MaintenanceProbe{Registration: tree.Registration, HeadRef: "refs/heads/gone", BaseRef: "refs/heads/main", Target: tree.Target}}
+		before, err := os.ReadFile(tree.Root + "/repo/.git/worktrees/tree/index")
+		mt.Must(t, err)
+		result, err := run(t.Context(), probe, nil)
+		mt.Must(t, err)
+		after, err := os.ReadFile(tree.Root + "/repo/.git/worktrees/tree/index")
+		mt.Must(t, err)
+		i := result.Inspection
+		if !i.Head.Absent || i.Base.OID != tree.Old || i.TargetPresent != (id == domain.DaemonHostID) || f.used.Load() || !slices.Equal(before, after) {
+			t.Fatal(id, i)
+		}
+		if id != domain.DaemonHostID {
+			f.bindCheckout(t, tree, true, 1)
+			if _, err = run(t.Context(), f.q, f); err == nil || f.used.Load() {
+				t.Fatal("missing prerequisite consumed attempt")
+			}
+		}
+		f.bindCheckout(t, tree, false, 1)
+		tree.Check = func() error {
+			if f.used.Load() {
+				return domain.ErrAutomationDenied
+			}
+			return nil
+		}
+		if _, err = run(t.Context(), f.q, f); err == nil || !f.used.Load() || tree.Git(t, "repo", "rev-parse", "main") != tree.Old {
+			t.Fatal("lost authority", id, err)
+		}
+		tree.Check = nil
+		for n, status := range []domain.MaintenanceStatus{domain.MaintenanceCompleted, domain.MaintenanceAlreadyComplete} {
+			f = maintenanceCase(t, id)
+			f.bindCheckout(t, tree, false, n+2)
+			run = runFor(f)
+			result, err = run(t.Context(), f.q, f)
+			if err != nil || result.Outcome.Status != status || !result.Outcome.Settles(f.q.Apply.Effect, f.admitted) || tree.Git(t, "repo", "rev-parse", "main") != tree.Target || tree.Git(t, "repo", "rev-parse", "idle") != idle {
+				t.Fatal(id, result, err)
+			}
+			if _, err = run(t.Context(), f.q, f); err == nil {
+				t.Fatal("duplicate admitted")
+			}
+		}
+	}
 }
 
 func (f *maintenanceFixture) client(t *testing.T) *Client {
