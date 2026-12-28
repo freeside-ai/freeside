@@ -29,6 +29,12 @@ lists only the names resolved against it. Entries are relative to
   `internal/daemoncompose/startup.go` observe approvals and merges through
   the read-only GitHub reader in `internal/publish/` and commit coverage
   under the current project and role.
+- **Work-unit merge credit.** `internal/domain/work_unit_landing_proof.go`,
+  `internal/store/work_unit_landing_proof.go`, `internal/store/work_unit.go`,
+  `internal/daemoncompose/active_resource.go`, and
+  `internal/daemoncompose/completion_reconcile.go` check the approved
+  publication, integrated changes, merge, and completion evidence before
+  credit, recovery, or teardown.
 - **Runner containment, egress, and credential volumes:**
   `internal/daemonshell/tailscale_cli.go` (chooses the only Tailscale CLI
   the daemon starts, and refuses one a cordoned run on its host could

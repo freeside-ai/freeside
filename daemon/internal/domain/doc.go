@@ -121,6 +121,7 @@
 //   - prospective_merge_identity.go the merge a base-advance re-entry
 //     evaluates
 //   - work_unit_rebase_proof.go the verdict on a head someone else pushed
+//   - work_unit_landing_proof.go reviewed integration steps and merge evidence
 //   - capability.go runner capabilities and their persisted snapshot (§5.7)
 //   - capability_manifest.go content-addressed execution environments an
 //     operator may select (§5.7)

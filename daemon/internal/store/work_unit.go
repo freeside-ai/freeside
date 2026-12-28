@@ -341,6 +341,20 @@ func (tx *InternalTx) RecordWorkUnitCompletion(ctx context.Context, c domain.Wor
 	if err != nil {
 		return fmt.Errorf("put work unit completion: %w", err)
 	}
+	supported, err := tx.completionSupported(ctx, c)
+	if err != nil {
+		return err
+	}
+	if !supported {
+		stored, err := tx.existingBody(ctx, selectWorkUnitCompletionBodySQL, c.UnitID)
+		if err != nil {
+			return err
+		}
+		if stored != nil && string(stored) != body {
+			return ErrImmutableConflict
+		}
+		return ErrCompletionUnsupported
+	}
 	if err := tx.putImmutable(ctx, insertWorkUnitCompletionSQL,
 		[]any{c.UnitID, body, formatTime(c.RecordedAt)},
 		selectWorkUnitCompletionBodySQL, []any{c.UnitID}, body); err != nil {
@@ -471,11 +485,18 @@ func (tx *ReadTx) completionSupported(ctx context.Context, c domain.WorkUnitComp
 		}
 	}
 	for _, pull := range pulls {
-		if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, binding, pull, nil); ok && derived.Equal(c) {
+		if !pull.Merged || pull.MergeCommitSHA != c.MergeCommitSHA {
+			continue
+		}
+		effective, _, err := tx.bindingForPull(ctx, binding, pull)
+		if err != nil {
+			return false, err
+		}
+		if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, effective, pull, nil); ok && derived.Equal(c) {
 			return true, nil
 		}
 		for i := range issues {
-			if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, binding, pull, &issues[i]); ok && derived.Equal(c) {
+			if derived, ok := domain.EvaluateWorkUnitCompletion(declaration, effective, pull, &issues[i]); ok && derived.Equal(c) {
 				return true, nil
 			}
 		}

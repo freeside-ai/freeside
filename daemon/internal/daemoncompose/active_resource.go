@@ -148,6 +148,7 @@ type completionRecoveryState struct {
 	declaration *domain.WorkUnitDeclaration
 	binding     *domain.WorkUnitPRBinding
 	completed   bool
+	pending     bool
 	foreclosure *completionForeclosure
 }
 
@@ -229,11 +230,21 @@ func loadCompletionRecoveryState(
 	for i := len(pulls) - 1; i >= 0; i-- {
 		pull := pulls[i]
 		if pull.Merged && (pull.HeadSHA != binding.HeadSHA || pull.BaseRef != binding.BaseRef) {
+			effective, waiting, err := tx.WorkUnitBindingForPull(ctx, declaration.ID, pull)
+			if err != nil {
+				return state, err
+			}
+			if waiting || (effective.HeadSHA == pull.HeadSHA && effective.BaseRef == pull.BaseRef) {
+				state.pending = waiting
+				state.binding = &effective
+				break
+			}
 			pending, err := rebaseProofPending(ctx, tx, successor, declaration.ID, pull)
 			if err != nil {
 				return state, err
 			}
 			if pending {
+				state.pending = true
 				break
 			}
 			state.foreclosure = &completionForeclosure{
@@ -1137,7 +1148,7 @@ func (r ActiveResourceReconciler) endClosedPull(
 	if err != nil || state.binding == nil || state.completed {
 		return false, err
 	}
-	if pull.Merged && (observation.unitBinding == nil || *state.binding != *observation.unitBinding) {
+	if pull.Merged && (state.pending || observation.unitBinding == nil || *state.binding != *observation.unitBinding) {
 		return false, nil
 	}
 	if pull.Merged && state.foreclosure == nil && (pull.HeadSHA != state.binding.HeadSHA || pull.BaseRef != state.binding.BaseRef) {
@@ -1211,7 +1222,31 @@ func (r *ActiveResourceReconciler) convergeCompletionForeclosure(
 	if err != nil {
 		return err
 	}
-	return signet.NewService(r.Store).PutItem(ctx, item)
+	if err := signet.ValidateItemIntake(item); err != nil {
+		return err
+	}
+	err = r.Store.Write(ctx, func(tx *store.WriteTx) error {
+		binding, err := tx.GetReadyItemPRBinding(ctx, ready.ID)
+		if ready.Type == domain.AttentionPublishBlocked {
+			held, heldErr := tx.GetHeldItemPRBinding(ctx, ready.ID)
+			binding, err = domain.ReadyItemPRBinding(held), heldErr
+		}
+		if err != nil {
+			return err
+		}
+		state, err := loadCompletionRecoveryState(ctx, &tx.ReadTx, binding)
+		if err != nil {
+			return err
+		}
+		if state.foreclosure == nil || *state.foreclosure != foreclosure {
+			return errNoPullTeardown
+		}
+		return tx.PutAttentionItem(ctx, item)
+	})
+	if errors.Is(err, errNoPullTeardown) {
+		return nil
+	}
+	return err
 }
 
 func activeResourceObservationHealthPrefix(itemID domain.ItemID) string {
@@ -1361,6 +1396,10 @@ func (r *ActiveResourceReconciler) evictConcludedResource(
 			return err
 		}
 		if state.declaration == nil {
+			return nil
+		}
+		if state.pending {
+			found = false
 			return nil
 		}
 		boundIssue = state.declaration.BoundIssue
@@ -1656,6 +1695,21 @@ func (r ActiveResourceReconciler) observeReadyResource(
 				reviewObs, binding, conversationHead, botUserID)
 		}
 	}
+	if unitBinding != nil && pullFact.Merged && !completed {
+		if err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
+			current, pending, err := tx.WorkUnitBindingForPull(ctx, unitBinding.UnitID, pullFact)
+			if err == nil {
+				unitBinding, observation.unitBinding = &current, &current
+				if pending || (current.HeadSHA == pullFact.HeadSHA && current.BaseRef == pullFact.BaseRef) {
+					observation.invalidation = nil
+					observation.exactClosed = !pending
+				}
+			}
+			return err
+		}); err != nil {
+			return activeResourceObservation{}, err
+		}
+	}
 	unitExact := unitBinding != nil && pullFact.RepositoryID == unitBinding.RepositoryID &&
 		pullFact.PRNumber == unitBinding.PRNumber && pullFact.BaseRef == unitBinding.BaseRef &&
 		pullFact.HeadSHA == unitBinding.HeadSHA
@@ -1677,6 +1731,9 @@ func (r ActiveResourceReconciler) observeReadyResource(
 			observation.invalidation = readinessIdentityInvalidationFor(
 				binding, recheck.BaseRepoID, recheck.Number, observedAt,
 			)
+		case !exact && (!recheck.Merged || recheck.State != observed.State || recheck.MergeCommitSHA != pullFact.MergeCommitSHA ||
+			recheck.BaseRef != pullFact.BaseRef || recheck.HeadSHA != pullFact.HeadSHA):
+			return activeResourceObservation{}, errors.New("merge changed during bound issue observation")
 		case issueErr != nil:
 			observation.issueErr = fmt.Errorf("observe issue %s#%d: %w", binding.Repo, *declaration.BoundIssue, issueErr)
 		case issueObserved.Number != *declaration.BoundIssue:
@@ -1798,13 +1855,16 @@ func (r ActiveResourceReconciler) writeObservation(ctx context.Context, observat
 			if err != nil {
 				return err
 			}
-			unitBinding, err := tx.EffectiveWorkUnitPRBinding(ctx, observation.completion.UnitID)
+			persistedPull, err := tx.LatestPullMergeFact(ctx, binding.RepositoryID, binding.PRNumber)
 			if err != nil {
 				return err
 			}
-			persistedPull, err := tx.LatestPullMergeFact(ctx, unitBinding.RepositoryID, unitBinding.PRNumber)
+			unitBinding, _, err := tx.WorkUnitBindingForPull(ctx, observation.completion.UnitID, persistedPull)
 			if err != nil {
 				return err
+			}
+			if unitBinding != *observation.unitBinding {
+				return errNoPullTeardown
 			}
 			var persistedIssue *domain.IssueStateFact
 			if declaration.CompletionCriterion == domain.CompletionBoundIssueClosedByMergedPR {

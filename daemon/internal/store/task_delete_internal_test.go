@@ -356,6 +356,31 @@ func TestDeletedTaskFencesEveryAdvance(t *testing.T) {
 	}
 }
 
+func (f deleteFixture) recordMerge(t *testing.T, tx *WriteTx, at time.Time) error {
+	t.Helper()
+	ctx := t.Context()
+	unit := f.occurrence.Admission.Subject.WorkUnitID
+	b := domain.WorkUnitPRBinding{
+		UnitID: unit, Repo: intakeIntRepo, RepositoryID: intakeIntRepoID, PRNumber: 9,
+		BaseRef: "main", HeadSHA: "cafebabe", RecordedAt: f.now,
+	}
+	if err := tx.RecordWorkUnitPRBinding(ctx, b); err != nil {
+		return err
+	}
+	pull := domain.PullMergeFact{
+		Repo: b.Repo, RepositoryID: b.RepositoryID, PRNumber: b.PRNumber, State: domain.PullRequestClosed,
+		Merged: true, MergeCommitSHA: "0123456789012345678901234567890123456789",
+		BaseRef: b.BaseRef, HeadSHA: b.HeadSHA, ObservedAt: at,
+	}
+	if _, err := tx.AppendPullMergeFact(ctx, pull); err != nil {
+		return err
+	}
+	return tx.RecordWorkUnitCompletion(ctx, domain.WorkUnitCompletion{
+		UnitID: unit, Criterion: domain.CompletionBoundPRMerged, PRNumber: b.PRNumber,
+		MergeCommitSHA: pull.MergeCommitSHA, RecordedAt: at,
+	})
+}
+
 func TestDeletedTaskStillRecordsALateMerge(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -364,10 +389,7 @@ func TestDeletedTaskStillRecordsALateMerge(t *testing.T) {
 	f.acknowledge(t, *receipt.CancellationRequestID, domain.TaskCancellationConfirmed)
 	unitID := f.occurrence.Admission.Subject.WorkUnitID
 	if err := f.st.Write(ctx, func(tx *WriteTx) error {
-		if err := tx.RecordWorkUnitCompletion(ctx, domain.WorkUnitCompletion{
-			UnitID: unitID, Criterion: domain.CompletionBoundPRMerged, PRNumber: 9,
-			MergeCommitSHA: "0123456789012345678901234567890123456789", RecordedAt: f.now.Add(time.Hour),
-		}); err != nil {
+		if err := f.recordMerge(t, tx, f.now.Add(time.Hour)); err != nil {
 			return err
 		}
 		return tx.RecordTaskCompletion(ctx, f.runID(), unitID, f.now.Add(time.Hour))
@@ -425,10 +447,7 @@ func TestDeleteTaskWaitsForTheStopThatEndsItsWork(t *testing.T) {
 	}
 	if err := f.st.Write(ctx, func(tx *WriteTx) error {
 		unitID := f.occurrence.Admission.Subject.WorkUnitID
-		if err := tx.RecordWorkUnitCompletion(ctx, domain.WorkUnitCompletion{
-			UnitID: unitID, Criterion: domain.CompletionBoundPRMerged, PRNumber: 9,
-			MergeCommitSHA: "0123456789012345678901234567890123456789", RecordedAt: f.now,
-		}); err != nil {
+		if err := f.recordMerge(t, tx, f.now); err != nil {
 			return err
 		}
 		return tx.RecordTaskCompletion(ctx, f.runID(), unitID, f.now)

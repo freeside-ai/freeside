@@ -933,6 +933,59 @@ Only proven absence permits a retry after backoff, under the same limits
 and fresh proof. An exhausted obligation stays visible. Dismissing a notice
 leaves its hold intact.
 
+### Completion After Delegated Landing
+
+Migration 0183 adds evidence only. No live producer is enabled.
+`EffectiveWorkUnitPRBinding` still returns the published or proven clean
+rebase head. Use `WorkUnitBindingForPull` for one observed merge. A true
+second result means an exact attempt still lacks its receipt. The returned
+head changes only when the whole proof succeeds. It grants no write authority.
+
+Trusted producers supply these inputs outside the candidate workspace.
+
+1. Bind the approval event, published ready record, and original proposed
+   tree changes with `LandingApprovalDigest`. Keep the complete comparison
+   in `Proposed` even if an integration later drops a path. Apply the same
+   exclusions to both. Include the complete trusted project inventory
+   in `LandingExclusions`, including [the repository-specific exclusions in
+   ADR 0005](../docs/decisions/0005-repository-landing-and-cleanup.md#keep-guidance-policy-and-release-independent).
+   The helper adds all importer categories, including advisory paths.
+   Pin the sorted list's automation digest in the grant's `Bounds.Trust`,
+   the resolved run policy in `Bounds.Policy`, and the active trust profile
+   in `Bounds.Profile`. Refuse an incomplete inventory.
+2. For each authorized update, record the full Git tree comparison from
+   the target tip to the result with `RecordLandingStep`. Include the head
+   tree, old and new modes and object IDs in path order, both paths for a
+   rename, and a zero entry for a missing side. Only regular files qualify.
+   Resolve the trusted verification recipe from that repository's target
+   branch at the exact tip. Pin its digest in `TipRecipe` even when earlier
+   tips used the same recipe. Bind the step to its exact attempt. Use
+   its digest for `TreeChanges`.
+   Record each observed push and use the event digest as the update
+   receipt's evidence.
+3. Run clean verification and a fresh independent review on that head and
+   tip. Use the transition's `CheckPolicy` for both requirement resolutions
+   and `LandingReviewRecipe` for the independent review. Only the trusted
+   review producer may authorize that recipe after review succeeds.
+   Put the two stored check proof digests on the transition and append it.
+4. In the transaction that starts the merge attempt, call
+   `RecordWorkUnitLandingProof` with its ID, approval occurrence, ordered
+   transition digests, and exclusions. Recovery can now recognize the
+   pending call even if the pull closes before the response arrives.
+5. Independently fetch the merged pull and its commit. Record the ordered
+   parents, tree, and landing observation coverage through the merge with
+   `RecordLandingMerge`. Use the returned digest as the merge receipt's
+   evidence. A repeat read returns the first observation's digest. Record
+   the observation before settling the receipt or in the same transaction.
+   For an independent merge with no landing merge call, link the proof
+   directly to that merge digest and omit the attempt.
+
+Recovery checks the current authority, publication, and evidence again
+before recording credit or ending work. A proven absence, unrelated merge,
+or void approval cannot defer teardown. The original completion criterion
+still applies. A bound issue may close later on the same commit. Completion
+does not free a cancellation's WIP slot before teardown is confirmed.
+
 ## Adding a Migration
 
 Name the file `NNNN_description.sql` in `migrations/` and take the next

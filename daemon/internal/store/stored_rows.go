@@ -132,6 +132,15 @@ var storedRowKinds = []storedRowKind{
 	{"automation progress", []string{"automation_progress"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationProgress], `SELECT id,body FROM automation_progress`))
 	})},
+	{"landing steps", []string{"landing_steps"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingStep], `SELECT id,body FROM landing_steps`))
+	})},
+	{"landing merges", []string{"landing_merges"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingMerge], `SELECT id,body FROM landing_merges`))
+	})},
+	{"work unit landing proofs", []string{"work_unit_landing_proofs"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.WorkUnitLandingProof], `SELECT id,body FROM work_unit_landing_proofs`))
+	})},
 	{"automation transitions", []string{"automation_transitions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingTransition], `SELECT id,body FROM automation_transitions`))
 	})},
