@@ -351,6 +351,91 @@ assert_rc 1
 assert_contains 'prompt_prose_tests: daemon/internal/prompt/three_test.go'
 assert_not_contains 'two_test.go'
 
+begin_case "guard 4 ignores calls outside matching test bodies"
+run_check --init
+assert_rc 0
+cat >"$ROOT/daemon/internal/prompt/mixed_test.go" <<'GO'
+package prompt
+
+import "strings"
+
+func TestOnePromptCheck() {
+	_ = strings.Contains("a", "a")
+	// _ = strings.Contains("b", "b")
+	_ = "strings.Contains("
+}
+
+func TestUnrelated() {
+	_ = strings.Contains("a", "a")
+	_ = strings.Contains("b", "b")
+	_ = strings.Contains("c", "c")
+}
+
+func helper() {
+	_ = strings.Contains("a", "a")
+}
+GO
+cat >>"$ROOT/daemon/internal/prompt/existing_test.go" <<'GO'
+
+func TestUnrelated() {
+	_ = strings.Contains("a", "a")
+}
+GO
+run_check
+assert_rc 0
+assert_not_contains 'notice:'
+
+begin_case "guard 4 fails when a baselined prompt test grows"
+run_check --init
+assert_rc 0
+cat >>"$ROOT/daemon/internal/prompt/existing_test.go" <<'GO'
+
+func TestAddedInstruction() {
+	func() {
+		_ = strings.Contains("d", "d")
+	}()
+}
+GO
+run_check
+assert_rc 1
+assert_contains 'existing_test.go: 4 strings.Contains( call(s) exceeds baseline 3'
+
+begin_case "guard 4 counts Unicode test names but ignores methods"
+run_check --init
+assert_rc 0
+cat >>"$ROOT/daemon/internal/prompt/existing_test.go" <<'GO'
+
+type suite struct{}
+
+func (suite) TestMethodPrompt() {
+	_ = strings.Contains("a", "a")
+}
+GO
+run_check
+assert_rc 0
+assert_not_contains 'notice:'
+cat >>"$ROOT/daemon/internal/prompt/existing_test.go" <<'GO'
+
+func TestÉPrompt() {
+	_ = strings.Contains("b", "b")
+}
+GO
+run_check
+assert_rc 1
+assert_contains 'existing_test.go: 4 strings.Contains( call(s) exceeds baseline 3'
+
+begin_case "a Go test file that does not parse exits 2"
+run_check --init
+assert_rc 0
+cat >"$ROOT/daemon/internal/prompt/broken_test.go" <<'GO'
+package prompt
+
+func TestBrokenPrompt( {
+GO
+run_check
+assert_rc 2
+assert_contains 'broken_test.go:3'
+
 begin_case "guard 5 fails when screenshot digest total increases"
 run_check --init
 assert_rc 0

@@ -11,7 +11,7 @@ import sys
 
 SKIP_DIRS = frozenset({".git", ".build", "node_modules"})
 RAW_MUTATION_RE = re.compile(r"\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b")
-PROMPT_TEST_RE = re.compile(r"^func Test\w*(Prompt|Instruction)\w*\(", re.M)
+PROMPT_PROSE_THRESHOLD = 3
 STORE_DIR = "daemon/internal/store"
 DIGEST_DIR = "app/Tests/FreesideCoreTests/Resources"
 DIGEST_GLOB = "ScreenshotDigests*.json"
@@ -82,7 +82,7 @@ def scan_tree(root):
     claims_clauses = []
     raw_mutation_candidates = []
     row_inconsistent_candidates = {}
-    prompt_prose = {}
+    go_tests = []
     screenshot_digests = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
@@ -97,16 +97,12 @@ def scan_tree(root):
             ):
                 claims_clauses.append(rel)
 
-            is_store_test = rel_dir == STORE_DIR and name.endswith("_test.go")
-            is_go_test = name.endswith("_test.go")
-            if is_store_test or is_go_test:
-                text = full_path.read_text(encoding="utf-8", errors="replace")
-                if is_store_test and RAW_MUTATION_RE.search(text):
-                    raw_mutation_candidates.append(rel)
-                if is_go_test and PROMPT_TEST_RE.search(text):
-                    contains_count = text.count("strings.Contains(")
-                    if contains_count >= 3:
-                        prompt_prose[rel] = contains_count
+            if name.endswith("_test.go"):
+                go_tests.append(rel)
+                if rel_dir == STORE_DIR:
+                    text = full_path.read_text(encoding="utf-8", errors="replace")
+                    if RAW_MUTATION_RE.search(text):
+                        raw_mutation_candidates.append(rel)
             elif rel_dir == STORE_DIR and name.endswith(".go"):
                 text = full_path.read_text(encoding="utf-8", errors="replace")
                 inconsistent_count = text.count("errRowInconsistent")
@@ -122,9 +118,29 @@ def scan_tree(root):
         sorted(claims_clauses),
         sorted(raw_mutation_candidates),
         dict(sorted(row_inconsistent_candidates.items())),
-        dict(sorted(prompt_prose.items())),
+        go_tests,
         screenshot_digests,
     )
+
+
+def count_prompt_prose(root, script_dir, go_tests):
+    if not go_tests:
+        return {}
+    proc = subprocess.run(
+        ["go", "run", "count-prompt-prose.go", str(root.resolve())],
+        cwd=script_dir,
+        input=json.dumps(go_tests),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"count-prompt-prose.go failed: {proc.stderr.strip()}")
+    return {
+        path: count
+        for path, count in sorted(json.loads(proc.stdout).items())
+        if count >= PROMPT_PROSE_THRESHOLD
+    }
 
 
 def measure_state(root, script_dir, declared_subjects):
@@ -132,7 +148,7 @@ def measure_state(root, script_dir, declared_subjects):
         claims_clauses,
         raw_mutation_candidates,
         row_inconsistent_candidates,
-        prompt_prose,
+        go_tests,
         screenshot_digests,
     ) = scan_tree(root)
 
@@ -160,7 +176,7 @@ def measure_state(root, script_dir, declared_subjects):
 
     return {
         "claims_clauses_files": claims_clauses,
-        "prompt_prose_tests": prompt_prose,
+        "prompt_prose_tests": count_prompt_prose(root, script_dir, go_tests),
         "screenshot_digests": screenshot_digests,
         "store_raw_mutation_tests": store_raw_mutation_tests,
         "store_row_inconsistent": store_row_inconsistent,
