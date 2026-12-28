@@ -963,8 +963,9 @@ daemon, delete its state root `~/Library/Application Support/Freeside Dev/`,
 and reinstall with `app/scripts/install-mac-app.sh dev --daemon-path
 <freesided>`. An `ephemeral` root is disposable already; start a new one.
 
-A migration also adds a fixture set to the stored-state corpus (Stored-State
-Corpus).
+Run the existing stored-state corpus against the migration. An add-only
+migration needs no new fixture. Keep the focused tests for data rewrites
+(Testing conventions). See Stored-State Corpus for gaps in resume coverage.
 
 ## Squashing Migrations
 
@@ -1069,32 +1070,49 @@ fixture it can't migrate, start, read, or resume, on a durable stop, and when
 it finds no fixture; `TestStoredCorpusResumes` also fails on a case it doesn't
 know.
 
-**The ratchet.** A pull request that adds or squashes migrations, or changes
-a stored JSON body or its version, adds a fixture set written by the build
-before it:
-the `origin/main` commit the branch started from. Every fixture stays in the
-corpus; only the owner prunes one. A newer database opened by an older build
-is out of scope, because the daemon refuses it. After a rebase, replace the
-branch's set with one written from the new merge base, so its name stays a
-`main` commit. Sets written before the migration squash carry their full
-history from version 1, which the store accepts; a set below the baseline
-can't resume (Squashing Migrations).
+**When to add a fixture.** Reuse the existing cases across migrations,
+squashes, and changes to stored bodies or their versions.
+Use a focused migration or decoder test for a particular row. Add a fixture
+only when a real earlier build left state that exposes a gap in startup,
+history, or resume coverage. Name the failure in the PR and commit only
+the cases that exercise it. For example, a change to quota recovery may
+need just an old parked run.
+
+**Keep the original evidence.** Use a clean commit that wrote the affected
+format. A rebase does not change which build wrote a fixture. Keep the
+manifest and case together. Only the owner prunes fixtures. Check for
+direct test references and preserve distinct historical formats, supported
+migration histories, and in-flight cases when pruning. A fixture below
+the baseline cannot resume (Squashing Migrations). The daemon refuses
+newer databases, so reverse compatibility is out of scope.
 
 The resume replays each case on the current build's named scenario, so the
 scenario worlds and the fakes' state formats are corpus inputs too: change
 them only in ways every fixture still resumes through.
 
-**Add a fixture set.** From the branch checkout's repo root:
+**Capture a fixture.** Generate candidates outside the checkout. From the
+repository root, use the merge base if it writes the affected format, or
+set `base` to the historical commit that does.
 
 ```sh
-git fetch origin
-base="$(git merge-base origin/main HEAD)"
-git worktree add --detach ../corpus-base "$base"
-(cd ../corpus-base/daemon &&
-  FREESIDE_STORED_CORPUS_OUT="$OLDPWD/daemon/cmd/freesided/testdata/stored-corpus" \
-    go test ./cmd/freesided -run '^TestWriteStoredCorpus$' -count=1)
-git worktree remove ../corpus-base
+(
+  set -e
+  git fetch origin
+  base="$(git merge-base origin/main HEAD)"
+  out="$(mktemp -d)"
+  git worktree add --detach ../corpus-base "$base"
+  (cd ../corpus-base/daemon &&
+    FREESIDE_STORED_CORPUS_OUT="$out" \
+      go test ./cmd/freesided -run '^TestWriteStoredCorpus$' -count=1)
+  git worktree remove ../corpus-base
+  printf 'Candidate fixtures in %s\n' "$out"
+)
 ```
+
+Copy the needed `<YYYYMMDD>-<sha12>/<case>/` directories from the printed path
+into `daemon/cmd/freesided/testdata/stored-corpus/`, preserving their
+relative paths. Run `bash scripts/check.sh daemon test -- ./cmd/freesided
+-run '^TestStoredCorpusResumes'` from the repository root.
 
 `TestWriteStoredCorpus` skips unless `FREESIDE_STORED_CORPUS_OUT` is set. It
 refuses a `daemon/` tree with uncommitted changes and an existing fixture
@@ -1138,8 +1156,8 @@ committed fixture.
 (`stored_corpus_write_test.go`), and the scenario and resume step in
 `storedCorpusCases` (`stored_corpus_test.go`). `TestStoredCorpusResumes` picks
 the new case up on its own. The producer refuses a case
-set that differs from the test's. Fixture sets from earlier builds won't
-have the new case; the first set written after the change will.
+set that differs from the test's. Include the first fixture for the new
+case in the same change. Earlier builds need no backfill.
 
 ## Local Test Runs on a Shared Machine
 
