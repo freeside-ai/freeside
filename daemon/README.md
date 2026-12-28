@@ -798,14 +798,19 @@ every pull request (through `required`) and fails on growth in five patterns:
    new non-Tier-A `daemon/internal/store/*.go` file using
    `errRowInconsistent`, or a higher count in an existing one. Decode
    non-Tier-A rows with plain validation instead.
-4. **Prompt-prose tests (`prompt_prose_tests`):** any new Go `*_test.go` file
-   declaring `Test*Prompt*` or `Test*Instruction*` with 3 or more
-   `strings.Contains(` calls, or a higher count in an existing one. Test
-   prompt behavior rather than prose substrings.
+4. **Prompt-prose tests (`prompt_prose_tests`):** the guard sums
+   `strings.Contains` calls across the bodies of top-level `Test*Prompt*` and
+   `Test*Instruction*` functions in each `*_test.go` file. It counts calls in
+   nested closures and ignores other tests and separate helpers. A file fails
+   at three or more calls without a baseline, or when its count exceeds its
+   baseline. Test prompt behavior rather than prose substrings.
 5. **Screenshot digests (`screenshot_digests`):** any increase in the total
    number of keys across
    `app/Tests/FreesideCoreTests/Resources/ScreenshotDigests*.json`
    (`app/README.md`, Testing Conventions).
+
+The step needs `go` on `PATH` to parse Go tests. It exits 2 if `go` is
+missing or a scanned `*_test.go` file fails to parse.
 
 A baseline entry that no longer matches (a deleted file or a lower count)
 passes with a stale notice, so parallel cleanup units do not all edit the
