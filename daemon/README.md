@@ -836,6 +836,60 @@ confirms that the test covers it. Declare a migration only when it rewrites
 data, because the list's `migrations/*.sql` pattern also matches add-only
 ones. Renaming a declared test needs its declaration renamed too.
 
+## Automation Records
+
+Land Approved PRs and Merge Cleanup have independent histories for each
+registered project. Missing controls mean revision zero, disabled. Migration
+0182 creates no settings or grants. No scheduler or live adapter uses these
+records. Existing landing and cleanup procedures still apply.
+
+Write through `Store.WriteInternal` and return any error from the callback.
+Each control revision replaces the preceding revision for one role. A change
+of holder requires a stopped writer, a greater generation, and transfer
+evidence across all projects sharing that repository and role. The
+operator consents to the same numeric identities as the
+designation. Pause stops new starts. Keep the old records to reconcile calls
+that already started.
+
+The observer assigns a stable position in each role's repository stream.
+Pass the next progress revision with the observation that advances coverage,
+or nil to retain a late event alone. Use `AdvanceAutomationProgress` for
+an empty scan, including the initial adoption cutoff and any gaps.
+An observation alone creates no work. Landing requires separate
+evidence for that approval event, including its original head and scope.
+Append continuations in predecessor order. A hand-back voids that approval
+through rework. Cleanup takes a verified merge and closing relations directly,
+including an empty list. It needs no task, approval, or landing record.
+A fork merge can drive tracker edits only. Keep the head repository ID
+alongside the ref. Record each judgment under its own stable call ID,
+even when two answers and their usage are identical.
+
+`AcceptAutomationSnapshot` records the trusted admission result for one skill.
+An occurrence pins the last accepted snapshot, including its exact guidance
+bytes when enrolled. Later admissions affect new occurrences only. Record
+revocations by the digest of the holder, grant, snapshot, source, guidance
+bytes, evaluator, capability set, lineage, or build. A control change cannot
+erase a revocation.
+
+Register each exact effect separately. Its logical key binds the occurrence,
+action, and specific target, including host and checkout for local work.
+`ReplaceAutomationEffect` requires the prior payload digest. It may refresh
+a prepared request before the first call or after proven absence. Prior
+attempts retain their exact payload and still count toward the retry limit.
+`StartAutomationAttempt` takes current trusted inputs from the future
+dispatcher. That caller must independently prove machine identity and
+generation, consent, policy, release admission, live target and permissions,
+adapter support, epoch, and fence. Do not reconstruct proof from history or
+agent advice. The store matches the proof to the recorded grant, controls,
+pin, and effect. Each committed intent spends one use and its reserved cost,
+and occupies a concurrency slot until a receipt arrives.
+
+After interruption, read `UnfinishedAutomation`. Reconcile an uncertain call
+before issuing another. A matching receipt settles only its own attempt.
+Only proven absence permits a retry after backoff, under the same limits
+and fresh proof. An exhausted obligation stays visible. Dismissing a notice
+leaves its hold intact.
+
 ## Adding a Migration
 
 Name the file `NNNN_description.sql` in `migrations/` and take the next

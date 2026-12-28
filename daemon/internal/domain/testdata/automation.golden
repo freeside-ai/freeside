@@ -1,0 +1,65 @@
+[
+  {
+    "event": {
+      "scope": {
+        "project": "project",
+        "repository_id": 123,
+        "role": "land-approved-prs"
+      },
+      "id": "event",
+      "pr": 17,
+      "position": 4,
+      "at": "2026-12-27T00:00:00Z",
+      "kind": "approval",
+      "approval": {
+        "actor_id": 9,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "withdrawal": null,
+      "push": null,
+      "merge": null
+    },
+    "snapshot": "sha256:c1cda26362828b69266512052b97cb3729e3b052e4ade47c0a1e3383defe73c7",
+    "landing": {
+      "head_ref": "refs/heads/change",
+      "permission": "write",
+      "base_ref": "refs/heads/main",
+      "declared_scope": [
+        "daemon/"
+      ],
+      "binding": null,
+      "owner_order": [
+        17,
+        12
+      ],
+      "proof": "sha256:c1cda26362828b69266512052b97cb3729e3b052e4ade47c0a1e3383defe73c7"
+    },
+    "cleanup": null
+  },
+  {
+    "occurrence": "sha256:f4d87c195e7e1683b7ce63d15246bfaaf7157e19ad75a6284645589721d7b2ca",
+    "action": "merge_pr",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "job": null,
+    "update": null,
+    "report": null,
+    "merge": {
+      "base_ref": "refs/heads/main",
+      "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "tracker": null,
+    "branch": null,
+    "host": null
+  },
+  {
+    "obligation": "sha256:b0093962a4409d90fc4a11bef9a37055c99b6e43bf3eb96e5e97cd57a5ebefc1",
+    "payload": "sha256:a182f279482a1275da8c1373e0c5492b9667b27b08d0fb62c535108a8a865ca2",
+    "grant": "sha256:c1cda26362828b69266512052b97cb3729e3b052e4ade47c0a1e3383defe73c7",
+    "control_revision": 2,
+    "epoch": 1,
+    "fence": 3,
+    "number": 1,
+    "cost": 4,
+    "started": "2026-12-27T00:00:00Z"
+  }
+]
