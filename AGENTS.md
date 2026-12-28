@@ -476,6 +476,10 @@ unit, never a fix in passing (Monorepo Scope Discipline).
   tests at its own layer. This is a ratchet, not a sweep. Detail:
   `daemon/README.md` (Testing conventions); decision record:
   `devlog/2026-11-16-2122-test-writing-rules.md`.
+- **Stored-state fixtures:** reuse the committed cases. Add a case only for
+  an upgrade failure the existing fixtures and focused tests would miss.
+  A migration, squash, stored-format change, or rebase alone needs no new
+  capture. Detail: `daemon/README.md` (Stored-State Corpus).
 - **Adding a test:** a new non-gate test must justify a realistic production
   failure mode that no existing test catches; adding, removing, or changing a
   Tier A gate test stays Tier A work (Assurance Tiers, Classification).
