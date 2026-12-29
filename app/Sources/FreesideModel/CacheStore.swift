@@ -30,6 +30,8 @@ public struct CachedState: Codable, Equatable, Sendable {
     public var workflowDaemonID: String?
     public var pendingUsageCommand: PendingUsageCommand?
     public var usageDaemonID: String?
+    var automationCommands: [Components.Schemas.ClientCommand]?
+    var automationDaemonID: String?
     public var pendingParkedTaskMove: PendingParkedTaskMove?
     public var moveDaemonID: String?
     public var pendingTaskLineChange: PendingTaskLineChange?
@@ -86,6 +88,8 @@ public struct CachedState: Codable, Equatable, Sendable {
         workflowDaemonID: String? = nil,
         pendingUsageCommand: PendingUsageCommand? = nil,
         usageDaemonID: String? = nil,
+        automationCommands: [Components.Schemas.ClientCommand]? = nil,
+        automationDaemonID: String? = nil,
         pendingParkedTaskMove: PendingParkedTaskMove? = nil,
         moveDaemonID: String? = nil,
         pendingTaskLineChange: PendingTaskLineChange? = nil,
@@ -124,6 +128,8 @@ public struct CachedState: Codable, Equatable, Sendable {
         self.workflowDaemonID = workflowDaemonID
         self.pendingUsageCommand = pendingUsageCommand
         self.usageDaemonID = usageDaemonID
+        self.automationCommands = automationCommands
+        self.automationDaemonID = automationDaemonID
         self.pendingParkedTaskMove = pendingParkedTaskMove
         self.moveDaemonID = moveDaemonID
         self.pendingTaskLineChange = pendingTaskLineChange
@@ -198,6 +204,9 @@ public struct CachedState: Codable, Equatable, Sendable {
         pendingUsageCommand = try? container.decodeIfPresent(
             PendingUsageCommand.self, forKey: .pendingUsageCommand)
         usageDaemonID = try? container.decodeIfPresent(String.self, forKey: .usageDaemonID)
+        automationCommands = try? container.decodeIfPresent(
+            [Components.Schemas.ClientCommand].self, forKey: .automationCommands)
+        automationDaemonID = try? container.decodeIfPresent(String.self, forKey: .automationDaemonID)
         pendingParkedTaskMove = try? container.decodeIfPresent(
             PendingParkedTaskMove.self, forKey: .pendingParkedTaskMove)
         moveDaemonID = try? container.decodeIfPresent(String.self, forKey: .moveDaemonID)
@@ -278,6 +287,8 @@ public struct DiskCacheStore: CacheStore {
                 workflowDaemonID: file.state.workflowDaemonID,
                 pendingUsageCommand: file.state.pendingUsageCommand,
                 usageDaemonID: file.state.usageDaemonID,
+                automationCommands: file.state.automationCommands,
+                automationDaemonID: file.state.automationDaemonID,
                 pendingParkedTaskMove: file.state.pendingParkedTaskMove,
                 moveDaemonID: file.state.moveDaemonID,
                 pendingTaskLineChange: file.state.pendingTaskLineChange,

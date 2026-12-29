@@ -49,6 +49,7 @@ struct UnifiedListView: View {
     let tasks: [Components.Schemas.TaskSnapshot]
     var runs: [Components.Schemas.RunSnapshot] = []
     var configuredProjects: [String] = []
+    var notices: [AutomationNotice] = []
     var taskTimelines: [String: Components.Schemas.TaskTimeline] = [:]
     var runTimelines: [String: Components.Schemas.RunTimeline] = [:]
     var cursors: SyncCursors?
@@ -83,12 +84,11 @@ struct UnifiedListView: View {
         UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
             taskTimelines: taskTimelines, configuredProjects: configuredProjects,
-            projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptSelection)
+            notices: notices, projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptSelection)
     }
 
     private func selection(in list: UnifiedList) -> UnifiedSelection? {
-        list.selection(
-            attentionItemID: navigation.attentionSelection, taskID: navigation.taskSelection)
+        navigation.selection(in: list)
     }
 
     var body: some View {
@@ -565,6 +565,7 @@ struct UnifiedListView: View {
         let isSelected = selection == row.id
         if compact {
             switch row.content {
+            case .automation: EmptyView()
             case .item(let snapshot):
                 FinishedRowView(
                     subject: .item(snapshot.item), time: row.time, isSelected: isSelected, now: now,
@@ -589,6 +590,17 @@ struct UnifiedListView: View {
         _ row: UnifiedRow, ambiguousTaskIDs: Set<String>, isSelected: Bool, now: Date?
     ) -> some View {
         switch row.content {
+        case .automation(let notice):
+            VStack(alignment: .leading, spacing: ReaderRowSurface.lineGap) {
+                Text(notice.pr > 0 ? "\(notice.scope.title) · PR #\(notice.pr)" : notice.scope.title)
+                    .font(FreesideFont.readerContext)
+                Text("Blocked: \(notice.action.rawValue.replacingOccurrences(of: "_", with: " "))")
+                    .font(FreesideFont.readerRowTitle)
+                Text([notice.scope.project, notice.host].compactMap { $0 }.joined(separator: " · "))
+                    .font(FreesideFont.readerContext).foregroundStyle(Color.inkDim)
+            }
+            .foregroundStyle(Color.ink)
+            .modifier(ReaderRowSurface(isSelected: isSelected))
         case .item(let snapshot):
             itemRow(snapshot.item, task: nil, in: row, isSelected: isSelected, now: now)
         case .task(let snapshot, let openItems):

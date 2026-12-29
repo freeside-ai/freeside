@@ -959,11 +959,12 @@
                     .init(kind: .pr_opened, recorded_at: screenshotNow, pr_number: number), at: 0)
             }
             func list(
-                _ store: InboxStore, expanded: Bool = false, draftStore: NewTaskDraftStore? = nil
+                _ store: InboxStore, expanded: Bool = false, draftStore: NewTaskDraftStore? = nil,
+                notices: [AutomationNotice] = []
             ) throws -> AnyView {
                 try AnyView(
                     UnifiedListView(
-                        store: store, tasks: tasks, runs: runs, taskTimelines: published,
+                        store: store, tasks: tasks, runs: runs, notices: notices, taskTimelines: published,
                         navigation: screenshotNavigation(selecting: "item-spec_approval"),
                         preferences: screenshotListPreferences(expanded: expanded),
                         draftStore: draftStore
@@ -1007,8 +1008,17 @@
                 source: "Add a /health endpoint returning the daemon version and uptime, with a test.\nKeep it cheap.")
             draft.draft.projectID = "freeside"
             let unifiedList = Surface(name: "unified-list", width: 320, view: try list(store))
+            let cleanup = AutomationFixtures.cleanup(at: screenshotNow)
+            let notices = AutomationNotice.open(in: [cleanup])
+            let disabled = AutomationFixtures.disabled(project: "freeside", role: .land_hyphen_approved_hyphen_prs)
             var surfaces: [Surface] = try [
                 unifiedList,
+                Surface(name: "unified-list-automation", width: 320, view: list(store, notices: notices)),
+                Surface(name: "work-status-setup", width: 640, view: AnyView(AutomationRoleView(row: disabled))),
+                Surface(name: "work-status-cleanup", width: 640, view: AnyView(AutomationRoleView(row: cleanup))),
+                Surface(
+                    name: "work-status-cleanup-phone", width: 320, colorScheme: .dark,
+                    view: AnyView(AutomationRoleView(row: cleanup))),
                 unifiedList.inDark(named: "unified-list-dark"),
                 Surface(
                     name: "unified-list-working-expanded", width: 320,

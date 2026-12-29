@@ -64,6 +64,8 @@ public final class SyncCoordinator {
     package internal(set) var taskLineChangeFailure: TaskLineChangeFailure?
     @ObservationIgnored package lazy var taskLineChange = TaskLineChangeModel(coordinator: self)
     @ObservationIgnored package lazy var executionHosts = ExecutionHostsModel(coordinator: self)
+    @ObservationIgnored package lazy var automations = AutomationsModel(coordinator: self)
+    package private(set) var automationCommands: [Components.Schemas.ClientCommand] = []
     private let submissionDaemonID: String
     public let promptHistory: TaskPromptHistory
     public let newTaskDraft: NewTaskDraftStore
@@ -273,6 +275,9 @@ public final class SyncCoordinator {
         self.newTaskDraft =
             newTaskDraft ?? NewTaskDraftStore(deploymentID: submissionDaemonID, deviceID: device.deviceID)
         if let cached = cache.load() {
+            if cached.automationDaemonID?.utf8.elementsEqual(submissionDaemonID.utf8) == true {
+                automationCommands = AutomationsModel.restored(cached.automationCommands ?? [], device: device)
+            }
             if cached.stopDaemonID == submissionDaemonID {
                 pendingTaskStops = (cached.pendingTaskStops ?? [:]).filter { id, entry in
                     entry.isValid(commandID: id, deviceID: device.deviceID)
@@ -364,6 +369,7 @@ public final class SyncCoordinator {
         store.taskProjectsProvider = { [weak self] in
             guard let self else { return [] }
             return self.tasks.map(\.task.project_id) + (self.configuredProjects?.map(\.project_id) ?? [])
+                + self.automations.projects
         }
         store.snapshotObserver = { [weak self] revision in
             self?.observe(snapshotRevision: revision)
@@ -421,6 +427,7 @@ public final class SyncCoordinator {
                     await bootstrap()
                 }
             case .forbidden:
+                automations.discard()
                 let diagnosed = failureFreshness(status: 403)
                 guard generation == syncGeneration else { return }
                 publish(diagnosed)
@@ -484,6 +491,7 @@ public final class SyncCoordinator {
                 guard generation == syncGeneration else { return }
                 publish(diagnosed)
             case .forbidden:
+                automations.discard()
                 let diagnosed = failureFreshness(status: 403)
                 guard generation == syncGeneration else { return }
                 publish(diagnosed)
@@ -641,11 +649,13 @@ public final class SyncCoordinator {
             let health = await Self.readHealth(store.client)
             if let health {
                 if let incompatibility = DaemonIncompatibility.verdict(for: health, appLevel: appCompatibilityLevel) {
+                    automations.discard()
                     store.freshness = .incompatible(incompatibility)
                     return false
                 }
                 if case .incompatible = store.freshness { store.freshness = .unvalidated }
                 daemonFeatures = Set(health.features ?? [])
+                if !automations.served { automations.discard() }
             } else if case .incompatible = store.freshness {
                 return false
             }
@@ -653,6 +663,7 @@ public final class SyncCoordinator {
             if health != nil, store.freshness == .unreachable {
                 await readSyncState(announced: nil)
             }
+            automations.refreshIfVisible()
             return store.freshness == .fresh
         }
         refreshToken = token
@@ -1188,6 +1199,7 @@ public final class SyncCoordinator {
     }
 
     private func publish(_ freshness: InboxStore.Freshness) {
+        if freshness == .unauthenticated { automations.discard() }
         if freshness != store.freshness { updateDrainProgress = nil }
         store.publish(freshness)
     }
@@ -1239,6 +1251,8 @@ public final class SyncCoordinator {
         taskHistoryRequests = [:]
         cursors = nil
         executionHosts.discard()
+        automations.discard()
+        automationCommands = []
         persist()
     }
 
@@ -1257,7 +1271,7 @@ public final class SyncCoordinator {
                 || !pendingTaskCompletions.isEmpty
                 || !pendingTaskDeletions.isEmpty
                 || pendingRoutingPolicyChange != nil || pendingWorkflowPolicyChange != nil
-                || pendingUsageCommand != nil
+                || pendingUsageCommand != nil || !automationCommands.isEmpty
                 || pendingParkedTaskMove != nil || pendingTaskLineChange != nil
                 || !comprehensionQueue.isEmpty
                 || fingerprint != nil
@@ -1298,6 +1312,8 @@ public final class SyncCoordinator {
             workflowDaemonID: submissionDaemonID,
             pendingUsageCommand: pendingUsageCommand,
             usageDaemonID: submissionDaemonID,
+            automationCommands: automationCommands,
+            automationDaemonID: submissionDaemonID,
             pendingParkedTaskMove: pendingParkedTaskMove,
             moveDaemonID: submissionDaemonID,
             pendingTaskLineChange: pendingTaskLineChange,
@@ -1322,6 +1338,16 @@ public final class SyncCoordinator {
         } catch {
             return false
         }
+    }
+
+    func saveAutomationCommands(_ commands: [Components.Schemas.ClientCommand]) -> Bool {
+        let previous = automationCommands
+        automationCommands = commands
+        guard persist() else {
+            automationCommands = previous
+            return false
+        }
+        return true
     }
 
     private func persistSnapshot() {

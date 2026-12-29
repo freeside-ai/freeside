@@ -390,18 +390,9 @@ public actor MockServer {
     func listAutomations() -> Components.Schemas.AutomationStatus {
         let roles: [Components.Schemas.AutomationRole] = [.land_hyphen_approved_hyphen_prs, .merge_hyphen_cleanup]
         return .init(
-            sync_epoch: syncEpoch, as_of_revision: revision, read_at: currentTime,
+            sync_epoch: syncEpoch, as_of_revision: revision, read_at: .now,
             roles: workflowProjects.flatMap { project in
-                roles.map { role in
-                    .init(
-                        project_id: project, role: role, control_revision: 0, enabled: false, paused: false,
-                        revoked: false, authority: .unavailable, available_controls: [], grants: [],
-                        guidance: .init(
-                            source_revoked: false, pending_status: .unavailable, freshness: .unavailable,
-                            source_hold: .unavailable, rollback: .unavailable),
-                        progress_freshness: .unavailable, activity: .unavailable, skips: .unavailable,
-                        attention: [], history: [])
-                }
+                roles.map { AutomationFixtures.disabled(project: project, role: $0) }
             })
     }
 

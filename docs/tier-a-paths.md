@@ -14,8 +14,12 @@ lists only the names resolved against it. Entries are relative to
 - **Paired automation controls.** `internal/signet/automations.go`,
   `internal/signet/automation_wire.go`, `internal/signet/automation_history.go`,
   `internal/signet/automation_control.go`, `internal/domain/command_receipt.go`,
-  `internal/store/command_receipt.go`, and
-  `../app/Sources/FreesideAPI/CommandResultTrust.swift` bind operator
+  `internal/store/command_receipt.go`,
+  `../app/Sources/FreesideAPI/CommandResultTrust.swift`,
+  `../app/Sources/FreesideModel/AutomationsModel.swift`, and the automation
+  ledger and session checks in `../app/Sources/FreesideModel/SyncCoordinator.swift`,
+  `../app/Sources/FreesideModel/CacheStore.swift`, and
+  `../app/Sources/FreesideModel/AppSession.swift` bind operator
   requests and receipts and limit the evidence exposed to clients.
 - **Landing selection.** `internal/daemoncompose/landing_selection.go`,
   `internal/engine/landing_selection.go`, `internal/publish/landing.go`,

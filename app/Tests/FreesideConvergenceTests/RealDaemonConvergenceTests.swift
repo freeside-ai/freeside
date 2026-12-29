@@ -8,7 +8,14 @@ import Testing
 struct RealDaemonConvergenceTests {
     @Test func automationReadAndStaleControlLeaveTheRevisionAlone() async throws {
         let device = try await ConvergenceHarness.pairDevice(displayName: "Automation inspection")
+        let coordinator = ConvergenceHarness.coordinator(for: device, cache: InMemoryCacheStore())
+        await coordinator.refresh()
+        let revision = try await device.client.getSyncRevision().ok.body.json.revision
         let status = try await device.client.listAutomations().ok.body.json
+        #expect(status.as_of_revision == revision)
+        await coordinator.automations.refresh()
+        #expect(coordinator.automations.roles == status.roles)
+        #expect(coordinator.automations.roles.allSatisfy { coordinator.automations.choices($0).isEmpty })
         #expect(status.roles.map(\.role) == [.land_hyphen_approved_hyphen_prs, .merge_hyphen_cleanup])
         #expect(status.roles.allSatisfy { $0.available_controls.isEmpty && $0.authority == .unavailable })
         let command = Components.Schemas.ClientCommand(
