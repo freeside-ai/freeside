@@ -198,9 +198,7 @@ func (tx *InternalTx) ConfirmLanding(ctx context.Context, p LandingProof, since 
 	if err != nil || domain.Digest(contentaddr.Sum(data)) != p.Advice {
 		return "", ErrStaleWrite
 	}
-	events, err := queryAll(ctx, tx.tx, scanAutomation[domain.AutomationEvent],
-		`SELECT id,body FROM automation_events WHERE repository=? AND role=? AND pr=? AND position>=?
- AND NOT (project=? AND event_id=?) ORDER BY position,event_id`, r.Scope.RepositoryID, r.Scope.Role, r.PR, o.Event.Position, r.Scope.Project, o.Event.ID)
+	events, err := tx.landingEvents(ctx, o)
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +273,7 @@ func (tx *ReadTx) CheckLandingContinuation(ctx context.Context, p LandingProof) 
 		if tr.Predecessor != head || tr.Sequence != int64(n+1) || tr.HandBack != nil || tr.Rework || p.Pushes[n].Push == nil {
 			return domain.ErrAutomationDenied
 		}
-		step, err := scanAutomation[domain.LandingStep](tx.tx.QueryRowContext(ctx, `SELECT id,body FROM landing_steps WHERE id=?`, tr.TreeChanges))
+		step, err := tx.PreviousLandingStep(ctx, tr)
 		if err != nil {
 			return err
 		}

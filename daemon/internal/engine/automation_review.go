@@ -55,12 +55,16 @@ func (j *judgment) checkRecipe(ctx context.Context, tx *store.ReadTx) error {
 		strings.TrimPrefix(project.BaseRef, "refs/heads/") != strings.TrimPrefix(f.BaseRef, "refs/heads/") {
 		return domain.ErrAutomationDenied
 	}
+	return CheckOccurrenceRecipe(ctx, tx, project, j.Reviewer.ApprovedRecipes, f.Review.Verification.RecipeDigest)
+}
+
+func CheckOccurrenceRecipe(ctx context.Context, tx *store.ReadTx, project ProjectAuthority, operator map[domain.Digest]bool, recipe domain.Digest) error {
 	checksOnly := project.RecipeBinding != nil || project.MovedToCordoned
-	recipes, err := projectRecipes(ctx, tx, project, j.Reviewer.ApprovedRecipes, checksOnly)
+	recipes, err := projectRecipes(ctx, tx, project, operator, checksOnly)
 	if err != nil {
 		return err
 	}
-	if !recipes[f.Review.Verification.RecipeDigest] {
+	if !recipes[recipe] {
 		return domain.ErrAutomationDenied
 	}
 	return nil

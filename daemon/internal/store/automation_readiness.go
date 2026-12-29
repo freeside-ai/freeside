@@ -195,10 +195,7 @@ func (tx *ReadTx) retryReadiness(ctx context.Context, r ReadinessRequest) (domai
 	if err != nil {
 		return empty, nil, err
 	}
-	events, err := queryAll(ctx, tx.tx, scanAutomation[domain.AutomationEvent],
-		`SELECT id,body FROM automation_events WHERE repository=? AND role=? AND pr=? AND position>=?
-AND NOT (project=? AND event_id=?) ORDER BY position,event_id`,
-		r.Scope.RepositoryID, r.Scope.Role, r.PR, o.Event.Position, r.Scope.Project, o.Event.ID)
+	events, err := tx.landingEvents(ctx, o)
 	if err != nil {
 		return empty, nil, err
 	}
@@ -246,7 +243,7 @@ AND NOT (project=? AND event_id=?) ORDER BY position,event_id`,
 			return empty, nil, err
 		}
 		receipt := last.Receipt
-		if last.Intent.Payload != payload || event.At.Before(last.Intent.Started) || receipt == nil || receipt.Landing == nil ||
+		if last.Intent.Payload != payload || event.At.Unix() < last.Intent.Started.Unix() || receipt == nil || receipt.Landing == nil ||
 			receipt.Landing.Evidence != evidence || !receipt.Matches(last.Intent, e) {
 			return empty, nil, ErrStaleWrite
 		}

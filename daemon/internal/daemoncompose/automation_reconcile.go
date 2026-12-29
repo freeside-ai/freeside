@@ -142,6 +142,11 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		if len(snap.progress.Gaps) > 0 {
 			return nil, store.ErrStaleWrite
 		}
+		if r.landing != nil && snap.selection.Occurrence != "" {
+			if err := r.recoverLanding(ctx, watch, snap, pulls); err != nil {
+				return candidates, errors.Join(err, r.landingHold(ctx, scope, snap.selection, "Reconcile the pending update or hand-back with independent evidence"))
+			}
+		}
 		return candidates, r.selectLanding(ctx, watch, snap, pulls, candidates)
 	}
 	return candidates, nil

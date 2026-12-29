@@ -67,19 +67,30 @@ func permitsApproval(role, minimum string) bool {
 }
 
 func (w LandingWitness) history(p publish.AutomationPull, event domain.AutomationEvent, bot int64, resume bool) bool {
+	return w.confirmThrough(p, event, bot, resume, int64(len(w.Pushes)), false)
+}
+
+func (w LandingWitness) ConfirmsPush(p publish.AutomationPull, bot, sequence int64) bool {
+	if sequence < 1 || sequence > int64(len(w.Pushes)) {
+		return false
+	}
+	return w.confirmThrough(p, w.Grant.Event, bot, true, sequence, true)
+}
+
+func (w LandingWitness) confirmThrough(p publish.AutomationPull, event domain.AutomationEvent, bot int64, resume bool, through int64, recoverPush bool) bool {
 	g := w.Grant
 	if !w.HistoryComplete || g.RefVersion <= 0 || w.Pushes == nil || w.ThroughVersion-g.RefVersion != int64(len(w.Pushes)) || (!resume && len(w.Pushes) != 0) {
 		return false
 	}
 	head, position := g.Head, event.Position
-	for _, e := range w.Pushes {
-		if e.Validate() != nil || e.Push == nil || e.Scope != event.Scope || e.PR != event.PR || e.Position != e.At.Unix() || e.Position <= position || e.Push.ActorID != bot || e.Push.Before != head {
+	for i, e := range w.Pushes {
+		if e.Validate() != nil || e.Push == nil || e.Scope != event.Scope || e.PR != event.PR || e.Position != e.At.Unix() || e.Position <= position || (int64(i) < through && e.Push.ActorID != bot) || e.Push.Before != head {
 			return false
 		}
 		head, position = e.Push.After, e.Position
 	}
 	for _, change := range p.History {
-		if change.ID == event.ID || change.At.Before(event.At) {
+		if change.ID == event.ID || change.At.Before(event.At) || recoverPush && (change.Kind != domain.HeadChangeObserved || change.At.After(w.Pushes[through-1].At)) {
 			continue
 		}
 		if change.Kind != domain.HeadChangeObserved || !slices.ContainsFunc(w.Pushes, func(e domain.AutomationEvent) bool {

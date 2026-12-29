@@ -276,6 +276,9 @@ func (a *AutomationController) handBackSend(ctx context.Context, t publish.HandB
 		validUntil := token.ExpiresAt
 		result := make(chan error, 1)
 		err := a.st.WithAutomationDispatch(ctx, func(tx *store.ReadTx) error {
+			if err := tx.RequireUnattendedOperationOpen(ctx); err != nil {
+				return err
+			}
 			for _, call := range calls {
 				proof, repo, err := a.proof(ctx, tx, call.live, o, call.effect)
 				if err != nil || repo != t.Repo || call.live.Effect.Cost != call.intent.Cost {

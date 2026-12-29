@@ -567,8 +567,12 @@ func listCommits(ctx context.Context, r *netRunner, args []string) (commits []st
 }
 
 func rawTreeChanges(ctx context.Context, r *netRunner, commit string) (map[string]rawChange, bool, error) {
+	return rawTreeDelta(ctx, r, commit)
+}
+
+func rawTreeDelta(ctx context.Context, r *netRunner, commit string, other ...string) (map[string]rawChange, bool, error) {
 	listing := &truncatingBuffer{remaining: maxRangeDiffListingBytes}
-	if err := r.runTo(ctx, listing, rawTreeDiffArgs(commit)...); err != nil {
+	if err := r.runTo(ctx, listing, append(rawTreeDiffArgs(commit), other...)...); err != nil {
 		return nil, false, err
 	}
 	if listing.truncated {

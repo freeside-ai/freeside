@@ -19,7 +19,7 @@ func TestLandingReads(t *testing.T) {
 	const record = "## Landing Record\n- **Mechanism:** `label`.\n- **Approval:** `approved`, added by a collaborator with the Approver\n permission; agents never add it.\n- **Approver permission:** `write`.\n- **Hand-back:** `needs-rework`.\n- **Reviewer:** `none`.\n"
 	for _, mode := range []string{"complete", "review", "bot", "identity", "partial", "stack base", "wrong ref", "other policy", "label collision", "missing runs", "another PR"} {
 		t.Run(mode, func(t *testing.T) {
-			detail := strings.NewReplacer(`"head":{"sha"`, `"created_at":"2026-12-27T18:00:00Z","head":{"sha"`, `"ref":"main","repo":{"id":43,"full_name":"other/repo","owner":{"id":8}}`, `"ref":"change","repo":`+automationRepository, `"base":{"ref":"main"`, `"base":{"sha":"`+automationCommit+`","ref":"main"`).Replace(automationOpen)
+			detail := strings.NewReplacer(`"head":{"sha"`, `"created_at":"2026-12-27T18:00:00Z","head":{"sha"`, `"ref":"main","repo":{"id":43,"full_name":"other/repo","owner":{"id":8}}`, `"ref":"change","repo":`+automationRepository, `"base":{"ref":"main"`, `"base":{"sha":"`+strings.Repeat("9", 40)+`","ref":"main"`).Replace(automationOpen)
 			server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" && (r.Method != "POST" || r.URL.Path != "/graphql") {
 					t.Error("forge write")

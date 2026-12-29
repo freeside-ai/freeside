@@ -198,6 +198,10 @@ func (r *netRunner) argv(args ...string) []string {
 }
 
 func (r *netRunner) run(ctx context.Context, tok *InstallationToken, args ...string) (stdout, stderr []byte, err error) {
+	return r.runGuarded(ctx, tok, nil, args...)
+}
+
+func (r *netRunner) runGuarded(ctx context.Context, tok *InstallationToken, guard func(func() error) error, args ...string) (stdout, stderr []byte, err error) {
 	env := r.env
 	if tok != nil {
 		config, writeErr := writeCredentialConfig(r.credentialDir, *tok)
@@ -220,7 +224,18 @@ func (r *netRunner) run(ctx context.Context, tok *InstallationToken, args ...str
 	cmd.Env = env
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
-	if runErr := procbound.Run(cmd, procbound.DefaultWaitDelay); runErr != nil {
+	var runErr error
+	if guard == nil {
+		runErr = procbound.Run(cmd, procbound.DefaultWaitDelay)
+	} else {
+		procbound.Bind(cmd, procbound.DefaultWaitDelay)
+		if err := guard(cmd.Start); err != nil {
+			return nil, nil, err
+		}
+		runErr = cmd.Wait()
+		procbound.Reap(cmd)
+	}
+	if runErr != nil {
 		return nil, nil, &TransportGitError{
 			Args:     args,
 			ExitCode: cmd.ProcessState.ExitCode(),

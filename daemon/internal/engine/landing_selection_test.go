@@ -69,6 +69,25 @@ func TestLandingForgedReady(t *testing.T) {
 				w.ThroughVersion = 2
 				w.Pushes = []domain.AutomationEvent{push}
 				p.HeadSHA, f.Facts.Head, f.Facts.CompletedReviews[0], f.Runs[0].Head = b, b, b, b
+				if kind == "continuation" {
+					for _, at := range []time.Time{push.At.Add(-time.Second), push.At, back.At} {
+						withdrawn := p
+						withdrawn.History = []publish.AutomationChange{{Kind: domain.WithdrawalObserved, ID: "withdraw", At: at, ActorID: 15}}
+						if !w.ConfirmsPush(withdrawn, 7, 1) || w.history(withdrawn, e, 7, true) {
+							t.Fatal("withdrawal must preserve the observed push and bar continuation", at)
+						}
+					}
+					foreign := w
+					foreign.ThroughVersion++
+					later := back
+					later.Push = &domain.AutomationPush{ActorID: 15, Before: b, After: a}
+					foreign.Pushes = []domain.AutomationEvent{push, later}
+					moved := p
+					moved.HeadSHA = a
+					if !foreign.ConfirmsPush(moved, 7, 1) || foreign.ConfirmsPush(moved, 7, 2) || foreign.history(moved, e, 7, true) {
+						t.Fatal("attributed a later foreign push to the lander")
+					}
+				}
 			case "force push":
 				p.History = []publish.AutomationChange{{Kind: domain.HeadChangeObserved, ID: "push", At: push.At, Before: a, After: b, ActorID: 18}}
 			case "away and back":
