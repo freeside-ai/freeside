@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "trackers": {"label": "tracker"},
+  "retarget_children": true,
+  "remove_branch": true,
+  "keep_branches": ["main"],
+  "closure_wait_hours": 72
+}
