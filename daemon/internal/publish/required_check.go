@@ -81,16 +81,20 @@ func (r *Reconciler) ReconcileRequiredCheck(
 
 type (
 	requiredStatusChecksResponse struct {
+		Strict   *bool    `json:"strict"`
 		Contexts []string `json:"contexts"`
 		Checks   []struct {
 			Context string `json:"context"`
+			AppID   *int64 `json:"app_id"`
 		} `json:"checks"`
 	}
 	branchRule struct {
 		Type       string `json:"type"`
 		Parameters struct {
+			Strict               *bool `json:"strict_required_status_checks_policy"`
 			RequiredStatusChecks []struct {
-				Context string `json:"context"`
+				Context       string `json:"context"`
+				IntegrationID *int64 `json:"integration_id"`
 			} `json:"required_status_checks"`
 		} `json:"parameters"`
 	}

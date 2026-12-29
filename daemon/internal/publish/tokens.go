@@ -111,7 +111,14 @@ func NewIssueReadTokenSource(m *Minter, now func() time.Time) *IssueReadTokenSou
 }
 
 func NewLandingReadTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder) TokenSource {
-	p := Permissions{Metadata: "read", PullRequests: "read", Contents: "read", Actions: "read"}
+	return landingTokenSource(m, now, holder, Permissions{Metadata: "read", PullRequests: "read", Contents: "read", Actions: "read"})
+}
+
+func NewLandingRulesTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder) TokenSource {
+	return landingTokenSource(m, now, holder, Permissions{Metadata: "read", Administration: "read"})
+}
+
+func landingTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder, p Permissions) TokenSource {
 	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now), permissions: p, scopes: p.automationScopes(), landing: &holder}
 }
 
