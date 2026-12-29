@@ -1510,6 +1510,12 @@ func handoffConflictAdmission(
 		if !successor.AllowsRemediation(domain.RemediationInvocationIntent(request)) {
 			return domain.ErrParentKeyMismatch
 		}
+		if successor.InternalHandBack() {
+			d, err := tx.RepairReason(ctx, successor, true)
+			if err != nil || d.RequiresDecision {
+				return errors.Join(err, domain.ErrParentKeyMismatch)
+			}
+		}
 		production, err := tx.GetExecutionAdmissionRecord(ctx, productionInvocationID(runID))
 		if err != nil {
 			return err

@@ -174,9 +174,13 @@ func (p *productionPublicationHarness) finishHandoffConflictRemediation(
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var boundIssue *int
+	if p.declaration != nil {
+		boundIssue = p.declaration.BoundIssue
+	}
 	remediated := exportProductionReplay(
 		t, p.publicationHarness, tip, workspace, p.runID, run.SpecDigest,
-		submissionSpecification(string(p.runID)), nil, r.id, p.now, []string{"README.md"},
+		submissionSpecification(string(p.runID)), boundIssue, r.id, p.now, []string{"README.md"},
 	)
 	record, err := domain.NewExecutionExport(domain.ExecutionExportInput{
 		InvocationID: r.id, AdmissionID: r.admission.ID,

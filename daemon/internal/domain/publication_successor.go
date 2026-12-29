@@ -12,14 +12,15 @@ import (
 )
 
 const (
-	PublicationSuccessorKind          = "publication_successor_authority"
-	PublicationSuccessorVersion       = "freeside.publication-successor/v1"
-	PublicationContinuationVersion    = "freeside.publication-successor/v2"
-	PublicationReentryVersion         = "freeside.publication-successor/v3"
-	PublicationExternalReviewVersion  = "freeside.publication-successor/v4"
-	PublicationHandoffConflictVersion = "freeside.publication-successor/v7"
-	PublicationHandBackVersion        = "freeside.publication-successor/v8"
-	PublicationCheckFailureVersion    = "freeside.publication-successor/v9"
+	PublicationSuccessorKind           = "publication_successor_authority"
+	PublicationSuccessorVersion        = "freeside.publication-successor/v1"
+	PublicationContinuationVersion     = "freeside.publication-successor/v2"
+	PublicationReentryVersion          = "freeside.publication-successor/v3"
+	PublicationExternalReviewVersion   = "freeside.publication-successor/v4"
+	PublicationHandoffConflictVersion  = "freeside.publication-successor/v7"
+	PublicationHandBackVersion         = "freeside.publication-successor/v8"
+	PublicationCheckFailureVersion     = "freeside.publication-successor/v9"
+	PublicationInternalHandBackVersion = "freeside.publication-successor/v10"
 )
 
 type PublicationSuccessorOrigin string
@@ -32,19 +33,20 @@ const (
 	PublicationSuccessorHandoffConflict       PublicationSuccessorOrigin = "handoff_conflict"
 	PublicationSuccessorHandBack              PublicationSuccessorOrigin = "hand_back"
 	PublicationSuccessorCheckFailure          PublicationSuccessorOrigin = "check_failure"
+	PublicationSuccessorInternalHandBack      PublicationSuccessorOrigin = "internal_hand_back"
 )
 
 var AllPublicationSuccessorOrigins = []PublicationSuccessorOrigin{
 	PublicationSuccessorFeedback, PublicationSuccessorRemediation, PublicationSuccessorReadinessInvalidation,
 	PublicationSuccessorExternalReview, PublicationSuccessorHandoffConflict, PublicationSuccessorHandBack,
-	PublicationSuccessorCheckFailure,
+	PublicationSuccessorCheckFailure, PublicationSuccessorInternalHandBack,
 }
 
 func (o PublicationSuccessorOrigin) valid() bool {
 	switch o {
 	case PublicationSuccessorFeedback, PublicationSuccessorRemediation, PublicationSuccessorReadinessInvalidation,
 		PublicationSuccessorExternalReview, PublicationSuccessorHandoffConflict, PublicationSuccessorHandBack,
-		PublicationSuccessorCheckFailure:
+		PublicationSuccessorCheckFailure, PublicationSuccessorInternalHandBack:
 		return true
 	default:
 		return false
@@ -103,6 +105,7 @@ type PublicationSuccessor struct {
 	HandoffConflictCause    HandoffConflictCause         `json:"handoff_conflict_cause,omitempty"`
 	FirstPublication        bool                         `json:"first_publication,omitempty"`
 	CheckFailureDigest      Digest                       `json:"check_failure_digest,omitempty"`
+	HandBackConfirmation    Digest                       `json:"hand_back_confirmation,omitempty"`
 }
 
 func (s PublicationSuccessor) EffectiveOrigin() PublicationSuccessorOrigin {
@@ -168,6 +171,18 @@ func (s PublicationSuccessor) BlockedItemID() ItemID {
 func (s PublicationSuccessor) Validate() error {
 	if s.RunID == "" || s.PredecessorItemID == "" ||
 		s.PriorReviewInvocationID == "" || s.ReviewRound < 2 {
+		return ErrParentKeyMismatch
+	}
+	if s.Version == PublicationInternalHandBackVersion {
+		if !s.InternalHandBack() || !contentaddr.Valid(string(s.HandBackConfirmation)) || s.CheckFailureDigest != "" ||
+			s.CommandID != "" || s.FeedbackInvocationID != "" || s.ReevaluationCommandID != "" ||
+			s.ExternalFindingID != "" || s.AdmittingProfileDigest != "" || s.HandoffConflictCause != "" || s.FirstPublication ||
+			s.Reentry == nil || s.Reentry.Reason != "" || s.Reentry.BaseSHA == "" || s.Reentry.HeadSHA == "" {
+			return ErrParentKeyMismatch
+		}
+		return nil
+	}
+	if s.HandBackConfirmation != "" {
 		return ErrParentKeyMismatch
 	}
 	if s.Version == PublicationCheckFailureVersion {
@@ -243,7 +258,7 @@ func (s PublicationSuccessor) Validate() error {
 			return ErrParentKeyMismatch
 		}
 	case PublicationSuccessorReadinessInvalidation, PublicationSuccessorExternalReview,
-		PublicationSuccessorHandoffConflict, PublicationSuccessorHandBack, PublicationSuccessorCheckFailure:
+		PublicationSuccessorHandoffConflict, PublicationSuccessorHandBack, PublicationSuccessorCheckFailure, PublicationSuccessorInternalHandBack:
 		return ErrParentKeyMismatch
 	}
 	return nil
@@ -258,7 +273,11 @@ func (s PublicationSuccessor) CarriesForeignHead() bool {
 }
 
 func (s PublicationSuccessor) HandsBack() bool {
-	return s.EffectiveOrigin() == PublicationSuccessorHandBack
+	return s.EffectiveOrigin() == PublicationSuccessorHandBack || s.InternalHandBack()
+}
+
+func (s PublicationSuccessor) InternalHandBack() bool {
+	return s.Version == PublicationInternalHandBackVersion && s.Origin == PublicationSuccessorInternalHandBack
 }
 
 func (s PublicationSuccessor) ReworksCheckFailure() bool {
@@ -275,7 +294,7 @@ func (s PublicationSuccessor) AnswersExternalFindings() bool {
 }
 
 func (s PublicationSuccessor) HandBackComment(finding Finding) bool {
-	return s.HandsBack() && finding.ID == s.ExternalFindingID && finding.Location == nil
+	return s.EffectiveOrigin() == PublicationSuccessorHandBack && finding.ID == s.ExternalFindingID && finding.Location == nil
 }
 
 func (s PublicationSuccessor) InPlaceHandoffID() InvocationID {
@@ -302,7 +321,7 @@ func (s PublicationSuccessor) AllowsRemediation(r RemediationInvocationIntent) b
 	}
 	if s.Reentry != nil {
 		ownHead := s.Reentry.Reason == ReadinessInvalidationBaseAdvanced ||
-			s.AnswersExternalFindings() || s.ReworksCheckFailure()
+			s.AnswersExternalFindings() || s.ReworksCheckFailure() || s.InternalHandBack()
 		if !ownHead || r.BaseSHA != s.Reentry.BaseSHA ||
 			(r.Round == s.ReviewRound && r.HeadSHA != s.Reentry.HeadSHA) {
 			return false
@@ -322,7 +341,11 @@ func (s PublicationSuccessor) AdmitsHandoffConflictRemediation(r RemediationInvo
 }
 
 func (s PublicationSuccessor) AdmitsCheckFailureRemediation(r RemediationInvocationIntent) bool {
-	return s.ReworksCheckFailure() && r.RunID == s.RunID &&
+	return s.ReworksCheckFailure() && s.AdmitsReasonRemediation(r)
+}
+
+func (s PublicationSuccessor) AdmitsReasonRemediation(r RemediationInvocationIntent) bool {
+	return (s.ReworksCheckFailure() || s.InternalHandBack()) && r.RunID == s.RunID &&
 		r.SuccessorPublicationID == s.PublicationID() && r.Round == s.ReviewRound &&
 		r.BaseSHA == s.Reentry.BaseSHA && r.HeadSHA == s.Reentry.HeadSHA &&
 		r.AdjudicationDigest == "" && len(r.FindingIDs) == 0

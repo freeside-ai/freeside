@@ -31,7 +31,7 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 		return "", errors.Join(errRemediationSourceIdentity, domain.ErrParentKeyMismatch)
 	}
 	if task.Successor != nil && (remediatesExternalFindings(*task.Successor, request.Round) ||
-		task.Successor.AdmitsCheckFailureRemediation(domain.RemediationInvocationIntent(request))) {
+		task.Successor.AdmitsReasonRemediation(domain.RemediationInvocationIntent(request))) {
 		return w.loadReentryRemediationSourceTree(ctx, task, binding, request, checkoutDir)
 	}
 	if task.Successor != nil && task.Successor.AdmitsHandoffConflictRemediation(domain.RemediationInvocationIntent(request)) {

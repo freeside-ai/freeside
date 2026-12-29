@@ -34,6 +34,7 @@ type AutomationController struct {
 	probe        func(context.Context, string, domain.AutomationHolder) (publish.AutomationProbe, error)
 	mode         domain.OperatingMode
 	mu           sync.Mutex
+	reader       func() *publish.AutomationReader
 	transport    automationTransport
 	mint         func(context.Context, string, domain.AutomationHolder, domain.AutomationAction) (publish.InstallationToken, error)
 }
@@ -53,6 +54,12 @@ func installedAutomation(st *store.Store, cfg StartOptions) *AutomationControlle
 }
 
 func (a *AutomationController) bindForge(late *StartupBindings) {
+	a.reader = func() *publish.AutomationReader {
+		if c := late.claude.Load(); c != nil {
+			return c.automationReader
+		}
+		return nil
+	}
 	a.probe = func(ctx context.Context, repo string, h domain.AutomationHolder) (publish.AutomationProbe, error) {
 		c := late.claude.Load()
 		if c == nil || c.automationMinter == nil {
@@ -77,6 +84,7 @@ type automationConsent struct {
 }
 
 type automationChallenge struct {
+	Repair                            repairTransfer
 	Scope                             domain.AutomationScope
 	Session, Nonce, SyncEpoch         string
 	Build, Consent, Snapshot, Payload domain.Digest
@@ -86,6 +94,9 @@ type automationChallenge struct {
 
 type automationDecision struct {
 	Landing                                *engine.LandingInventory `json:",omitempty"`
+	Repair                                 *repairObservation       `json:",omitempty"`
+	Restoration                            *restorationEvidence     `json:",omitempty"`
+	SharedAccounts                         []int64
 	Challenge                              automationChallenge
 	Designation                            domain.AutomationHolder
 	Exclusive, Admitted, InventoryComplete bool

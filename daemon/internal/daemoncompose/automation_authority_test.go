@@ -37,6 +37,7 @@ type delegationFixture struct {
 	handover       engine.AutomationHandover
 	admin, machine ed25519.PrivateKey
 	response       atomic.Pointer[automationDecision]
+	effects        atomic.Pointer[map[domain.Digest]automationAuthorization]
 	sent           int
 	last           domain.AutomationIntent
 }
@@ -210,6 +211,11 @@ func (f *delegationFixture) serve(c net.Conn) {
 	}
 	d := *f.response.Load()
 	d.Challenge = q
+	if effects := f.effects.Load(); effects != nil {
+		if effect, ok := (*effects)[q.Payload]; ok {
+			d.Effect = &effect
+		}
+	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		return
@@ -273,7 +279,7 @@ func newRoleDelegation(t *testing.T, role domain.AutomationRole) *delegationFixt
 	enrollment.Bounds, enrollment.Grants = b, pin.Grants
 	f.consent.Enrollment = enrollment
 	f.decision = automationDecision{
-		Designation: h, RepairSlots: []engine.AutomationRelease{}, Epoch: 1, Fence: 1, Exclusive: true, Admitted: true, InventoryComplete: true, Expires: f.now.Add(25 * time.Second), Grants: []domain.AutomationGrant{g}, Snapshot: pin,
+		Designation: h, SharedAccounts: []int64{}, RepairSlots: []engine.AutomationRelease{}, Epoch: 1, Fence: 1, Exclusive: true, Admitted: true, InventoryComplete: true, Expires: f.now.Add(25 * time.Second), Grants: []domain.AutomationGrant{g}, Snapshot: pin,
 		Probe: publish.AutomationProbe{RepositoryID: 42, OwnerID: 7, AppID: 3, BotID: 4, InstallationID: 5, Permissions: map[string]string{"metadata": "read", "actions": "write"}},
 	}
 	assignment := engine.AutomationAssignment{Generation: 1, Landing: "freeside", Cleanup: "standalone"}

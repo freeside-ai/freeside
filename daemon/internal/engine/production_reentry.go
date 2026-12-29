@@ -1156,6 +1156,9 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		}
 		return productionTaskOutcome{}, err
 	}
+	if task.Successor.InternalHandBack() {
+		return w.remediateReason(ctx, task, binding.checksOnly(), checkoutDir)
+	}
 	if task.Successor.HandsOffInPlace() {
 		if w.running.Interrupted() {
 			return productionTaskOutcome{}, nil
@@ -1171,7 +1174,7 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 			if w.running.Interrupted() {
 				return productionTaskOutcome{}, nil
 			}
-			return w.remediateCheckFailure(ctx, task, binding.checksOnly(), checkoutDir)
+			return w.remediateReason(ctx, task, binding.checksOnly(), checkoutDir)
 		}
 		readiness, _, err = w.withPublishedHandoff(ctx, task, binding, readiness)
 	} else {

@@ -64,7 +64,7 @@ func (p *productionPublicationHarness) handBack(
 	var started bool
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
 		var err error
-		_, started, err = engine.StartHandBackReentry(p.ctx, tx, p.runID, head, base, p.reentryGate)
+		_, started, err = engine.StartHandBackReentry(p.ctx, tx, p.runID, head, base, "needs rework", "applied", p.reentryGate)
 		return err
 	}); errors.Is(err, domain.ErrProjectNotReady) {
 		return finding, false
@@ -319,7 +319,25 @@ func TestHandBackCommentGapWhileACycleOwnsTheHead(t *testing.T) {
 	}
 }
 
-type removalTransport struct{ requests []string }
+type removalTransport struct {
+	removed  bool
+	requests []string
+	ready    domain.ReadyItemPRBinding
+}
+
+func (p *productionPublicationHarness) removalFixture(t *testing.T) *removalTransport {
+	t.Helper()
+	r := &removalTransport{}
+	id := p.currentReadyItem(t).ID
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		var err error
+		r.ready, err = tx.GetReadyItemPRBinding(p.ctx, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
 
 func (*removalTransport) Token(context.Context, string) (publish.InstallationToken, error) {
 	return publish.InstallationToken{Token: publish.Secret("removal-fixture-token")}, nil
@@ -328,7 +346,29 @@ func (*removalTransport) Token(context.Context, string) (publish.InstallationTok
 func (r *removalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r.requests = append(r.requests, req.Method+" "+req.URL.EscapedPath())
 	w := httptest.NewRecorder()
-	w.WriteHeader(http.StatusNoContent)
+	at := r.ready.RecordedAt.Add(-time.Minute).UTC().Format(time.RFC3339)
+	labels := `{"name":"needs rework"}`
+	if r.removed {
+		labels = ""
+	}
+	switch req.URL.Path {
+	case fmt.Sprintf("/repos/%s/pulls/%d", r.ready.Repo, r.ready.PRNumber):
+		repo := fmt.Sprintf(`{"id":%d,"full_name":"%s","owner":{"id":7}}`, r.ready.RepositoryID, r.ready.Repo)
+		_, _ = fmt.Fprintf(w, `{"number":%d,"node_id":"PR","draft":false,"merged":false,"state":"open","updated_at":"%s","base":{"repo":%s,"ref":"main"},"head":{"repo":%s,"ref":"fix","sha":"%s"},"labels":[%s]}`, r.ready.PRNumber, at, repo, repo, r.ready.HeadSHA, labels)
+	case "/graphql":
+		node := func(id, kind string) string {
+			return fmt.Sprintf(`{"id":"%s","createdAt":"%s","__typename":"%s","label":{"name":"needs rework"},"labelable":{"id":"PR"}}`, id, at, kind)
+		}
+		nodes := []string{node("applied", "LabeledEvent")}
+
+		if r.removed {
+			nodes = append(nodes, node("removed", "UnlabeledEvent"))
+		}
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"databaseId":%d,"pullRequest":{"id":"PR","state":"OPEN","updatedAt":"%s","headRefOid":"%s","baseRefName":"main","headRefName":"fix","timelineItems":{"totalCount":%d,"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}}`, r.ready.RepositoryID, at, r.ready.HeadSHA, len(nodes), strings.Join(nodes, ","))
+	default:
+		r.removed = true
+		w.WriteHeader(http.StatusNoContent)
+	}
 	return w.Result(), nil
 }
 
@@ -381,7 +421,7 @@ func TestHandBackCommentGapWaitsOutFreesidesOwnLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := map[domain.ProjectID]string{"project-other": "other rework"}
-	transport := &removalTransport{}
+	transport := p.removalFixture(t)
 	remover, err := publish.NewHandBackLabelRemover(p.store, transport, &http.Client{Transport: transport},
 		"https://api.example.test", func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) (string, error) {
 			return labels[project], nil
@@ -392,9 +432,32 @@ func TestHandBackCommentGapWaitsOutFreesidesOwnLabel(t *testing.T) {
 	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 0 {
 		t.Fatalf("remover pass with no label for %s = %v, requests %q; want none", project, err, transport.requests)
 	}
+	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
+		ready, _, err := tx.HandBackReadyBinding(p.ctx, p.runID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.BeginLabelRemoval(p.ctx, ready, publish.HandBackLabelRemovalKey(ready.ItemID))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	labels[project] = "bug"
+	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 0 {
+		t.Fatalf("wrong label: %v, requests %q", err, transport.requests)
+	}
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		pending, err := tx.ExternalRemovalPending(p.ctx, p.runID)
+		if pending {
+			t.Fatal("reservation survived a label change")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	labels[project] = "needs rework"
-	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 1 ||
-		!strings.HasSuffix(transport.requests[0], "/labels/needs%20rework") {
+	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 5 || !strings.HasPrefix(transport.requests[2], "DELETE ") ||
+		!strings.HasSuffix(transport.requests[2], "/labels/needs%20rework") {
 		t.Fatalf("remover pass = %v, requests %q; want one removal of the project's label", err, transport.requests)
 	}
 	gap := p.commentGap(t, remediated.HeadSHA)
@@ -481,7 +544,7 @@ func (p *productionPublicationHarness) noPushHandBackToReady(
 
 func (p *productionPublicationHarness) removeHandBackLabel(t *testing.T) {
 	t.Helper()
-	transport := &removalTransport{}
+	transport := p.removalFixture(t)
 	remover, err := publish.NewHandBackLabelRemover(p.store, transport, &http.Client{Transport: transport},
 		"https://api.example.test", func(context.Context, *store.ReadTx, domain.ProjectID) (string, error) {
 			return "needs rework", nil
@@ -489,7 +552,7 @@ func (p *productionPublicationHarness) removeHandBackLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 1 {
+	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 5 || !strings.HasPrefix(transport.requests[2], "DELETE ") {
 		t.Fatalf("remover pass = %v, requests %q; want one removal", err, transport.requests)
 	}
 }

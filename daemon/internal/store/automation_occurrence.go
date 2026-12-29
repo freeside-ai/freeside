@@ -41,6 +41,22 @@ func (tx *ReadTx) checkAutomationBinding(ctx context.Context, o domain.Automatio
 	if successor != "" && binding.HeadSHA == successor {
 		expected.HeadSHA = successor
 	}
+	if successor != "" && binding.HeadSHA != expected.HeadSHA {
+		slot, _, err := tx.RepairSlot(ctx, b.RepositoryID, b.PRNumber)
+		if err != nil {
+			return err
+		}
+		id, err := domain.AutomationDigest(o)
+		if err != nil {
+			return err
+		}
+		if slot.Consumed && slot.Occurrence == id {
+			if err := tx.checkHandBackHead(ctx, *b, binding.HeadSHA); err != nil {
+				return err
+			}
+			expected.HeadSHA = binding.HeadSHA
+		}
+	}
 	if binding != expected || project.RepositoryID != o.Event.Scope.RepositoryID || !slices.Equal(decl.DeclaredPaths, o.Landing.DeclaredScope) {
 		return domain.ErrAutomationDenied
 	}
@@ -119,6 +135,15 @@ func (tx *InternalTx) beginAutomation(ctx context.Context, o domain.AutomationOc
 		payload := landingPayload{LandingArtifact: *o.Landing, GrantEvidence: grant}
 		if grant != "" {
 			payload.ApprovedHead = o.Event.Approval.Head
+		}
+		slot, ok, err := tx.RepairSlot(ctx, s.RepositoryID, o.Event.PR)
+		if err != nil {
+			return "", err
+		}
+		if ok && (slot.Parked || slot.Occurrence != id) {
+			if err := tx.retireSupersededPush(ctx, slot, o); err != nil {
+				return "", err
+			}
 		}
 		b, err := json.Marshal(payload)
 		if err != nil {
@@ -280,6 +305,10 @@ func (tx *ReadTx) checkAutomationTarget(ctx context.Context, o domain.Automation
 	history, err := tx.LandingTransitions(ctx, e.Occurrence)
 	if err != nil {
 		return err
+	}
+	slot, ok, err := tx.RepairSlot(ctx, o.Event.Scope.RepositoryID, o.Event.PR)
+	if err != nil || ok && (slot.Parked || slot.Occurrence != e.Occurrence || slot.Removal != "" && e.Action != domain.ClearRework) {
+		return errors.Join(err, ErrStaleWrite)
 	}
 	head, handBack := landingState(o, history)
 	targetHead := head

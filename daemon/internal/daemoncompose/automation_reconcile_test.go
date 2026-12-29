@@ -222,6 +222,7 @@ func TestAutomationFirstTransferAdoptsOnlyReleasedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := automationAdmission{handover: f.handover, shared: f.handover}
+	live.SharedAccounts = []int64{}
 	live.handover.HandBacks = []domain.Digest{id}
 	if live.coversEvent(event) {
 		t.Fatal("handed-back approval still active")

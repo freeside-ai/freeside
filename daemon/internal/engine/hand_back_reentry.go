@@ -32,9 +32,6 @@ func planHandBackReentry(
 	findings = slices.DeleteFunc(findings, func(finding domain.Finding) bool {
 		return finding.External == nil || finding.External.HeadSHA != head || !finding.External.OnConversationThread()
 	})
-	if len(findings) == 0 {
-		return nil, nil
-	}
 	published, err := tx.PublishedProductionReadyItemID(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -45,6 +42,19 @@ func planHandBackReentry(
 	}
 	if err != nil {
 		return nil, err
+	}
+	slot, reserved, err := tx.RepairSlot(ctx, binding.RepositoryID, binding.PRNumber)
+	if err != nil {
+		return nil, err
+	}
+	internal := reserved && slot.Occurrence != ""
+	if slot.Parked || slot.Removal != "" || (internal && (slot.Confirmation == "" || slot.Consumed)) || (!internal && len(findings) == 0) {
+		return nil, nil
+	}
+	if internal {
+		if _, err = tx.InternalHandBack(ctx, slot.Confirmation, binding, head, true); err != nil {
+			return nil, err
+		}
 	}
 	pull, err := tx.LatestPullMergeFact(ctx, binding.RepositoryID, binding.PRNumber)
 	if errors.Is(err, store.ErrNotFound) {
@@ -101,7 +111,7 @@ func planHandBackReentry(
 	case item.Status == domain.StatusOpen:
 		open = &item
 	}
-	if handedBack {
+	if handedBack || internal {
 		items, err := tx.ListOpenAttentionItemRecordsForRun(ctx, runID)
 		if err != nil {
 			return nil, err
@@ -130,6 +140,17 @@ func planHandBackReentry(
 	}
 	if err == nil && failure.Round > latest.Round {
 		return nil, nil
+	}
+	run, err := tx.GetRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if internal {
+		return &handBackReentryPlan{item: open, projectID: run.ProjectID, successor: domain.PublicationSuccessor{
+			Version: domain.PublicationInternalHandBackVersion, RunID: runID, PredecessorItemID: current,
+			PriorReviewInvocationID: latest.InvocationID, ReviewRound: latest.Round + 1, Origin: domain.PublicationSuccessorInternalHandBack,
+			Reentry: &domain.PublicationSuccessorReentry{HeadSHA: head}, HandBackConfirmation: slot.Confirmation,
+		}}, nil
 	}
 	var trigger *domain.Finding
 	for _, finding := range findings {
@@ -164,10 +185,6 @@ func planHandBackReentry(
 		ExternalFindingID:       trigger.ID,
 		AdmittingProfileDigest:  profile.ProfileDigest,
 	}
-	run, err := tx.GetRun(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
 	return &handBackReentryPlan{item: open, successor: successor, projectID: run.ProjectID}, nil
 }
 
@@ -177,7 +194,7 @@ func HandBackReentryDue(ctx context.Context, tx *store.ReadTx, runID domain.RunI
 }
 
 func StartHandBackReentry(
-	ctx context.Context, tx *store.WriteTx, runID domain.RunID, head, base string, gate ProjectReadinessGate,
+	ctx context.Context, tx *store.WriteTx, runID domain.RunID, head, base, observedLabel, eventID string, gate ProjectReadinessGate,
 ) (domain.ItemID, bool, error) {
 	plan, err := planHandBackReentry(ctx, &tx.ReadTx, runID, head)
 	if err != nil || plan == nil {
@@ -207,6 +224,11 @@ func StartHandBackReentry(
 	}
 	if err := tx.RecordPublicationSuccessor(ctx, plan.successor); err != nil {
 		return "", false, fmt.Errorf("record hand-back authority: %w", err)
+	}
+	if !plan.successor.InternalHandBack() {
+		if err := tx.RecordExternalHandBackLabel(ctx, plan.successor.Key(), observedLabel, eventID); err != nil {
+			return "", false, err
+		}
 	}
 	payload, err := json.Marshal(task)
 	if err != nil {

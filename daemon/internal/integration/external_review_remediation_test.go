@@ -50,6 +50,33 @@ func (p *productionPublicationHarness) remediateExternalCycleWith(
 	t *testing.T, round int, content string, opts externalRemediationOptions,
 ) (engine.ProductionReplay, remediationInputForTest) {
 	t.Helper()
+	remediated, input := p.exportExternalRepair(t, round, content, opts)
+	var completed engine.ReconcileResult
+	for range 4 {
+		result, err := p.reconcileLanes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		completed.PublicationTasksCompleted += result.PublicationTasksCompleted
+		completed.ReadyItemsCreated += result.ReadyItemsCreated
+		completed.BlockedItemsCreated += result.BlockedItemsCreated
+		if completed.PublicationTasksCompleted > 0 {
+			break
+		}
+	}
+	wantReady, wantBlocked := 1, 0
+	if opts.blocked {
+		wantReady, wantBlocked = 0, 1
+	}
+	if completed.PublicationTasksCompleted != 1 || completed.ReadyItemsCreated != wantReady ||
+		completed.BlockedItemsCreated != wantBlocked {
+		t.Fatalf("remediation convergence = %#v", completed)
+	}
+	return remediated, input
+}
+
+func (p *productionPublicationHarness) exportExternalRepair(t *testing.T, round int, content string, opts externalRemediationOptions) (engine.ProductionReplay, remediationInputForTest) {
+	t.Helper()
 	var delivered []exec.StartSpec
 	p.productionDelivery = func(_ context.Context, spec exec.StartSpec) error {
 		delivered = append(delivered, spec)
@@ -127,9 +154,13 @@ func (p *productionPublicationHarness) remediateExternalCycleWith(
 		t.Fatalf("remediation input did not reconstruct the candidate head: %#v", input)
 	}
 
+	var boundIssue *int
+	if p.declaration != nil {
+		boundIssue = p.declaration.BoundIssue
+	}
 	remediated := buildProductionReplayWithContentAt(
 		t, p.publicationHarness, p.runID, run.SpecDigest,
-		submissionSpecification(string(p.runID)), nil, remediationID,
+		submissionSpecification(string(p.runID)), boundIssue, remediationID,
 		fakePublicationTime.Add(time.Duration(round)*time.Minute), content,
 	)
 	if len(opts.pushback) > 0 {
@@ -151,27 +182,6 @@ func (p *productionPublicationHarness) remediateExternalCycleWith(
 	p.replay = remediated
 	p.now = p.now.Add(time.Minute)
 	p.scriptCleanReview(round+1, p.baseSHA, remediated.HeadSHA)
-	var completed engine.ReconcileResult
-	for range 4 {
-		result, err := p.reconcileLanes()
-		if err != nil {
-			t.Fatal(err)
-		}
-		completed.PublicationTasksCompleted += result.PublicationTasksCompleted
-		completed.ReadyItemsCreated += result.ReadyItemsCreated
-		completed.BlockedItemsCreated += result.BlockedItemsCreated
-		if completed.PublicationTasksCompleted > 0 {
-			break
-		}
-	}
-	wantReady, wantBlocked := 1, 0
-	if opts.blocked {
-		wantReady, wantBlocked = 0, 1
-	}
-	if completed.PublicationTasksCompleted != 1 || completed.ReadyItemsCreated != wantReady ||
-		completed.BlockedItemsCreated != wantBlocked {
-		t.Fatalf("remediation convergence = %#v", completed)
-	}
 	return remediated, input
 }
 

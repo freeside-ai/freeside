@@ -135,7 +135,7 @@ func selectVerificationRoute(
 		unnamed = true
 	}
 	handBack := slices.ContainsFunc(chain, func(successor domain.PublicationSuccessor) bool {
-		return successor.Origin == domain.PublicationSuccessorHandBack
+		return successor.HandsBack()
 	})
 	uncordoned, anyUncordoned := domain.UncordonedClass(simulator, desktop)
 	switch {

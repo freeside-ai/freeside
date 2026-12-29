@@ -96,10 +96,19 @@ func (tx *ReadTx) matchAutomation(ctx context.Context, e domain.AutomationEffect
 	if err := g.Match(c, p, e, live); err != nil {
 		return zero, err
 	}
+	if err = tx.CheckAutomationFence(ctx, s, live.Epoch, live.Fence); err != nil {
+		return zero, err
+	}
+	return tx.recheckAutomation(ctx, o, e, p, g, live.Grant)
+}
+
+func (tx *ReadTx) recheckAutomation(ctx context.Context, o domain.AutomationOccurrence, e domain.AutomationEffect, p domain.AutomationSnapshot, g domain.AutomationGrant, grant domain.AutomationGrantID) (domain.AutomationGrant, error) {
+	var zero domain.AutomationGrant
+	s := o.Event.Scope
 	if err := tx.checkGuidance(ctx, p); err != nil {
 		return zero, err
 	}
-	if err := tx.checkAutomationRevocations(ctx, p, live.Grant); err != nil {
+	if err := tx.checkAutomationRevocations(ctx, p, grant); err != nil {
 		return zero, err
 	}
 	if err := tx.checkAutomationTarget(ctx, o, e); err != nil {
@@ -124,34 +133,68 @@ func (tx *ReadTx) matchAutomation(ctx context.Context, e domain.AutomationEffect
 		}
 	}
 	if o.Landing != nil {
-		withdrawalBlocks := e.Action == domain.MergePR || e.Action == domain.RetryCI || e.Action == domain.UpdatePRRef
-		var superseded bool
-		err := tx.tx.QueryRowContext(ctx,
-			`SELECT EXISTS(SELECT 1 FROM automation_events
-WHERE repository=? AND role=? AND pr=?
-AND position>=? AND event_id<>?
-AND (json_extract(body,'$.kind')=? OR (? AND json_extract(body,'$.kind')=?)))`,
-			s.RepositoryID, s.Role, o.Event.PR, o.Event.Position, o.Event.ID, domain.ApprovalObserved, withdrawalBlocks, domain.WithdrawalObserved).Scan(&superseded)
+		slot, _, err := tx.RepairSlot(ctx, s.RepositoryID, o.Event.PR)
 		if err != nil {
 			return zero, err
 		}
-		if superseded {
-			return zero, domain.ErrAutomationDenied
+		if e.Action == domain.ClearRework {
+			if !slot.Consumed || slot.Removal == "" || o.Landing.Binding == nil {
+				return zero, domain.ErrAutomationDenied
+			}
+			decl, err := tx.GetWorkUnitDeclaration(ctx, o.Landing.Binding.UnitID)
+			if err != nil {
+				return zero, err
+			}
+			ready, origin, err := tx.HandBackReady(ctx, decl.RunID)
+			if err != nil || !origin.InternalHandBack() || origin.HandBackConfirmation != slot.Confirmation || ready.HeadSHA != e.Head || slot.Removal != "hand-back-label-removal/"+string(ready.ItemID) {
+				return zero, errors.Join(err, domain.ErrAutomationDenied)
+			}
+		}
+		if e.Action != domain.ClearRework {
+			if err := tx.requireCurrentApproval(ctx, o.Event, requiresActiveApproval(e.Action)); err != nil {
+				return zero, err
+			}
 		}
 	}
+	return g, nil
+}
+
+func requiresActiveApproval(action domain.AutomationAction) bool {
+	return action == domain.MergePR || action == domain.RetryCI || action == domain.UpdatePRRef
+}
+
+func (tx *ReadTx) requireCurrentApproval(ctx context.Context, event domain.AutomationEvent, withdrawalBlocks bool) error {
+	s := event.Scope
+	var superseded bool
+	err := tx.tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM automation_events
+WHERE repository=? AND role=? AND pr=?
+AND position>=? AND event_id<>?
+AND (json_extract(body,'$.kind')=? OR (? AND json_extract(body,'$.kind')=?)))`,
+		s.RepositoryID, s.Role, event.PR, event.Position, event.ID, domain.ApprovalObserved, withdrawalBlocks, domain.WithdrawalObserved).Scan(&superseded)
+	if err != nil {
+		return err
+	}
+	if superseded {
+		return domain.ErrAutomationDenied
+	}
+	return nil
+}
+
+func (tx *ReadTx) CheckAutomationFence(ctx context.Context, s domain.AutomationScope, epoch, fence int64) error {
 	var stale bool
-	err = tx.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automation_attempts a
+	err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automation_attempts a
 JOIN automation_obligations f ON f.id=a.obligation
 JOIN automation_occurrences o ON o.id=f.occurrence
 JOIN automation_events e ON e.id=o.event
-WHERE e.repository=? AND e.role=? AND (a.epoch,a.fence)>(?,?))`, s.RepositoryID, s.Role, live.Epoch, live.Fence).Scan(&stale)
+WHERE e.repository=? AND e.role=? AND (a.epoch,a.fence)>(?,?))`, s.RepositoryID, s.Role, epoch, fence).Scan(&stale)
 	if err != nil {
-		return zero, err
+		return err
 	}
 	if stale {
-		return zero, ErrStaleWrite
+		return ErrStaleWrite
 	}
-	return g, nil
+	return nil
 }
 
 func (tx *ReadTx) CheckReservedAutomation(ctx context.Context, i domain.AutomationIntent, live domain.AutomationProof) (time.Time, error) {
@@ -228,6 +271,19 @@ func (tx *InternalTx) StartAutomationAttempt(ctx context.Context, key domain.Dig
         json_extract(?2,'$.fence'))`, i); err != nil {
 		return zero, err
 	}
+	if e.Update != nil {
+		o, err := tx.AutomationOccurrence(ctx, e.Occurrence)
+		if err != nil {
+			return zero, err
+		}
+		id, err := domain.AutomationDigest(i)
+		if err != nil {
+			return zero, err
+		}
+		if err = tx.reserveLanding(ctx, o, e.Occurrence, &id); err != nil {
+			return zero, err
+		}
+	}
 	return i, nil
 }
 
@@ -254,13 +310,27 @@ WHERE id=?`,
 	if err != nil {
 		return false, err
 	}
-	return tx.putImmutableInserted(ctx, `INSERT INTO automation_receipts
+	inserted, err := tx.putImmutableInserted(ctx, `INSERT INTO automation_receipts
     (id,body,attempt)
     VALUES(?1,?2,
         json_extract(?2,'$.attempt')) ON CONFLICT(attempt) DO NOTHING`,
 		[]any{id, body},
 		`SELECT body FROM automation_receipts
 WHERE attempt=?`, []any{r.Attempt}, body)
+	if err == nil && inserted && e.Update != nil && r.Absence != nil {
+		_, err = tx.tx.ExecContext(ctx, `UPDATE landing_repair_slots SET push=(
+ SELECT a.id FROM automation_attempts a JOIN automation_obligations f ON f.id=a.obligation
+ JOIN automation_receipts receipt ON receipt.attempt=a.id
+ WHERE f.occurrence=? AND f.action=? AND json_extract(receipt.body,'$.landing.result_head')=?
+ ORDER BY a.rowid DESC LIMIT 1) WHERE push=? AND parked=0`, e.Occurrence, domain.UpdatePRRef, e.Head, r.Attempt)
+		if err == nil {
+			_, err = tx.tx.ExecContext(ctx, `DELETE FROM landing_repair_slots WHERE occurrence=? AND push IS NULL AND parked=0 AND NOT EXISTS (SELECT 1 FROM landing_hand_backs WHERE occurrence=?)`, e.Occurrence, e.Occurrence)
+		}
+	}
+	if err == nil && inserted && e.Action == domain.MergePR && r.Landing != nil {
+		_, err = tx.tx.ExecContext(ctx, `DELETE FROM landing_repair_slots WHERE occurrence=? AND parked=0`, e.Occurrence)
+	}
+	return inserted, err
 }
 
 type AutomationWork struct {
@@ -268,6 +338,27 @@ type AutomationWork struct {
 	Uncertain *domain.AutomationIntent `json:"uncertain"`
 	RetryAt   *time.Time               `json:"retry_at"`
 	Exhausted bool                     `json:"exhausted"`
+}
+
+func (tx *ReadTx) retiredLandingEffect(ctx context.Context, e domain.AutomationEffect) (bool, error) {
+	if requiresActiveApproval(e.Action) {
+		o, err := tx.AutomationOccurrence(ctx, e.Occurrence)
+		if err != nil {
+			return false, err
+		}
+		if err := tx.requireCurrentApproval(ctx, o.Event, true); err != nil {
+			if errors.Is(err, domain.ErrAutomationDenied) {
+				return true, nil
+			}
+			return false, err
+		}
+	}
+	var retired bool
+	err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM landing_hand_backs h WHERE h.occurrence=? AND
+ (? OR NOT EXISTS (SELECT 1 FROM landing_repair_slots s WHERE s.occurrence=h.occurrence)))`,
+		e.Occurrence, e.Action != domain.ClearRework).Scan(&retired)
+	return retired, err
 }
 
 func (tx *ReadTx) UnfinishedAutomation(ctx context.Context, id domain.Digest) ([]AutomationWork, error) {
@@ -302,6 +393,15 @@ func (tx *ReadTx) UnfinishedAutomation(ctx context.Context, id domain.Digest) ([
 				if !work.Exhausted {
 					work.RetryAt = new(last.Receipt.Observed.Add(g.Backoff))
 				}
+			}
+		}
+		if work.Uncertain == nil && (requiresActiveApproval(e.Action) || e.Action == domain.ClearRework) {
+			retired, err := tx.retiredLandingEffect(ctx, e)
+			if err != nil {
+				return nil, err
+			}
+			if retired {
+				continue
 			}
 		}
 		out = append(out, work)

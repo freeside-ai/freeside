@@ -32,6 +32,9 @@ func (tx *WriteTx) RecordPublicationSuccessor(ctx context.Context, successor dom
 		return domain.ErrImmutableTransition
 	}
 	if created {
+		if err := tx.sealRepairRoute(ctx, successor); err != nil {
+			return err
+		}
 		if err := tx.RequireIncompletePublication(ctx, successor.RunID); err != nil {
 			return err
 		}
@@ -72,7 +75,7 @@ func closureRetirementReason(origin domain.PublicationSuccessorOrigin) (string, 
 		return "Superseded because the pull request's head or base moved after it was ready.", true
 	case domain.PublicationSuccessorExternalReview:
 		return "", false
-	case domain.PublicationSuccessorHandBack:
+	case domain.PublicationSuccessorHandBack, domain.PublicationSuccessorInternalHandBack:
 		return "Superseded because the pull request was handed back; Freeside reworks its current head on the target tip.", true
 	case domain.PublicationSuccessorHandoffConflict:
 		return "Superseded because the pull request's head conflicted with the target tip at handoff; a remediated head replaces it.", true
@@ -152,7 +155,7 @@ func (tx *ReadTx) validatePublicationSuccessor(ctx context.Context, successor do
 	}
 	switch successor.EffectiveOrigin() {
 	case domain.PublicationSuccessorReadinessInvalidation, domain.PublicationSuccessorExternalReview,
-		domain.PublicationSuccessorHandBack:
+		domain.PublicationSuccessorHandBack, domain.PublicationSuccessorInternalHandBack:
 		return tx.validateReentrySuccessor(ctx, successor)
 	case domain.PublicationSuccessorHandoffConflict:
 		return tx.validateHandoffConflictSuccessor(ctx, successor)
@@ -283,6 +286,10 @@ func (tx *ReadTx) handBackPredecessorBinding(
 		return handBackPullFact(fact, ready, reentry.HeadSHA)
 	}) {
 		return none, fmt.Errorf("hand-back head %s was never recorded open: %w", reentry.HeadSHA, domain.ErrParentKeyMismatch)
+	}
+	if successor.InternalHandBack() {
+		_, err := tx.InternalHandBack(ctx, successor.HandBackConfirmation, ready, reentry.HeadSHA, false)
+		return ready, err
 	}
 	finding, err := tx.GetFinding(ctx, successor.ExternalFindingID)
 	if err != nil || finding.External == nil || finding.RunID != successor.RunID ||
@@ -923,7 +930,7 @@ func (tx *ReadTx) AuthenticateSuccessorProducer(ctx context.Context, successor d
 	if review.BaseSHA != request.BaseSHA {
 		return domain.ErrParentKeyMismatch
 	}
-	if successor.AdmitsCheckFailureRemediation(request) {
+	if successor.AdmitsReasonRemediation(request) {
 		if review.Outcome != domain.ReviewClean {
 			return domain.ErrParentKeyMismatch
 		}
@@ -969,60 +976,65 @@ func (tx *ReadTx) AuthenticateSuccessorProducer(ctx context.Context, successor d
 func (tx *ReadTx) HandBackReadyBinding(
 	ctx context.Context, runID domain.RunID,
 ) (domain.ReadyItemPRBinding, bool, error) {
+	ready, authority, err := tx.HandBackReady(ctx, runID)
+	return ready, authority.HandsBack(), err
+}
+
+func (tx *ReadTx) HandBackReady(ctx context.Context, runID domain.RunID) (domain.ReadyItemPRBinding, domain.PublicationSuccessor, error) {
 	none := domain.ReadyItemPRBinding{}
+	var zero domain.PublicationSuccessor
 	itemID, err := tx.CurrentProductionReadyItemID(ctx, runID)
 	if err != nil || itemID == domain.ProductionReadyItemID(runID) {
-		return none, false, err
+		return none, zero, err
 	}
 	item, err := tx.GetAttentionItemRecord(ctx, itemID)
 	if errors.Is(err, ErrNotFound) {
-		return none, false, nil
+		return none, zero, nil
 	}
 	if err != nil || item.Status != domain.StatusOpen || item.Type != domain.AttentionReadyForFinalReview {
-		return none, false, err
+		return none, zero, err
 	}
 	ready, err := tx.GetReadyItemPRBinding(ctx, itemID)
 	if err != nil {
-		return none, false, err
+		return none, zero, err
 	}
 	authority, err := tx.PublicationSuccessorForReadyItem(ctx, runID, itemID)
-	for err == nil && !authority.HandsBack() {
-		predecessor := authority.PredecessorItemID
-		var published bool
-		if err = tx.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ready_item_pr_bindings WHERE item_id = ?)`,
-			predecessor).Scan(&published); err != nil || published || predecessor == domain.ProductionReadyItemID(runID) {
-			return none, false, err
-		}
-		authority, err = tx.PublicationSuccessorForReadyItem(ctx, runID, predecessor)
-	}
 	if err != nil {
-		return none, false, err
+		return none, zero, err
 	}
-	return ready, true, nil
+	origin, err := tx.handBackOrigin(ctx, authority)
+	return ready, origin, err
 }
 
-func (tx *ReadTx) handBackHeadBefore(
+func (tx *ReadTx) handBackOrigin(ctx context.Context, s domain.PublicationSuccessor) (domain.PublicationSuccessor, error) {
+	if s.HandsBack() {
+		return s, nil
+	}
+	return tx.handBackBefore(ctx, s.RunID, s.PredecessorItemID)
+}
+
+func (tx *ReadTx) handBackBefore(
 	ctx context.Context, runID domain.RunID, itemID domain.ItemID,
-) (string, bool, error) {
+) (domain.PublicationSuccessor, error) {
 	for itemID != domain.ProductionReadyItemID(runID) {
 		var published bool
 		if err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ready_item_pr_bindings WHERE item_id = ?)`,
 			itemID).Scan(&published); err != nil {
-			return "", false, err
+			return domain.PublicationSuccessor{}, err
 		}
 		if published {
-			return "", false, nil
+			return domain.PublicationSuccessor{}, nil
 		}
 		parent, err := tx.PublicationSuccessorForReadyItem(ctx, runID, itemID)
 		if err != nil {
-			return "", false, err
+			return domain.PublicationSuccessor{}, err
 		}
 		if parent.HandsBack() {
-			return parent.Reentry.HeadSHA, true, nil
+			return parent, nil
 		}
 		itemID = parent.PredecessorItemID
 	}
-	return "", false, nil
+	return domain.PublicationSuccessor{}, nil
 }
 
 func (tx *ReadTx) ReentryPredecessorBinding(
@@ -1061,12 +1073,12 @@ func (tx *ReadTx) PublicationSuccessorTarget(ctx context.Context, runID domain.R
 		ItemID: ready.ItemID, Identity: ready.PublicationIdentity, HeadSHA: ready.HeadSHA,
 		PRNumber: ready.PRNumber, Branch: outcome.Branch,
 	}
-	adopted, found, err := tx.handBackHeadBefore(ctx, runID, successor.PredecessorItemID)
+	adopted, err := tx.handBackBefore(ctx, runID, successor.PredecessorItemID)
 	if err != nil {
 		return publicationrecord.SuccessorTarget{}, err
 	}
-	if found {
-		target.HeadSHA = adopted
+	if adopted.HandsBack() {
+		target.HeadSHA = adopted.Reentry.HeadSHA
 	}
 	if successor.Reentry != nil && !successor.RemediatesHandoffConflict() {
 		target.HeadSHA = successor.Reentry.HeadSHA

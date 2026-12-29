@@ -11,6 +11,9 @@ import (
 )
 
 func (a *AutomationController) supports(action domain.AutomationAction) bool {
+	if handBackAction(action) {
+		return a.reader != nil && a.reader() != nil
+	}
 	if action == domain.FastForwardLocalBase || action == domain.PruneLocalRef || action == domain.RemoveCheckout {
 		return a.maintenance != nil
 	}

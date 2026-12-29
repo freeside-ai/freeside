@@ -32,6 +32,7 @@ func TestPublicationSuccessorVersions(t *testing.T) {
 		{"publication-successor-v7", handoffConflictSuccessor()},
 		{"publication-successor-v8", handBackSuccessor()},
 		{"publication-successor-v9", checkFailureSuccessor()},
+		{"publication-successor-v10", internalHandBackSuccessor()},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			if err := fixture.value.Validate(); err != nil {
@@ -67,6 +68,8 @@ func TestPublicationSuccessorVersions(t *testing.T) {
 			value = handoffConflictSuccessor()
 		case domain.PublicationSuccessorHandBack:
 			value = handBackSuccessor()
+		case domain.PublicationSuccessorInternalHandBack:
+			value = internalHandBackSuccessor()
 		case domain.PublicationSuccessorCheckFailure:
 			value = checkFailureSuccessor()
 		case domain.PublicationSuccessorRemediation:
@@ -146,6 +149,34 @@ func handBackSuccessor() domain.PublicationSuccessor {
 		RunID: "run-1", PredecessorItemID: "production-ready-run-1", PriorReviewInvocationID: "review-1", ReviewRound: 2,
 		Reentry:           &domain.PublicationSuccessorReentry{BaseSHA: "base-1", HeadSHA: "handed-back-head"},
 		ExternalFindingID: "external-0123456789abcdef0123456789abcdef", AdmittingProfileDigest: "sha256:profile",
+	}
+}
+
+func internalHandBackSuccessor() domain.PublicationSuccessor {
+	s := checkFailureSuccessor()
+	s.Version, s.Origin = domain.PublicationInternalHandBackVersion, domain.PublicationSuccessorInternalHandBack
+	s.HandBackConfirmation, s.CheckFailureDigest = s.CheckFailureDigest, ""
+	return s
+}
+
+func TestInternalHandBackAuthority(t *testing.T) {
+	s := internalHandBackSuccessor()
+	if !s.HandsBack() || !s.HandsOffInPlace() || s.AnswersExternalFindings() || s.ReworksCheckFailure() || s.CarriesForeignHead() {
+		t.Fatal("wrong adoption route")
+	}
+	for _, change := range []func(*domain.PublicationSuccessor){
+		func(v *domain.PublicationSuccessor) { v.HandBackConfirmation = "" },
+		func(v *domain.PublicationSuccessor) { v.ExternalFindingID = "bot" },
+		func(v *domain.PublicationSuccessor) { v.AdmittingProfileDigest = s.HandBackConfirmation },
+		func(v *domain.PublicationSuccessor) { v.CheckFailureDigest = s.HandBackConfirmation },
+		func(v *domain.PublicationSuccessor) { v.Version = domain.PublicationHandBackVersion },
+		func(v *domain.PublicationSuccessor) { v.Origin = domain.PublicationSuccessorHandBack },
+	} {
+		v := s
+		change(&v)
+		if v.Validate() == nil {
+			t.Fatalf("mixed authority: %+v", v)
+		}
 	}
 }
 

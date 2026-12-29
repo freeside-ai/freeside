@@ -231,20 +231,27 @@ func namesCardJobs(failure domain.RequiredCheckFailure, card []string) bool {
 	return true
 }
 
-func (w *productionPublicationWorkflow) remediateCheckFailure(
+func (w *productionPublicationWorkflow) remediateReason(
 	ctx context.Context, task productionPublicationTask, checksOnly bool, checkoutDir string,
 ) (productionTaskOutcome, error) {
 	successor := *task.Successor
 	invocationID := remediationInvocationID(task.RunID, successor.ReviewRound)
 	var (
-		record  domain.RequiredCheckFailure
-		review  domain.ReviewRecord
-		initial domain.AgentInvocation
-		started bool
+		decision *domain.LandingHandBack
+		record   domain.RequiredCheckFailure
+		review   domain.ReviewRecord
+		initial  domain.AgentInvocation
+		started  bool
 	)
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		if record, err = tx.GetRequiredCheckFailure(ctx, task.RunID, successor.CheckFailureDigest); err != nil {
+		if successor.InternalHandBack() {
+			d, err := tx.RepairReason(ctx, successor, true)
+			if err != nil {
+				return err
+			}
+			decision = &d
+		} else if record, err = tx.GetRequiredCheckFailure(ctx, task.RunID, successor.CheckFailureDigest); err != nil {
 			return err
 		}
 		if review, err = tx.LatestReviewRecord(ctx, task.RunID); err != nil {
@@ -261,7 +268,7 @@ func (w *productionPublicationWorkflow) remediateCheckFailure(
 			return err
 		}
 		request, err := decodeRemediationRequest(entry)
-		if err != nil || !successor.AdmitsCheckFailureRemediation(domain.RemediationInvocationIntent(request)) {
+		if err != nil || !successor.AdmitsReasonRemediation(domain.RemediationInvocationIntent(request)) {
 			return errors.Join(err, domain.ErrParentKeyMismatch)
 		}
 		started = true
@@ -269,8 +276,20 @@ func (w *productionPublicationWorkflow) remediateCheckFailure(
 	}); err != nil {
 		return productionTaskOutcome{}, err
 	}
-	if started {
+	if started || w.running.Interrupted() {
 		return productionTaskOutcome{}, nil
+	}
+	stopReason := func(why string) string {
+		if decision != nil {
+			return fmt.Sprintf("Hand-back on %s needs a person (%s). %s", decision.Head, why, decision.Reason)
+		}
+		return checkFailureStopReason(record, why)
+	}
+	if decision != nil && decision.RequiresDecision {
+		return w.stopReentryCycle(ctx, task, checksOnly, stopReason("owner decision required"), nil)
+	}
+	if decision != nil && review.Round > successor.ReviewRound && review.HeadSHA == successor.Reentry.HeadSHA && review.BaseSHA == successor.Reentry.BaseSHA {
+		return w.stopReentryCycle(ctx, task, checksOnly, stopReason("a later review round cannot authorize the original repair"), nil)
 	}
 	if review.Round != successor.ReviewRound || review.Outcome != domain.ReviewClean ||
 		review.HeadSHA != successor.Reentry.HeadSHA || review.BaseSHA != successor.Reentry.BaseSHA {
@@ -284,40 +303,37 @@ func (w *productionPublicationWorkflow) remediateCheckFailure(
 		return productionTaskOutcome{}, err
 	}
 	if review.Round+1 > limit {
-		return w.stopReentryCycle(ctx, task, checksOnly, checkFailureStopReason(record, fmt.Sprintf(
+		return w.stopReentryCycle(ctx, task, checksOnly, stopReason(fmt.Sprintf(
 			"the resolved hard limit of %d review rounds leaves no round to review a fix", limit)), nil)
 	}
-	intent, err := w.prepareCheckFailureRemediation(ctx, task, initial, review, record, checkoutDir)
+	intent, err := w.prepareReasonRemediation(ctx, task, initial, review, record, decision, checkoutDir)
 	if errors.Is(err, ErrRemediationInputUndeliverable) {
-		return w.stopReentryCycle(ctx, task, checksOnly, checkFailureStopReason(record,
+		return w.stopReentryCycle(ctx, task, checksOnly, stopReason(
 			"the failure's account is too large to deliver to a remediator"), nil)
 	}
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
-		return intent.persistCheckFailure(ctx, tx, task)
+		return intent.persistReason(ctx, tx, task)
 	}); err != nil {
 		return productionTaskOutcome{}, err
 	}
 	return productionTaskOutcome{}, nil
 }
 
-func (w *productionPublicationWorkflow) prepareCheckFailureRemediation(
+func (w *productionPublicationWorkflow) prepareReasonRemediation(
 	ctx context.Context,
 	task productionPublicationTask,
 	initial domain.AgentInvocation,
 	review domain.ReviewRecord,
 	record domain.RequiredCheckFailure,
+	decision *domain.LandingHandBack,
 	checkoutDir string,
 ) (*preparedRemediationIntent, error) {
 	successor := *task.Successor
 	if len(initial.InputIDs) != 1 {
 		return nil, domain.ErrParentKeyMismatch
-	}
-	account, err := checkFailureAccount(w.artifacts, successor.CheckFailureDigest, record)
-	if err != nil {
-		return nil, err
 	}
 	base, head := successor.Reentry.BaseSHA, successor.Reentry.HeadSHA
 	patch, err := remediationCandidatePatch(ctx, w.workDir, checkoutDir, base, head)
@@ -330,20 +346,31 @@ func (w *productionPublicationWorkflow) prepareCheckFailureRemediation(
 		Instruction:          checkFailureInstruction,
 		CandidatePatchBase64: patch,
 		Findings:             []domain.Finding{},
-		CheckFailure:         &account,
+		HandBack:             decision,
 	}
-	intent, err := w.prepareUnadjudicatedRemediation(task, initial, review, input, successor, "check failure")
+	source := "check failure"
+	if decision != nil {
+		input.Instruction = internalHandBackInstruction
+		source = "internal hand-back"
+	} else {
+		account, err := checkFailureAccount(w.artifacts, successor.CheckFailureDigest, record)
+		if err != nil {
+			return nil, err
+		}
+		input.CheckFailure = &account
+	}
+	intent, err := w.prepareUnadjudicatedRemediation(task, initial, review, input, successor, source)
 	if err != nil {
 		return nil, err
 	}
-	if !successor.AdmitsCheckFailureRemediation(domain.RemediationInvocationIntent(intent.request)) {
+	if !successor.AdmitsReasonRemediation(domain.RemediationInvocationIntent(intent.request)) {
 		return nil, fmt.Errorf("check failure remediation request outside its authority: %w",
 			domain.ErrParentKeyMismatch)
 	}
 	return intent, nil
 }
 
-func (intent *preparedRemediationIntent) persistCheckFailure(
+func (intent *preparedRemediationIntent) persistReason(
 	ctx context.Context, tx *store.WriteTx, task productionPublicationTask,
 ) error {
 	if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, intent.request.RunID); err != nil {
@@ -364,6 +391,11 @@ func (intent *preparedRemediationIntent) persistCheckFailure(
 	task.scopeDecision = nil
 	if taskEntry.Dispatched() || !reflect.DeepEqual(current, task) {
 		return domain.ErrImmutableTransition
+	}
+	if task.Successor.InternalHandBack() {
+		if _, err = tx.RepairReason(ctx, *task.Successor, true); err != nil {
+			return err
+		}
 	}
 	return intent.commitFirstRound(ctx, tx)
 }

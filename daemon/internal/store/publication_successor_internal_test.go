@@ -490,12 +490,12 @@ func TestHandBackHeadBeforeStopsAtTheCyclesPublishedFix(t *testing.T) {
 		t.Fatalf("published head = %s, want %s", binding.HeadSHA, reentryHead2)
 	}
 	if err := f.st.Read(ctx, func(tx *ReadTx) error {
-		adopted, found, err := tx.handBackHeadBefore(ctx, f.run.ID, item.ID)
+		adopted, err := tx.handBackBefore(ctx, f.run.ID, item.ID)
 		if err != nil {
 			return err
 		}
-		if found {
-			t.Fatalf("head before the published fix = %s, want none", adopted)
+		if adopted.HandsBack() {
+			t.Fatalf("head before the published fix = %s, want none", adopted.Reentry.HeadSHA)
 		}
 		return nil
 	}); err != nil {

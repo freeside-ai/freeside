@@ -35,6 +35,7 @@ type ActiveResourceReconciler struct {
 	Reviewers                map[string]bool
 	appBotIdentity           appBotIdentitySource
 	handBackLabels           publish.HandBackLabelLookup
+	handBackEvent            func(context.Context, domain.PullMergeFact, string) (string, error)
 	mergeBase                func(ctx context.Context, repo, baseRef, head string) (string, error)
 	readinessGate            engine.ProjectReadinessGate
 	reviewInvalidate         func(repo string, number int)
@@ -111,34 +112,35 @@ func (r *ActiveResourceReconciler) forProject(project domain.ProjectID) *ActiveR
 }
 
 type activeResourceObservation struct {
-	taskID               domain.TaskID
-	unitBinding          *domain.WorkUnitPRBinding
-	itemID               domain.ItemID
-	binding              domain.ReadyItemPRBinding
-	completionOnly       bool
-	pull                 *domain.PullMergeFact
-	issue                *domain.IssueStateFact
-	issueErr             error
-	completion           *domain.WorkUnitCompletion
-	completed            bool
-	exactClosed          bool
-	conclude             bool
-	material             bool
-	invalidation         *domain.ReadinessInvalidation
-	nativeObservations   []domain.NativeReviewObservation
-	nativeErr            error
-	reviewRead           bool
-	reactionsUnavailable bool
-	externalFindings     []domain.Finding
-	externalSkipped      []error
-	check                *publish.RequiredCheckObservation
-	checkErr             error
-	boundOpen            bool
-	handBack             bool
-	foreclosure          *completionForeclosure
-	held                 bool
-	bindingAbsent        bool
-	taskDeleted          bool
+	taskID                domain.TaskID
+	unitBinding           *domain.WorkUnitPRBinding
+	itemID                domain.ItemID
+	binding               domain.ReadyItemPRBinding
+	completionOnly        bool
+	pull                  *domain.PullMergeFact
+	issue                 *domain.IssueStateFact
+	issueErr              error
+	completion            *domain.WorkUnitCompletion
+	completed             bool
+	exactClosed           bool
+	conclude              bool
+	material              bool
+	invalidation          *domain.ReadinessInvalidation
+	nativeObservations    []domain.NativeReviewObservation
+	nativeErr             error
+	reviewRead            bool
+	reactionsUnavailable  bool
+	externalFindings      []domain.Finding
+	externalSkipped       []error
+	check                 *publish.RequiredCheckObservation
+	checkErr              error
+	boundOpen             bool
+	handBack              bool
+	observedHandBackLabel string
+	foreclosure           *completionForeclosure
+	held                  bool
+	bindingAbsent         bool
+	taskDeleted           bool
 }
 
 type completionForeclosure struct {
@@ -798,7 +800,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 		known := true
 		if observation.handBack && observation.invalidation == nil && !observation.conclude {
 			var err error
-			gap, known, err = r.startHandBack(ctx, observation.binding.RunID, observation.binding.Repo, *observation.pull)
+			gap, known, err = r.startHandBack(ctx, observation.binding.RunID, observation.binding.Repo, *observation.pull, observation.observedHandBackLabel)
 			if err != nil {
 				result.Failures = append(result.Failures, fmt.Errorf("start hand-back %s: %w", item.ID, err))
 			}
@@ -1055,21 +1057,47 @@ func (r *ActiveResourceReconciler) intakeHandBack(
 			return nil, false
 		}
 	}
-	gap, known, err := r.startHandBack(ctx, observation.binding.RunID, observation.binding.Repo, *observation.pull)
+	gap, known, err := r.startHandBack(ctx, observation.binding.RunID, observation.binding.Repo, *observation.pull, observation.observedHandBackLabel)
 	if err != nil {
 		result.Failures = append(result.Failures, fmt.Errorf("start hand-back %s: %w", itemID, err))
 	}
 	return gap, known
 }
 
+func pendingLabelRemoval(ctx context.Context, tx *store.ReadTx, runID domain.RunID) (domain.ItemID, error) {
+	ready, due, err := tx.HandBackReadyBinding(ctx, runID)
+	if err != nil || !due {
+		return "", err
+	}
+	_, err = tx.GetOutbox(ctx, publish.HandBackLabelRemovalKey(ready.ItemID))
+	if errors.Is(err, store.ErrNotFound) {
+		return ready.ItemID, nil
+	}
+	return "", err
+}
+
 func (r ActiveResourceReconciler) startHandBack(
-	ctx context.Context, runID domain.RunID, repo string, pull domain.PullMergeFact,
+	ctx context.Context, runID domain.RunID, repo string, pull domain.PullMergeFact, observedLabel string,
 ) (gap *engine.HandBackWait, known bool, err error) {
 	var due bool
+	var reserved store.RepairSlot
+	var pending domain.ItemID
 	if err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		if due, err = engine.HandBackReentryDue(ctx, tx, runID, pull.HeadSHA); err != nil || due {
+		if reserved, _, err = tx.RepairSlot(ctx, pull.RepositoryID, pull.PRNumber); err != nil {
 			return err
+		}
+		if observedLabel == "" && reserved.Occurrence == "" {
+			return nil
+		}
+		if due, err = engine.HandBackReentryDue(ctx, tx, runID, pull.HeadSHA); err != nil || due {
+			if err == nil && reserved.Occurrence == "" {
+				pending, err = pendingLabelRemoval(ctx, tx, runID)
+			}
+			return err
+		}
+		if reserved.Parked || reserved.Occurrence != "" || reserved.Removal != "" {
+			return nil
 		}
 		gap, err = engine.HandBackCommentGap(ctx, tx, runID, pull.HeadSHA)
 		return err
@@ -1082,12 +1110,75 @@ func (r ActiveResourceReconciler) startHandBack(
 	if r.mergeBase == nil {
 		return nil, true, errors.New("hand-back intake has no merge-base reader")
 	}
+	var eventID string
+	if reserved.Occurrence == "" {
+		if r.handBackEvent == nil {
+			return nil, true, domain.ErrAutomationUnsupported
+		}
+		eventID, err = r.handBackEvent(ctx, pull, observedLabel)
+		if err != nil || eventID == "" {
+			return nil, true, err
+		}
+	}
 	base, err := r.mergeBase(ctx, repo, pull.BaseRef, pull.HeadSHA)
 	if err != nil {
 		return nil, true, fmt.Errorf("read merge base: %w", err)
 	}
+	if eventID != "" {
+		current, err := r.handBackEvent(ctx, pull, observedLabel)
+		if err != nil || current != eventID {
+			return nil, true, err
+		}
+	}
+	var admission automationAdmission
+	if reserved.Confirmation != "" {
+		if r.automation == nil {
+			return nil, true, domain.ErrAutomationDenied
+		}
+		admission, err = r.automation.admitRepair(ctx, reserved)
+		if err != nil {
+			return nil, true, err
+		}
+	}
 	return nil, true, r.Store.Write(ctx, func(tx *store.WriteTx) error {
-		superseded, started, err := engine.StartHandBackReentry(ctx, tx, runID, pull.HeadSHA, base, r.readinessGate)
+		current, _, err := tx.RepairSlot(ctx, pull.RepositoryID, pull.PRNumber)
+		if err != nil || current != reserved {
+			return errors.Join(err, store.ErrStaleWrite)
+		}
+		if reserved.Occurrence == "" {
+			run, err := tx.GetRun(ctx, runID)
+			if err != nil {
+				return err
+			}
+			label, err := r.handBackLabels(ctx, &tx.ReadTx, run.ProjectID)
+			if err != nil || label != observedLabel {
+				return errors.Join(err, store.ErrStaleWrite)
+			}
+			stillPending, err := pendingLabelRemoval(ctx, &tx.ReadTx, runID)
+			if err != nil || pending != stillPending {
+				return errors.Join(err, store.ErrStaleWrite)
+			}
+		}
+		if reserved.Confirmation != "" {
+			if _, _, err = r.automation.verify(ctx, &tx.ReadTx, admission); err != nil {
+				return err
+			}
+			c, err := tx.CurrentAutomationControl(ctx, admission.Challenge.Scope)
+			if err != nil || c.Revision != admission.Challenge.Revision || c.Transfer == nil || c.Transfer.Exclusion != admission.Transfer {
+				return errors.Join(err, store.ErrStaleWrite)
+			}
+			pin, err := tx.AutomationSnapshot(ctx, admission.Challenge.Snapshot)
+			if err != nil {
+				return err
+			}
+			if err = tx.CheckAutomationFence(ctx, admission.Challenge.Scope, admission.Epoch, admission.Fence); err != nil {
+				return err
+			}
+			if err = r.automation.checkPin(ctx, &tx.ReadTx, admission, pin); err != nil {
+				return err
+			}
+		}
+		superseded, started, err := engine.StartHandBackReentry(ctx, tx, runID, pull.HeadSHA, base, observedLabel, eventID, r.readinessGate)
 		if err != nil || !started || superseded == "" {
 			return err
 		}
@@ -1682,6 +1773,18 @@ func (r ActiveResourceReconciler) observeReadyResource(
 	observation.handBack = handBackLabel != "" && slices.Contains(observed.Labels, handBackLabel) &&
 		pullFact.State == domain.PullRequestOpen && !pullFact.Merged && pullFact.BaseRef == binding.BaseRef &&
 		(handBackWatch || !completionOnly)
+	if observation.handBack {
+		observation.observedHandBackLabel = handBackLabel
+	}
+	if pullFact.State == domain.PullRequestOpen && !pullFact.Merged && pullFact.BaseRef == binding.BaseRef {
+		if err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
+			slot, _, err := tx.RepairSlot(ctx, binding.RepositoryID, binding.PRNumber)
+			observation.handBack = observation.handBack || slot.Parked || slot.Occurrence != "" || slot.Removal != ""
+			return err
+		}); err != nil {
+			return observation, err
+		}
+	}
 	conversationHead := binding.HeadSHA
 	readReview := observation.boundOpen
 	if completionOnly && observation.handBack {
@@ -1949,6 +2052,13 @@ func (r ActiveResourceReconciler) writeObservation(ctx context.Context, observat
 					return err
 				}
 				if observation.handBack || (observation.pull != nil && observation.pull.State == domain.PullRequestClosed) {
+					break
+				}
+				slot, _, err := tx.RepairSlot(ctx, observation.binding.RepositoryID, observation.binding.PRNumber)
+				if err != nil {
+					return err
+				}
+				if slot.Occurrence != "" || slot.Parked || slot.Removal != "" {
 					break
 				}
 				if _, err := engine.StartReadinessReentry(ctx, tx, item, r.readinessGate); err != nil {

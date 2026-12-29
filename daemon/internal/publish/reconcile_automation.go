@@ -244,6 +244,17 @@ func (v timelineChange) change(p automationPR) (AutomationChange, error) {
 	return c, nil
 }
 
+func (s automationScan) timeline(ctx context.Context, p automationPR, all *[]timelineChange) ([]AutomationChange, error) {
+	changes, err := s.history(ctx, p, all)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.IsSortedFunc(*all, func(a, b timelineChange) int { return a.CreatedAt.Compare(b.CreatedAt) }) {
+		return nil, domain.ErrAutomationDenied
+	}
+	return changes, nil
+}
+
 func (s automationScan) history(ctx context.Context, p automationPR, timeline *[]timelineChange) ([]AutomationChange, error) {
 	var cursor *string
 	var changes []AutomationChange
