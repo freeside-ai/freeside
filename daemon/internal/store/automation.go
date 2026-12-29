@@ -76,6 +76,22 @@ func (tx *ReadTx) LatestAutomationControl(ctx context.Context, repositoryID int6
 ORDER BY generation DESC,revision DESC LIMIT 1`, repositoryID, role))
 }
 
+func (tx *ReadTx) CurrentAutomationControl(ctx context.Context, s domain.AutomationScope) (domain.AutomationControl, error) {
+	c, err := tx.LatestAutomationControl(ctx, s.RepositoryID, s.Role)
+	if err == nil && c.Designation.Scope != s {
+		return domain.AutomationControl{}, domain.ErrAutomationDenied
+	}
+	return c, err
+}
+
+func (tx *ReadTx) AutomationScopes(ctx context.Context) ([]domain.AutomationScope, error) {
+	return queryAll(ctx, tx.tx, func(row scanner) (domain.AutomationScope, error) {
+		var s domain.AutomationScope
+		err := row.Scan(&s.Project, &s.RepositoryID, &s.Role)
+		return s, err
+	}, `SELECT DISTINCT project,repository,role FROM automation_controls`)
+}
+
 func (tx *InternalTx) SetAutomationControl(ctx context.Context, c domain.AutomationControl) error {
 	old, err := tx.AutomationControl(ctx, c.Designation.Scope)
 	if err != nil {

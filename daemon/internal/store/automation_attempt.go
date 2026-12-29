@@ -13,6 +13,27 @@ type AutomationAttempt struct {
 	Receipt *domain.AutomationReceipt `json:"receipt"`
 }
 
+func (s *Store) WithAutomationDispatch(ctx context.Context, check func(*ReadTx) error, start func() error) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	read := s.newReadTx(tx)
+	if err = check(&read); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return start()
+}
+
 func (tx *ReadTx) AutomationAttempts(ctx context.Context, key domain.Digest) ([]AutomationAttempt, error) {
 	return queryAll(ctx, tx.tx, func(row scanner) (AutomationAttempt, error) {
 		var a AutomationAttempt
@@ -60,7 +81,7 @@ func (tx *ReadTx) matchAutomation(ctx context.Context, e domain.AutomationEffect
 		return zero, err
 	}
 	s := o.Event.Scope
-	c, err := tx.AutomationControl(ctx, s)
+	c, err := tx.CurrentAutomationControl(ctx, s)
 	if err != nil {
 		return zero, err
 	}
@@ -133,9 +154,29 @@ WHERE e.repository=? AND e.role=? AND (a.epoch,a.fence)>(?,?))`, s.RepositoryID,
 	return g, nil
 }
 
+func (tx *ReadTx) CheckReservedAutomation(ctx context.Context, i domain.AutomationIntent, live domain.AutomationProof) (time.Time, error) {
+	e, err := tx.AutomationEffect(ctx, i.Obligation)
+	if err != nil {
+		return time.Time{}, err
+	}
+	g, err := tx.matchAutomation(ctx, e, live)
+	if err != nil {
+		return time.Time{}, err
+	}
+	history, err := tx.AutomationAttempts(ctx, i.Obligation)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if len(history) == 0 || history[len(history)-1].Intent != i || history[len(history)-1].Receipt != nil || i.Payload != live.AuthorizedEffect ||
+		i.ControlRevision != live.ControlRevision || i.Epoch != live.Epoch || i.Fence != live.Fence || i.Grant != live.Grant || live.Now.Before(i.Started) {
+		return time.Time{}, domain.ErrAutomationDenied
+	}
+	return g.ValidUntil, nil
+}
+
 func (tx *InternalTx) StartAutomationAttempt(ctx context.Context, key domain.Digest, cost int64, live domain.AutomationProof) (domain.AutomationIntent, error) {
 	var zero domain.AutomationIntent
-	e, err := tx.automationEffect(ctx, key)
+	e, err := tx.AutomationEffect(ctx, key)
 	if err != nil {
 		return zero, err
 	}

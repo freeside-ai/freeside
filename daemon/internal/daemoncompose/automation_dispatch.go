@@ -1,0 +1,492 @@
+package daemoncompose
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+)
+
+type automationAuthorization struct {
+	Payload    domain.Digest
+	Grant      domain.AutomationGrantID
+	Cost       int64
+	Host       *domain.AutomationHost
+	PR         int
+	Head, Base string
+	Changes    engine.AutomationChanges
+}
+
+type automationTransport interface {
+	Supports(domain.AutomationAction) bool
+	Start(context.Context, domain.AutomationIntent, domain.AutomationOccurrence, domain.AutomationEffect, publish.InstallationToken) <-chan domain.AutomationReceipt
+}
+
+func transferEventID(event domain.AutomationEvent) (domain.Digest, error) {
+	episode := event.ID
+	if event.Merge != nil {
+		episode = event.Merge.MergeCommitSHA
+	}
+	return engine.AutomationEpisode(event.Scope.RepositoryID, event.Scope.Role, event.PR, episode)
+}
+
+func transferEffectKey(event domain.AutomationEvent, effect domain.AutomationEffect) (domain.Digest, error) {
+	id, err := transferEventID(event)
+	if err != nil {
+		return "", err
+	}
+	effect.Occurrence = id
+	return effect.Key()
+}
+
+func (live automationAdmission) coversEvent(event domain.AutomationEvent) bool {
+	id, err := transferEventID(event)
+	if err != nil || event.Position != event.At.Unix() || slices.Contains(live.handover.HandBacks, id) || slices.Contains(live.shared.HandBacks, id) {
+		return false
+	}
+	for _, r := range live.RepairSlots {
+		if r.Role == event.Scope.Role && r.PR == event.PR {
+			return false
+		}
+	}
+	if event.Merge != nil {
+		match := func(r engine.AutomationRelease) bool {
+			return r.Role == event.Scope.Role && r.PR == event.PR
+		}
+		i := slices.IndexFunc(live.shared.Releases, match)
+		if i < 0 {
+			if slices.ContainsFunc(live.handover.Releases, match) {
+				return false
+			}
+		} else {
+			r := live.shared.Releases[i]
+			if r.Head != event.Merge.HeadSHA || r.MergeCommit != event.Merge.MergeCommitSHA {
+				return false
+			}
+		}
+	}
+	if event.Position > live.handover.Cutoff.Unix() {
+		return true
+	}
+	if event.Approval != nil {
+		return slices.Contains(live.handover.PendingApprovals, id)
+	}
+	return slices.Contains(live.handover.UnfinishedCleanup, id)
+}
+
+func (a *AutomationController) Begin(ctx context.Context, o domain.AutomationOccurrence) (domain.Digest, error) {
+	s := o.Event.Scope
+	var c domain.AutomationControl
+	var pin domain.AutomationSnapshot
+	err := a.st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		c, err = tx.CurrentAutomationControl(ctx, s)
+		if err != nil {
+			return err
+		}
+		pin, err = tx.LastAutomationSnapshot(ctx, s)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	o.Snapshot, err = domain.AutomationDigest(pin)
+	if err != nil {
+		return "", err
+	}
+	live, err := a.admit(ctx, automationChallenge{Scope: s, Operation: "begin", Revision: c.Revision, Snapshot: o.Snapshot})
+	if err != nil {
+		return "", err
+	}
+	var id domain.Digest
+	err = a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		current, err := tx.CurrentAutomationControl(ctx, s)
+		if err != nil {
+			return err
+		}
+		if !live.coversEvent(o.Event) || current.Revision != c.Revision || current.Transfer == nil || current.Transfer.Exclusion != live.Transfer {
+			return store.ErrStaleWrite
+		}
+		if _, _, err = a.verify(ctx, &tx.ReadTx, live); err != nil {
+			return err
+		}
+		if err = a.checkPin(ctx, &tx.ReadTx, live, pin); err != nil {
+			return err
+		}
+		id, err = tx.BeginAutomation(ctx, o)
+		return err
+	})
+	return id, err
+}
+
+func (a *AutomationController) proof(ctx context.Context, tx *store.ReadTx, live automationAdmission, o domain.AutomationOccurrence, e domain.AutomationEffect) (domain.AutomationProof, string, error) {
+	var zero domain.AutomationProof
+	project, protected, err := a.verify(ctx, tx, live)
+	if err != nil {
+		return zero, "", err
+	}
+	s := o.Event.Scope
+	c, err := tx.CurrentAutomationControl(ctx, s)
+	if err != nil {
+		return zero, "", err
+	}
+	p, err := tx.AutomationSnapshot(ctx, o.Snapshot)
+	if err != nil {
+		return zero, "", err
+	}
+	if err = a.checkPin(ctx, tx, live, p); err != nil {
+		return zero, "", err
+	}
+	key, err := transferEffectKey(o.Event, e)
+	if err != nil || slices.Contains(live.handover.Confirmed, key) || slices.Contains(live.shared.Confirmed, key) {
+		return zero, "", domain.ErrAutomationDenied
+	}
+	_, confirmed, err := automationHistory(ctx, tx, s)
+	if err != nil {
+		return zero, "", err
+	}
+	if confirmed[key] {
+		return zero, "", domain.ErrAutomationDenied
+	}
+	x := live.Effect
+	id, err := domain.AutomationDigest(e)
+	if err != nil || !live.coversEvent(o.Event) || x == nil || x.Payload != id || live.Challenge.Payload != id || x.Head != e.Head || x.PR != o.Event.PR ||
+		x.Base != "refs/heads/"+strings.TrimPrefix(project.BaseRef, "refs/heads/") || !reflect.DeepEqual(x.Host, e.Host) ||
+		!p.Matches(c) || c.Revision != live.Challenge.Revision || c.Transfer == nil || c.Transfer.Exclusion != live.Transfer {
+		return zero, "", domain.ErrAutomationDenied
+	}
+	if (e.Host != nil && e.Maintenance == nil) || a.transport == nil || !a.transport.Supports(e.Action) {
+		return zero, "", domain.ErrAutomationUnsupported
+	}
+	for _, subject := range []domain.Digest{e.Occurrence, id} {
+		revoked, err := tx.AutomationRevoked(ctx, subject)
+		if err != nil {
+			return zero, "", err
+		}
+		if revoked {
+			return zero, "", domain.ErrAutomationDenied
+		}
+	}
+	if o.Landing != nil {
+		if o.Landing.BaseRef != x.Base || o.Event.Approval.ActorID == p.Holder.BotID ||
+			!x.Changes.Permitted(protected, o.Landing.DeclaredScope) || !x.Changes.Permitted(protected, project.AllowedPaths) {
+			return zero, "", domain.ErrAutomationDenied
+		}
+		if b := o.Landing.Binding; b != nil {
+			unit, err := tx.GetWorkUnitDeclaration(ctx, b.UnitID)
+			if err != nil {
+				return zero, "", err
+			}
+			policy, err := tx.GetResolvedPolicy(ctx, unit.RunID)
+			if err != nil {
+				return zero, "", err
+			}
+			if unit.ProjectID != s.Project || policy.Digest != live.consent.Enrollment.Bounds.Policy {
+				return zero, "", domain.ErrAutomationDenied
+			}
+		}
+	} else if o.Event.Merge.BaseRef != x.Base || o.Event.Merge.Repo != project.Repo {
+		return zero, "", domain.ErrAutomationDenied
+	}
+	checks := operations.AutomationPreflight(live.Designation, project.BaseRef, live.Probe)
+	if !slices.ContainsFunc(checks, func(c operations.AutomationCheck) bool {
+		return c.Operation == string(e.Action) && len(c.Denied) == 0 && (e.Host != nil || live.Probe.Permissions != nil)
+	}) {
+		return zero, "", domain.ErrAutomationDenied
+	}
+	return domain.AutomationProof{
+		ControlRevision: c.Revision, Designation: live.Designation, Consent: live.consent.Enrollment.Holder, Machine: live.Designation,
+		Bounds: live.consent.Enrollment.Bounds, AdmittedSnapshot: o.Snapshot, InstalledBuild: live.Challenge.Build, AuthorizedEffect: x.Payload, Grant: x.Grant,
+		Host: x.Host, Now: a.now().UTC(), Epoch: live.Epoch, Fence: live.Fence, Supported: true,
+	}, project.Repo, nil
+}
+
+func (a *AutomationController) Dispatch(ctx context.Context, key domain.Digest) error {
+	var e domain.AutomationEffect
+	var o domain.AutomationOccurrence
+	var q automationChallenge
+	err := a.st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		e, err = tx.AutomationEffect(ctx, key)
+		if err != nil {
+			return err
+		}
+		o, err = tx.AutomationOccurrence(ctx, e.Occurrence)
+		if err != nil {
+			return err
+		}
+		c, err := tx.CurrentAutomationControl(ctx, o.Event.Scope)
+		if err != nil {
+			return err
+		}
+		q = automationChallenge{Scope: o.Event.Scope, Revision: c.Revision, Operation: "dispatch", Snapshot: o.Snapshot}
+		q.Payload, err = domain.AutomationDigest(e)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if a.transport == nil || !a.transport.Supports(e.Action) || (e.Host == nil && a.mint == nil) {
+		return domain.ErrAutomationUnsupported
+	}
+	live, err := a.admit(ctx, q)
+	if err != nil {
+		return err
+	}
+	if _, busy := a.active.LoadOrStore(key, true); busy {
+		return domain.ErrAutomationDenied
+	}
+	defer a.active.Delete(key)
+	var intent domain.AutomationIntent
+	var repo string
+	err = a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		proof, r, err := a.proof(ctx, &tx.ReadTx, live, o, e)
+		if err != nil {
+			return err
+		}
+		repo = r
+		intent, err = tx.StartAutomationAttempt(ctx, key, live.Effect.Cost, proof)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	result, err := a.send(ctx, q, o, e, intent, repo, live.Designation)
+	if err != nil {
+		evidence, digestErr := domain.AutomationDigest(struct {
+			Intent  domain.AutomationIntent
+			NotSent bool
+		}{intent, true})
+		if digestErr != nil {
+			return digestErr
+		}
+		id, digestErr := domain.AutomationDigest(intent)
+		if digestErr != nil {
+			return digestErr
+		}
+		if saveErr := a.settle(context.WithoutCancel(ctx), intent, e, domain.AutomationReceipt{Attempt: id, Payload: intent.Payload, Observed: a.now().UTC(), Absence: &evidence}); saveErr != nil {
+			return saveErr
+		}
+		return err
+	}
+	select {
+	case receipt, ok := <-result:
+		if !ok {
+			return domain.ErrAutomationDenied
+		}
+		return a.settle(ctx, intent, e, receipt)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (a *AutomationController) send(ctx context.Context, q automationChallenge, o domain.AutomationOccurrence, e domain.AutomationEffect, i domain.AutomationIntent, repo string, h domain.AutomationHolder) (<-chan domain.AutomationReceipt, error) {
+	var token publish.InstallationToken
+	if e.Host == nil {
+		var err error
+		token, err = a.mint(ctx, repo, h, e.Action)
+		if err != nil {
+			return nil, domain.ErrAutomationDenied
+		}
+	}
+	live, err := a.admit(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	if e.Host == nil {
+		rights, err := publish.AutomationPermissions(e.Action)
+		if err != nil || rights != token.Permissions || token.Repo != repo || token.RepositoryID != h.Scope.RepositoryID ||
+			token.InstallationID != h.AppInstallationID || token.RegistrationID != h.AppID || token.Token.Reveal() == "" {
+			return nil, domain.ErrAutomationDenied
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var validUntil time.Time
+	var result <-chan domain.AutomationReceipt
+	err = a.st.WithAutomationDispatch(ctx, func(tx *store.ReadTx) error {
+		proof, r, err := a.proof(ctx, tx, live, o, e)
+		if err != nil {
+			return err
+		}
+		if r != repo || live.Effect.Cost != i.Cost || live.Designation != h {
+			return domain.ErrAutomationDenied
+		}
+		validUntil, err = tx.CheckReservedAutomation(ctx, i, proof)
+		return err
+	}, func() error {
+		now := a.now()
+		if now.Before(i.Started) || !now.Before(validUntil) || !now.Before(live.Expires) || (e.Host == nil && !now.Before(token.ExpiresAt)) {
+			return domain.ErrAutomationDenied
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		result = a.transport.Start(ctx, i, o, e, token)
+		return nil
+	})
+	return result, err
+}
+
+func (a *AutomationController) settle(ctx context.Context, i domain.AutomationIntent, e domain.AutomationEffect, r domain.AutomationReceipt) error {
+	if !r.Matches(i, e) || r.Observed.After(a.now()) {
+		return domain.ErrAutomationDenied
+	}
+	return a.st.WriteInternal(ctx, func(tx *store.InternalTx) error { _, err := tx.ReconcileAutomation(ctx, r); return err })
+}
+
+type automationWork struct {
+	unknown             map[domain.Digest]store.AutomationWork
+	started, unfinished []domain.Digest
+}
+
+func unknownAutomation(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (map[domain.Digest]store.AutomationWork, error) {
+	backlog, err := automationBacklog(ctx, tx, s)
+	return backlog.unknown, err
+}
+
+func automationHistory(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) ([]domain.AutomationScope, map[domain.Digest]bool, error) {
+	scopes, err := tx.AutomationScopes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var aliases []domain.AutomationScope
+	confirmed := map[domain.Digest]bool{}
+	for _, scope := range scopes {
+		if scope.RepositoryID != s.RepositoryID || scope.Role != s.Role {
+			continue
+		}
+		aliases = append(aliases, scope)
+		history, err := tx.AutomationControlHistory(ctx, scope)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, c := range history {
+			if c.Transfer != nil {
+				for _, key := range c.Transfer.Confirmed {
+					confirmed[key] = true
+				}
+			}
+		}
+	}
+	return aliases, confirmed, nil
+}
+
+func automationBacklog(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (automationWork, error) {
+	backlog := automationWork{unknown: map[domain.Digest]store.AutomationWork{}}
+	aliases, confirmed, err := automationHistory(ctx, tx, s)
+	if err != nil {
+		return backlog, err
+	}
+	for _, scope := range aliases {
+		occurrences, err := tx.AutomationOccurrences(ctx, scope)
+		if err != nil {
+			return backlog, err
+		}
+		for _, o := range occurrences {
+			id, err := domain.AutomationDigest(o)
+			if err != nil {
+				return backlog, err
+			}
+			work, err := tx.UnfinishedAutomation(ctx, id)
+			if err != nil {
+				return backlog, err
+			}
+			episode, err := transferEventID(o.Event)
+			if err != nil {
+				return backlog, err
+			}
+			backlog.started = append(backlog.started, episode)
+			for _, w := range work {
+				key, err := transferEffectKey(o.Event, w.Effect)
+				if err != nil {
+					return backlog, err
+				}
+				if !confirmed[key] || w.Uncertain != nil {
+					backlog.unfinished = append(backlog.unfinished, key)
+				}
+				if w.Uncertain == nil {
+					continue
+				}
+				attempt, err := domain.AutomationDigest(w.Uncertain)
+				if err != nil {
+					return backlog, err
+				}
+				backlog.unknown[attempt] = w
+			}
+		}
+	}
+	return backlog, nil
+}
+
+type observedAutomation struct {
+	Receipt   domain.AutomationReceipt
+	Signature []byte
+}
+
+func (a *AutomationController) reconcile(ctx context.Context, tx *store.InternalTx, s domain.AutomationScope, targets []domain.Digest) error {
+	pending, err := unknownAutomation(ctx, &tx.ReadTx, s)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	c, err := a.consent(s)
+	if err != nil {
+		return domain.ErrAutomationUnsupported
+	}
+	for id, w := range pending {
+		if targets != nil && !slices.Contains(targets, id) {
+			continue
+		}
+		if _, busy := a.active.Load(w.Uncertain.Obligation); busy {
+			continue
+		}
+		var observation observedAutomation
+		if err := a.readFile(filepath.Join("receipts", contentaddr.Hex(string(id))), &observation); err != nil {
+			continue
+		}
+		r := observation.Receipt
+		b, err := json.Marshal(r)
+		if err != nil || !ed25519.Verify(c.Administrator, b, observation.Signature) || !r.Matches(*w.Uncertain, w.Effect) || r.Observed.After(a.now()) {
+			return domain.ErrAutomationDenied
+		}
+		if _, err = tx.ReconcileAutomation(ctx, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *AutomationController) Recover(ctx context.Context, s domain.AutomationScope) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.st.WriteInternal(ctx, func(tx *store.InternalTx) error { return a.reconcile(ctx, tx, s, nil) })
+}
+
+func (a *AutomationController) recoverAtStart(ctx context.Context) error {
+	var scopes []domain.AutomationScope
+	if err := a.st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		scopes, err = tx.AutomationScopes(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, s := range scopes {
+		if err := a.Recover(ctx, s); err != nil && !errors.Is(err, domain.ErrAutomationUnsupported) && !errors.Is(err, domain.ErrAutomationDenied) {
+			return err
+		}
+	}
+	return nil
+}

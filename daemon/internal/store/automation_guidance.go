@@ -128,6 +128,23 @@ func (tx *ReadTx) guidanceState(ctx context.Context, s domain.AutomationScope) (
 	return guidanceState{vault: v, policy: policy, control: c, current: p, observation: o, id: id, epoch: state.SyncEpoch}, nil
 }
 
+func (tx *ReadTx) rolledBackGuidance(ctx context.Context, s domain.AutomationScope, text domain.Digest) (bool, error) {
+	var replaced bool
+	err := tx.tx.QueryRowContext(ctx, `WITH pins AS (
+    SELECT json_extract(body,'$.holder.generation') AS generation, revision,
+        json_extract(body,'$.guidance.commit') AS source, json_extract(body,'$.guidance.digest') AS text
+    FROM automation_snapshots
+    WHERE repository=? AND role=? AND json_extract(body,'$.guidance') IS NOT NULL),
+selected AS (SELECT * FROM pins ORDER BY generation DESC, revision DESC LIMIT 1),
+original AS (SELECT pins.* FROM pins JOIN selected ON pins.source=selected.source
+    ORDER BY pins.generation, pins.revision LIMIT 1)
+SELECT EXISTS(SELECT 1 FROM pins, selected, original
+    WHERE pins.text=? AND pins.text<>selected.text
+    AND (pins.generation, pins.revision) > (original.generation, original.revision))`,
+		s.RepositoryID, s.Role, text).Scan(&replaced)
+	return replaced, err
+}
+
 func (tx *ReadTx) checkGuidance(ctx context.Context, p domain.AutomationSnapshot) error {
 	if p.Guidance == nil {
 		return nil
@@ -470,6 +487,15 @@ AND (json_extract(body,'$.guidance.commit')=? OR
 			return err
 		}
 		if replay {
+			return refuse(sg.ErrInvalid)
+		}
+	}
+	if g.current.Guidance == nil {
+		replaced, err := tx.rolledBackGuidance(ctx, g.policy.Holder.Scope, advice.Digest)
+		if err != nil {
+			return err
+		}
+		if replaced {
 			return refuse(sg.ErrInvalid)
 		}
 	}

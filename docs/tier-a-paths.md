@@ -21,6 +21,16 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/automation_guidance.go`, `cmd/freesided/main.go`, and
   `cmd/freesided/automation_guidance.go` bind source policy, admission,
   freshness, and independent recovery to the designated role.
+- **Automation delegation.** `cmd/freesided/automation.go`,
+  `cmd/freesided/main.go`, `cmd/freesided/control_routes.go`,
+  `internal/daemoncompose/start.go`, `internal/daemoncompose/claude_driver.go`,
+  `internal/daemoncompose/automation_authority.go`,
+  `internal/daemoncompose/automation_control.go`,
+  `internal/daemoncompose/automation_dispatch.go`,
+  `internal/engine/automation_authority.go`,
+  `internal/operations/automation.go`, and
+  `internal/publish/automation_permissions.go` check independent consent,
+  fencing, cutover evidence, and exact authority at each send.
 - **Automation authority and recovery.** `internal/domain/automation.go`,
   `internal/domain/automation_evidence.go`,
   `internal/domain/automation_effect.go`, `internal/domain/maintenance.go`,

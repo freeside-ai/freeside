@@ -180,6 +180,7 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 	}
 	s.pairing.registerCordonRefreshRoute(s.pairing.mux, in.Store, pauseControl)
 	if s.environment == environmentProd {
+		s.pairing.registerAutomation(s.pairing.mux, in.Automation)
 		s.pairing.registerExecutionPauseRoute(s.pairing.mux, in.ExecutionPause)
 		s.pairing.registerExecutionMonitorRoute(s.pairing.mux, in.ExecutionMonitor)
 		s.pairing.registerOnboardRoute(s.pairing.mux, in.Onboard)

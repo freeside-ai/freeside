@@ -13,6 +13,20 @@ import (
 
 func (h httpHandler) listAutomations(w http.ResponseWriter, r *http.Request, device domain.DeviceID) {
 	ctx := r.Context()
+	if guard, ok := h.service.automationOperator.(interface {
+		PrepareAutomationStatus(context.Context, domain.DeviceID, []domain.ProjectID) (context.Context, error)
+	}); ok {
+		err := h.service.store.Read(ctx, func(tx *store.ReadTx) error {
+			return gateActiveCommandSender(ctx, tx, device, domain.CommandKindControlAutomation)
+		})
+		if err == nil {
+			ctx, err = guard.PrepareAutomationStatus(ctx, device, h.service.servedProjects)
+		}
+		if err != nil {
+			writeAutomationError(w, err)
+			return
+		}
+	}
 	var result AutomationStatus
 	err := h.service.store.Read(ctx, func(tx *store.ReadTx) error {
 		if err := gateActiveCommandSender(ctx, tx, device, domain.CommandKindControlAutomation); err != nil {

@@ -143,6 +143,9 @@ func main() {
 		case "drain":
 			runDrainMain(os.Args[2:])
 			return
+		case "automation":
+			runAutomationMain(os.Args[2:])
+			return
 		case "execution":
 			runExecutionMain(os.Args[2:])
 			return

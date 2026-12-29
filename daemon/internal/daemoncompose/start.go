@@ -48,6 +48,7 @@ type StartSeams struct {
 }
 
 type StartOptions struct {
+	automation                *AutomationController
 	DBPath                    string
 	StateDir                  string
 	ListenAddr                string
@@ -98,6 +99,7 @@ type StartRouteInputs struct {
 }
 
 type ControlRouteInputs struct {
+	Automation            *AutomationController
 	Store                 *store.Store
 	Blobs                 *signet.BlobStore
 	LocalBackupFiles      *store.LocalBackupFiles
@@ -454,6 +456,12 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	running := engine.NewRunningWork()
 	verificationProgress := engine.NewVerificationProgress()
 	usageRefreshAge, usage, claudeUsageCaptures := newUsageCollection(st, cfg, late)
+	cfg.automation = installedAutomation(st, cfg)
+	cfg.automation.runningBuild = build
+	cfg.automation.bindForge(late)
+	if err := cfg.automation.recoverAtStart(ctx); err != nil {
+		return nil, err
+	}
 	attention := newAttentionService(st, blobs, cfg, pairingKey, hostName, connectionMode, topicKey,
 		cfg.ManualInitiator, usage, usageRefreshAge, &doctorAvailable, late, running, verificationProgress)
 	defer func() {
@@ -650,6 +658,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
 		SubmissionCheck: late.submissionCheck(st),
+		Automation:      cfg.automation,
 		Onboard:         onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(), ExecutionPause: executionPause,
 		ExecutionMonitor: executionMonitor,
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
@@ -871,6 +880,7 @@ func newAttentionService(
 	late *StartupBindings, running *engine.RunningWork, verificationProgress *engine.VerificationProgress,
 ) *signet.Service {
 	attention := signet.NewService(st,
+		signet.WithAutomationOperator(cfg.automation),
 		signet.WithTaskStopGuard(late.CommitTaskStop),
 		signet.WithTaskCompletionRetirement(func(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID) error {
 			_, err := engine.RetireCompletedTaskItems(ctx, tx, taskID)

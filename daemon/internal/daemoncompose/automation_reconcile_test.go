@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	sg "github.com/freeside-ai/freeside/daemon/internal/skillguidance"
 	"github.com/freeside-ai/freeside/daemon/internal/skillguidance/guidancetest"
@@ -174,6 +176,153 @@ func TestAutomationApprovalReplay(t *testing.T) {
 	}
 }
 
+func TestAutomationTransferRequiresExplicitAdoption(t *testing.T) {
+	t.Parallel()
+	f := newDelegation(t)
+	ctx := t.Context()
+	event := domain.AutomationEvent{Scope: f.decision.Designation.Scope, ID: "before", PR: 13, Position: f.handover.Cutoff.Unix(), At: f.handover.Cutoff, Kind: domain.ApprovalObserved, Approval: &domain.AutomationLabelEvent{ActorID: 17, Head: servedTipA}}
+	o := domain.AutomationOccurrence{Event: event, Landing: &domain.LandingArtifact{BaseRef: "refs/heads/main", HeadRef: "refs/heads/fix", Permission: "write", DeclaredScope: []string{"src/**"}, Proof: delegationID(t, event)}}
+	f.run("setup")
+	f.run("resume")
+	requireDelegation(t, f.a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.ObserveAutomation(ctx, event, &domain.AutomationProgress{Scope: event.Scope, Revision: 1, Cutoff: event.Position - 60, Through: event.Position + 1})
+	}))
+	if _, err := f.a.Begin(ctx, o); !errors.Is(err, store.ErrStaleWrite) {
+		t.Fatal("unadopted approval", err)
+	}
+}
+
+func TestAutomationFirstTransferAdoptsOnlyReleasedWork(t *testing.T) {
+	t.Parallel()
+	f := newDelegation(t)
+	ctx := t.Context()
+	event := domain.AutomationEvent{Scope: f.decision.Designation.Scope, ID: "prior", PR: 13, Position: f.handover.Cutoff.Unix() - 1, At: f.handover.Cutoff.Add(-time.Second), Kind: domain.ApprovalObserved, Approval: &domain.AutomationLabelEvent{ActorID: 17, Head: servedTipA}}
+	id, err := transferEventID(event)
+	requireDelegation(t, err)
+	f.handover.PendingApprovals = []domain.Digest{id}
+	f.handover.ReplayFrom = event.Position - 1
+	f.publish()
+	f.run("setup")
+	f.refresh("a", "v1")
+	f.run("resume")
+	requireDelegation(t, f.a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		progress, err := tx.AutomationProgress(ctx, event.Scope)
+		if err != nil {
+			return err
+		}
+		if progress.Cutoff != f.handover.ReplayFrom || progress.Through != progress.Cutoff {
+			t.Fatal("missing replay boundary", progress)
+		}
+		progress.Through = f.now.Unix() - 1
+		progress.Revision++
+		return tx.ObserveAutomation(ctx, event, &progress)
+	}))
+	o := domain.AutomationOccurrence{Event: event, Landing: &domain.LandingArtifact{BaseRef: "refs/heads/main", HeadRef: "refs/heads/fix", Permission: "write", DeclaredScope: []string{"src/**"}, Proof: delegationID(t, event)}}
+	if _, err := f.a.Begin(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	live := automationAdmission{handover: f.handover, shared: f.handover}
+	live.handover.HandBacks = []domain.Digest{id}
+	if live.coversEvent(event) {
+		t.Fatal("handed-back approval still active")
+	}
+	live.handover.HandBacks = nil
+	live.RepairSlots = []engine.AutomationRelease{{Role: event.Scope.Role, PR: event.PR, Head: servedTipA, LiveHead: servedTipA, To: "standalone", Generation: 2}}
+	if live.coversEvent(event) {
+		t.Fatal("competing with released repair")
+	}
+}
+
+func TestAutomationAdoptsPendingManualMerge(t *testing.T) {
+	t.Parallel()
+	f := newRoleDelegation(t, domain.MergeCleanup)
+	ctx := t.Context()
+	scope := f.decision.Designation.Scope
+	at := f.handover.Cutoff.Add(-time.Minute)
+	pull := publish.AutomationPull{Number: 19, MergedAt: &at, HeadRepositoryID: scope.RepositoryID, HeadRef: "refs/heads/change", BaseRef: "refs/heads/main", HeadSHA: servedTipA, MergeCommit: servedTipB}
+	f.handover.ReplayFrom = at.Unix() - 1
+	f.handover.Installations[0].Pending = []int{pull.Number}
+	f.handover.Releases = []engine.AutomationRelease{{Role: scope.Role, PR: pull.Number, Generation: 1, Head: pull.HeadSHA, LiveHead: pull.HeadSHA, Merged: true, MergeCommit: pull.MergeCommit, To: "freeside"}}
+	episode, err := engine.AutomationEpisode(scope.RepositoryID, scope.Role, pull.Number, pull.MergeCommit)
+	requireDelegation(t, err)
+	f.handover.UnfinishedCleanup = []domain.Digest{episode}
+	f.publish()
+	f.run("setup")
+	f.refresh("a", "v1")
+	f.run("resume")
+	var event domain.AutomationEvent
+	requireDelegation(t, f.a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		progress, err := tx.AutomationProgress(ctx, scope)
+		if err != nil {
+			return err
+		}
+		events := pullEvents(publish.AutomationWatch{Scope: scope, Repo: selectorRepo, Cutoff: progress.Cutoff}, pull, f.now)
+		if len(events) != 1 {
+			t.Fatal("missing manual merge")
+		}
+		event = events[0]
+		progress.Revision++
+		progress.Through = f.now.Unix() - 1
+		return tx.ObserveAutomation(ctx, event, &progress)
+	}))
+	o := domain.AutomationOccurrence{Event: event, Cleanup: &domain.CleanupArtifact{HeadRepositoryID: scope.RepositoryID, HeadRef: pull.HeadRef, ClosingIssues: []int{}, Proof: delegationID(t, event)}}
+	_, err = f.a.Begin(ctx, o)
+	requireDelegation(t, err)
+	live := automationAdmission{handover: f.handover, shared: f.handover}
+	live.shared.Releases = nil
+	if live.coversEvent(event) {
+		t.Fatal("missing renewed cleanup transfer")
+	}
+	release := f.handover.Releases[0]
+	release.Head, release.LiveHead = servedTipB, servedTipB
+	live.shared.Releases = []engine.AutomationRelease{release}
+	if live.coversEvent(event) {
+		t.Fatal("renewal for another head")
+	}
+	scope.Role = domain.LandApprovedPRs
+	v, err := f.a.Run(ctx, AutomationCommand{Scope: scope, Operation: "inspect"})
+	requireDelegation(t, err)
+	if v.Enabled || v.Revision != 0 {
+		t.Fatal("manual merge started a landing queue")
+	}
+}
+
+func TestAutomationRetainedRoleRequiresCurrentTransfer(t *testing.T) {
+	t.Parallel()
+	f := newDelegation(t)
+	f.run("setup")
+	old := f.handover
+	next := old.Next
+	next.Scope.Role = domain.MergeCleanup
+	next.Generation++
+	other := old
+	other.Previous = old.Current
+	other.Current.Generation++
+	other.Current.Cleanup = "freeside"
+	other.LanderRead, other.CleanupRead, other.Next = other.Current, other.Current, next
+	transfer, err := other.Transfer(f.now)
+	requireDelegation(t, err)
+	f.put("evidence/"+contentaddr.Hex(string(transfer.Exclusion)), other)
+	d := f.decision
+	d.SharedTransfer = transfer.Exclusion
+	f.response.Store(&d)
+	if f.run("resume").Paused {
+		t.Fatal("other role on a remote installation blocked resume")
+	}
+	f.run("pause")
+	f.publish()
+	requireDelegation(t, f.a.st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return tx.SetAutomationControl(t.Context(), domain.AutomationControl{Designation: next, Consent: next, Revision: 1, Enabled: true, Paused: true, Transfer: transfer})
+	}))
+	if _, err = f.a.Run(t.Context(), f.command("resume")); err == nil {
+		t.Fatal("retained holder resumed under stale shared generation")
+	}
+	f.response.Store(&d)
+	if f.run("resume").Paused {
+		t.Fatal("retained holder still paused")
+	}
+}
+
 func TestAutomationManualMergeReplay(t *testing.T) {
 	t.Parallel()
 	f := newObservation(t, domain.MergeCleanup)
@@ -190,6 +339,24 @@ func TestAutomationManualMergeReplay(t *testing.T) {
 	if p.Cutoff != servedNow.Unix() || len(events) != 2 || events[0].PR != 2 || events[0].Position != p.Cutoff ||
 		events[1].PR != 4 || events[1].Merge.ObservedAt != f.r.Now() || events[1].At != servedNow.Add(time.Minute) {
 		t.Fatalf("late poll: %v %v", p, events)
+	}
+	event := events[1]
+	edit := domain.AutomationEffect{Occurrence: delegationID(t, "old pin"), Action: domain.EditTracker, Head: servedTipA, Tracker: &domain.AutomationTrackerEdit{Number: 5, Previous: delegationID(t, "before"), Replacement: delegationID(t, "after")}}
+	confirmed, err := transferEffectKey(event, edit)
+	requireDelegation(t, err)
+	event.Scope.Project = "alias"
+	mergeFact := *event.Merge
+	mergeFact.ObservedAt = mergeFact.ObservedAt.Add(time.Minute)
+	event.Merge = &mergeFact
+	edit.Occurrence = delegationID(t, "new pin")
+	key, err := transferEffectKey(event, edit)
+	requireDelegation(t, err)
+	if key != confirmed {
+		t.Fatal("another holder can replay the confirmed tracker edit")
+	}
+	edit.Tracker.Number++
+	if key, err = transferEffectKey(event, edit); err != nil || key == confirmed {
+		t.Fatal("unrelated cleanup blocked", err)
 	}
 	if err := f.update(true); err != nil {
 		t.Fatal(err)

@@ -836,6 +836,145 @@ confirms that the test covers it. Declare a migration only when it rewrites
 data, because the list's `migrations/*.sql` pattern also matches add-only
 ones. Renaming a declared test needs its declaration renamed too.
 
+## Delegating an Automation
+
+Both roles start disabled. This release provides the controls and common
+dispatcher. It installs no fencing service or write adapter. A missing
+authority leaves admission unavailable. An unsupported operation cannot
+reserve or send. Keep both duties with their incumbents.
+
+Run the installed `freesided` against its running production control socket.
+Use the project ID, numeric repository ID, and either `land-approved-prs`
+or `merge-cleanup`. Inspect each role separately.
+
+```sh
+scope=(-db "$db" -project "$project" -repository "$repository" -role "$role")
+freesided automation inspect "${scope[@]}"
+freesided automation preflight "${scope[@]}"
+```
+
+Preflight makes no write or test merge. Read the holds and each operation's
+minimum permissions, observations, denials, and unproven rights. An App
+grant cannot prove a write will succeed. Require an exact server-enforced
+target restriction and strict checks without bypass for merging. A protected
+default branch still permits a same-head retarget. Require owner acceptance
+of the remaining race. Stack retargeting has no supported action.
+
+For each change use the latest `Holder`, `Generation`, and `Revision`
+from inspection. Initially these are `none`, `0`, and `0`. Use `Next` from
+verified preflight for setup or transfer. Verify the returned designation,
+generation, revision, and pause state. Refresh the arguments after every
+change. A stale command fails.
+
+```sh
+expected=(-holder "$holder" -generation "$generation" -revision "$revision")
+freesided automation setup "${scope[@]}" "${expected[@]}" -next "$next"
+```
+
+- **Setup** starts paused. It installs the admitted release without
+  guidance, then enrolls the consented guidance policy in the same
+  transaction. The running daemon fetches and verifies the guidance, and
+  the role holds until that succeeds. Repeating setup for the same enabled
+  holder replaces the release and enrolls again, keeping the pause state.
+  It refuses while `Unfinished` is not zero. Let that work finish under the
+  old release, then pause and drain. Work that can no longer run, such as
+  exhausted retries, still counts. `Unfinished` counts recorded effects
+  only, and `inspect` does not show begun occurrences without one. Their
+  pins cannot be used after the change.
+- **Pause** prevents dispatch and intake. **Drain** pauses and checks
+  unresolved calls. A nonzero `Uncertain` count prevents transfer.
+  Check `Unfinished` too. Settle queued obligations under the old holder
+  or independently prove their completion in the handover. A started
+  episode cannot be repinned or adopted again.
+- **Revoke** disables the holder. For an emergency use
+  `freesided automation revoke "${scope[@]}" "${expected[@]}"` even when
+  the independent authority is unreachable. Also revoke minting and
+  outstanding credentials externally. Fence an unreachable machine
+  before switching. Reconcile from the last trusted point.
+- **Resume** revalidates the paused grant without extending it.
+  **Transfer** uses the same arguments as setup and requires a newer
+  assignment. Follow [Delegating One Duty](../docs/agent-workflow.md#delegating-one-duty)
+  for cutover, backlog transfer, and rollback. A retired App can fail
+  its probe during rollback. A verified transfer back to standalone
+  still returns `Next` because it disables the daemon. Paired operators listed
+  in consent may pause, revoke, resume, or reconcile known attempts.
+  Setup and transfer stay on the local socket.
+
+### Independent Admission
+
+Provision this boundary outside workspaces and outside restored database
+state. Under the production state directory's private `automation/`
+directory, the operator supplies `<repository-id>-<role>.json` in the
+`automationConsent` shape. Pin distinct administrator and machine public
+keys, the current sync epoch, operator devices, and the exact enrollment.
+Bind the guidance channel, evaluator digest, capability ceiling, run
+policy, profile, and exclusion inventory through
+`AutomationEnrollment.CapabilityDigest` in every grant. A guidance bundle
+cannot grant an effect. Independently admit the installed executable and
+each release. Re-admit after restore.
+
+For a role that uses guidance, set the enrollment's `Guidance` to the
+[policy fields](#enroll-and-recover-automation-guidance) without `holder`
+and `release`. Setup fills in both. A changed policy holds the role until
+setup runs again. Verification reads at most eight merges, so use a recent
+`anchor` whenever you repeat setup or transfer.
+
+The independent service at `authority.sock` must authenticate the local
+process and hardware-backed machine, check the protected administrator
+decision, and fence competing sessions across installations. Refuse both
+copies if indistinguishable. Bind one session to its generation and epoch.
+Never sign a relayed challenge based on possession of the database or
+socket alone. Read one JSON `automationChallenge`, return one
+`automationAttestation`, and close. Both Ed25519 signatures cover the Go
+JSON encoding of the decision, including the fresh nonce, build, epoch,
+session, consent digest, operation, and requested pin and payload. Decisions
+expire within 30 seconds. Sign only independently verified current facts,
+including server rules and complete tree changes. Return the release
+without guidance as `Snapshot`. The challenge names the exact pin in use.
+The daemon requires the two to differ only in guidance and revision, and
+its verifier alone decides which guidance is admitted.
+For preflight, setup, and transfer, set the release's revision to one more
+than the challenge's `SnapshotRevision`, which `inspect` also reports. Each
+guidance update raises that number. Keep the enrolled release and return it
+unchanged, with its original revision, for resume, begin, and dispatch.
+For landing, supply a complete fresh `RepairSlots` list on every decision.
+An empty list proves no release remains only after reading the current
+transfer refs. A missing list holds the duty. A verified take-back may
+change this list without changing the assignment generation.
+
+Retain each verified `AutomationHandover` under `evidence/<digest-hex>`.
+`Transfer` names the role's record and `SharedTransfer` the latest shared
+assignment. Link each intervening assignment by `PreviousTransfer`
+when returning to an installation whose local record is older than the
+predecessor. Supply those records in the same evidence directory.
+Include each adopted pre-cutoff observation's
+`transferEventID` in its outstanding list. This binds repository ID, role,
+PR, and approval event ID or merge commit. Store each completed operation's
+`transferEffectKey` in `Confirmed`. It uses that stable episode in place of
+the occurrence when deriving the effect key, so changing projects, pins,
+or observation times cannot repeat a completed target.
+
+For pending approvals or unfinished cleanup, supply a positive Unix
+second `ReplayFrom` before the earliest adopted observation and before
+the transfer cutoff. Setup seeds an empty stream there, with no coverage
+beyond that second. Existing streams must already cover that history.
+The scanner must establish coverage before admission. Keep handed-back
+approvals out of the queue and stop work on PRs released for standalone
+repair until the current shared assignment proves the slot returned.
+A pending cleanup entry needs a verified `AutomationRelease` and the
+episode ID for its exact PR and merge commit in unfinished cleanup. Reconcile before signing
+admission. Keep read-only outcomes under `receipts/<attempt-digest-hex>`
+as `observedAutomation`, signed by the administrator over the JSON receipt.
+Sign absence only after proving the old call cannot complete. A timeout
+alone leaves the attempt unresolved. Preserve the verification key during
+drain. Startup and drain can adopt outcomes after revocation.
+
+Transport adapters must start the authorized request without waiting for
+a response or reentering the store. The final read has committed, but
+the store's single connection stays reserved until `Start` returns its
+channel. This orders instance-wide pauses and revocation against dispatch.
+Only a verified receipt on that channel can resolve a started call.
+
 ## Automation Records
 
 Land Approved PRs and Merge Cleanup have independent histories for each
@@ -915,7 +1054,9 @@ freesided automation-guidance -db "$db" -project "$project" \
 
 Repeat separately for `merge-cleanup`. Obtain the designation, consent,
 grants, and approved release through the independent authority process
-(#5081). Enrollment changes only the control's source and revision. It
+(#5081). [Setup and transfer](#delegating-an-automation) enroll the
+consented policy themselves, so a delegated role needs no `enroll` here.
+Enrollment changes only the control's source and revision. It
 cannot create the release, replace an enrollment, enable a role, or
 transfer a duty. No enrollment means no reads.
 
@@ -977,6 +1118,17 @@ boundary. While the channel stays at that boundary a second bounded
 read renews the recovery release. Neither operation resumes the role or
 clears a revocation.
 
+Repeating setup or transferring does not undo a rollback. The new
+enrollment refuses the text that the rollback replaced, even under another
+project for the same repository. The role holds until the channel publishes
+a later merge with the restored text or new text. The setup decision then
+stands in for `reactivate`. To keep working on the restored pin, wait to
+repeat setup until that merge lands. A transfer to another installation
+starts without this history, so always wait for that merge first. The
+refusal also assumes the publisher's protected branch never moves back. If
+it returns to the restored merge, a new enrollment admits that and then
+stops refusing the replaced text.
+
 ### Dispatch Automation Effects
 
 Register each exact effect separately. Its logical key binds the occurrence,
@@ -984,7 +1136,7 @@ action, and specific target, including host and checkout for local work.
 `ReplaceAutomationEffect` requires the prior payload digest. It may refresh
 a prepared request before the first call or after proven absence. Prior
 attempts retain their exact payload and still count toward the retry limit.
-`StartAutomationAttempt` takes current trusted inputs from the future
+`StartAutomationAttempt` takes current trusted inputs from the
 dispatcher. That caller must independently prove machine identity and
 generation, consent, policy, release admission, live target and permissions,
 adapter support, epoch, and fence. Do not reconstruct proof from history or
