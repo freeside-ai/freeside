@@ -44,6 +44,36 @@ Launch arguments also pin the presentation per launch (`LaunchInputs`), so scree
 - `-FreesideAlternates YES`: with `-FreesideMock YES`, seed the mock so both places that offer another agent after a quota failure are reachable. `item-execution_failure` becomes a quota failure whose Retry With Another Agent opens the Choose Another Agent dialog, and the retry campaign's task (`-FreesideSelect task-campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`) is parked on a refused quota window with a Move to Another Agent menu. Both offer every enrollment but the refused implementer's, one of them (`enrollment-claude-b-mac`) added to the catalog for this, and their usage readings read current (stamped at launch), stale, and unsupported (`MockServer.alternates`). The quota failure's card shows the same readings in its Other Agents row, before the dialog opens.
 - `-FreesideComposer discuss|request_changes|return_to_agent|answer_and_retry|answer_without_retry`: present that action's message composer on the item `-FreesideSelect` names, once per launch. The values are the API's action names. In the default mock inbox, `discuss` opens on `item-spec_approval`, `item-execution_failure`, `item-review_dispute`, `item-review_configuration`, and `item-finding_adjudication`; `request_changes` on `item-spec_approval`; `return_to_agent` on `item-ready_for_final_review`; and both answer composers on `item-agent_question`. The composer opens as soon as the action's button is enabled, the way one click on it would, so it follows the card's validation. A value that names no composer, a launch with no inbox item selected, and an item that doesn't offer the action are each ignored with a note on stderr. Combined with `-FreesideDevices`, `-FreesideRouting`, `-FreesideUsage`, or `-FreesideSystemHealth`, the Mac opens the Settings window, or the Usage window, beside the composer's window, and on iPhone the pane or Usage pushes over the item whose card holds the composer, so capture the two one at a time.
 
+## Supervise Automations
+
+Open Work Status, then Automations on Mac or iPhone. All Projects lists
+each project's roles separately. Select a project to narrow the list.
+Needs You opens an exception at the affected role. A dismissal removes
+the interruption while leaving the hold visible. A task can finish or a
+tracker update can succeed while an offline host still owes cleanup.
+Expand an effect to inspect attempts and the event to check its original
+guidance. A manual merge can appear here without a task.
+
+The paired operator reads the daemon's status separately from inbox sync.
+The observation time matters even at the same server revision. The daemon
+may lack progress, skip counts, subscription usage, or a pending version.
+Missing evidence leaves completion unknown. Older evidence stays read-only
+during an outage. Loss of access or a change of epoch clears the view.
+
+Check verified authority separately from the recorded holder and grants.
+Pause stops new dispatch. Review calls in flight before revocation.
+Resume requires revalidation. Reconcile asks the daemon to check eligible
+attempts. The client cannot supply a target. After refusal, refresh and
+review the role's current authority and guidance. An unresolved request
+can be retried explicitly with its original identity. Once the control
+revision advances, checking that receipt sends the same old binding,
+which cannot apply to the new revision.
+
+For setup see [Delegating an Automation](../daemon/README.md#delegating-an-automation).
+For incompatible or held guidance, pause if offered and follow
+[Enroll and Recover Automation Guidance](../daemon/README.md#enroll-and-recover-automation-guidance)
+on the trusted host. The app cannot enroll, enable, or roll back a role.
+
 ## Usage Refresh
 
 Opening Usage on Mac or iPhone makes one pass over the designated Codex

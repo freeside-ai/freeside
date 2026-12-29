@@ -107,12 +107,7 @@
                         revision: coordinator.cursors?.highestObservedServerRevision,
                         projects: coordinator.unifiedList.knownProjects,
                         deviceID: coordinator.store.device.deviceID,
-                        unresolvedActionCount: FreesideRootView.unsentActionCount(
-                            pendingCommands: coordinator.store.pendingCommandsByItemID.count,
-                            pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
-                            taskStops: coordinator.pendingTaskStops.values,
-                            taskCompletions: coordinator.pendingTaskCompletions.values,
-                            taskDeletions: coordinator.pendingTaskDeletions.values),
+                        unresolvedActionCount: FreesideRootView.unsentActionCount(coordinator),
                         store: coordinator.store, unattendedOperation: coordinator.unattendedOperation,
                         updateDrainProgress: coordinator.updateDrainProgress),
                     flowPreferences: flowPreferences,

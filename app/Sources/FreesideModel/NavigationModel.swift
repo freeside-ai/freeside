@@ -17,6 +17,7 @@ public final class NavigationModel {
     }
 
     public enum Destination: Hashable {
+        case automation(AutomationNotice)
         case attentionItem(String)
         case task(String)
         case run(taskID: String, runID: String)
@@ -24,6 +25,7 @@ public final class NavigationModel {
     }
 
     package enum DetailSurface: Equatable {
+        case automation(AutomationNotice)
         case taskPage(taskID: String, leadingItemID: String?)
         case card(itemID: String)
         case run(taskID: String, runID: String)
@@ -174,6 +176,7 @@ public final class NavigationModel {
 
     package static func surface(for destination: Destination, in list: UnifiedList) -> DetailSurface {
         switch destination {
+        case .automation(let notice): .automation(notice)
         case .attentionItem(let itemID):
             list.taskID(ofItem: itemID).map { .taskPage(taskID: $0, leadingItemID: itemID) }
                 ?? .card(itemID: itemID)
@@ -364,7 +367,7 @@ public final class NavigationModel {
             case .attentionItem(let itemID):
                 coordinator.unifiedList.selection(attentionItemID: itemID, taskID: nil)
             case .task(let taskID): .task(taskID)
-            case .run, .workStatus, nil: nil
+            case .run, .workStatus, .automation, nil: nil
             }
         let current = UnifiedList.Filters(
             projectID: store.projectID, narrowing: store.narrowing, keptSelection: selection)
@@ -411,7 +414,7 @@ public final class NavigationModel {
             switch Self.surface(for: destination, in: list) {
             case .card: true
             case .taskPage(_, let leadingItemID): leadingItemID != nil
-            case .run, .workStatus: false
+            case .run, .workStatus, .automation: false
             }
         }
     }
@@ -486,7 +489,9 @@ public final class NavigationModel {
             return .returnedToList
         }
         path = []
-        return nextItemID == nil ? .inboxClear : .returnedToList
+        return nextItemID == nil
+            && !list.needsYou.contains(where: { if case .automation = $0.id { true } else { false } })
+            ? .inboxClear : .returnedToList
     }
 
     package func moveAttentionSelection(by offset: Int, list: UnifiedList) {
@@ -501,9 +506,14 @@ public final class NavigationModel {
         }
     }
 
+    package func selection(in list: UnifiedList) -> UnifiedSelection? {
+        if case .automation(let notice) = path.first { return .automation(notice) }
+        return list.selection(attentionItemID: attentionSelection, taskID: taskSelection)
+    }
+
     private func step(by offset: Int, along rows: [UnifiedRow], list: UnifiedList) -> UnifiedRow? {
         guard !rows.isEmpty else { return nil }
-        let selected = list.selection(attentionItemID: attentionSelection, taskID: taskSelection)
+        let selected = selection(in: list)
         guard let currentIndex = rows.firstIndex(where: { $0.id == selected }) else {
             return offset < 0 ? rows.last : rows.first
         }
@@ -541,6 +551,8 @@ public final class NavigationModel {
                 path = []
                 return
             }
+        case .automation(let notice):
+            if !list.holds(.automation(notice)) { path = [] }
         case .run, .workStatus, nil:
             break
         }

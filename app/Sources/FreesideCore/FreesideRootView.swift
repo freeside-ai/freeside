@@ -173,12 +173,7 @@ public struct FreesideRootView: View {
 
     private func synced(_ coordinator: SyncCoordinator) -> some View {
         @Bindable var navigation = navigation
-        let pendingUnderOldPairing = Self.unsentActionCount(
-            pendingCommands: coordinator.store.pendingCommandsByItemID.count,
-            pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
-            taskStops: coordinator.pendingTaskStops.values,
-            taskCompletions: coordinator.pendingTaskCompletions.values,
-            taskDeletions: coordinator.pendingTaskDeletions.values)
+        let pendingUnderOldPairing = Self.unsentActionCount(coordinator)
         return VStack(spacing: 0) {
             if case .incompatible(let incompatibility) = coordinator.store.freshness {
                 CompatibilityRefusalView(incompatibility: incompatibility, checkAgain: coordinator.refresh)
@@ -198,6 +193,9 @@ public struct FreesideRootView: View {
                 await coordinator.heartbeatLoop(every: SyncCoordinator.heartbeatInterval)
             #endif
         }
+        .onAppear { coordinator.automations.visible = true }
+        .onDisappear { coordinator.automations.visible = false }
+        .task(id: coordinator.automations.currentSource) { await coordinator.automations.refresh() }
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { return }
             Task { await coordinator.automaticRefresh() }
@@ -276,6 +274,15 @@ public struct FreesideRootView: View {
 
     static let rePairFailureMessage =
         "This device's stored credential couldn't be removed, so removal isn't confirmed and it may still be paired. Try again."
+
+    static func unsentActionCount(_ coordinator: SyncCoordinator) -> Int {
+        unsentActionCount(
+            pendingCommands: coordinator.store.pendingCommandsByItemID.count + coordinator.automationCommands.count,
+            pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
+            taskStops: coordinator.pendingTaskStops.values,
+            taskCompletions: coordinator.pendingTaskCompletions.values,
+            taskDeletions: coordinator.pendingTaskDeletions.values)
+    }
 
     static func unsentActionCount(
         pendingCommands: Int,
@@ -425,7 +432,9 @@ public struct FreesideRootView: View {
             store: coordinator.store,
             tasks: coordinator.tasks,
             runs: coordinator.runs,
-            configuredProjects: coordinator.configuredProjects?.map(\.project_id) ?? [],
+            configuredProjects: (coordinator.configuredProjects?.map(\.project_id) ?? [])
+                + coordinator.automations.projects,
+            notices: coordinator.automations.notices,
             taskTimelines: coordinator.taskTimelinesByTaskID,
             runTimelines: coordinator.timelinesByRunID,
             cursors: coordinator.cursors,
@@ -625,12 +634,7 @@ public struct FreesideRootView: View {
                 revision: coordinator.cursors?.highestObservedServerRevision,
                 projects: coordinator.unifiedList.knownProjects,
                 deviceID: coordinator.store.device.deviceID,
-                unresolvedActionCount: Self.unsentActionCount(
-                    pendingCommands: coordinator.store.pendingCommandsByItemID.count,
-                    pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
-                    taskStops: coordinator.pendingTaskStops.values,
-                    taskCompletions: coordinator.pendingTaskCompletions.values,
-                    taskDeletions: coordinator.pendingTaskDeletions.values),
+                unresolvedActionCount: Self.unsentActionCount(coordinator),
                 store: coordinator.store, unattendedOperation: coordinator.unattendedOperation,
                 updateDrainProgress: coordinator.updateDrainProgress)
         }
@@ -658,6 +662,9 @@ public struct FreesideRootView: View {
             case .workStatus:
                 workStatus(coordinator)
                     .readerPageTitle("Work Status")
+            case .automation(let notice):
+                automationDetail(coordinator, notice: notice)
+                    .readerPageTitle(notice.scope.title)
             }
         }
 
@@ -736,6 +743,8 @@ public struct FreesideRootView: View {
             {
                 taskPage(task, leadingItemID: leadingItemID, coordinator: coordinator, topMargin: topMargin)
                     .id(TaskPageMount(taskID: taskID, earlierCardID: navigation.earlierCardSelection))
+            } else if case .automation(let notice) = surface {
+                automationDetail(coordinator, notice: notice, topMargin: topMargin)
             } else if surface == .workStatus {
                 workStatus(coordinator, topMargin: topMargin)
             } else {
@@ -801,8 +810,21 @@ public struct FreesideRootView: View {
     static func routedTaskID(_ path: [NavigationModel.Destination], in list: UnifiedList) -> String? {
         switch path.first.map({ NavigationModel.surface(for: $0, in: list) }) {
         case .taskPage(let taskID, _), .run(let taskID, _): taskID
-        case .card, .workStatus, nil: nil
+        case .card, .workStatus, .automation, nil: nil
         }
+    }
+
+    private func automationDetail(
+        _ coordinator: SyncCoordinator, notice: AutomationNotice, topMargin: CGFloat? = nil
+    ) -> some View {
+        ScrollView {
+            AutomationsView(model: coordinator.automations, project: notice.scope.project, notice: notice)
+                .padding(16).padding(.top, topMargin ?? 0)
+                .frame(maxWidth: ReaderScale.columnCap)
+                .readerTreatment()
+        }
+        .background(Color.ground)
+        .id(notice)
     }
 
     private func workStatus(_ coordinator: SyncCoordinator, topMargin: CGFloat? = nil) -> some View {
@@ -824,7 +846,7 @@ public struct FreesideRootView: View {
                 navigation.recordOperatorNavigation()
                 coordinator.store.selectNarrowing(nil)
             },
-            topMargin: topMargin)
+            topMargin: topMargin, automations: coordinator.automations)
     }
 
     private func choosePosition(_ position: WorkStatus.Position, coordinator: SyncCoordinator) {

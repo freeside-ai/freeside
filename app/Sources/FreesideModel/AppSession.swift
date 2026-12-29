@@ -107,7 +107,7 @@ public final class AppSession {
     }
 
     public func rePair() throws {
-        guard case .ready = phase, let connection else { return }
+        guard case .ready(let coordinator) = phase, let connection else { return }
         do {
             try connection.credentials.delete()
         } catch let deleteError {
@@ -119,6 +119,7 @@ public final class AppSession {
             }
             if !credentialGone { throw deleteError }
         }
+        coordinator.automations.endSession()
         phase = .needsPairing(
             PairingModel(
                 client: connection.client, credentials: connection.credentials,

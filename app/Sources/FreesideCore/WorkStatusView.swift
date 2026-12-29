@@ -1,10 +1,12 @@
 import FreesideAPI
+import FreesideModel
 import SwiftUI
 
 struct WorkStatusView: View {
     enum Tab: Hashable {
         case now
         case overTime
+        case automations
     }
 
     struct ProjectScope {
@@ -22,6 +24,7 @@ struct WorkStatusView: View {
     var scope: ProjectScope?
     var onShowAllTasks: (() -> Void)?
     var topMargin: CGFloat?
+    let automations: AutomationsModel?
     @State private var tab = Tab.now
     @Environment(\.timeZone) private var timeZone
 
@@ -29,7 +32,7 @@ struct WorkStatusView: View {
         status: WorkStatus, projectID: String?, selected: WorkStatus.Position?,
         onSelect: @escaping (WorkStatus.Position) -> Void, hours: WorkHoursModel? = nil,
         onOpenTask: @escaping (String) -> Void = { _ in }, scope: ProjectScope? = nil,
-        onShowAllTasks: (() -> Void)? = nil, topMargin: CGFloat? = nil
+        onShowAllTasks: (() -> Void)? = nil, topMargin: CGFloat? = nil, automations: AutomationsModel? = nil
     ) {
         self.status = status
         self.projectID = projectID
@@ -40,6 +43,7 @@ struct WorkStatusView: View {
         self.scope = scope
         self.onShowAllTasks = onShowAllTasks
         self.topMargin = topMargin
+        self.automations = automations
     }
 
     var body: some View {
@@ -57,10 +61,15 @@ struct WorkStatusView: View {
             head
             FreesideSegmentedControl(
                 accessibilityLabel: "Work status",
-                segments: [.init(value: Tab.now, label: "Now"), .init(value: .overTime, label: "Over Time")],
+                segments: [
+                    .init(value: Tab.now, label: "Now"), .init(value: .overTime, label: "Over Time"),
+                    .init(value: .automations, label: "Automations"),
+                ],
                 selection: screenshot == nil ? $tab : .constant(.overTime))
             switch shown {
             case .now: counts
+            case .automations:
+                if let automations { AutomationsView(model: automations, project: projectID) }
             case .overTime:
                 if let screenshot { screenshot } else { liveHours }
             }

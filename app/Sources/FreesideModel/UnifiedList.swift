@@ -2,12 +2,14 @@ import Foundation
 import FreesideAPI
 
 package enum UnifiedSelection: Hashable, Sendable {
+    case automation(AutomationNotice)
     case task(String)
     case item(String)
 }
 
 package struct UnifiedRow: Identifiable {
     package enum Content {
+        case automation(AutomationNotice)
         case task(
             Components.Schemas.TaskSnapshot, openItems: [Components.Schemas.AttentionItemSnapshot])
         case item(Components.Schemas.AttentionItemSnapshot)
@@ -20,6 +22,7 @@ package struct UnifiedRow: Identifiable {
         switch content {
         case .task(let snapshot, _): .task(snapshot.task.id)
         case .item(let snapshot): .item(snapshot.item.id)
+        case .automation(let notice): .automation(notice)
         }
     }
 
@@ -27,6 +30,7 @@ package struct UnifiedRow: Identifiable {
         switch content {
         case .task(_, let openItems): openItems
         case .item(let snapshot): [snapshot]
+        case .automation: []
         }
     }
 
@@ -36,13 +40,14 @@ package struct UnifiedRow: Identifiable {
             openItems.first.map { .attentionItem($0.item.id) } ?? .task(snapshot.task.id)
         case .item(let snapshot):
             .attentionItem(snapshot.item.id)
+        case .automation(let notice): .automation(notice)
         }
     }
 
     package var otherOpenDecisionCount: Int {
         switch content {
         case .task(_, let openItems): openItems.dropFirst().filter { $0.item.status == .open }.count
-        case .item: 0
+        case .item, .automation: 0
         }
     }
 
@@ -69,16 +74,12 @@ package struct UnifiedRow: Identifiable {
         return switch content {
         case .task(let snapshot, _): (ended, snapshot.task.created_at, snapshot.task.id)
         case .item(let snapshot): (ended, snapshot.item.created_at ?? .distantPast, snapshot.item.id)
+        case .automation: (ended, .distantPast, "")
         }
     }
 
     fileprivate func nextOpenItemID(excluding itemID: String) -> String? {
-        let items: [Components.Schemas.AttentionItemSnapshot] =
-            switch content {
-            case .task(_, let openItems): openItems
-            case .item(let snapshot): [snapshot]
-            }
-        return items.first { $0.item.id != itemID && $0.item.status == .open }?.item.id
+        openItems.first { $0.item.id != itemID && $0.item.status == .open }?.item.id
     }
 }
 
@@ -134,6 +135,7 @@ package struct UnifiedList {
         runs: [Components.Schemas.RunSnapshot] = [],
         taskTimelines: [String: Components.Schemas.TaskTimeline] = [:],
         configuredProjects: [String] = [],
+        notices: [AutomationNotice] = [],
         projectFilter: String?,
         narrowing: Narrowing? = nil,
         keeping keptSelection: UnifiedSelection? = nil
@@ -172,7 +174,7 @@ package struct UnifiedList {
         let evidence = RowTimeEvidence(
             items: (allOpen + allClosed).map(\.item), runs: runs, timelines: taskTimelines)
         var itemsByTaskID: [String: [Components.Schemas.AttentionItemSnapshot]] = [:]
-        var needsYouOrder: [(id: UnifiedSelection, asked: Date?)] = []
+        var needsYouOrder: [(id: UnifiedSelection, asked: Date?)] = notices.map { (.automation($0), nil) }
         var standaloneItems: [String: Components.Schemas.AttentionItemSnapshot] = [:]
         for snapshot in open {
             if let taskID = heldTaskID(snapshot.item) {
@@ -194,6 +196,11 @@ package struct UnifiedList {
         }
         needsYou = needsYouOrder.compactMap { entry in
             switch entry.id {
+            case .automation(let notice):
+                guard narrowing == nil, projectFilter == nil || projectFilter == notice.scope.project else {
+                    return nil
+                }
+                return UnifiedRow(content: .automation(notice), time: nil)
             case .task(let taskID):
                 guard let task = tasksByID[taskID], keepsTask(task.task), passesNarrowing(task.task, .waitingOnYou)
                 else { return nil }
@@ -348,6 +355,8 @@ package struct UnifiedList {
 }
 
 struct UnifiedListKey: Equatable {
+    let notices: [AutomationNotice]
+    let projects: [String]
     let snapshotListVersion: Int
     let listInputsVersion: Int
     let projectID: String?
@@ -358,6 +367,7 @@ struct UnifiedListKey: Equatable {
 extension SyncCoordinator {
     package var unifiedList: UnifiedList {
         let key = UnifiedListKey(
+            notices: automations.notices, projects: automations.projects,
             snapshotListVersion: store.snapshotListVersion,
             listInputsVersion: listInputsVersion,
             projectID: store.projectID,
@@ -369,7 +379,7 @@ extension SyncCoordinator {
         let list = UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
             taskTimelines: taskTimelinesByTaskID,
-            configuredProjects: configuredProjects?.map(\.project_id) ?? [],
+            configuredProjects: (configuredProjects?.map(\.project_id) ?? []) + key.projects, notices: key.notices,
             projectFilter: key.projectID, narrowing: key.narrowing, keeping: key.keptSelection)
         unifiedListCache = (key, list)
         return list
