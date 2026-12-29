@@ -16,6 +16,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
+	sg "github.com/freeside-ai/freeside/daemon/internal/skillguidance"
+	"github.com/freeside-ai/freeside/daemon/internal/skillguidance/guidancetest"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -44,7 +46,7 @@ func automationCommand(id, epoch string, action domain.AutomationControlAction) 
 	in := operatorCommand(id, domain.CommandKindControlAutomation)
 	in.ControlAutomation = domain.AutomationControlRequest{
 		SyncEpoch: epoch, ProjectID: servedProject, RepositoryID: 12, Role: domain.MergeCleanup, Generation: 2,
-		ControlRevision: 1, Action: action,
+		ControlRevision: 2, Action: action,
 	}
 	return in
 }
@@ -72,11 +74,7 @@ func seedAutomation(t *testing.T, st *store.Store, role domain.AutomationRole) d
 		Scope: scope, OwnerID: 1, Operator: privateAutomationText, Installation: "machine", Generation: 2,
 		AppID: 3, BotID: 4, AppInstallationID: 5,
 	}
-	source := domain.AutomationSource{
-		RepositoryID: 900, Publisher: "publisher", ReviewedRef: "refs/heads/main", Export: string(role),
-		Origin: privateAutomationText, VersionPolicy: d,
-	}
-	c := domain.AutomationControl{Designation: h, Consent: h, Revision: 1, Enabled: true, Source: &source}
+	c := domain.AutomationControl{Designation: h, Consent: h, Revision: 1, Enabled: true}
 	action := domain.EditTracker
 	if role == domain.LandApprovedPRs {
 		action = domain.MergePR
@@ -84,20 +82,26 @@ func seedAutomation(t *testing.T, st *store.Store, role domain.AutomationRole) d
 	g := domain.AutomationGrant{
 		Holder: h, Action: action,
 		Bounds:    domain.AutomationBounds{Mode: domain.ModeUnattended, Policy: d, Trust: d, Profile: d, Lineage: d, Capabilities: d, Constructor: 1},
-		ValidFrom: operatorAt, ValidUntil: operatorAt.Add(time.Hour), Uses: 3, Cost: 10, Concurrency: 2,
+		ValidFrom: operatorAt, ValidUntil: time.Now().UTC().Add(time.Hour), Uses: 3, Cost: 10, Concurrency: 2,
 		Attempts: 2, Backoff: time.Minute,
 	}
 	p := domain.AutomationSnapshot{
 		Holder: h, Revision: 1,
-		Guidance: &domain.AutomationGuidance{Source: source, Commit: strings.Repeat("a", 40), Version: "1", Bytes: []byte(privateAutomationText), Digest: d},
-		Build:    d, Lineage: d, Evaluator: d, Facts: d, Capabilities: d,
+		Build: d, Lineage: d, Evaluator: d, Facts: d, Capabilities: d,
 		Grants: []domain.AutomationGrantID{domain.AutomationGrantID(automationID(t, g))},
 	}
 	automationOK(t, st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		automationOK(t, tx.RegisterProject(ctx, domain.Project{ID: servedProject, Repo: "owner/repo", RepositoryID: 12}))
 		automationOK(t, tx.SetAutomationControl(ctx, c))
 		automationOK(t, tx.RecordAutomationGrant(ctx, g))
-		return tx.AcceptAutomationSnapshot(ctx, p)
+		automationOK(t, tx.AcceptAutomationSnapshot(ctx, p))
+		return tx.EnrollGuidance(ctx, guidancetest.Policy(t, p, nil))
+	}))
+	automationOK(t, st.RefreshGuidance(ctx, scope, guidancetest.Fetch("a", privateAutomationText), store.GuidanceUpdate{}))
+	automationOK(t, st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		p, err = tx.LastAutomationSnapshot(ctx, scope)
+		return err
 	}))
 	return p
 }
@@ -142,7 +146,7 @@ func seedAutomationHistory(t *testing.T, st *store.Store, p domain.AutomationSna
 		g, err := tx.AutomationGrant(ctx, p.Grants[0])
 		automationOK(t, err)
 		live := domain.AutomationProof{
-			ControlRevision: 1, Designation: p.Holder, Consent: p.Holder, Machine: p.Holder, Bounds: g.Bounds,
+			ControlRevision: 2, Designation: p.Holder, Consent: p.Holder, Machine: p.Holder, Bounds: g.Bounds,
 			InstalledBuild: d, AdmittedSnapshot: o.Snapshot, Grant: p.Grants[0], Now: operatorAt, Epoch: 1, Fence: 7, Supported: true,
 		}
 		if o.Landing != nil {
@@ -227,9 +231,7 @@ func TestAutomationEvidenceAndHistory(t *testing.T) {
 	}
 	seedAutomationHistory(t, st, p)
 	seedAutomationHistory(t, st, seedAutomation(t, st, domain.LandApprovedPRs))
-	p.Revision++
-	p.Guidance.Version = "2"
-	automationOK(t, st.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.AcceptAutomationSnapshot(ctx, p) }))
+	automationOK(t, st.RefreshGuidance(ctx, p.Holder.Scope, guidancetest.Fetch("b", "new guidance"), store.GuidanceUpdate{}))
 	after := readAutomations(t, handler)
 	landing, cleanup := after.Roles[2], after.Roles[3]
 	if first.AsOfRevision != after.AsOfRevision || after.AsOfRevision != serverRevision(t, st) ||
@@ -244,9 +246,10 @@ func TestAutomationEvidenceAndHistory(t *testing.T) {
 	merge := cleanup.History[0]
 	if merge.Event != domain.MergeObserved || *merge.MergeCommit != landing.History[0].Verification[0].Tip ||
 		merge.Head != p.Guidance.Commit || *merge.Pin.Skill.Version != "1" ||
-		*cleanup.Guidance.Effective.Skill.Version != "2" || cleanup.Guidance.PendingStatus != "unavailable" ||
-		cleanup.Guidance.Rollback != "unavailable" || cleanup.Guidance.SourceHold != "unavailable" ||
-		cleanup.Guidance.Freshness != "unavailable" {
+		merge.Pin.Skill.Digest != p.Guidance.Digest || cleanup.Guidance.Effective.Skill.Commit != guidancetest.Revision("b") ||
+		cleanup.Guidance.Effective.Skill.Digest == p.Guidance.Digest || cleanup.Guidance.PendingStatus != "unavailable" ||
+		cleanup.Guidance.Rollback != "unavailable" || cleanup.Guidance.SourceHold != "clear" ||
+		cleanup.Guidance.Freshness != "current" {
 		t.Fatal("misattributed guidance")
 	}
 	if cleanup.Authority != "unavailable" || len(cleanup.AvailableControls) != 0 ||
@@ -273,6 +276,33 @@ func TestAutomationEvidenceAndHistory(t *testing.T) {
 	revoked := readAutomations(t, handler).Roles[3]
 	if !revoked.Guidance.SourceRevoked || !revoked.Guidance.Effective.Revoked || !revoked.Grants[0].Revoked {
 		t.Fatal("source revocation lost")
+	}
+	if revoked.Guidance.SourceHold != "held" || readAutomations(t, handler).Roles[2].Guidance.SourceHold != "clear" {
+		t.Fatal("revocation crossed roles")
+	}
+}
+
+func TestGuidanceObservationStatus(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, st, _ := newOperatorService(t, signet.WithServedProjects([]domain.ProjectID{servedProject}))
+	handler := signet.NewHTTPHandler(svc, testAuthorizer)
+	p := seedAutomation(t, st, domain.MergeCleanup)
+	for _, test := range []struct {
+		problem       error
+		pending, hold string
+	}{{sg.ErrUnavailable, "pending", "clear"}, {sg.ErrInvalid, "incompatible", "held"}, {sg.ErrUnavailable, "incompatible", "held"}} {
+		fetch := func(context.Context, sg.Policy, string, string) (sg.Candidate, error) {
+			return sg.Candidate{}, test.problem
+		}
+		if err := st.RefreshGuidance(ctx, p.Holder.Scope, fetch, store.GuidanceUpdate{}); !errors.Is(err, test.problem) {
+			t.Fatal(err)
+		}
+		status := readAutomations(t, handler)
+		g := status.Roles[1].Guidance
+		if g.Effective.Skill.Commit != p.Guidance.Commit || g.PendingStatus != test.pending || g.SourceHold != test.hold || g.Freshness != "current" || status.Roles[0].Guidance.SourceHold != "unavailable" {
+			t.Fatal(g)
+		}
 	}
 }
 
@@ -321,7 +351,7 @@ func TestAutomationResumeRechecksGrantAfterRead(t *testing.T) {
 		return tx.RevokeAutomation(ctx, domain.Digest(p.Grants[0]), p.Build, operatorAt)
 	}))
 	cmd := automationCommand("resume", epoch, domain.ResumeAutomation)
-	cmd.ControlAutomation.ControlRevision = 2
+	cmd.ControlAutomation.ControlRevision = 3
 	if _, err := svc.Submit(ctx, cmd); !errors.Is(err, domain.ErrAutomationDenied) {
 		t.Fatal("resume after revocation", err)
 	}
@@ -418,7 +448,7 @@ func TestAutomationControlsRecheckAuthorityAndReplay(t *testing.T) {
 	first := post(in, "", 200)
 	paused := readAutomations(t, handler)
 	v := paused.Roles[1]
-	if !v.Paused || v.ControlRevision != 2 || v.Grants[0].InFlight != 1 || !slices.Contains(v.AvailableControls, domain.ReconcileAutomation) {
+	if !v.Paused || v.ControlRevision != 3 || v.Grants[0].InFlight != 1 || !slices.Contains(v.AvailableControls, domain.ReconcileAutomation) {
 		t.Fatal("pause lost in-flight work")
 	}
 	if first != post(in, "", 200) || op.recorded != 1 || serverRevision(t, st) != before.AsOfRevision+1 {
@@ -444,13 +474,13 @@ func TestAutomationControlsRecheckAuthorityAndReplay(t *testing.T) {
 		cmd.ControlAutomation.ControlRevision = revision
 		post(cmd, "", want)
 	}
-	run(domain.ReconcileAutomation, 2, 200)
+	run(domain.ReconcileAutomation, 3, 200)
 	if len(op.targets) != 1 || op.targets[0] != v.History[0].Effects[1].Attempts[0].AttemptID {
 		t.Fatal("reconciliation escaped uncertain attempt")
 	}
-	run(domain.ResumeAutomation, 2, 200)
-	run(domain.RevokeAutomation, 3, 200)
-	run(domain.ResumeAutomation, 4, 400)
+	run(domain.ResumeAutomation, 3, 200)
+	run(domain.RevokeAutomation, 4, 200)
+	run(domain.ResumeAutomation, 5, 400)
 	if v := readAutomations(t, handler).Roles[1]; !v.Revoked || v.Enabled || len(v.AvailableControls) > 0 {
 		t.Fatal("revoked authority restored")
 	}
@@ -466,7 +496,7 @@ func TestAutomationControlsRecheckAuthorityAndReplay(t *testing.T) {
 			Designation: holder, Consent: holder, Revision: 1, Transfer: &domain.AutomationTransfer{Cutoff: operatorAt, Exclusion: p.Build},
 		})
 	}))
-	run(domain.ResumeAutomation, 4, 409)
+	run(domain.ResumeAutomation, 5, 409)
 	if readAutomations(t, handler).Roles[1].Authority != "superseded" {
 		t.Fatal("alias transfer missed")
 	}

@@ -17,6 +17,10 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/command_receipt.go`, and
   `../app/Sources/FreesideAPI/CommandResultTrust.swift` bind operator
   requests and receipts and limit the evidence exposed to clients.
+- **Automation guidance.** `internal/skillguidance/`,
+  `internal/store/automation_guidance.go`, `cmd/freesided/main.go`, and
+  `cmd/freesided/automation_guidance.go` bind source policy, admission,
+  freshness, and independent recovery to the designated role.
 - **Automation authority and recovery.** `internal/domain/automation.go`,
   `internal/domain/automation_evidence.go`,
   `internal/domain/automation_effect.go`, `internal/domain/maintenance.go`,

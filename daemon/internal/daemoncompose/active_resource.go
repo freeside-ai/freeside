@@ -49,6 +49,7 @@ type ActiveResourceReconciler struct {
 	projects                 *activeResourceProjects
 	tipWatches               func() []repositoryTipWatch
 	automationProjects       func() []ServedProject
+	guidanceFetch            store.GuidanceFetch
 	discoverAutomation       func(context.Context, publish.AutomationWatch) ([]publish.AutomationPull, error)
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)
 	prerequisiteWatches      prerequisiteWatchSource
@@ -579,6 +580,12 @@ func (r *ActiveResourceReconciler) Reconcile(
 				scope := domain.AutomationScope{Project: project.ProjectID, RepositoryID: project.RepositoryID, Role: role}
 				done = append(done, r.projects.automations.Go(scope, func() {
 					candidates, err := r.reconcileAutomation(ctx, project, scope)
+					if r.guidanceFetch != nil {
+						served := func() bool {
+							return slices.ContainsFunc(r.automationProjects(), func(p ServedProject) bool { return p.ProjectID == project.ProjectID && samePlace(p, project) })
+						}
+						err = errors.Join(err, r.Store.RefreshGuidance(ctx, scope, r.guidanceFetch, store.GuidanceUpdate{Served: served}))
+					}
 					mu.Lock()
 					defer mu.Unlock()
 					if err != nil {

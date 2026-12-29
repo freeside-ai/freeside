@@ -133,6 +133,13 @@ WHERE id=?`,
 }
 
 func (tx *InternalTx) AcceptAutomationSnapshot(ctx context.Context, p domain.AutomationSnapshot) error {
+	if p.Guidance != nil {
+		return domain.ErrAutomationDenied
+	}
+	return tx.acceptAutomationSnapshot(ctx, p)
+}
+
+func (tx *InternalTx) acceptAutomationSnapshot(ctx context.Context, p domain.AutomationSnapshot) error {
 	s := p.Holder.Scope
 	c, err := tx.AutomationControl(ctx, s)
 	if err != nil {
@@ -204,13 +211,13 @@ func (tx *ReadTx) CheckAutomationSnapshotRevocations(ctx context.Context, p doma
 	if err != nil {
 		return err
 	}
-	subjects := []domain.Digest{holder, pin, p.Build, p.Lineage, p.Evaluator, p.Capabilities}
+	subjects := []domain.Digest{holder, pin, p.Build, p.Lineage, p.Evaluator, p.Facts, p.Capabilities}
 	if p.Guidance != nil {
 		source, err := domain.AutomationDigest(p.Guidance.Source)
 		if err != nil {
 			return err
 		}
-		subjects = append(subjects, source, p.Guidance.Digest)
+		subjects = append(subjects, source, p.Guidance.Source.VersionPolicy, p.Guidance.Digest)
 	}
 	for _, d := range subjects {
 		revoked, err := tx.AutomationRevoked(ctx, d)

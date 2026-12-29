@@ -75,6 +75,9 @@ func (tx *ReadTx) matchAutomation(ctx context.Context, e domain.AutomationEffect
 	if err := g.Match(c, p, e, live); err != nil {
 		return zero, err
 	}
+	if err := tx.checkGuidance(ctx, p); err != nil {
+		return zero, err
+	}
 	if err := tx.checkAutomationRevocations(ctx, p, live.Grant); err != nil {
 		return zero, err
 	}

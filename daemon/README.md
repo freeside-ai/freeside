@@ -890,12 +890,94 @@ A fork merge can drive tracker edits only. Keep the head repository ID
 alongside the ref. Record each judgment under its own stable call ID,
 even when two answers and their usage are identical.
 
-`AcceptAutomationSnapshot` records the trusted admission result for one skill.
+`AcceptAutomationSnapshot` records the independently approved release
+before source enrollment. Only the guidance verifier can add a source pin.
 An occurrence pins the last accepted snapshot, including its exact guidance
 bytes when enrolled. Later admissions affect new occurrences only. Record
 revocations by the digest of the holder, grant, snapshot, source, guidance
 bytes, evaluator, capability set, lineage, or build. A control change cannot
 erase a revocation.
+
+### Enroll and Recover Automation Guidance
+
+Use a stopped daemon and its existing private database. These commands
+take the App writer lock in the database directory. Supply the target
+project and numeric repository ID, even for inspection.
+
+```sh
+freesided automation-guidance -db "$db" -project "$project" \
+  -repository-id "$repository_id" -role land-approved-prs enroll < policy.json
+freesided automation-guidance -db "$db" -project "$project" \
+  -repository-id "$repository_id" -role land-approved-prs refresh
+freesided automation-guidance -db "$db" -project "$project" \
+  -repository-id "$repository_id" -role land-approved-prs inspect
+```
+
+Repeat separately for `merge-cleanup`. Obtain the designation, consent,
+grants, and approved release through the independent authority process
+(#5081). Enrollment changes only the control's source and revision. It
+cannot create the release, replace an enrollment, enable a role, or
+transfer a duty. No enrollment means no reads.
+
+Keep the operator's JSON outside all workspaces. Supply these fields.
+
+- `holder` is the exact designation. `release` is the automation digest
+  of the currently approved snapshot without guidance. The snapshot
+  fixes the build, lineage, evaluator, facts, capabilities, and grants.
+- `owner_id` and `repository_id` identify the publisher and source
+  repository on GitHub. The only origin is `freeasinbird/free-skills`,
+  the only default branch is `main`, and the role names the skill.
+  Set `anchor` to a trusted full merge commit, `reviewer` to the numeric
+  reviewer ID, and `checks` to a map from required names to numeric App IDs.
+  The reviewer must approve the exact head, including the meaning of any
+  wording changes. Its tree must equal the merge tree. Every first-parent
+  step back to the anchor or verified boundary must pass.
+- `integration` is the SHA-256 content address from
+  `skillguidance.Integration` on the independently tested v1 manifest.
+  Hash all records in order, omitting only the last tab and digest on
+  guidance rows, keeping every LF. This pins paths, meanings, versions,
+  executable bytes, and test inputs and results. A new vector also needs
+  approval. Never derive this value from the pending update. No downloaded
+  code runs. Only ordered path and text pairs enter the guidance bytes.
+- `fresh_seconds` is 600 through 86400. `recovery_key` is the independent
+  approver's base64 Ed25519 public key.
+
+The active-resource loop refreshes enrolled roles independently of event
+coverage. Each pass allows two simultaneous reads, eight merges per
+history, 576 requests, 24 MiB, 512 files of at most 1 MiB each, and two
+minutes per read. Reads use public endpoints without credentials or
+redirects. There are no inline retries or agent calls. Allow at least five
+minutes between automatic attempts. Source availability and public API
+limits can delay updates. Inspect the last accepted pin and source hold.
+The role holds while a refresh is pending. If interrupted before a
+verdict persists, it needs a successful refresh. A completed report of
+transport loss preserves only the remaining verified lifetime. Incomplete
+evidence, incompatible input, revocation, and expiry block use, including
+retries. After a refusal or interrupted check, older pins need individual
+revalidation even when the channel recovers. Preserve
+`automation-guidance/` beside the database. After a
+restore, refresh before use. To renew an older occurrence's expired or
+held pin, provide its snapshot ID with `-snapshot "$pin" revalidate`.
+This reads only that exact release and leaves the current selection alone.
+Never copy evidence from a workspace.
+
+For rollback, pause the role separately. Use the same flags with
+`rollback < authorization.json`. The independent signer supplies
+`decision` and a base64 `signature` over Go's compact `json.Marshal`
+encoding of `skillguidance.Decision`. In order, supply `action`
+(`rollback`), `epoch` (the current sync epoch), `control`, `observation`,
+`from` (the three digest values
+from inspection, ending with Snapshot), `to` (a known-good snapshot ID),
+`reason`, `evidence` (content address), and `approver`. Keep prior
+inspection records. The daemon rechecks the exact release and records
+the decision and new revision. Inspect again and obtain a new signature
+for `reactivate`, setting both snapshot IDs to the rollback pin. This
+revalidates the pin and permits following the channel beyond the retained
+boundary. While the channel stays at that boundary a second bounded
+read renews the recovery release. Neither operation resumes the role or
+clears a revocation.
+
+### Dispatch Automation Effects
 
 Register each exact effect separately. Its logical key binds the occurrence,
 action, and specific target, including host and checkout for local work.
