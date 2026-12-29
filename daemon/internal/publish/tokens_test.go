@@ -203,10 +203,28 @@ func TestIssueReadTokenSourceScopesCacheAndAudit(t *testing.T) {
 	}
 }
 
-func TestLandingReadTokenRejectsWriteAccess(t *testing.T) {
+func TestAutomationReadTokensRejectWriteAccess(t *testing.T) {
 	t.Parallel()
-	h := domain.AutomationHolder{Scope: domain.AutomationScope{Project: "project", RepositoryID: fixtureRepositoryID, Role: domain.LandApprovedPRs}, OwnerID: testOwnerID, AppID: fixtureAppID, BotID: 17, AppInstallationID: 777, Operator: "owner", Installation: "machine", Generation: 1}
+	for role, newSource := range map[domain.AutomationRole]func(*publish.Minter, func() time.Time, domain.AutomationHolder) publish.TokenSource{
+		domain.LandApprovedPRs: publish.NewLandingReadTokenSource,
+		domain.MergeCleanup:    publish.NewCleanupReadTokenSource,
+	} {
+		t.Run(string(role), func(t *testing.T) { rejectsWriteAccess(t, role, newSource) })
+	}
+}
+
+func rejectsWriteAccess(t *testing.T, role domain.AutomationRole, newSource func(*publish.Minter, func() time.Time, domain.AutomationHolder) publish.TokenSource) {
+	t.Helper()
+	h := domain.AutomationHolder{Scope: domain.AutomationScope{Project: "project", RepositoryID: fixtureRepositoryID, Role: role}, OwnerID: testOwnerID, AppID: fixtureAppID, BotID: 17, AppInstallationID: 777, Operator: "owner", Installation: "machine", Generation: 1}
 	want := map[string]string{"metadata": "read", "pull_requests": "read", "actions": "read", "contents": "read"}
+	other := h
+	other.Scope.Role = domain.LandApprovedPRs
+	if role == domain.LandApprovedPRs {
+		other.Scope.Role = domain.MergeCleanup
+	} else {
+		delete(want, "actions")
+		want["issues"] = "read"
+	}
 	for _, contents := range []string{"read", "write"} {
 		t.Run(contents, func(t *testing.T) {
 			srv := newMintServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +236,7 @@ func TestLandingReadTokenRejectsWriteAccess(t *testing.T) {
 					Permissions map[string]string
 				}
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !maps.Equal(request.Permissions, want) {
-					t.Errorf("landing read permissions %v, error %v", request.Permissions, err)
+					t.Errorf("read permissions %v, error %v", request.Permissions, err)
 				}
 				granted := maps.Clone(want)
 				granted["contents"] = contents
@@ -228,10 +246,12 @@ func TestLandingReadTokenRejectsWriteAccess(t *testing.T) {
 			m := newCoveredMinter(newRegisteredKeystore(t), srv.Client(), srv.URL, &captureRecorder{}, conformantTrust(t), fixedNow)
 			wrong := h
 			wrong.AppInstallationID++
-			if _, err := publish.NewLandingReadTokenSource(m, fixedNow, wrong).Token(t.Context(), testTrustRepo); !errors.Is(err, domain.ErrAutomationDenied) {
-				t.Fatal("accepted a different installation", err)
+			for _, holder := range []domain.AutomationHolder{wrong, other} {
+				if _, err := newSource(m, fixedNow, holder).Token(t.Context(), testTrustRepo); !errors.Is(err, domain.ErrAutomationDenied) {
+					t.Fatal("accepted another holder", err)
+				}
 			}
-			token, err := publish.NewLandingReadTokenSource(m, fixedNow, h).Token(t.Context(), testTrustRepo)
+			token, err := newSource(m, fixedNow, h).Token(t.Context(), testTrustRepo)
 			if contents == "write" {
 				if !errors.Is(err, publish.ErrGrantMismatch) || token.Token.Reveal() != "" {
 					t.Fatal("accepted a write grant")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -224,4 +225,17 @@ func (s automationScan) list(ctx context.Context, state string, cutoff int64) ([
 		path = page.next
 	}
 	return nil, errors.New("automation pull page limit")
+}
+
+func (s automationScan) unshifted(ctx context.Context, pages []automationPage) error {
+	for _, page := range pages {
+		check, err := s.page(ctx, page.collection, page.path, page.number, page)
+		if err != nil {
+			return err
+		}
+		if check.next != page.next || check.last != page.last || !reflect.DeepEqual(check.pulls, page.pulls) {
+			return errors.New("automation collection shifted during scan")
+		}
+	}
+	return nil
 }
