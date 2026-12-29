@@ -178,6 +178,59 @@ follow this full sequence:
    that control. Without that control, tell the approver which automation
    still runs.
 
+## Delegating One Duty
+
+Keep both incumbent writers until the owner explicitly transfers a duty.
+Use [format 1](https://github.com/freeasinbird/free-skills/blob/41c85dee8dd876bd279f377f915e5930a288aa6d/skills/merge-cleanup/references/delegation.md)
+and the [installed controls](../daemon/README.md#delegating-an-automation).
+The assignment tells standalone tools to stop. Only a protected designation,
+matching operator consent, and live admission authorize Freeside.
+
+1. **Check every machine.** Inventory every install of `land-approved-prs`,
+   `fix-handed-back-prs`, and `merge-cleanup`. Verify format 1 support,
+   including the fixer release check. Run `list-ready.sh --status` in
+   every landing checkout and `delegation-status.sh --repo HOST/OWNER/REPO`
+   with each cleanup install. Retire incompatible installations or remove
+   their write access. If cleanup moves first, disable the standalone
+   lander's cleanup step. Defer if the duties cannot be separated.
+2. **Stop and account.** Stop intake, retries, batches, and repairs. Drain
+   existing delegates too. Require absent locks and settle pending files.
+   Finish local cleanup before marking it cleaned, or verify each backlog
+   transfer before marking it transferred. Record old and new holders,
+   cutoff, confirmed effects, pending approvals, hand-backs, and unfinished
+   cleanup. Reconcile uncertain outcomes. Prevent old sessions restarting
+   and retire mint access and outstanding tokens. Isolate an offline
+   predecessor at repository and credential boundaries. Unproven exclusion
+   leaves both writers stopped.
+3. **Change one assignment.** Verify who can replace or delete the custom
+   ref. Resolve exactly `refs/land/delegation` on the base remote and
+   inspect that blob. Only a confirmed absent ref starts both duties
+   standalone. Publish by lease against that object, with generation 1
+   on first assignment or a higher shared generation thereafter. Preserve
+   the other duty. Verify the new object ID on the same remote and both
+   status reads against the exact blob. On rollback use a higher generation
+   and explicitly restore one role to standalone. Never delete the ref.
+4. **Revalidate before restart.** Renew retained authority and outstanding
+   transfer records under the shared generation. Read each exact empty-tree
+   transfer commit from the base remote. Match role, destination, PR, and
+   live head, and verify the merge for cleanup. A delegated lander must
+   release each repair head to standalone and pause its own repairs until
+   it takes the slot back. Reconcile from the cutoff before resuming.
+   A finished consumer may move ahead of the combined trial only after
+   exercising its controls, proving its gates and predecessor exclusion,
+   and receiving the owner's explicit transfer.
+
+**Approval stays human.** The sole proposed exception under §5.20 is the
+standalone fixer session the owner explicitly directs to re-approve. Only
+that run may use the owner's identity outside Freeside, only on handed-back
+heads it repaired and verified. No private direction or owner credential
+enters Freeside. A fix request, a release, or clearing `needs-rework` grants
+no approval. Before accepting a restoration, independently bind the run,
+PR, verified head, and label event. Require the same proof for an
+indistinguishable shared-account restoration. A label edit has no head
+lease. Hold any race, changed head, or uncertain attribution for the
+owner. Require explicit acceptance of residual attribution risk.
+
 ## merge-and-resync
 
 Run this procedure only when the user asks you to merge.

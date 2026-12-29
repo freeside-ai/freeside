@@ -34,6 +34,10 @@ type Policy struct {
 	RecoveryKey  ed25519.PublicKey       `json:"recovery_key"`
 }
 
+func (p Policy) Channel() domain.AutomationSource {
+	return domain.AutomationSource{RepositoryID: p.RepositoryID, Publisher: strconv.FormatInt(p.OwnerID, 10), ReviewedRef: "refs/heads/" + Ref, Origin: "https://github.com/" + Repo, Export: "skills/" + string(p.Holder.Scope.Role) + "/export"}
+}
+
 func (p Policy) Source() (domain.AutomationSource, error) {
 	if p.Holder.Validate() != nil || p.RepositoryID <= 0 || p.OwnerID <= 0 || !pathfold.ValidSHA1Hex(p.Anchor) || p.Reviewer <= 0 || len(p.Checks) == 0 ||
 		p.FreshSeconds < 600 || p.FreshSeconds > 86400 || !contentaddr.Valid(string(p.Release)) || !contentaddr.Valid(string(p.Integration)) || len(p.RecoveryKey) != ed25519.PublicKeySize {
@@ -45,7 +49,9 @@ func (p Policy) Source() (domain.AutomationSource, error) {
 		}
 	}
 	id, err := domain.AutomationDigest(p)
-	return domain.AutomationSource{RepositoryID: p.RepositoryID, Publisher: strconv.FormatInt(p.OwnerID, 10), ReviewedRef: "refs/heads/" + Ref, Origin: "https://github.com/" + Repo, Export: "skills/" + string(p.Holder.Scope.Role) + "/export", VersionPolicy: id}, err
+	source := p.Channel()
+	source.VersionPolicy = id
+	return source, err
 }
 
 type Merge struct {

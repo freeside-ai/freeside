@@ -154,7 +154,7 @@ var storedRowKinds = []storedRowKind{
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationEffect], `SELECT id,body FROM automation_effects`))
 	})},
 	{"automation obligations", []string{"automation_obligations"}, eachKey(`SELECT id FROM automation_obligations`, "s", func(ctx context.Context, tx *ReadTx, k rowKey) error {
-		return discard(tx.automationEffect(ctx, domain.Digest(k.s[0])))
+		return discard(tx.AutomationEffect(ctx, domain.Digest(k.s[0])))
 	})},
 	{"automation attempts", []string{"automation_attempts"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationIntent], `SELECT id,body FROM automation_attempts`))

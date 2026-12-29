@@ -144,6 +144,13 @@ weakens none of the claim, relationship, review, or merge gates in this file.
 
 ## Merge Cleanup
 
+Cleanup stays standalone until the owner transfers it under
+[Delegating One Duty](docs/agent-workflow.md#delegating-one-duty).
+Check the base repository's format 1 assignment before cleanup, including
+the lander's cleanup step. When delegated, leave tracker edits, ref and
+worktree cleanup, and retargeting to that holder. A verified manual merge
+creates the same cleanup obligations without starting a landing queue.
+
 ### Post-merge obligations
 
 - **Containing trackers:** For an issue-backed merged unit, find every open
@@ -812,6 +819,14 @@ Decision records: `devlog/2026-10-21-0848-retire-codex-reviewer.md` and
   - **Base-advance checks:** none.
   - **Reviewer:** `none`.
   - **Consumer:** `land-approved-prs`.
+
+The label rule applies under every assignment. Neither the daemon nor
+the lander may approve. The proposed standalone fixer exception in
+[§5.20](docs/plan.md#520-automations) requires the owner's explicit
+direction to re-approve in that session and independent evidence of the
+heads it repaired and verified. A fix request alone grants nothing.
+Follow [Delegating One Duty](docs/agent-workflow.md#delegating-one-duty)
+before changing either writer. No duty transfers with this record.
 
 The record is read from `main`'s tip, so a change to it takes effect only
 once it merges. Base-advance checks stay empty because the required check

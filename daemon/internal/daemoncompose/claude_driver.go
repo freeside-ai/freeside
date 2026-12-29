@@ -700,6 +700,7 @@ type ClaudeComposition struct {
 	readiness                  *projectReadinessSet
 	issueReadTokens            publish.TokenSource
 	automationReader           *publish.AutomationReader
+	automationMinter           *publish.Minter
 	openIssues                 *publish.OpenIssueLister
 	issueClaims                issueClaimSource
 	releasePreLiftHold         func(context.Context)
@@ -1145,6 +1146,7 @@ func composeClaudeDriver(
 		IssueCommentDispatcher: posters.comments,
 		ReviewReplier:          reviewReplier,
 		HandBackLabels:         sweepers.handBackLabels,
+		automationMinter:       sweepers.automationMinter,
 		CheckReruns:            sweepers.checkReruns,
 		issueReadTokens:        issueReadTokens,
 		automationReader:       publish.NewAutomationReader(issueReadTokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase),
@@ -1671,6 +1673,7 @@ func claudeTransport(
 		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	var sweepers forgeSweepers
+	sweepers.automationMinter = minter
 	sweepers.handBackLabels, err = publish.NewHandBackLabelRemover(st, publish.NewHandBackLabelTokenSource(minter, time.Now),
 		client, DefaultGitHubAPIBase, handBackLabelLookup(projectAuthoritySource(cfg)))
 	if err != nil {
@@ -1731,8 +1734,9 @@ func claudeTransport(
 }
 
 type forgeSweepers struct {
-	handBackLabels *publish.HandBackLabelRemover
-	checkReruns    *publish.CheckRerunner
+	automationMinter *publish.Minter
+	handBackLabels   *publish.HandBackLabelRemover
+	checkReruns      *publish.CheckRerunner
 }
 
 type followUpPosters struct {

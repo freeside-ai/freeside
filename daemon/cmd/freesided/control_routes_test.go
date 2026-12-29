@@ -507,7 +507,7 @@ func TestOnlyProdServesTheExecutionPauseAndOnboardRoutes(t *testing.T) {
 			socket := pairingControlSocket{pairing: control, environment: env}
 			socket.Configure("http://127.0.0.1:7331", nil)
 			socket.RegisterRoutes(daemoncompose.ControlRouteInputs{})
-			for _, route := range []string{executionPauseRoute, onboardRoute} {
+			for _, route := range []string{executionPauseRoute, onboardRoute, automationRoute} {
 				req, err := http.NewRequest(http.MethodPost, "http://daemon-control"+route, nil)
 				if err != nil {
 					t.Fatal(err)

@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/ed25519"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -165,6 +166,19 @@ func TestAutomationInterruptedIntent(t *testing.T) {
 		f = seedAutomation(t, tx, domain.MergeCleanup)
 		return nil
 	}))
+	var checked *ReadTx
+	automationOK(t, s.WithAutomationDispatch(ctx, func(tx *ReadTx) error {
+		checked = tx
+		return tx.RequireNewWorkOpen(ctx)
+	}, func() error {
+		if _, err := checked.ServerState(ctx); !errors.Is(err, sql.ErrTxDone) {
+			t.Fatal("transport started inside transaction", err)
+		}
+		if stats := s.db.Stats(); stats.InUse != 1 || stats.MaxOpenConnections != 1 {
+			t.Fatal("instance pause can commit before transport starts")
+		}
+		return nil
+	}))
 	abort := errors.New("abort intent")
 	err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 		_, err := tx.StartAutomationAttempt(ctx, f.key, 4, f.live)
@@ -277,6 +291,31 @@ func TestAutomationInterruptedIntent(t *testing.T) {
 		automationOK(t, err)
 		if !work[0].Exhausted {
 			t.Fatal("lost exhaustion")
+		}
+		return nil
+	}))
+}
+
+func TestAutomationAliasCannotDispatchAfterTransfer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+	automationOK(t, s.WriteInternal(ctx, func(tx *InternalTx) error {
+		f := seedAutomation(t, tx, domain.MergeCleanup)
+		old := f.control
+		old.Paused = true
+		old.Revision++
+		automationOK(t, tx.SetAutomationControl(ctx, old))
+		next := old.Designation
+		next.Generation++
+		next.Scope.Project = "alias"
+		automationOK(t, tx.RegisterProject(ctx, domain.Project{ID: next.Scope.Project, RepositoryID: next.Scope.RepositoryID, Repo: "owner/repo"}))
+		automationOK(t, tx.SetAutomationControl(ctx, domain.AutomationControl{Designation: next, Consent: next, Revision: 1, Enabled: true, Transfer: &domain.AutomationTransfer{Cutoff: f.live.Now, Exclusion: automationID(t, old)}}))
+		if _, err := tx.CurrentAutomationControl(ctx, old.Designation.Scope); !errors.Is(err, domain.ErrAutomationDenied) {
+			t.Fatal("superseded alias", err)
+		}
+		if _, err := tx.StartAutomationAttempt(ctx, f.key, 1, f.live); !errors.Is(err, domain.ErrAutomationDenied) {
+			t.Fatal("old holder", err)
 		}
 		return nil
 	}))

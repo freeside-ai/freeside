@@ -57,7 +57,7 @@ func (tx *InternalTx) BeginAutomation(ctx context.Context, o domain.AutomationOc
 	}
 	o.Event = observed
 	s := o.Event.Scope
-	c, err := tx.AutomationControl(ctx, s)
+	c, err := tx.CurrentAutomationControl(ctx, s)
 	if err != nil {
 		return "", err
 	}
@@ -336,7 +336,7 @@ WHERE o.occurrence=? ORDER BY o.rowid`,
 		occurrence)
 }
 
-func (tx *ReadTx) automationEffect(ctx context.Context, key domain.Digest) (domain.AutomationEffect, error) {
+func (tx *ReadTx) AutomationEffect(ctx context.Context, key domain.Digest) (domain.AutomationEffect, error) {
 	e, err := scanAutomation[domain.AutomationEffect](tx.tx.QueryRowContext(ctx,
 		`SELECT e.id,e.body FROM automation_obligations o JOIN automation_effects e ON e.id=o.payload
 WHERE o.id=?`,

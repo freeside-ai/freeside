@@ -148,6 +148,16 @@ func (s *Service) controlAutomation(ctx context.Context, in ClientCommand) (Comm
 	if !in.operatorArmOnly() || receipt.Validate() != nil {
 		return CommandResult{}, ErrInvalidOperatorCommandPayload
 	}
+	if guard, ok := s.automationOperator.(interface {
+		PrepareAutomation(context.Context, domain.AutomationControlReceipt) (context.Context, func())
+	}); ok {
+		if err := s.store.Read(ctx, func(tx *store.ReadTx) error { return gateActiveCommandSender(ctx, tx, in.DeviceID, in.Kind) }); err != nil {
+			return CommandResult{}, err
+		}
+		var unlock func()
+		ctx, unlock = guard.PrepareAutomation(ctx, receipt)
+		defer unlock()
+	}
 	return s.commitReceipt(ctx, in, func(old domain.CommandReceipt) bool {
 		return old.AutomationControl != nil && *old.AutomationControl == receipt
 	}, func(tx *store.WriteTx, now time.Time) (domain.CommandReceipt, error) {
