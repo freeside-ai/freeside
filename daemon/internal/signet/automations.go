@@ -105,6 +105,12 @@ func (v *AutomationRoleStatus) loadControl(ctx context.Context, tx *store.ReadTx
 		if err != nil {
 			return err
 		}
+		status, err := tx.GuidanceStatus(ctx, c.Designation.Scope)
+		if err != nil {
+			return err
+		}
+		v.Guidance.PendingStatus, v.Guidance.Freshness = status.Pending, status.Freshness
+		v.Guidance.SourceHold, v.Guidance.Rollback = status.SourceHold, status.Rollback
 	}
 	p, err := tx.LastAutomationSnapshot(ctx, c.Designation.Scope)
 	if errors.Is(err, store.ErrNotFound) {

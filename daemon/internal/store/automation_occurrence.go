@@ -72,6 +72,9 @@ func (tx *InternalTx) BeginAutomation(ctx context.Context, o domain.AutomationOc
 	if !c.Enabled || c.Paused || !p.Matches(c) || pin != o.Snapshot {
 		return "", domain.ErrAutomationDenied
 	}
+	if err := tx.checkGuidance(ctx, p); err != nil {
+		return "", err
+	}
 	for _, grant := range p.Grants {
 		if err := tx.checkAutomationRevocations(ctx, p, grant); err != nil {
 			return "", err

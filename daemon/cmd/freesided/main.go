@@ -113,6 +113,9 @@ func reviewFlags(flags *flag.FlagSet, v *reviewFlagValues) {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "automation-guidance":
+			runGuidanceMain(os.Args[2:])
+			return
 		case "setup":
 			runSetupMain(os.Args[2:])
 			return

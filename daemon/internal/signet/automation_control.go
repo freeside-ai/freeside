@@ -102,7 +102,7 @@ func (v AutomationRoleStatus) permits(action domain.AutomationControlAction, now
 	case domain.RevokeAutomation:
 		return true
 	case domain.ResumeAutomation:
-		if !v.Enabled || !v.Paused {
+		if !v.Enabled || !v.Paused || (v.Guidance.SourceID != nil && v.Guidance.SourceHold != "clear") {
 			return false
 		}
 		for _, g := range v.Grants {

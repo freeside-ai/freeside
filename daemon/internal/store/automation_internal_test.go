@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/skillguidance/guidancetest"
 )
 
 func automationOK(t *testing.T, err error) {
@@ -38,8 +40,13 @@ type automationFixture struct {
 
 func seedAutomation(t *testing.T, tx *InternalTx, role domain.AutomationRole) automationFixture {
 	t.Helper()
+	return seedAutomationKey(t, tx, role, nil)
+}
+
+func seedAutomationKey(t *testing.T, tx *InternalTx, role domain.AutomationRole, keyForRecovery ed25519.PublicKey) automationFixture {
+	t.Helper()
 	ctx := t.Context()
-	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	d := domain.Digest(contentaddr.Sum([]byte("v1")))
 	head := strings.Repeat("a", 40)
 	tip := strings.Repeat("b", 40)
@@ -54,11 +61,7 @@ func seedAutomation(t *testing.T, tx *InternalTx, role domain.AutomationRole) au
 		Scope: s, OwnerID: 1, Operator: "owner", Installation: "machine",
 		Generation: 2, AppID: 3, BotID: 4, AppInstallationID: 5,
 	}
-	source := domain.AutomationSource{
-		RepositoryID: 900, Publisher: "publisher", ReviewedRef: "refs/heads/main",
-		Export: string(role), Origin: "enrolled", VersionPolicy: d,
-	}
-	c := domain.AutomationControl{Designation: h, Consent: h, Revision: 1, Enabled: true, Source: &source}
+	c := domain.AutomationControl{Designation: h, Consent: h, Revision: 1, Enabled: true}
 	automationOK(t, tx.SetAutomationControl(ctx, c))
 	if !errors.Is(tx.SetAutomationControl(ctx, c), ErrStaleWrite) {
 		t.Fatal("replayed revision")
@@ -100,7 +103,7 @@ func seedAutomation(t *testing.T, tx *InternalTx, role domain.AutomationRole) au
 	id, err := g.ID()
 	automationOK(t, err)
 	p := domain.AutomationSnapshot{
-		Holder: h, Revision: 1, Guidance: &domain.AutomationGuidance{Source: source, Commit: head, Version: "1", Bytes: []byte("v1"), Digest: d},
+		Holder: h, Revision: 1,
 		Build: d, Lineage: d, Evaluator: d, Facts: d, Capabilities: d,
 		Grants: []domain.AutomationGrantID{id},
 	}
@@ -113,6 +116,10 @@ func seedAutomation(t *testing.T, tx *InternalTx, role domain.AutomationRole) au
 		p.Grants = append(p.Grants, reportID)
 	}
 	automationOK(t, tx.AcceptAutomationSnapshot(ctx, p))
+	automationOK(t, tx.EnrollGuidance(ctx, guidancetest.Policy(t, p, keyForRecovery)))
+	p = admitFixture(t, tx, s, "a", "v1")
+	c, err = tx.AutomationControl(ctx, s)
+	automationOK(t, err)
 	progress := domain.AutomationProgress{Scope: s, Revision: 1, Cutoff: 3, Through: 3}
 	automationOK(t, tx.AdvanceAutomationProgress(ctx, progress))
 	progress.Revision++
@@ -126,12 +133,26 @@ func seedAutomation(t *testing.T, tx *InternalTx, role domain.AutomationRole) au
 	key, err := e.Key()
 	automationOK(t, err)
 	live := domain.AutomationProof{
-		ControlRevision: 1, Designation: h, Consent: h, Machine: h,
+		ControlRevision: c.Revision, Designation: h, Consent: h, Machine: h,
 		Bounds: b, InstalledBuild: d, AdmittedSnapshot: o.Snapshot,
 		AuthorizedEffect: automationID(t, e), Grant: id, Now: now,
 		Epoch: 1, Fence: 7, Supported: true,
 	}
 	return automationFixture{c, p, o, e, live, key}
+}
+
+func admitFixture(t *testing.T, tx *InternalTx, s domain.AutomationScope, letter, text string) domain.AutomationSnapshot {
+	t.Helper()
+	ctx := t.Context()
+	state, err := tx.guidanceState(ctx, s)
+	automationOK(t, err)
+	candidate := guidancetest.Export(s.Role, letter, text)
+	advice, err := state.policy.Verify(candidate, state.observation.Boundary)
+	automationOK(t, err)
+	automationOK(t, state.publish(ctx, tx, candidate, advice, nil, nil))
+	p, err := tx.LastAutomationSnapshot(ctx, s)
+	automationOK(t, err)
+	return p
 }
 
 func TestAutomationInterruptedIntent(t *testing.T) {
@@ -190,7 +211,10 @@ func TestAutomationInterruptedIntent(t *testing.T) {
 			t.Fatal("changed guidance without digest")
 		}
 		v.Digest = domain.Digest(contentaddr.Sum(v.Bytes))
-		automationOK(t, tx.AcceptAutomationSnapshot(ctx, p))
+		if !errors.Is(tx.AcceptAutomationSnapshot(ctx, p), domain.ErrAutomationDenied) {
+			t.Fatal("self-consistent digest established admission")
+		}
+		admitFixture(t, tx, p.Holder.Scope, "b", "v2")
 		return nil
 	}))
 	restored := openTemplateStore(t, Options{})
@@ -578,6 +602,7 @@ func TestAutomationPinCannotOverrideRevocation(t *testing.T) {
 			t.Fatal("revoked guidance allowed")
 		}
 		alias := f.control
+		alias.Revision = 1
 		alias.Designation.Scope.Project = "alias"
 		alias.Designation.Installation = "other"
 		alias.Consent = alias.Designation
@@ -600,7 +625,7 @@ func TestAutomationPinCannotOverrideRevocation(t *testing.T) {
 		automationOK(t, tx.SetAutomationControl(ctx, f.control))
 		history, err := tx.AutomationControlHistory(ctx, f.occurrence.Event.Scope)
 		automationOK(t, err)
-		if len(history) != 3 || !reflect.DeepEqual(history[2], f.control) {
+		if len(history) != 4 || history[0].Source != nil || history[1].Source == nil || !reflect.DeepEqual(history[3], f.control) {
 			t.Fatal(history)
 		}
 		return nil

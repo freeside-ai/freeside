@@ -11,6 +11,8 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	sg "github.com/freeside-ai/freeside/daemon/internal/skillguidance"
+	"github.com/freeside-ai/freeside/daemon/internal/skillguidance/guidancetest"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -260,6 +262,47 @@ func TestAutomationTransferAndScanBoundary(t *testing.T) {
 
 func TestAutomationRejectsStaleReads(t *testing.T) {
 	t.Parallel()
+	for _, mode := range []string{"control", "removed"} {
+		t.Run("guidance-"+mode, func(t *testing.T) {
+			f := newObservation(t, domain.LandApprovedPRs)
+			if err := f.update(false); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			f.r.guidanceFetch = func(ctx context.Context, p sg.Policy, boundary, exact string) (sg.Candidate, error) {
+				calls++
+				if mode == "removed" {
+					f.r.automationProjects = func() []ServedProject { return nil }
+				} else if err := f.update(true); err != nil {
+					t.Fatal(err)
+				}
+				return guidancetest.Fetch("a", "advice")(ctx, p, boundary, exact)
+			}
+			f.pass(false)
+			if calls != 0 {
+				t.Fatal("read unenrolled source")
+			}
+			ctx := t.Context()
+			if err := f.r.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+				base := storetest.GuidanceBase(t, tx, f.control.Designation)
+				if err := tx.EnrollGuidance(ctx, guidancetest.Policy(t, base, nil)); err != nil {
+					return err
+				}
+				var err error
+				f.control, err = tx.AutomationControl(ctx, base.Holder.Scope)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			result := f.pass(true)
+			if calls != 1 || !errors.Is(result.Failures[0], store.ErrStaleWrite) {
+				t.Fatal(result.Failures)
+			}
+			if p, _ := f.records(); p.Revision != 2 {
+				t.Fatal("lost event coverage")
+			}
+		})
+	}
 	for _, mode := range []string{"control", "coverage", "missing cutoff", "unserved"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newObservation(t, domain.LandApprovedPRs)

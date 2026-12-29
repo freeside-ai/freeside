@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -623,6 +624,7 @@ func ComposeClaudeLoops(
 		evictConcluded:      claudeWiring.evictConcluded,
 		tipWatches:          tipWatches,
 		automationProjects:  automationProjects,
+		guidanceFetch:       publish.NewGuidanceReader().Fetch,
 		discoverAutomation:  claudeWiring.automationReader.Discover,
 		observeTip:          claudeWiring.observeRepositoryTip,
 		prerequisiteWatches: workflow.PrerequisiteWatches,

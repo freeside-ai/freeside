@@ -586,8 +586,12 @@ func materializedObjectID(root *os.Root, treePath, mode string) (string, error) 
 		return "", err
 	}
 	defer file.Close() //nolint:errcheck // read-only verification handle
+	return gitObjectID("blob", info.Size(), file)
+}
+
+func gitObjectID(kind string, size int64, file io.Reader) (string, error) {
 	hash := sha1.New() //nolint:gosec // git object identity, not a cryptographic protection
-	hash.Write([]byte("blob " + strconv.FormatInt(info.Size(), 10)))
+	hash.Write([]byte(kind + " " + strconv.FormatInt(size, 10)))
 	hash.Write([]byte{0})
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", err
