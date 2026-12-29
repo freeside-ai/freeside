@@ -172,7 +172,7 @@ func (r *AutomationReader) LandingFacts(ctx context.Context, w AutomationWatch, 
 		return out, err
 	}
 	fresh, err := s.observe(ctx, w, detail)
-	if err != nil || !reflect.DeepEqual(fresh, p) || !p.Open || p.HeadRepositoryID != w.Scope.RepositoryID || p.BaseRef != "refs/heads/"+t.Branch || detail.Base.SHA != t.Tip || p.CreatedAt.IsZero() || p.CreatedAt.After(p.UpdatedAt) {
+	if err != nil || !reflect.DeepEqual(fresh, p) || !p.Open || p.HeadRepositoryID != w.Scope.RepositoryID || p.BaseRef != "refs/heads/"+t.Branch || p.CreatedAt.IsZero() || p.CreatedAt.After(p.UpdatedAt) {
 		return out, errLandingRead
 	}
 	head, err := s.branch(ctx, detail.Head.Ref)

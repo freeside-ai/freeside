@@ -38,11 +38,8 @@ func (s *selectionReader) LandingFacts(_ context.Context, _ publish.AutomationWa
 	return s.facts, nil
 }
 
-func TestLandingSelection(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	f := newRoleDelegation(t, domain.LandApprovedPRs)
-	h := f.decision.Designation
+func prepareLandingEnrollment(t *testing.T, f *delegationFixture) domain.AutomationGrantID {
+	t.Helper()
 	enrollment := &f.consent.Enrollment
 	enrollment.Guidance = nil
 	enrollment.Evaluator = landreadiness.Evaluator()
@@ -55,6 +52,16 @@ func TestLandingSelection(t *testing.T) {
 	enrollment.Grants = []domain.AutomationGrantID{id}
 	pin := &f.decision.Snapshot
 	pin.Grants, pin.Capabilities, pin.Facts, pin.Evaluator = enrollment.Grants, capabilities, landreadiness.Schema, enrollment.Evaluator
+	return id
+}
+
+func TestLandingSelection(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newRoleDelegation(t, domain.LandApprovedPRs)
+	h := f.decision.Designation
+	id := prepareLandingEnrollment(t, f)
+	pin := &f.decision.Snapshot
 	f.publish()
 	f.run("setup")
 	f.run("resume")

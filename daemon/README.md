@@ -1042,7 +1042,7 @@ erase a revocation.
 ### Ask for Automation Advice
 
 The unattended workflow exposes `ClaudeWorkflow.Automation` for explicit
-calls. Observation never dispatches an agent. Neither duty is enabled by
+calls. Only a confirmed selection can start landing review. Neither duty is enabled by
 the lineup. Without `lineup.role.automation_advisor` both proposal sites
 are off. An optional `lineup.role.automation_advisor.alternate.<enrollment>`
 selects another subscription with the same model, effort, and prompt.
@@ -1264,6 +1264,61 @@ service ships here. Without the independent evidence, leave landing off.
   After a restart, reconcile the full repository before resuming.
   Once a selection is released, obtain a new approval to select that PR
   again, even if it reopens with the same head.
+
+### Verify a Landing Refresh
+
+Only a successful selection in the current scan starts preparation. A
+saved choice keeps the slot occupied during recovery. Both duties stay
+off by default. This stage can update the PR branch or hand it back.
+It cannot approve, merge, grant completion credit, or start cleanup.
+
+- **Scope and policy.** Match the fetched original delta to the witnessed
+  proposal, or the last confirmed delta to its recorded tip. Both sides
+  of a rename and every intermediate commit must fit the declared and
+  project scopes and avoid all protected controls. Use the work unit's
+  resolved policy. For an external PR, supply its exact policy text as a
+  JSON string at `automation/evidence/<policy-digest-hex>`. The grant pins
+  the digest. Missing scope, policy, or whole-change evidence holds the PR.
+- **Replay.** Keep an up-to-date head unchanged. Otherwise preserve linear
+  commit boundaries on the fetched tip. The only automatic conflict repair
+  follows a single Go function rename through unqualified calls and matching
+  text fixtures. Other choices need a human. Inspect the retained range-diff,
+  conflicts, tree IDs, and raw changes for the proposal and prospective
+  result. A missing comparison or unexplained drift blocks the update.
+- **Verification.** Run the approved tip recipe on each replayed tree,
+  including the exact prospective result. A fresh independent reviewer sees
+  the complete change against the tip. Any finding requires a decision and
+  hands the PR back. Each distinct head and tip pair is one round with 15
+  minutes, so waiting for CI on a pushed head doesn't spend the next round.
+  An occurrence has at most 12 rounds, subject to the work unit's lower
+  limit, with three check attempts per replay. Each fresh review counts
+  toward the work unit's round limit even when only advisory evidence
+  changed. Retain the bounded command output with its host and isolation
+  class. Judgment and effect limits still apply across updates.
+- **Advisories.** Sign a `landing-scrutiny` challenge only after independently
+  confirming the approver considered the current advisories. Its payload
+  binds the approval, approver, occurrence, tip, replay, and fresh review,
+  comment, and reaction observations. Include the PR description and,
+  for an internal change, the digest of the ready card. Keep the same
+  signed inventory.
+  Changed findings, unresolved threads, missing required checks, or an
+  incomplete configured review block reuse.
+- **Recovery.** Reconcile a pending push before starting another. The
+  update requires a reserved writer and a lease on the exact previous
+  head. Only a matching independently witnessed ref event can confirm it.
+  A missing reply or matching SHA alone leaves it pending. Retry only
+  after proven absence and backoff. For a PR that closed before recovery,
+  verify the pending push against its detail and timeline even though
+  discovery skips closed history. A foreign push requires fresh approval.
+  A moved tip requires a new assessment. After confirmation, repeat the
+  full scan, including trusted required CI and any configured review on
+  the pushed SHA.
+
+The private `landing/v1/` inbox records retain the timed rounds, check
+attempts, replay evidence, and push recovery data. A verified candidate
+at `candidate/<occurrence>/<selection-serial>` names one unchanged head
+and tip. Recheck its selection and authority before use. A hand-back
+invalidates the approval even if the head stays unchanged.
 
 ### Reproduce the Cleanup Projection
 

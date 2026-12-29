@@ -47,6 +47,9 @@ func seedLanding(t *testing.T, st *store.Store, issue *int, variant string) land
 	const run domain.RunID = "run-cap"
 	ctx := t.Context()
 	now := activeResourceTestTime
+	if variant == "decision" {
+		now = time.Now().UTC()
+	}
 	criterion := domain.CompletionBoundPRMerged
 	if issue != nil {
 		criterion = domain.CompletionBoundIssueClosedByMergedPR
@@ -88,7 +91,11 @@ func seedLanding(t *testing.T, st *store.Store, issue *int, variant string) land
 		}
 		snapshot := domain.AutomationSnapshot{Holder: holder, Revision: 1, Build: d, Lineage: d, Evaluator: d, Facts: d, Capabilities: d}
 		grants := map[domain.AutomationAction]domain.AutomationGrantID{}
-		for _, action := range []domain.AutomationAction{domain.UpdatePRRef, domain.MergePR} {
+		actions := []domain.AutomationAction{domain.UpdatePRRef, domain.MergePR}
+		if variant == "decision" {
+			actions = append(actions, domain.ReportHandBack, domain.WithdrawApproval, domain.MarkRework)
+		}
+		for _, action := range actions {
 			grant := domain.AutomationGrant{
 				Holder: holder, Action: action,
 				Bounds:    bounds,
@@ -148,6 +155,40 @@ func seedLanding(t *testing.T, st *store.Store, issue *int, variant string) land
 			return domain.AutomationReceipt{Attempt: landingDigest(t, i), Payload: i.Payload, Observed: now}
 		}
 		head := f.binding.HeadSHA
+		if variant == "decision" {
+			l := landingRefresh{
+				landingPass: &landingPass{pin: snapshot, chosen: &store.LandingProof{}},
+				selected:    store.LandingSelection{Occurrence: f.proof.Occurrence, Head: head, Tip: servedTipB},
+				evidence:    d,
+			}
+			landingOK(t, l.recordDecision(ctx, tx, ambiguousReplay, d))
+			slot, _, err := tx.RepairSlot(ctx, f.scope.RepositoryID, 450)
+			landingOK(t, err)
+			swap := domain.LandingSwap{Decision: slot.Decision, Approval: approval.ID, Withdrawal: "withdraw", Rework: "rework", Writer: holder.BotID, Removed: now, Added: now}
+			effects, err := tx.AutomationEffects(ctx, f.proof.Occurrence)
+			landingOK(t, err)
+			if len(effects) != 3 {
+				t.Fatal(effects)
+			}
+			for _, effect := range effects {
+				receipt := start(effect)
+				receipt.Landing = &domain.LandingReceipt{ResultHead: head, Evidence: landingDigest(t, swap)}
+				_, err = tx.ReconcileAutomation(ctx, receipt)
+				landingOK(t, err)
+			}
+			landingOK(t, tx.ConfirmHandBack(ctx, swap))
+			slot, _, err = tx.RepairSlot(ctx, f.scope.RepositoryID, 450)
+			landingOK(t, err)
+			decision, err := tx.InternalHandBack(ctx, slot.Confirmation, f.ready, head, true)
+			landingOK(t, err)
+			if decision.Reason != ambiguousReplay || !decision.RequiresDecision || decision.Head != head {
+				t.Fatal(decision)
+			}
+			if _, _, err := tx.JudgmentOccurrence(ctx, f.proof.Occurrence, bounds.Policy); err == nil {
+				t.Fatal("reused approval after hand-back")
+			}
+			return nil
+		}
 		var tip, tree string
 		for index, next := range []string{strings.Repeat("c", 40), strings.Repeat("d", 40)} {
 			tip = strings.Repeat([]string{"e", "f"}[index], 40)
@@ -265,6 +306,10 @@ func landingChecks(
 	t.Helper()
 	ctx := t.Context()
 	base := domain.BaseRevision{Repo: profile.Repo, RepositoryID: profile.RepositoryID, BaseRef: "main", BaseSHA: tr.Tip}
+	if variant == "owner merge" || variant == "" {
+		landingOK(t, recordLandingChecks(ctx, tx, profile, bounds, base, landingDigest(t, "verify"), tr))
+		return
+	}
 	policy, err := tr.CheckPolicy(bounds)
 	landingOK(t, err)
 	generation := domain.CurrentVerificationFloorRegistryGeneration
@@ -342,6 +387,11 @@ func TestLandingRejectsDisconnectedEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLandingInternalDecision(t *testing.T) {
+	t.Parallel()
+	seedLanding(t, landingStore(t, filepath.Join(t.TempDir(), "decision.db")), nil, "decision")
 }
 
 func TestLandingCompletion(t *testing.T) {

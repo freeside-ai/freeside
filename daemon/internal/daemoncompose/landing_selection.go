@@ -31,6 +31,8 @@ func openPullDigest(pulls []publish.AutomationPull) (domain.Digest, error) {
 }
 
 type landingPass struct {
+	chosen    *store.LandingProof
+	pull      publish.AutomationPull
 	watch     publish.AutomationWatch
 	reader    landingReader
 	snap      automationSnapshot
@@ -85,6 +87,9 @@ func (r *ActiveResourceReconciler) selectLanding(ctx context.Context, w publish.
 			return saveErr
 		}
 		return err
+	}
+	if pass.chosen != nil && r.landing != nil {
+		return r.refreshLanding(ctx, &pass)
 	}
 	return nil
 }
@@ -279,6 +284,7 @@ func (r *ActiveResourceReconciler) evaluateLanding(ctx context.Context, p *landi
 		return nil, nil
 	}
 	p.facts = *first
+	p.pull = c.Pull
 	if err = r.refreshLandingPrerequisites(ctx, p.watch, e.PR, time.Unix(p.snap.progress.Through, 0)); err != nil {
 		p.failure = fmt.Sprintf("PR #%d: Verify the unique work-unit binding and refresh its prerequisite issues", e.PR)
 		return nil, err
@@ -358,7 +364,7 @@ func (r *ActiveResourceReconciler) commitLanding(ctx context.Context, tx *store.
 	if err != nil {
 		return err
 	}
-	if len(backlog.unfinished) > 0 {
+	if len(backlog.unfinished) > 0 && !canRetryLanding(ctx, &tx.ReadTx, p, backlog) {
 		p.failure = "Reconcile unfinished landing attempts and confirm their receipts before selecting or resuming"
 		return store.ErrStaleWrite
 	}
@@ -407,6 +413,12 @@ func (r *ActiveResourceReconciler) commitLanding(ctx context.Context, tx *store.
 		p.next.Occurrence, p.next.GrantEvidence, p.next.Advice = id, proof.GrantEvidence, proof.Advice
 		p.next.PR, p.next.Event, p.next.ApprovedHead = o.Event.PR, o.Event.ID, o.Event.Approval.Head
 		p.next.Head, p.next.Tip, p.next.OwnerOrder = proof.Request.Facts.Head, proof.Request.Tip, o.Landing.OwnerOrder
+		proof.Request.Occurrence = id
+		proof.Occurrence, err = tx.AutomationOccurrence(ctx, id)
+		if err != nil {
+			return err
+		}
+		p.chosen = proof
 	}
 	return p.save(ctx, tx)
 }

@@ -294,7 +294,7 @@ func (a *AutomationController) dispatch(ctx context.Context, key domain.Digest, 
 	if err != nil {
 		return err
 	}
-	if handBackAction(e.Action) {
+	if handBackAction(e.Action) || e.Action == domain.UpdatePRRef {
 		return domain.ErrAutomationDenied
 	}
 	if !a.supports(e.Action) || (e.Host == nil) != (local == nil) || (e.Host == nil && a.mint == nil) ||

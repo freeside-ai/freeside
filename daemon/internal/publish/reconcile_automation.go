@@ -125,6 +125,24 @@ func (r *AutomationReader) Discover(ctx context.Context, w AutomationWatch) ([]A
 	return pulls, errors.Join(failures...)
 }
 
+func (r *AutomationReader) ClosedLanding(ctx context.Context, w AutomationWatch, closed AutomationPull) (AutomationPull, error) {
+	s, err := r.landingScan(w)
+	if err != nil || closed.Open || closed.Number <= 0 || closed.UpdatedAt.IsZero() {
+		return AutomationPull{}, errLandingRead
+	}
+	p, err := s.detail(ctx, closed.Number)
+	if err != nil || p.State != "closed" || !p.Updated.Equal(closed.UpdatedAt) {
+		return AutomationPull{}, errors.Join(err, errLandingRead)
+	}
+	if err := s.validateRefs(p); err != nil {
+		return AutomationPull{}, err
+	}
+	closed.HeadRef, closed.HeadSHA, closed.HeadRepositoryID = "refs/heads/"+p.Head.Ref, p.Head.SHA, p.Head.Repo.ID
+	closed.BaseRef = "refs/heads/" + p.Base.Ref
+	closed.History, err = s.history(ctx, p, &closed.Timeline)
+	return closed, err
+}
+
 func (s automationScan) observe(ctx context.Context, w AutomationWatch, listed automationPR) (AutomationPull, error) {
 	var pull AutomationPull
 	landing := w.Scope.Role == domain.LandApprovedPRs

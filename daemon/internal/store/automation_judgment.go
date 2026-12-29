@@ -43,15 +43,6 @@ func (tx *ReadTx) JudgmentOccurrence(ctx context.Context, id domain.Digest, poli
 		return zero, "", domain.ErrAutomationDenied
 	}
 	if o.Landing != nil {
-		events, err := tx.AutomationEvents(ctx, o.Event.Scope)
-		if err != nil {
-			return zero, "", err
-		}
-		for _, event := range events {
-			if event.PR == o.Event.PR && event.ID != o.Event.ID && event.Position >= o.Event.Position {
-				return zero, "", domain.ErrAutomationDenied
-			}
-		}
 		history, err := tx.LandingTransitions(ctx, id)
 		if err != nil {
 			return zero, "", err
@@ -60,7 +51,7 @@ func (tx *ReadTx) JudgmentOccurrence(ctx context.Context, id domain.Digest, poli
 		if handback != nil {
 			return zero, "", domain.ErrAutomationDenied
 		}
-		if err := tx.checkAutomationBinding(ctx, o, head); err != nil {
+		if err := tx.judgmentContinuation(ctx, id, o, head); err != nil {
 			return zero, "", err
 		}
 	}

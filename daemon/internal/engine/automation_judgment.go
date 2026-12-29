@@ -271,7 +271,31 @@ func (s *AutomationJudgments) begin(ctx context.Context, id domain.Digest, read 
 				return nil
 			}
 		}
-		if a.Number >= 3 || len(attempts) >= 12 || !now.Before(j.deadline) {
+		limitReached := len(attempts) >= 12
+		if review {
+			o, err := tx.AutomationOccurrence(ctx, id)
+			if err != nil {
+				return err
+			}
+			if o.Landing != nil && o.Landing.Binding != nil {
+				unit, err := tx.GetWorkUnitDeclaration(ctx, o.Landing.Binding.UnitID)
+				if err != nil {
+					return err
+				}
+				policy, err := tx.ReviewConvergencePolicy(ctx, unit.RunID)
+				if err != nil {
+					return err
+				}
+				rounds := 0
+				for _, attempt := range attempts {
+					if attempt.Purpose == reviewPurpose {
+						rounds++
+					}
+				}
+				limitReached = limitReached || rounds >= policy.HardRoundLimit
+			}
+		}
+		if a.Number >= 3 || limitReached || !now.Before(j.deadline) {
 			stop = ErrJudgmentHeld
 			return j.hold(ctx, tx)
 		}

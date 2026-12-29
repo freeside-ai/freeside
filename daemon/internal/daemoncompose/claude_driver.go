@@ -656,6 +656,7 @@ type ClaudeComposition struct {
 	keystore                   *publish.Keystore
 	rawJanitor                 *publish.InstallationJanitor
 	publicationTransport       engine.PublicationTransport
+	landing                    *landingRuntime
 	publisher                  *publish.Publisher
 	FollowUpFiler              *publish.FollowUpFiler
 	IssueCommentDispatcher     *publish.IssueCommentDispatcher

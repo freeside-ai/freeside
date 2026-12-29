@@ -387,7 +387,11 @@ func (tx *ReadTx) checkLandingAttempt(ctx context.Context, e *landingEpisode, ef
 	if err != nil {
 		return err
 	}
-	if id != attempt || i.Obligation != key || i.Started.Before(e.previous) || (!at.IsZero() && at.Before(i.Started)) ||
+	earliest := i.Started
+	if effect.Action == domain.UpdatePRRef {
+		earliest = earliest.Truncate(time.Second)
+	}
+	if id != attempt || i.Obligation != key || i.Started.Before(e.previous) || (!at.IsZero() && at.Before(earliest)) ||
 		i.ControlRevision > int64(len(e.controls)) || i.Epoch < e.epoch || (i.Epoch == e.epoch && i.Fence < e.fence) {
 		return domain.ErrAutomationDenied
 	}

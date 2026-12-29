@@ -21,6 +21,12 @@ lists only the names resolved against it. Entries are relative to
   `../app/Sources/FreesideModel/CacheStore.swift`, and
   `../app/Sources/FreesideModel/AppSession.swift` bind operator
   requests and receipts and limit the evidence exposed to clients.
+- **Landing refresh.** `internal/daemoncompose/landing_refresh.go`,
+  `internal/daemoncompose/landing_checks.go`,
+  `internal/daemoncompose/landing_update.go`,
+  `internal/engine/landing_refresh.go`, `internal/publish/landing_refresh.go`,
+  and `internal/store/landing_refresh.go` bind a replay, its checks, and
+  the leased update to the selected approval and witnessed push history.
 - **Landing selection.** `internal/daemoncompose/landing_selection.go`,
   `internal/engine/landing_selection.go`, `internal/publish/landing.go`,
   `internal/publish/forge_automation.go`,
