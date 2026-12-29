@@ -48,6 +48,9 @@ func transferEffectKey(event domain.AutomationEvent, effect domain.AutomationEff
 		return "", err
 	}
 	effect.Occurrence = id
+	if effect.Host != nil {
+		return domain.AutomationDigest(cleanupTarget(id, effect.Host, effect.Action))
+	}
 	return effect.Key()
 }
 
@@ -125,7 +128,18 @@ func (a *AutomationController) Begin(ctx context.Context, o domain.AutomationOcc
 		if err = a.checkPin(ctx, &tx.ReadTx, live, pin); err != nil {
 			return err
 		}
+		local := o.Cleanup != nil && o.Cleanup.HeadRepositoryID == s.RepositoryID
+		if local {
+			prior, readErr := tx.AutomationOccurrences(ctx, s)
+			if readErr != nil {
+				return readErr
+			}
+			local = !slices.ContainsFunc(prior, func(p domain.AutomationOccurrence) bool { return p.Event.ID == o.Event.ID })
+		}
 		id, err = tx.BeginAutomation(ctx, o)
+		if err == nil && local {
+			return a.pinHostBindings(ctx, &tx.ReadTx, id, pin, live.consent.Administrator)
+		}
 		return err
 	})
 	return id, err
@@ -167,7 +181,7 @@ func (a *AutomationController) proof(ctx context.Context, tx *store.ReadTx, live
 		!p.Matches(c) || c.Revision != live.Challenge.Revision || c.Transfer == nil || c.Transfer.Exclusion != live.Transfer {
 		return zero, "", domain.ErrAutomationDenied
 	}
-	if (e.Host != nil && e.Maintenance == nil) || a.transport == nil || !a.transport.Supports(e.Action) {
+	if (e.Host != nil && e.Maintenance == nil) || !a.supports(e.Action) {
 		return zero, "", domain.ErrAutomationUnsupported
 	}
 	for _, subject := range []domain.Digest{e.Occurrence, id} {
@@ -214,6 +228,10 @@ func (a *AutomationController) proof(ctx context.Context, tx *store.ReadTx, live
 }
 
 func (a *AutomationController) Dispatch(ctx context.Context, key domain.Digest) error {
+	return a.dispatch(ctx, key, nil)
+}
+
+func (a *AutomationController) dispatch(ctx context.Context, key domain.Digest, local *preparedMaintenance) error {
 	var e domain.AutomationEffect
 	var o domain.AutomationOccurrence
 	var q automationChallenge
@@ -238,7 +256,8 @@ func (a *AutomationController) Dispatch(ctx context.Context, key domain.Digest) 
 	if err != nil {
 		return err
 	}
-	if a.transport == nil || !a.transport.Supports(e.Action) || (e.Host == nil && a.mint == nil) {
+	if !a.supports(e.Action) || (e.Host == nil) != (local == nil) || (e.Host == nil && a.mint == nil) ||
+		(local != nil && (q.Payload != local.payload || !local.matches(o, e))) {
 		return domain.ErrAutomationUnsupported
 	}
 	live, err := a.admit(ctx, q)
@@ -257,13 +276,25 @@ func (a *AutomationController) Dispatch(ctx context.Context, key domain.Digest) 
 			return err
 		}
 		repo = r
+		if local != nil && proof.Grant != local.binding.Grant {
+			return domain.ErrAutomationDenied
+		}
 		intent, err = tx.StartAutomationAttempt(ctx, key, live.Effect.Cost, proof)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	result, err := a.send(ctx, q, o, e, intent, repo, live.Designation)
+	var result <-chan domain.AutomationReceipt
+	if local != nil {
+		var sent bool
+		sent, err = a.sendMaintenance(ctx, q, o, e, intent, local)
+		if sent || err == nil {
+			return err
+		}
+	} else {
+		result, err = a.send(ctx, q, o, e, intent, repo, live.Designation)
+	}
 	if err != nil {
 		evidence, digestErr := domain.AutomationDigest(struct {
 			Intent  domain.AutomationIntent
@@ -348,12 +379,14 @@ func (a *AutomationController) settle(ctx context.Context, i domain.AutomationIn
 }
 
 type automationWork struct {
+	hosts               []hostTask
+	disposed            map[hostTarget]bool
 	unknown             map[domain.Digest]store.AutomationWork
 	started, unfinished []domain.Digest
 }
 
-func unknownAutomation(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (map[domain.Digest]store.AutomationWork, error) {
-	backlog, err := automationBacklog(ctx, tx, s)
+func (a *AutomationController) unknownAutomation(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (map[domain.Digest]store.AutomationWork, error) {
+	backlog, err := a.automationBacklog(ctx, tx, s)
 	return backlog.unknown, err
 }
 
@@ -384,7 +417,7 @@ func automationHistory(ctx context.Context, tx *store.ReadTx, s domain.Automatio
 	return aliases, confirmed, nil
 }
 
-func automationBacklog(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (automationWork, error) {
+func (a *AutomationController) automationBacklog(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (automationWork, error) {
 	backlog := automationWork{unknown: map[domain.Digest]store.AutomationWork{}}
 	aliases, confirmed, err := automationHistory(ctx, tx, s)
 	if err != nil {
@@ -409,7 +442,15 @@ func automationBacklog(ctx context.Context, tx *store.ReadTx, s domain.Automatio
 				return backlog, err
 			}
 			backlog.started = append(backlog.started, episode)
+			if o.Cleanup != nil && o.Cleanup.HeadRepositoryID == scope.RepositoryID {
+				if err := a.hostBacklog(ctx, tx, &backlog, o, id, work, confirmed); err != nil {
+					return backlog, err
+				}
+			}
 			for _, w := range work {
+				if e := w.Effect; e.Host != nil && w.Uncertain == nil && backlog.disposed[cleanupTarget(id, e.Host, e.Action)] {
+					continue
+				}
 				key, err := transferEffectKey(o.Event, w.Effect)
 				if err != nil {
 					return backlog, err
@@ -436,8 +477,8 @@ type observedAutomation struct {
 	Signature []byte
 }
 
-func (a *AutomationController) reconcile(ctx context.Context, tx *store.InternalTx, s domain.AutomationScope, targets []domain.Digest) error {
-	pending, err := unknownAutomation(ctx, &tx.ReadTx, s)
+func (a *AutomationController) reconcile(ctx context.Context, tx *store.InternalTx, s domain.AutomationScope, targets []domain.Digest, invalid *bool) error {
+	pending, err := a.unknownAutomation(ctx, &tx.ReadTx, s)
 	if err != nil || len(pending) == 0 {
 		return err
 	}
@@ -459,6 +500,10 @@ func (a *AutomationController) reconcile(ctx context.Context, tx *store.Internal
 		r := observation.Receipt
 		b, err := json.Marshal(r)
 		if err != nil || !ed25519.Verify(c.Administrator, b, observation.Signature) || !r.Matches(*w.Uncertain, w.Effect) || r.Observed.After(a.now()) {
+			if invalid != nil {
+				*invalid = true
+				continue
+			}
 			return domain.ErrAutomationDenied
 		}
 		if _, err = tx.ReconcileAutomation(ctx, r); err != nil {
@@ -471,7 +516,12 @@ func (a *AutomationController) reconcile(ctx context.Context, tx *store.Internal
 func (a *AutomationController) Recover(ctx context.Context, s domain.AutomationScope) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.st.WriteInternal(ctx, func(tx *store.InternalTx) error { return a.reconcile(ctx, tx, s, nil) })
+	var invalid bool
+	err := a.st.WriteInternal(ctx, func(tx *store.InternalTx) error { return a.reconcile(ctx, tx, s, nil, &invalid) })
+	if err == nil && invalid {
+		return domain.ErrAutomationDenied
+	}
+	return err
 }
 
 func (a *AutomationController) recoverAtStart(ctx context.Context) error {

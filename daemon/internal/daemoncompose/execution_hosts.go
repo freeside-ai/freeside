@@ -57,10 +57,11 @@ func daemonSecrets(stateDir string) (cordon.DaemonSecrets, error) {
 }
 
 type namedHosts struct {
-	gates     map[domain.ExecutionHostID]*cordonGate
-	observers map[domain.ExecutionHostID]*hostObserver
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	maintenanceReady chan struct{}
+	gates            map[domain.ExecutionHostID]*cordonGate
+	observers        map[domain.ExecutionHostID]*hostObserver
+	cancel           context.CancelFunc
+	wg               sync.WaitGroup
 }
 
 func (n *namedHosts) hostConfiguration(
@@ -141,7 +142,8 @@ func composeNamedHosts(
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	n := &namedHosts{
-		gates: map[domain.ExecutionHostID]*cordonGate{}, observers: map[domain.ExecutionHostID]*hostObserver{}, cancel: cancel,
+		maintenanceReady: make(chan struct{}, 1),
+		gates:            map[domain.ExecutionHostID]*cordonGate{}, observers: map[domain.ExecutionHostID]*hostObserver{}, cancel: cancel,
 	}
 	for _, host := range named {
 		h, err := composeNamedHost(cfg, host, proofs, seeder, gates, exportRoot, logger)
@@ -155,6 +157,7 @@ func composeNamedHosts(
 			continue
 		}
 		n.gates[host.ID], n.observers[host.ID] = h.gate, h.observer
+		h.observer.maintenanceReady = n.maintenanceReady
 		n.wg.Add(2)
 		go func() {
 			defer n.wg.Done()
@@ -212,6 +215,7 @@ func composeNamedHost(
 			}
 		})
 	observer.maintenance = namedMaintenance(host, client.Maintenance)
+	observer.maintenanceReach = host.Reach
 	proofs.Desktop(host.ID).facts = observer.facts
 	if gates.hostsChanged != nil {
 		observer.changed = gates.hostsChanged
@@ -257,22 +261,24 @@ type hostConditionStore interface {
 }
 
 type hostObserver struct {
-	maintenance     maintenanceCall
-	host            domain.ExecutionHostID
-	hello           func(context.Context) (cordonhost.Hello, error)
-	left            hostLeftovers
-	store           hostConditionStore
-	now             func() time.Time
-	logger          *slog.Logger
-	desktopRegained func()
-	join            hostJoin
-	changed         func()
-	newest          atomic.Pointer[cordonhost.Hello]
-	launcherBuild   atomic.Pointer[string]
-	regained        atomic.Bool
-	wake            chan struct{}
-	leftSaid        string
-	leftEmpty       time.Time
+	maintenanceReach *domain.HostReach
+	maintenanceReady chan<- struct{}
+	maintenance      maintenanceCall
+	host             domain.ExecutionHostID
+	hello            func(context.Context) (cordonhost.Hello, error)
+	left             hostLeftovers
+	store            hostConditionStore
+	now              func() time.Time
+	logger           *slog.Logger
+	desktopRegained  func()
+	join             hostJoin
+	changed          func()
+	newest           atomic.Pointer[cordonhost.Hello]
+	launcherBuild    atomic.Pointer[string]
+	regained         atomic.Bool
+	wake             chan struct{}
+	leftSaid         string
+	leftEmpty        time.Time
 }
 
 type hostJoin func(context.Context, domain.RunnerBackendClass, func() domain.Digest, string)
@@ -429,6 +435,10 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	if !reached || writeErr != nil {
 		o.leftEmpty = time.Time{}
 		return reached, writeErr
+	}
+	select {
+	case o.maintenanceReady <- struct{}{}:
+	default:
 	}
 	return reached, o.settleLost(ctx)
 }

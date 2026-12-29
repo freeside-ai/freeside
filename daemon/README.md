@@ -878,9 +878,9 @@ freesided automation setup "${scope[@]}" "${expected[@]}" -next "$next"
   holder replaces the release and enrolls again, keeping the pause state.
   It refuses while `Unfinished` is not zero. Let that work finish under the
   old release, then pause and drain. Work that can no longer run, such as
-  exhausted retries, still counts. `Unfinished` counts recorded effects
-  only, and `inspect` does not show begun occurrences without one. Their
-  pins cannot be used after the change.
+  exhausted retries, still counts. `Unfinished` counts outstanding effects
+  and granted host operations that have no effect yet. Other occurrences
+  without effects do not count. Their pins cannot be used after the change.
 - **Pause** prevents dispatch and intake. **Drain** pauses and checks
   unresolved calls. A nonzero `Uncertain` count prevents transfer.
   Check `Unfinished` too. Settle queued obligations under the old holder
@@ -952,7 +952,9 @@ Include each adopted pre-cutoff observation's
 PR, and approval event ID or merge commit. Store each completed operation's
 `transferEffectKey` in `Confirmed`. It uses that stable episode in place of
 the occurrence when deriving the effect key, so changing projects, pins,
-or observation times cannot repeat a completed target.
+or observation times cannot repeat a completed target. For host work,
+hash the compact Go JSON of `hostTarget` with the episode in `Occurrence`
+so the same confirmation covers a target before its first dispatch.
 
 For pending approvals or unfinished cleanup, supply a positive Unix
 second `ReplayFrom` before the earliest adopted observation and before
@@ -1253,8 +1255,45 @@ Only the daemon supplies bundle bytes from its verified fetch. Use sorted,
 unique prerequisite OIDs including the expected old base. A bundle is
 limited to 16 MiB. Verify the length, digest, and end marker before admitting
 the attempt. Missing prerequisites and uncertain transfers leave work open.
-The host never fetches. Git verification and conditional changes belong to
-#5087. Dispatch and durable reconciliation belong to #5089.
+The host never fetches. The daemon prepares the connection and objects
+before the final dispatch check. It reserves the store connection through
+the local launch or the named host's request frame, then releases it before
+streaming objects or waiting for the result.
+
+### Inspect Host Cleanup
+
+Host maintenance remains disabled on installed daemons. Only disposable
+fixtures supply the merge verifier, verified fetch, registry, and executor.
+The reconciliation loop wakes on startup, periodic passes, and successful
+host observations. It reads admitted same-repository cleanup occurrences,
+including manual merges. An observed event alone creates no host work.
+
+`freesided automation inspect` and `drain` include `HostCleanup`. Each
+entry identifies the occurrence, host, checkout, and operation. Check
+`State`, `Hold`, and `Attempt` for each target. A mix of confirmed and
+pending entries shows partial progress. `Unfinished` includes offline
+targets before dispatch. Only a verified outcome confirms an operation.
+An empty inventory can establish `no match` only if the protected record
+set `ExpectAbsent` and contained no registration. A missing record or a
+disappeared checkout stays pending. An authenticated inspection can show
+an `already current` base without issuing an update. When both operations
+are granted, pruning waits for checkout removal.
+
+Keep the daemon's private `automation/` directory with its database.
+At admission the daemon pins each `registrations/<grant-id>` record
+(`hostBinding`, including the account, UID, route, and registration).
+Keep one grant per host, checkout, and operation. A missing pin needs
+investigation. Replaying admission cannot substitute a later clone.
+The prefix `evidence/host-<ID-hex>-` identifies the retained binding,
+discovery, results, current hold, and any retirement. For retirement,
+the protected operator supplies a `signedRetirement` under that prefix
+with suffix `decision`. Sign the compact Go JSON encoding of `Decision`
+with the administrator key. Include the exact `Target` from inspection
+(`Occurrence`, `Host`, `Checkout`, and `Action`), `Actor`, and `Reason`.
+The current administrator key must match the one pinned at admission.
+Keep that pin for verification across project changes. The daemon archives the decision
+as `retired` and shows the attribution separately from confirmed work.
+An outstanding attempt requires independent reconciliation first.
 
 After interruption, read `UnfinishedAutomation`. Reconcile an uncertain call
 before issuing another. A matching receipt settles only its own attempt.

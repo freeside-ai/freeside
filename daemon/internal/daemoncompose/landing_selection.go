@@ -354,7 +354,7 @@ func (r *ActiveResourceReconciler) commitLanding(ctx context.Context, tx *store.
 	if err = r.automation.checkPin(ctx, &tx.ReadTx, live, p.pin); err != nil {
 		return err
 	}
-	backlog, err := automationBacklog(ctx, &tx.ReadTx, s)
+	backlog, err := r.automation.automationBacklog(ctx, &tx.ReadTx, s)
 	if err != nil {
 		return err
 	}
