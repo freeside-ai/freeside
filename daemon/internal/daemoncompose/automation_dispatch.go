@@ -446,6 +446,8 @@ func (a *AutomationController) settle(ctx context.Context, i domain.AutomationIn
 
 type automationWork struct {
 	hosts               []hostTask
+	repository          []repositoryCleanupStatus
+	dropped             map[domain.Digest]bool
 	disposed            map[hostTarget]bool
 	unknown             map[domain.Digest]store.AutomationWork
 	started, unfinished []domain.Digest
@@ -513,7 +515,17 @@ func (a *AutomationController) automationBacklog(ctx context.Context, tx *store.
 					return backlog, err
 				}
 			}
+			if o.Cleanup != nil {
+				if err := a.repositoryBacklog(ctx, tx, &backlog, o, id, work, confirmed); err != nil {
+					return backlog, err
+				}
+			}
 			for _, w := range work {
+				if obligation, err := w.Effect.Key(); err != nil {
+					return backlog, err
+				} else if backlog.dropped[obligation] {
+					continue
+				}
 				if e := w.Effect; e.Host != nil && w.Uncertain == nil && backlog.disposed[cleanupTarget(id, e.Host, e.Action)] {
 					continue
 				}

@@ -519,6 +519,9 @@ func ComposeClaudeWorkflow(
 	if transport, ok := claudeWiring.publicationTransport.(*engine.GitPublicationTransport); ok && automation != nil {
 		claudeWiring.landing = &landingRuntime{git: transport, configuration: claudeWiring.ReviewConfigurationDigest, recipes: cfg.ApprovedRecipes, check: workflow.RunHostCheck, review: automation.Review, artifacts: blobs}
 	}
+	if automation != nil {
+		claudeWiring.judgeCleanup = automation.Propose
+	}
 	finishReconcile := func(runCtx context.Context) error {
 		if cfg.Claude.OperatingMode == domain.ModeUnattended {
 			if err := engine.RecoverOccurrenceReview(runCtx, st, claudeWiring.occurrenceRecoverySource()); err != nil {
@@ -626,8 +629,9 @@ func ComposeClaudeLoops(
 		return publish.NewAutomationReader(tokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase)
 	}
 	activeReconciler = &ActiveResourceReconciler{
-		landing: claudeWiring.landing,
-		Store:   st, Pull: claudeWiring.observePull,
+		landing:      claudeWiring.landing,
+		judgeCleanup: claudeWiring.judgeCleanup,
+		Store:        st, Pull: claudeWiring.observePull,
 		commitTaskStop:      workflow.CommitTaskStop,
 		issue:               claudeWiring.observeIssue,
 		Review:              claudeWiring.observeReview,

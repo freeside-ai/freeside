@@ -40,6 +40,14 @@ func (a *AutomationController) cleanupPolicy(id domain.Digest) (trustedPolicy, e
 	return trustedPolicy{p, id, string(raw)}, err
 }
 
+func (a *AutomationController) scopePolicy(s domain.AutomationScope) (trustedPolicy, error) {
+	c, err := a.consent(s)
+	if err != nil {
+		return trustedPolicy{}, err
+	}
+	return a.cleanupPolicy(c.Enrollment.Bounds.Policy)
+}
+
 type cleanupForge struct {
 	reader func(domain.AutomationHolder) *publish.AutomationReader
 	writer func(repo string, repositoryID int64) publish.CleanupWriter
@@ -253,4 +261,49 @@ func (t cleanupTransport) beginWrite(ctx context.Context, o domain.AutomationOcc
 		return writer.EditTracker(ctx, token, e.Tracker.Number, string(text))
 	}
 	return domain.ErrAutomationUnsupported
+}
+
+func (a *AutomationController) settleObserved(ctx context.Context, s domain.AutomationScope) error {
+	pending := map[domain.Digest]store.AutomationWork{}
+	occurrences := map[domain.Digest]domain.AutomationOccurrence{}
+	err := a.st.Read(ctx, func(tx *store.ReadTx) error {
+		unknown, err := a.unknownAutomation(ctx, tx, s)
+		if err != nil {
+			return err
+		}
+		for id, w := range unknown {
+			if !cleanupAction(w.Effect.Action) {
+				continue
+			}
+			pending[id] = w
+			if occurrences[w.Effect.Occurrence], err = tx.AutomationOccurrence(ctx, w.Effect.Occurrence); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for _, w := range pending {
+		err = errors.Join(err, a.settleOne(ctx, occurrences[w.Effect.Occurrence], w))
+	}
+	return err
+}
+
+func (a *AutomationController) settleOne(ctx context.Context, o domain.AutomationOccurrence, w store.AutomationWork) error {
+	if _, busy := a.active.LoadOrStore(w.Uncertain.Obligation, true); busy {
+		return nil
+	}
+	defer a.active.Delete(w.Uncertain.Obligation)
+	scan, err := a.cleanupScan(ctx, o)
+	if err != nil {
+		return err
+	}
+	f, err := observeCleanup(ctx, scan, o.Event.Scope.RepositoryID, w.Effect)
+	if err != nil || !f.done {
+		return err
+	}
+	r, err := f.receipt(*w.Uncertain, a.now())
+	if err != nil {
+		return err
+	}
+	return a.settle(ctx, *w.Uncertain, w.Effect, r)
 }

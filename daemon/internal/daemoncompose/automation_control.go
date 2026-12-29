@@ -22,6 +22,7 @@ type AutomationCommand struct {
 type AutomationStatus struct {
 	Landing                  *store.LandingSelection `json:",omitempty"`
 	HostCleanup              []hostCleanupStatus
+	RepositoryCleanup        []repositoryCleanupStatus `json:",omitempty"`
 	Holder, Next, Snapshot   domain.Digest
 	Designation              domain.AutomationHolder
 	Revision, Generation     int64
@@ -77,6 +78,7 @@ func (a *AutomationController) automationState(ctx context.Context, tx *store.Re
 	for _, task := range backlog.hosts {
 		v.HostCleanup = append(v.HostCleanup, task.status)
 	}
+	v.RepositoryCleanup = shownCleanups(backlog.repository)
 	v.Uncertain, v.Unfinished = len(backlog.unknown), len(backlog.unfinished)
 	if err != nil {
 		return c, v, err
@@ -199,6 +201,9 @@ func (a *AutomationController) Run(ctx context.Context, q AutomationCommand) (Au
 			}
 			if probeFailed {
 				v.Holds = append(v.Holds, "App installation probe failed")
+			}
+			if q.Scope.Role == domain.MergeCleanup {
+				v.Holds = append(v.Holds, a.cleanupHolds(q.Scope)...)
 			}
 			v.Checks = operations.AutomationPreflight(h, base, live.Probe)
 			for i, check := range v.Checks {
