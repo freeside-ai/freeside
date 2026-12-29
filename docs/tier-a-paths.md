@@ -41,6 +41,17 @@ lists only the names resolved against it. Entries are relative to
   `internal/operations/automation.go`, and
   `internal/publish/automation_permissions.go` check independent consent,
   fencing, cutover evidence, and exact authority at each send.
+- **Automation judgments.** `internal/domain/agent.go`,
+  `internal/domain/role.go`, `internal/domain/finding.go`,
+  `internal/daemoncompose/judgment_roles.go`,
+  `internal/daemoncompose/automation_judgment.go`,
+  `internal/inference/automation.go`, `internal/inference/client.go`,
+  `internal/inference/role_prompt.go`, `internal/engine/automation_route.go`,
+  `internal/engine/automation_judgment.go`, `internal/engine/automation_review.go`,
+  `internal/exec/review.go`, `internal/store/restart_readiness.go`, and
+  `internal/store/automation_judgment.go`
+  bind subscription selection, prompts, answers, and independent review
+  evidence to an occurrence without granting effect authority.
 - **Automation authority and recovery.** `internal/domain/automation.go`,
   `internal/domain/automation_evidence.go`,
   `internal/domain/automation_effect.go`, `internal/domain/maintenance.go`,

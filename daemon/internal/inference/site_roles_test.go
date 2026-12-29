@@ -66,14 +66,14 @@ func TestEverySiteBelongsToExactlyOneRole(t *testing.T) {
 		inference.ClassifierSiteID, inference.DiagnosticSiteID, inference.DriftAuditorSiteID,
 		inference.PublicationAuthorExplainSiteID, inference.PublicationAuthorProposeSiteID,
 		inference.TaskNamerSiteID, inference.TriagerSiteID, inference.DuplicateSearchSiteID,
-		inference.FollowUpFilingAuthorSiteID,
+		inference.FollowUpFilingAuthorSiteID, inference.IntegrationSiteID, inference.CleanupSiteID,
 	}
 	slices.Sort(registered)
 	if declared := declaredSiteIDs(t); !slices.Equal(declared, registered) {
 		t.Fatalf("declared site ids %v, this test lists %v", declared, registered)
 	}
 	var named []string
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		for _, site := range role.Sites() {
 			if role.LaunchShape() != domain.LaunchShapeWardless {
 				t.Fatalf("ward role %s names site %q", role, site)

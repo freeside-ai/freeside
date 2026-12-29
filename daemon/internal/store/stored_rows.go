@@ -144,6 +144,9 @@ var storedRowKinds = []storedRowKind{
 	{"automation transitions", []string{"automation_transitions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingTransition], `SELECT id,body FROM automation_transitions`))
 	})},
+	{"automation judgments", []string{"automation_judgments"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanJudgment, judgmentRows))
+	})},
 	{"automation advice", []string{"automation_advice"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationAdvice], `SELECT id,body FROM automation_advice`))
 	})},

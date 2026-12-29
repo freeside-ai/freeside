@@ -44,6 +44,8 @@
 //     admission, publication, and hand-back gates
 //   - project_readiness_gate.go gate refusing new work when a project is not
 //     ready, applied at submissions and re-entries
+//   - automation_judgment.go, automation_route.go, automation_review.go
+//     occurrence advice, subscription selection, and independent review
 //   - review_admission.go review roles and the admission snapshot a review
 //     runs under
 //   - lost_host.go dispatch of attempts recorded on a host declared lost,

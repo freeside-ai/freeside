@@ -143,9 +143,19 @@ func (s AgentSelection) AdmitReview(
 	if err := s.routeBeforeAdmission(ctx, st, runID, spec.Role, admittedAt); err != nil {
 		return domain.ReviewAdmission{}, fmt.Errorf("admission snapshot: %w", err)
 	}
+	return s.admitReview(ctx, st, spec, runID, nil, invocationID, class, admittedAt)
+}
+
+func (s AgentSelection) admitReview(ctx context.Context, st *store.Store, spec ReviewRole, runID domain.RunID, occurrence *domain.OccurrenceReview, invocationID domain.InvocationID, class domain.RunnerBackendClass, admittedAt time.Time) (domain.ReviewAdmission, error) {
+	refuse := func(err error) (domain.ReviewAdmission, error) {
+		return domain.ReviewAdmission{}, fmt.Errorf("admission snapshot: %w: %w", err, ErrAgentNotAdmissible)
+	}
 	agent, err := CheckReviewRole(ctx, st, s.Tree, s.Launch, spec, runID, admittedAt)
 	if err != nil {
 		return domain.ReviewAdmission{}, err
+	}
+	if occurrence != nil && (agent.Route.BillingMode != "subscription" || agent.Enrollment.CredentialMode != domain.CredentialSubscriptionContained) {
+		return refuse(domain.ErrAutomationDenied)
 	}
 	var host domain.ExecutionHostID
 	switch class {
@@ -165,7 +175,7 @@ func (s AgentSelection) AdmitReview(
 		return refuse(err)
 	}
 	admission, err := domain.NewReviewAdmission(domain.ReviewAdmission{
-		InvocationID: invocationID, RunID: runID, Role: spec.Role,
+		Automation: occurrence, InvocationID: invocationID, RunID: runID, Role: spec.Role,
 		AuthIdentityID: agent.Identity.ID, LineageGroup: binding.LineageGroup,
 		AgentBinding: binding, AdmittedAt: admittedAt,
 		RunnerClass: class, ExecutionHostID: host,

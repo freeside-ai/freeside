@@ -29,6 +29,23 @@ func judgmentTestSites() []inference.Site {
 	return daemoncompose.JudgmentSites(budget)
 }
 
+func callJudgmentSite(ctx context.Context, client *inference.Client, site inference.Site) (inference.CallResult, error) {
+	if role, _ := domain.RoleForSite(site.ID); role == domain.RoleAutomationAdvisor {
+		scope := domain.AutomationScope{Project: "project-1", RepositoryID: 1, Role: domain.LandApprovedPRs}
+		if site.ID == inference.CleanupSiteID {
+			scope.Role = domain.MergeCleanup
+		}
+		id := domain.Digest("sha256:" + strings.Repeat("3", 64))
+		question := inference.AutomationQuestion{Facts: id, Policy: "approved", Guidance: "[]", Evidence: map[string]string{"candidate": "head"}}
+		return client.AskAutomation(ctx, site.ID, scope, id, question, func(context.Context, domain.WardlessAdmission, domain.UsagePoolID, string) error { return nil })
+	}
+	fields := map[string]inference.InputField{}
+	for _, policy := range site.Fields {
+		fields[policy.Name] = inference.InputField{Value: "data", Sensitivity: policy.Sensitivity}
+	}
+	return client.Call(ctx, site.ID, "project-1", "run-1", fields)
+}
+
 func judgmentRoleItems(t *testing.T, st *store.Store) map[domain.RoleName]domain.AttentionItem {
 	t.Helper()
 	items := map[domain.RoleName]domain.AttentionItem{}
@@ -85,13 +102,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 	adopted := loadAdoptedPatch(t, patch)
 	revision := domain.Digest("sha256:" + strings.Repeat("4", 64))
 	sites := judgmentTestSites()
-	fields := func(site inference.Site) map[string]inference.InputField {
-		out := map[string]inference.InputField{}
-		for _, policy := range site.Fields {
-			out[policy.Name] = inference.InputField{Value: "data", Sensitivity: policy.Sensitivity}
-		}
-		return out
-	}
 	without := func(tree agenttree.Tree, roles ...domain.RoleName) agenttree.Tree {
 		tree.Lineup = slices.DeleteFunc(slices.Clone(tree.Lineup), func(line agenttree.LineupLine) bool {
 			return slices.Contains(roles, domain.RoleName(line.Key))
@@ -123,7 +133,7 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 		}
 		call := func(client *inference.Client, site inference.Site) inference.CallResult {
 			t.Helper()
-			result, err := client.Call(ctx, site.ID, "project-1", "run-1", fields(site))
+			result, err := callJudgmentSite(ctx, client, site)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -161,10 +171,12 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 				t.Fatalf("judgment role %s made no call on the adopted lineup", role)
 			}
 		}
+		advisorPrompt, _ := inference.CodeOwnedRolePrompt(domain.RoleAutomationAdvisor)
 		triagerPrompt, _ := inference.CodeOwnedRolePrompt(domain.RoleTriager)
 		prompts := map[domain.RoleName]string{
 			domain.RolePublicationAuthor: string(authorBody),
 			domain.RoleTriager:           string(triagerPrompt.Body),
+			domain.RoleAutomationAdvisor: string(advisorPrompt.Body),
 		}
 		for _, request := range requests {
 			role, _ := domain.RoleForSite(request.SiteID)

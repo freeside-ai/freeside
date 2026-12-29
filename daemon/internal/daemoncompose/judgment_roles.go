@@ -50,6 +50,8 @@ func JudgmentSites(budget inference.Budget) []inference.Site {
 		inference.PublicationAuthorExplainSite(budget),
 		inference.PublicationAuthorProposeSite(budget),
 		inference.TriagerSite(budget),
+		inference.IntegrationSite(budget),
+		inference.CleanupSite(budget),
 	}
 }
 
@@ -63,6 +65,7 @@ type JudgmentRuntime struct {
 }
 
 type JudgmentRoles struct {
+	Now         func() time.Time
 	Store       *store.Store
 	Tree        agenttree.Tree
 	Revision    domain.Digest
@@ -88,7 +91,28 @@ func (j JudgmentRoles) ResolveRole(ctx context.Context, role domain.RoleName) (i
 	if !ok || (role == domain.RoleTriager && !triagerAsked(j.Tree)) {
 		return inference.RoleCall{}, inference.ErrRoleOff
 	}
-	agent, err := engine.ResolveRole(ctx, j.Store, j.Tree, role)
+	var agent engine.RoleAgent
+	var err error
+	if role == domain.RoleAutomationAdvisor {
+		lineup, lineupErr := j.Tree.ResolveLineup()
+		if lineupErr != nil {
+			return inference.RoleCall{}, lineupErr
+		}
+		if _, ok := lineup.Line(role); !ok {
+			return inference.RoleCall{}, inference.ErrRoleOff
+		}
+		now := j.Now
+		if now == nil {
+			now = time.Now
+		}
+		err = j.Store.Read(ctx, func(tx *store.ReadTx) error {
+			var routeErr error
+			agent, routeErr = engine.AdvisorRoute(ctx, tx, j.Tree, now())
+			return routeErr
+		})
+	} else {
+		agent, err = engine.ResolveRole(ctx, j.Store, j.Tree, role)
+	}
 	if err != nil {
 		return inference.RoleCall{}, err
 	}

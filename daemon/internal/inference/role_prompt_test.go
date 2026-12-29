@@ -9,7 +9,7 @@ import (
 )
 
 func TestRolePromptSources(t *testing.T) {
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		prompt, owned := inference.CodeOwnedRolePrompt(role)
 		want := len(role.Sites()) > 0 && role != domain.RolePublicationAuthor
 		if owned != want {
@@ -19,7 +19,7 @@ func TestRolePromptSources(t *testing.T) {
 			continue
 		}
 		if prompt.Name != string(role)+"_v1" || string(prompt.Digest) != contentaddr.Sum(prompt.Body) ||
-			(len(prompt.Body) != 0) != (role == domain.RoleTriager) {
+			(len(prompt.Body) != 0) != (role == domain.RoleTriager || role == domain.RoleAutomationAdvisor) {
 			t.Fatalf("CodeOwnedRolePrompt(%s) = %+v", role, prompt)
 		}
 	}

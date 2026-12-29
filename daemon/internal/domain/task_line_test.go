@@ -20,7 +20,7 @@ func TestTaskLineRoles(t *testing.T) {
 	if !slices.Equal(domain.TaskLineRoles, want) {
 		t.Fatalf("task-line roles = %v, want %v", domain.TaskLineRoles, want)
 	}
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		if got := role.TaskLineEligible(); got != slices.Contains(want, role) {
 			t.Fatalf("%s eligible = %t", role, got)
 		}

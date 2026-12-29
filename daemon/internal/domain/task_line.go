@@ -326,7 +326,7 @@ func (r RoleName) TaskLineEligible() bool {
 		return true
 	case RoleShadowReviewer, RoleDiagnostic, RoleTaskNamer, RolePublicationAuthor,
 		RoleFindingClassifier, RoleFindingAdjudicator, RoleDriftAuditor,
-		RoleAttentionDiscussion, RoleBriefer, RoleTriager:
+		RoleAttentionDiscussion, RoleBriefer, RoleTriager, RoleAutomationAdvisor:
 		return false
 	}
 	return false

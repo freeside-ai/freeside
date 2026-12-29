@@ -383,32 +383,37 @@ func (w *productionPublicationWorkflow) recipes(
 		if err != nil {
 			return fmt.Errorf("project %q authority: %w", run.ProjectID, err)
 		}
-		adoptions, err := tx.ListImagePolicyAdoptions(ctx, project.RepositoryID)
-		if err != nil {
-			return fmt.Errorf("read the repository's adopted recipes: %w", err)
-		}
-		var defaultBranch []domain.DefaultBranchRecipe
-		if checksOnly {
-			defaultBranch, err = tx.ListDefaultBranchRecipes(ctx, project.RepositoryID, project.BaseRef)
-			if err != nil {
-				return fmt.Errorf("read the repository's default-branch recipes: %w", err)
-			}
-		}
-		recipes = mapsClone(w.operatorRecipes)
-		if project.ApprovedRecipe != "" {
-			recipes[project.ApprovedRecipe] = true
-		}
-		for _, adoption := range adoptions {
-			if adoption.RecipeDigest != nil {
-				recipes[*adoption.RecipeDigest] = true
-			}
-		}
-		for _, record := range defaultBranch {
-			recipes[record.RecipeDigest] = true
-		}
-		return nil
+		recipes, err = projectRecipes(ctx, tx, project, w.operatorRecipes, checksOnly)
+		return err
 	})
 	return recipes, err
+}
+
+func projectRecipes(ctx context.Context, tx *store.ReadTx, project ProjectAuthority, operator map[domain.Digest]bool, checksOnly bool) (map[domain.Digest]bool, error) {
+	adoptions, err := tx.ListImagePolicyAdoptions(ctx, project.RepositoryID)
+	if err != nil {
+		return nil, fmt.Errorf("read the repository's adopted recipes: %w", err)
+	}
+	var defaultBranch []domain.DefaultBranchRecipe
+	if checksOnly {
+		defaultBranch, err = tx.ListDefaultBranchRecipes(ctx, project.RepositoryID, project.BaseRef)
+		if err != nil {
+			return nil, fmt.Errorf("read the repository's default-branch recipes: %w", err)
+		}
+	}
+	recipes := mapsClone(operator)
+	if project.ApprovedRecipe != "" {
+		recipes[project.ApprovedRecipe] = true
+	}
+	for _, adoption := range adoptions {
+		if adoption.RecipeDigest != nil {
+			recipes[*adoption.RecipeDigest] = true
+		}
+	}
+	for _, record := range defaultBranch {
+		recipes[record.RecipeDigest] = true
+	}
+	return recipes, nil
 }
 
 func (w *productionPublicationWorkflow) requireRecipeAuthority() error {

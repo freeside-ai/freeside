@@ -102,7 +102,7 @@ func (s *cordonedReviewSource) RequestReview(ctx context.Context, id domain.Invo
 	if err := s.refuseWhileHeldBeforeLift(); err != nil {
 		return err
 	}
-	if err := req.Validate(); err != nil || !cordon.ValidRunID(cordonedReviewRunID(id)) || !req.Admission.Cordoned() ||
+	if err := req.Validate(); err != nil || req.Admission.Automation != nil || !cordon.ValidRunID(cordonedReviewRunID(id)) || !req.Admission.Cordoned() ||
 		req.Admission.Host() != domain.DaemonHostID {
 		return &exec.ReviewSourceFailure{
 			Class: domain.ReviewFailureConfiguration,
@@ -179,7 +179,7 @@ func (s *cordonedReviewSource) refuseStart(ctx context.Context, id domain.Invoca
 		InvocationID: id, FailureClass: exec.ClassifyReviewSourceFailure(cause),
 		Failure: fmt.Sprintf("the cordoned review didn't start: %v", cause),
 	}
-	if _, err := s.finish(ctx, id, outcome); err != nil {
+	if _, err := s.finish(ctx, id, outcome, true); err != nil {
 		return transientReviewFailure(errors.Join(cause, err))
 	}
 	return cause
@@ -343,7 +343,7 @@ func (s *cordonedReviewSource) run(
 			}
 		}
 	}
-	keptUnderDrain, err = s.finish(ctx, id, s.outcome(ctx, id, req, res, err))
+	keptUnderDrain, err = s.finish(ctx, id, s.outcome(ctx, id, req, res, err), req.Admission.Automation == nil)
 	if err != nil {
 		s.cfg.logger.Warn("finish a cordoned review", "invocation", id, "error", err)
 	}
@@ -436,7 +436,7 @@ func readReviewTranscript(path string) ([]byte, error) {
 }
 
 func (s *cordonedReviewSource) finish(
-	ctx context.Context, id domain.InvocationID, outcome reviewjournal.CodexReviewSourceOutcome,
+	ctx context.Context, id domain.InvocationID, outcome reviewjournal.CodexReviewSourceOutcome, canHandOver bool,
 ) (keptUnderDrain bool, err error) {
 	existing, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id))
 	switch {
@@ -448,7 +448,7 @@ func (s *cordonedReviewSource) finish(
 	case err != nil:
 		return false, err
 	}
-	if !existing.AbortRequired && !s.isStopped(id) && s.cfg.updateDrainInForce != nil {
+	if canHandOver && !existing.AbortRequired && !s.isStopped(id) && s.cfg.updateDrainInForce != nil {
 		draining, err := s.cfg.updateDrainInForce(ctx)
 		if err != nil {
 			return false, fmt.Errorf("check update drain before releasing cordoned review: %w", err)
@@ -520,6 +520,9 @@ func (s *cordonedReviewSource) Inspect(ctx context.Context, id domain.Invocation
 		return "", transientReviewFailure(err)
 	}
 	if !started {
+		if request.Admission.Automation != nil {
+			return "", exec.ErrUnknownInvocation
+		}
 		if err := s.admit(ctx, request); err != nil {
 			return "", s.refuseStart(ctx, id, err)
 		}
@@ -529,9 +532,16 @@ func (s *cordonedReviewSource) Inspect(ctx context.Context, id domain.Invocation
 		return exec.StatusRunning, nil
 	}
 	if s.claim(id, nil) {
-		go s.run(context.WithoutCancel(ctx), id, request, func(runCtx context.Context) (cordon.LaunchResult, error) {
-			return s.cfg.backend.RecoverReview(runCtx, cordonedReviewRunID(id))
-		})
+		go func() {
+			runCtx := context.WithoutCancel(ctx)
+			if request.Admission.Automation != nil {
+				stop := s.limitOccurrenceReview(runCtx, id, request.Admission.Automation.Deadline)
+				defer stop()
+			}
+			s.run(runCtx, id, request, func(runCtx context.Context) (cordon.LaunchResult, error) {
+				return s.cfg.backend.RecoverReview(runCtx, cordonedReviewRunID(id))
+			})
+		}()
 	}
 	return exec.StatusRunning, nil
 }

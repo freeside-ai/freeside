@@ -88,7 +88,7 @@ func TestAdmitWardlessRole(t *testing.T) {
 	if err := admission.Validate(); err != nil {
 		t.Fatalf("admission.Validate = %v", err)
 	}
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		in := validWardlessInput(t)
 		in.Role = role
 		_, err := domain.AdmitWardlessRole(in)

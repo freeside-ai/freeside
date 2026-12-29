@@ -92,6 +92,13 @@ func (tx *ReadTx) runningCordonedReviews(ctx context.Context) ([]runningCordoned
 		return nil, fmt.Errorf("list cordoned review admissions: %w", err)
 	}
 	var running []runningCordonedLaunch
+	review, err := tx.ActiveJudgmentReview(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if review.ID != "" {
+		running = append(running, runningCordonedLaunch{invocation: review.ID, host: domain.DaemonHostID, places: 1})
+	}
 	for _, id := range ids {
 		held, err := tx.reviewSlotHeld(ctx, id)
 		if err != nil {

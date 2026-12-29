@@ -11,6 +11,9 @@ import (
 )
 
 func (tx *WriteTx) PutReviewAdmission(ctx context.Context, a domain.ReviewAdmission) error {
+	if a.Automation != nil {
+		return domain.ErrReviewAdmissionInvalid
+	}
 	if err := a.Validate(); err != nil {
 		return err
 	}

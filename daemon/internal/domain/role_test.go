@@ -17,7 +17,7 @@ func TestRoleShapeAndPlace(t *testing.T) {
 		domain.RoleShadowReviewer: domain.StageNameReview,
 	}
 	owners := map[string]domain.RoleName{}
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		stage, inStage := role.Stage()
 		wantStage, ward := wardStages[role]
 		if ward {
@@ -52,6 +52,9 @@ func TestRoleShapeAndPlace(t *testing.T) {
 	}
 	if got := domain.RoleDriftAuditor.Sites(); !slices.Equal(got, []string{"drift_auditor"}) {
 		t.Fatalf("drift auditor sites = %v", got)
+	}
+	if role := domain.RoleAutomationAdvisor; role.TaskLineEligible() || !slices.Equal(role.Sites(), []string{"automation_integration", "automation_cleanup"}) {
+		t.Fatalf("unexpected automation role %v", role)
 	}
 	if got := domain.RoleTriager.Sites(); !slices.Equal(got, []string{"specifier_triage"}) {
 		t.Fatalf("triager sites = %v", got)

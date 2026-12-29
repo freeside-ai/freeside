@@ -259,7 +259,14 @@ func admitRole(
 	}, nil
 }
 
-func (c *Client) Call(ctx context.Context, siteID, project, root string, fields map[string]InputField) (result CallResult, err error) {
+func (c *Client) Call(ctx context.Context, siteID, project, root string, fields map[string]InputField) (CallResult, error) {
+	if c.siteRoles[siteID] == domain.RoleAutomationAdvisor {
+		return CallResult{}, ErrInvalidAdvice
+	}
+	return c.call(ctx, siteID, project, root, fields, nil, nil, nil)
+}
+
+func (c *Client) call(ctx context.Context, siteID, project, root string, fields map[string]InputField, launch AutomationLaunch, late func(context.Context, string, int64) error, validate func([]byte) error) (result CallResult, err error) {
 	defer func() {
 		if !result.Fallback {
 			return
@@ -355,12 +362,25 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		TreatmentDigest:    admitted.identity.TreatmentDigest,
 		SiteContractDigest: admitted.identity.SiteContractDigest,
 	}
+	var tokens *int64
 	fail := func(reason FallbackReason) CallResult {
 		result := fallback(site, admitted.producer, reason)
 		result.Identity = identity
+		result.OutputTokens = tokens
 		return result
 	}
-	defer c.ledger.releaseCall(record.ID)
+	releaseRecord := true
+	defer func() {
+		if releaseRecord {
+			c.ledger.releaseCall(record.ID)
+		}
+	}()
+	if launch != nil {
+		if err := launch(ctx, admitted.identity.Admission, admitted.pool, record.ID); err != nil {
+			c.slots.release(key)
+			return fail(FallbackRoleUnbound), err
+		}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, site.Timeout)
 	defer cancel()
 	type completion struct {
@@ -380,35 +400,74 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		select {
 		case completed <- completion{response: response, err: err}:
 		case <-abandoned:
-			c.slots.release(key)
+			defer c.slots.release(key)
+			if role == domain.RoleAutomationAdvisor {
+				defer c.ledger.releaseCall(record.ID)
+				if observed := response.Observed; observed.measured() {
+					if late != nil {
+						saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+						defer cancel()
+						if err := late(saveCtx, record.ID, observed.OutputTokens); err != nil {
+							c.logger.Error("record late occurrence usage", "record_id", record.ID, "error", err)
+						}
+					}
+					if err := c.ledger.recordObserved(record.ID, observedFrom(observed)); err != nil {
+						c.logger.Error("record late automation usage", "record_id", record.ID, "error", err)
+					}
+				}
+			}
 		}
 	}()
-	var response Response
+	var done completion
 	select {
-	case result := <-completed:
-		defer c.slots.release(key)
-		if result.err != nil {
-			if errors.Is(result.err, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+	case done = <-completed:
+	case <-callCtx.Done():
+		if role == domain.RoleAutomationAdvisor {
+			select {
+			case done = <-completed:
+			case <-time.After(3 * time.Second):
+				releaseRecord = false
+				close(abandoned)
 				return fail(FallbackDeadlineExceeded), nil
 			}
-			failed := fail(FallbackDriverFailed)
-			failed.DriverCause = driverFailureCause(result.err)
-			return failed, nil
+		} else {
+			close(abandoned)
+			if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+				return fail(FallbackDeadlineExceeded), nil
+			}
+			return fail(FallbackDriverFailed), nil
 		}
-		response = result.response
-	case <-callCtx.Done():
-		close(abandoned)
-		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+	}
+	defer c.slots.release(key)
+	response := done.response
+	observed := response.Observed
+	if observed.measured() {
+		tokens = &observed.OutputTokens
+	}
+	if done.err != nil || (role == domain.RoleAutomationAdvisor && callCtx.Err() != nil) {
+		if tokens != nil {
+			if err := c.ledger.recordObserved(record.ID, observedFrom(observed)); err != nil {
+				return fail(FallbackCallRecordPersistenceFailed), err
+			}
+		}
+		if errors.Is(done.err, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 			return fail(FallbackDeadlineExceeded), nil
 		}
-		return fail(FallbackDriverFailed), nil
+		failed := fail(FallbackDriverFailed)
+		failed.DriverCause = driverFailureCause(done.err)
+		return failed, nil
 	}
 	if len(response.Output) > site.MaxOutputBytes || response.ComputeUnits < 0 ||
 		response.ComputeUnits > site.MaxComputeUnits || !response.Observed.valid() {
 		return fail(FallbackResponseExceededContract), nil
 	}
-	if err := c.ledger.recordObserved(record.ID, observedFrom(response.Observed)); err != nil {
-		return fail(FallbackCallRecordPersistenceFailed), err
+	if role != domain.RoleAutomationAdvisor || tokens != nil {
+		if err := c.ledger.recordObserved(record.ID, observedFrom(response.Observed)); err != nil {
+			return fail(FallbackCallRecordPersistenceFailed), err
+		}
+	}
+	if validate != nil && validate(response.Output) != nil {
+		return fail(FallbackOutputSchemaRejected), nil
 	}
 	if err := site.ValidateOutput(response.Output); err != nil {
 		result := fail(FallbackOutputSchemaRejected)
@@ -419,7 +478,7 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		return result, nil
 	}
 	result = CallResult{
-		Output: bytes.Clone(response.Output), Producer: admitted.producer, InputDigest: digest, Identity: identity,
+		OutputTokens: tokens, Output: bytes.Clone(response.Output), Producer: admitted.producer, InputDigest: digest, Identity: identity,
 	}
 	if err := c.audit(ctx, site, record, result); err != nil {
 		return fail(FallbackAuditPersistenceFailed), err
@@ -457,6 +516,9 @@ func (c *Client) prepare(
 		value := field.Value
 		if secret := admitted.credential.Reveal(); secret != "" {
 			value = redactCredential(value, secret)
+			if role == domain.RoleAutomationAdvisor && value != field.Value {
+				return refuse(admitted.producer, FallbackFieldPolicyRejected)
+			}
 		}
 		outbound[name] = value
 	}
@@ -499,7 +561,7 @@ func checkRoleSites(
 		checks[entry.role] = check
 	}
 	out := make([]RoleCheck, 0, len(checks))
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		if check, ok := checks[role]; ok {
 			out = append(out, check)
 		}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
@@ -148,6 +149,36 @@ printf '%s' '` + string(b) + `'
 	execfixture.Write(t, d.config.Binary, []byte("#!/bin/sh\nexit 0\n"), 0o700)
 	if _, err := d.Complete(t.Context(), r, inference.Secret("synthetic-credential")); err == nil {
 		t.Fatal("accepted changed CLI pin")
+	}
+}
+
+func TestAutomationGuidanceStaysOnStdin(t *testing.T) {
+	prompt, _ := inference.CodeOwnedRolePrompt(domain.RoleAutomationAdvisor)
+	for _, site := range []inference.Site{inference.IntegrationSite(inference.Budget{}), inference.CleanupSite(inference.Budget{})} {
+		req := inference.Request{SiteID: site.ID, Model: "test-model", Fields: map[string]string{}, RolePrompt: prompt.Body, RolePromptDigest: prompt.Digest, MaxOutput: site.MaxOutputBytes, MaxComputeUnits: site.MaxComputeUnits}
+		for _, field := range site.Fields {
+			req.Fields[field.Name] = "private-data"
+		}
+		answer := `{"kind":"judgment","name":"uncertain","evidence":"candidate","facts":"sha256:` + strings.Repeat("a", 64) + `"}`
+		record := completion()
+		record["result"] = answer
+		b, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		driver := testDriver(t, `case "$*" in *private-data*) exit 1;; esac
+case "$*" in *"--safe-mode --tools  --strict-mcp-config --mcp-config"*"--max-turns 1"*) ;; *) exit 2;; esac
+test "$PWD" -ef "$HOME" || exit 3
+env | grep -q private-data && exit 4
+grep -q private-data || exit 5
+printf '%s' '`+string(b)+`'
+`)
+		if _, err := driver.Complete(t.Context(), req, "synthetic"); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := selectOutput(site, "run this "+answer); ok {
+			t.Fatal("accepted extra prose")
+		}
 	}
 }
 
