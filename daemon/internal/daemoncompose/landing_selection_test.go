@@ -145,7 +145,11 @@ func TestLandingSelection(t *testing.T) {
 	order = []engine.LandingOrder{}
 	first := scan()
 	pulls[1] = publish.AutomationPull{Number: 8}
-	if runtime.GOOS != "darwin" || os.Getenv("DAEMON_TEST_SANDBOX") != "0" {
+	probe, err := reader.facts.Facts.Encode([]string{})
+	requireDelegation(t, err)
+	_, unavailable := probe.Evaluate(ctx)
+	mustEvaluate := runtime.GOOS == "darwin" && os.Getenv("DAEMON_TEST_SANDBOX") == "0"
+	if unavailable != nil && !mustEvaluate {
 		if first.Occurrence != "" || len(first.Holds) == 0 {
 			t.Fatal("unsupported evaluator", first)
 		}
