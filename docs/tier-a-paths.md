@@ -31,6 +31,10 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/automation_readiness.go`, `../scripts/package-land-readiness.sh`,
   and `../scripts/test-land-readiness.sh` pin, confine, and validate the
   offline evaluator and bind its advice to the approved release.
+- **Cleanup projection.** `internal/cleanupprojection/`,
+  `internal/store/automation_cleanup_projection.go`, and
+  `../scripts/package-cleanup-projection.py` bind offline code, interpreter,
+  isolation, and tracker inputs to an admitted cleanup occurrence.
 - **Automation guidance.** `internal/skillguidance/`,
   `internal/store/automation_guidance.go`, `cmd/freesided/main.go`, and
   `cmd/freesided/automation_guidance.go` bind source policy, admission,

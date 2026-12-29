@@ -41,6 +41,7 @@ test-check-blame-ignore-revs.sh 1
 test-check-credential-literals.sh 1
 test-check-skill-mirrors.sh 1
 test-check-tier-a-paths.sh 1
+test-cleanup-projection.sh 1
 test-convergence-phases.sh 1
 test-cordoned-verify-bench.sh 1
 test-land-readiness.sh 1

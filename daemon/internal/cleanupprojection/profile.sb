@@ -1,0 +1,4 @@
+(version 1)
+(deny default)
+(allow process-exec (require-all (literal "/usr/bin/awk") (process-path "/usr/bin/sandbox-exec")))
+(allow file-read-data (literal "/") (literal "/dev/fd/3"))
