@@ -57,6 +57,7 @@ func seedLanding(t *testing.T, st *store.Store, issue *int, variant string) land
 	item := capturedRunAtHead(t, st, run, domain.ProductionReadyItemID(run), criterion, issue, reentryTestHead, "daemon/**")
 	profile := activateExternalTestProfile(t, st, now)
 	landingOK(t, st.Write(ctx, func(tx *store.WriteTx) error { return tx.RecordTaskStart(ctx, run, now) }))
+	unobserved := strings.HasSuffix(variant, "person merge")
 	var f landingFixture
 	f.proof.Exclusions = store.LandingExclusions(profile, []string{"daemon/controls/**", "daemon/**/*.sh", `daemon/\[admin\]/**`})
 	f.proof.UnitID = domain.WorkUnitIDForRun(run)
@@ -279,9 +280,22 @@ func seedLanding(t *testing.T, st *store.Store, issue *int, variant string) land
 		if variant == "parent" {
 			f.merge.Parents[0] = strings.Repeat("5", 40)
 		}
-		if variant != "pull first" {
+		if variant != "pull first" && variant != "daemon merge" && !unobserved {
 			f.proof.Merge, err = tx.RecordLandingMerge(ctx, f.merge)
 			landingOK(t, err)
+		}
+		if unobserved {
+			step, err := tx.PreviousLandingStep(ctx, lastLandingTransition(t, tx, f.proof.Occurrence))
+			landingOK(t, err)
+			landingOK(t, keepLanding(ctx, tx, "push/"+string(step.Attempt), landingUpdate{Proposed: f.proof.Proposed, Exclusions: f.proof.Exclusions}))
+			landingOK(t, tx.SaveLandingSelection(ctx, progress, store.LandingSelection{Occurrence: f.proof.Occurrence, PR: 450, Head: head, Tip: tip}))
+			if variant == "unsure person merge" {
+				start(domain.AutomationEffect{
+					Occurrence: f.proof.Occurrence, Action: domain.UpdatePRRef, Head: head,
+					Update: &domain.AutomationRefUpdate{Ref: artifact.HeadRef, NewHead: strings.Repeat("9", 40)},
+				})
+			}
+			return nil
 		}
 		if variant == "owner merge" {
 			return nil
@@ -297,6 +311,86 @@ func seedLanding(t *testing.T, st *store.Store, issue *int, variant string) land
 		return nil
 	}))
 	return f
+}
+
+func lastLandingTransition(t *testing.T, tx *store.InternalTx, occurrence domain.Digest) domain.LandingTransition {
+	t.Helper()
+	history, err := tx.LandingTransitions(t.Context(), occurrence)
+	landingOK(t, err)
+	return history[len(history)-1]
+}
+
+func confirmSeededMerge(t *testing.T, st *store.Store, f landingFixture, merger int64, now time.Time, history ...publish.AutomationChange) error {
+	t.Helper()
+	ctx := t.Context()
+	snap := automationSnapshot{selection: store.LandingSelection{Occurrence: f.proof.Occurrence, PR: f.merge.Pull.PRNumber}}
+	landingOK(t, st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		var err error
+		if snap.control, err = tx.AutomationControl(ctx, f.scope); err != nil {
+			return err
+		}
+		if snap.progress, err = tx.AutomationProgress(ctx, f.scope); err != nil {
+			return err
+		}
+		snap.progress.Revision++
+		snap.progress.Through = now.Unix()
+		if err = tx.AdvanceAutomationProgress(ctx, snap.progress); err != nil || f.receipt.Attempt == "" {
+			return err
+		}
+		tr := lastLandingTransition(t, tx, f.proof.Occurrence)
+		key, err := domain.AutomationEffect{Occurrence: tr.Occurrence, Action: domain.MergePR, Head: tr.Head, Merge: &domain.AutomationMerge{BaseRef: "refs/heads/main", Tip: tr.Tip}}.Key()
+		if err != nil {
+			return err
+		}
+		attempts, err := tx.AutomationAttempts(ctx, key)
+		if err != nil {
+			return err
+		}
+		candidate := landingCandidate{Selection: store.LandingSelection{Head: tr.Head, Tip: tr.Tip}, Tree: f.merge.Tree}
+		if err = keepLanding(ctx, tx, "merge/"+string(f.receipt.Attempt), landingMerge{Candidate: candidate, Intent: attempts[0].Intent}); err != nil {
+			return err
+		}
+		return recordLandingCredit(ctx, tx, domain.WorkUnitLandingProof{UnitID: f.proof.UnitID, Occurrence: tr.Occurrence, Proposed: f.proof.Proposed, Exclusions: f.proof.Exclusions, MergeAttempt: f.receipt.Attempt})
+	}))
+	forge := newMergeForge(t, f.merge.Pull.Repo, f.merge.Pull.RepositoryID, 1)
+	forge.pulls[f.merge.Pull.PRNumber] = &forgePull{title: "Landed", tree: f.merge.Tree, parents: f.merge.Parents, mergedBy: merger, AutomationPull: publish.AutomationPull{
+		Number: f.merge.Pull.PRNumber, HeadSHA: f.merge.Pull.HeadSHA, HeadRef: "refs/heads/" + publicationrecord.BranchName(f.ready.PublicationIdentity), BaseRef: "refs/heads/main",
+		UpdatedAt: now, MergedAt: &now, MergeCommit: f.merge.Pull.MergeCommitSHA, History: history,
+	}}
+	a := &AutomationController{st: st, now: func() time.Time { return now }}
+	forge.bind(t, a)
+	r := ActiveResourceReconciler{Store: st, Now: a.now, automation: a}
+	w := publish.AutomationWatch{Repo: f.merge.Pull.Repo, OwnerID: 1, Scope: f.scope}
+	pulls := []publish.AutomationPull{{Number: f.merge.Pull.PRNumber, UpdatedAt: now}}
+	hold, err := r.confirmMerges(ctx, w, snap, pulls)
+	if err != nil || hold != "" {
+		t.Fatal(hold, err)
+	}
+	denied, err := r.closeLanding(ctx, w, snap, pulls)
+	landingOK(t, err)
+	return denied
+}
+
+func TestLandingCloseReleasesAnUnprovableCredit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := landingStore(t, filepath.Join(t.TempDir(), "store.db"))
+	f := seedLanding(t, st, nil, "person merge")
+	now := activeResourceTestTime.Add(time.Minute)
+	deleted := publish.AutomationChange{ID: "deleted", At: now, Kind: domain.ApprovalObserved}
+	if denied := confirmSeededMerge(t, st, f, 5, now, deleted); !errors.Is(denied, publish.ErrAutomationActorMissing) {
+		t.Fatal(denied)
+	}
+	landingOK(t, st.Read(ctx, func(tx *store.ReadTx) error {
+		if _, err := tx.LandingMerge(ctx, f.merge.Pull.RepositoryID, f.merge.Pull.PRNumber); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("credited a merge without its approval history", err)
+		}
+		settled, err := tx.LandingSettled(ctx, f.proof.Occurrence, f.merge.Pull.RepositoryID, f.merge.Pull.PRNumber)
+		if !settled {
+			t.Fatal("the closed pull request still holds the slot")
+		}
+		return err
+	}))
 }
 
 func landingChecks(
@@ -398,7 +492,7 @@ func TestLandingCompletion(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{
 		"receipt first", "proof during read", "restart pending", "pull first", "absence", "wrong merge", "late issue",
-		"hand-back", "withdrawal", "extra push", "new approval", "owner merge", "mixed rebase", "unrelated rebase", "gap", "transfer", "rename",
+		"hand-back", "withdrawal", "extra push", "new approval", "owner merge", "mixed rebase", "unrelated rebase", "gap", "transfer", "rename", "daemon merge", "person merge", "paused person merge", "gapped person merge", "unsure person merge",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -424,7 +518,8 @@ func TestLandingCompletion(t *testing.T) {
 			}
 			now := activeResourceTestTime.Add(time.Minute)
 			during := scenario == "proof during read"
-			if !during {
+			live := scenario == "daemon merge" || strings.HasSuffix(scenario, "person merge")
+			if !during && !live {
 				record()
 			}
 			if scenario == "mixed rebase" || scenario == "unrelated rebase" {
@@ -535,7 +630,32 @@ func TestLandingCompletion(t *testing.T) {
 					return tx.SetAutomationControl(ctx, c)
 				}))
 			}
-			if scenario != "owner merge" {
+			switch scenario {
+			case "owner merge":
+			case "daemon merge":
+				landingOK(t, confirmSeededMerge(t, st, f, 3, now))
+			case "person merge":
+				reconcile()
+				if task().Cancellation != nil || !domain.TaskWIP(task()) {
+					t.Fatal("the project pass tore down a merge still awaiting credit")
+				}
+				landingOK(t, confirmSeededMerge(t, st, f, 5, now))
+			case "paused person merge":
+				landingOK(t, st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+					control, err := tx.AutomationControl(ctx, f.scope)
+					control.Paused, control.Revision = true, control.Revision+1
+					return errors.Join(err, tx.SetAutomationControl(ctx, control))
+				}))
+			case "gapped person merge":
+				landingOK(t, st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+					progress, err := tx.AutomationProgress(ctx, f.scope)
+					progress.Revision++
+					progress.Through++
+					progress.Gaps = []domain.AutomationGap{{First: progress.Through, Last: progress.Through}}
+					return errors.Join(err, tx.AdvanceAutomationProgress(ctx, progress))
+				}))
+			case "unsure person merge":
+			default:
 				settle()
 			}
 			switch scenario {
@@ -582,7 +702,7 @@ func TestLandingCompletion(t *testing.T) {
 			reconcile()
 			reconcile()
 			switch scenario {
-			case "wrong merge", "absence", "hand-back", "withdrawal", "extra push", "new approval", "unrelated rebase", "gap", "transfer", "rename":
+			case "wrong merge", "absence", "hand-back", "withdrawal", "extra push", "new approval", "unrelated rebase", "gap", "transfer", "rename", "paused person merge", "gapped person merge", "unsure person merge":
 				if task().Cancellation == nil || !domain.TaskWIP(task()) {
 					t.Fatal("uncredited close did not fence teardown")
 				}

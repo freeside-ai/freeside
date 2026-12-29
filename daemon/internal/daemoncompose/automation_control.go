@@ -78,6 +78,13 @@ func (a *AutomationController) automationState(ctx context.Context, tx *store.Re
 		v.HostCleanup = append(v.HostCleanup, task.status)
 	}
 	v.Uncertain, v.Unfinished = len(backlog.unknown), len(backlog.unfinished)
+	if err != nil {
+		return c, v, err
+	}
+	pending, err := a.pendingMerges(ctx, tx, backlog.unknown)
+	for _, p := range pending {
+		v.Holds = append(v.Holds, p.reason())
+	}
 	return c, v, err
 }
 

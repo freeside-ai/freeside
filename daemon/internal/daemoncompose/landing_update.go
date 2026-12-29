@@ -17,26 +17,30 @@ type landingUpdate struct {
 	Candidate  landingCandidate
 	Intent     domain.AutomationIntent
 	Transition domain.LandingTransition
+	Proposed   []domain.LandingTreeChange
+	Exclusions []string
 }
 
 func canRetryLanding(ctx context.Context, tx *store.ReadTx, p *landingPass, b automationWork) bool {
 	s := p.snap.selection
-	if s.Occurrence == "" || len(b.unfinished) != 1 || len(b.unknown) != 0 {
+	if s.Occurrence == "" || len(b.unknown) != 0 {
 		return false
 	}
 	work, err := tx.UnfinishedAutomation(ctx, s.Occurrence)
-	if err != nil || len(work) != 1 || work[0].Effect.Update == nil || work[0].RetryAt == nil || work[0].Exhausted {
+	if err != nil || len(work) != len(b.unfinished) {
 		return false
 	}
 	o, err := tx.AutomationOccurrence(ctx, s.Occurrence)
 	if err != nil {
 		return false
 	}
-	key, err := transferEffectKey(o.Event, work[0].Effect)
-	return err == nil && key == b.unfinished[0]
+	return !slices.ContainsFunc(work, func(w store.AutomationWork) bool {
+		key, err := transferEffectKey(o.Event, w.Effect)
+		return err != nil || w.Effect.Update == nil && w.Effect.Merge == nil || w.RetryAt == nil || w.Exhausted || !slices.Contains(b.unfinished, key)
+	})
 }
 
-func (l *landingRefresh) authorizePush(ctx context.Context, tx *store.ReadTx, live automationAdmission, e domain.AutomationEffect) (domain.AutomationProof, error) {
+func (l *landingRefresh) authorize(ctx context.Context, tx *store.ReadTx, live automationAdmission, e domain.AutomationEffect) (domain.AutomationProof, error) {
 	var zero domain.AutomationProof
 	if err := l.current(ctx, tx, live); err != nil {
 		return zero, err
@@ -52,22 +56,17 @@ func (l *landingRefresh) authorizePush(ctx context.Context, tx *store.ReadTx, li
 	return proof, nil
 }
 
-func (l *landingRefresh) reserve(ctx context.Context, tx *store.InternalTx, live automationAdmission, e domain.AutomationEffect, c landingCandidate) (domain.AutomationIntent, error) {
-	var zero domain.AutomationIntent
-	proof, err := l.authorizePush(ctx, &tx.ReadTx, live, e)
-	if err != nil {
-		return zero, err
-	}
+func (l *landingRefresh) start(ctx context.Context, tx *store.InternalTx, e domain.AutomationEffect, cost int64, proof domain.AutomationProof) (intent domain.AutomationIntent, id domain.Digest, err error) {
 	if err = tx.PinLandingPolicy(ctx, *l.chosen); err != nil {
-		return zero, err
+		return intent, "", err
 	}
 	key, err := e.Key()
 	if err != nil {
-		return zero, err
+		return intent, "", err
 	}
 	attempts, err := tx.AutomationAttempts(ctx, key)
 	if err != nil {
-		return zero, err
+		return intent, "", err
 	}
 	if len(attempts) == 0 {
 		err = tx.RecordAutomationEffect(ctx, e)
@@ -75,13 +74,22 @@ func (l *landingRefresh) reserve(ctx context.Context, tx *store.InternalTx, live
 		err = tx.ReplaceAutomationEffect(ctx, e, attempts[len(attempts)-1].Intent.Payload)
 	}
 	if err != nil {
-		return zero, err
+		return intent, "", err
 	}
-	intent, err := tx.StartAutomationAttempt(ctx, key, live.Effect.Cost, proof)
+	if intent, err = tx.StartAutomationAttempt(ctx, key, cost, proof); err != nil {
+		return intent, "", err
+	}
+	id, err = domain.AutomationDigest(intent)
+	return intent, id, err
+}
+
+func (l *landingRefresh) reserve(ctx context.Context, tx *store.InternalTx, live automationAdmission, e domain.AutomationEffect, c landingCandidate) (domain.AutomationIntent, error) {
+	var zero domain.AutomationIntent
+	proof, err := l.authorize(ctx, &tx.ReadTx, live, e)
 	if err != nil {
 		return zero, err
 	}
-	id, err := domain.AutomationDigest(intent)
+	intent, id, err := l.start(ctx, tx, e, live.Effect.Cost, proof)
 	if err != nil {
 		return zero, err
 	}
@@ -101,7 +109,7 @@ func (l *landingRefresh) reserve(ctx context.Context, tx *store.InternalTx, live
 	if err = recordLandingChecks(ctx, tx, l.profile, proof.Bounds, base, l.recipe, &tr); err != nil {
 		return zero, err
 	}
-	return intent, keepLanding(ctx, tx, "push/"+string(id), landingUpdate{c, intent, tr})
+	return intent, keepLanding(ctx, tx, "push/"+string(id), landingUpdate{c, intent, tr, l.chosen.Proposed, l.chosen.Protected})
 }
 
 func (l *landingRefresh) dispatch(ctx context.Context, c landingCandidate) error {
@@ -149,7 +157,7 @@ func (l *landingRefresh) dispatch(ctx context.Context, c landingCandidate) error
 			defer a.mu.Unlock()
 			var until time.Time
 			return a.st.WithAutomationDispatch(ctx, func(tx *store.ReadTx) error {
-				proof, err := l.authorizePush(ctx, tx, final, e)
+				proof, err := l.authorize(ctx, tx, final, e)
 				if err != nil || intent.Cost != final.Effect.Cost {
 					return errors.Join(err, domain.ErrAutomationDenied)
 				}

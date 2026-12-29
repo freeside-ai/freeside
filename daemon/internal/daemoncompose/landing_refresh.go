@@ -186,6 +186,12 @@ func (l *landingRefresh) load(ctx context.Context, tx *store.InternalTx) error {
 	}
 	l.failure = "Review the exhausted landing time or round budget"
 	now := l.Now().UTC()
+	if _, err = tx.GetInbox(ctx, "landing/v1/"+verifiedLanding(s)); err == nil {
+		l.deadline, l.failure = now.Add(engine.JudgmentWindow), ""
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
 	for n := range limit {
 		key := fmt.Sprintf("round/%s/%d", s.Occurrence, n)
 		entry, err := tx.GetInbox(ctx, "landing/v1/"+key)
@@ -304,12 +310,22 @@ func (l *landingRefresh) prepare(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	return l.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err = l.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if err := l.current(ctx, &tx.ReadTx, live); err != nil {
 			return err
 		}
+		if err := keepLanding(ctx, tx, verifiedLanding(s), landingRound{Head: s.Head, Tip: s.Tip}); err != nil {
+			return err
+		}
 		return keepLanding(ctx, tx, fmt.Sprintf("candidate/%s/%d", s.Occurrence, s.Serial), candidate)
-	})
+	}); err != nil {
+		return err
+	}
+	return l.merge(ctx, candidate)
+}
+
+func verifiedLanding(s store.LandingSelection) string {
+	return fmt.Sprintf("verified/%s/%s/%s", s.Occurrence, s.Head, s.Tip)
 }
 
 func (l *landingRefresh) advisories(ctx context.Context) (domain.Digest, error) {

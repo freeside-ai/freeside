@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -294,4 +295,36 @@ func (tx *ReadTx) CheckLandingContinuation(ctx context.Context, p LandingProof) 
 		return ErrStaleWrite
 	}
 	return nil
+}
+
+func (tx *InternalTx) ConcludeLanding(ctx context.Context, id domain.Digest, merged bool) error {
+	data, err := json.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	_, _, err = tx.RecordInbox(ctx, "landing/v1/concluded/"+string(id), "landing-refresh", data)
+	return err
+}
+
+func (tx *ReadTx) landingConclusion(ctx context.Context, id domain.Digest) (concluded, merged bool, err error) {
+	entry, err := tx.GetInbox(ctx, "landing/v1/concluded/"+string(id))
+	if errors.Is(err, ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	err = json.Unmarshal(entry.Payload, &merged)
+	return true, merged, err
+}
+
+func (tx *ReadTx) LandingSettled(ctx context.Context, id domain.Digest, repo int64, pr int) (bool, error) {
+	if _, merged, err := tx.landingConclusion(ctx, id); err != nil || merged {
+		return merged, err
+	}
+	_, err := tx.LandingMerge(ctx, repo, pr)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }

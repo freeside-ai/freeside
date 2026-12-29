@@ -27,11 +27,22 @@ type automationSnapshot struct {
 	selection store.LandingSelection
 }
 
-func readAutomation(ctx context.Context, tx *store.ReadTx, project ServedProject, scope domain.AutomationScope) (automationSnapshot, error) {
+func (s automationSnapshot) active() bool { return s.control.Enabled && !s.control.Paused }
+
+func (r *ActiveResourceReconciler) readAutomation(ctx context.Context, tx *store.ReadTx, project ServedProject, scope domain.AutomationScope) (automationSnapshot, error) {
 	var snap automationSnapshot
 	control, err := tx.AutomationControl(ctx, scope)
-	if err != nil || !control.Enabled || control.Paused {
+	if err != nil || control.Revision == 0 {
 		return snap, err
+	}
+	if !control.Enabled || control.Paused {
+		if r.automation == nil || scope.Role != domain.LandApprovedPRs {
+			return snap, nil
+		}
+		pending, err := r.automation.scopeMerges(ctx, tx, scope)
+		if err != nil || len(pending) == 0 {
+			return snap, err
+		}
 	}
 	registered, err := tx.GetProject(ctx, scope.Project)
 	if err != nil {
@@ -72,11 +83,11 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 	var snap automationSnapshot
 	err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		snap, err = readAutomation(ctx, tx, project, scope)
-		if err != nil || !snap.control.Enabled {
+		snap, err = r.readAutomation(ctx, tx, project, scope)
+		if err != nil || snap.control.Revision == 0 {
 			return err
 		}
-		if scope.Role == domain.LandApprovedPRs && r.automation != nil {
+		if scope.Role == domain.LandApprovedPRs && r.automation != nil && snap.active() {
 			if _, err = tx.CurrentAutomationControl(ctx, scope); err != nil {
 				return err
 			}
@@ -88,7 +99,7 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		snap.events, err = tx.AutomationEvents(ctx, scope)
 		return err
 	})
-	if err != nil || !snap.control.Enabled {
+	if err != nil || snap.control.Revision == 0 {
 		return nil, err
 	}
 	watch := publish.AutomationWatch{Repo: project.Repo, Scope: scope, OwnerID: snap.control.Designation.OwnerID, Cutoff: snap.progress.Cutoff, Known: map[int]bool{}}
@@ -107,7 +118,7 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		if !slices.ContainsFunc(r.automationProjects(), func(p ServedProject) bool { return p.ProjectID == project.ProjectID && samePlace(p, project) }) {
 			return store.ErrStaleWrite
 		}
-		current, err := readAutomation(ctx, &tx.ReadTx, project, scope)
+		current, err := r.readAutomation(ctx, &tx.ReadTx, project, scope)
 		if err != nil {
 			return err
 		}
@@ -142,12 +153,23 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		if len(snap.progress.Gaps) > 0 {
 			return nil, store.ErrStaleWrite
 		}
+		hold, err := r.confirmMerges(ctx, watch, snap, pulls)
+		if !snap.active() {
+			return nil, err
+		}
+		if err != nil || hold != "" {
+			return candidates, errors.Join(err, r.mergeHold(ctx, scope, snap.selection, hold))
+		}
 		if r.landing != nil && snap.selection.Occurrence != "" {
 			if err := r.recoverLanding(ctx, watch, snap, pulls); err != nil {
 				return candidates, errors.Join(err, r.landingHold(ctx, scope, snap.selection, "Reconcile the pending update or hand-back with independent evidence"))
 			}
 		}
-		return candidates, r.selectLanding(ctx, watch, snap, pulls, candidates)
+		denied, err := r.closeLanding(ctx, watch, snap, pulls)
+		if err != nil {
+			return candidates, errors.Join(err, r.mergeHold(ctx, scope, snap.selection, "Read on GitHub how this closed pull request ended. The next scan tries again"))
+		}
+		return candidates, errors.Join(denied, r.selectLanding(ctx, watch, snap, pulls, candidates))
 	}
 	return candidates, nil
 }

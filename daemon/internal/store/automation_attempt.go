@@ -342,6 +342,9 @@ type AutomationWork struct {
 
 func (tx *ReadTx) retiredLandingEffect(ctx context.Context, e domain.AutomationEffect) (bool, error) {
 	if requiresActiveApproval(e.Action) {
+		if concluded, _, err := tx.landingConclusion(ctx, e.Occurrence); err != nil || concluded {
+			return concluded, err
+		}
 		o, err := tx.AutomationOccurrence(ctx, e.Occurrence)
 		if err != nil {
 			return false, err

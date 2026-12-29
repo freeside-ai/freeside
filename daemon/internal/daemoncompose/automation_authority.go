@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,6 +37,7 @@ type AutomationController struct {
 	mu           sync.Mutex
 	reader       func() *publish.AutomationReader
 	transport    automationTransport
+	merger       func(domain.AutomationHolder) *publish.LandingMerger
 	mint         func(context.Context, string, domain.AutomationHolder, domain.AutomationAction) (publish.InstallationToken, error)
 }
 
@@ -59,6 +61,15 @@ func (a *AutomationController) bindForge(late *StartupBindings) {
 			return c.automationReader
 		}
 		return nil
+	}
+	a.merger = func(h domain.AutomationHolder) *publish.LandingMerger {
+		c := late.claude.Load()
+		if c == nil || c.automationMinter == nil {
+			return nil
+		}
+		reads := publish.NewLandingReadTokenSource(c.automationMinter, time.Now, h)
+		rules := publish.NewLandingRulesTokenSource(c.automationMinter, time.Now, h)
+		return publish.NewLandingMerger(reads, rules, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase)
 	}
 	a.probe = func(ctx context.Context, repo string, h domain.AutomationHolder) (publish.AutomationProbe, error) {
 		c := late.claude.Load()

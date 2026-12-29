@@ -125,6 +125,8 @@ func (r *AutomationReader) Discover(ctx context.Context, w AutomationWatch) ([]A
 	return pulls, errors.Join(failures...)
 }
 
+var ErrAutomationActorMissing = errors.New("missing automation actor")
+
 func (r *AutomationReader) ClosedLanding(ctx context.Context, w AutomationWatch, closed AutomationPull) (AutomationPull, error) {
 	s, err := r.landingScan(w)
 	if err != nil || closed.Open || closed.Number <= 0 || closed.UpdatedAt.IsZero() {
@@ -257,7 +259,7 @@ func (v timelineChange) change(p automationPR) (AutomationChange, error) {
 		return c, errors.New("unexpected automation timeline event")
 	}
 	if c.ActorID <= 0 {
-		return c, errors.New("missing automation actor")
+		return c, ErrAutomationActorMissing
 	}
 	return c, nil
 }

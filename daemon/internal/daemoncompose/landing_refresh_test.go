@@ -32,6 +32,17 @@ func (landingReadToken) Token(context.Context, string) (publish.InstallationToke
 	return publish.InstallationToken{Token: "fixture", RepositoryID: 42, Repo: selectorRepo}, nil
 }
 
+func landingTransport(t *testing.T, dir string) *engine.GitPublicationTransport {
+	t.Helper()
+	wrapper := filepath.Join(dir, "git")
+	execfixture.Write(t, wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexec git -c protocol.file.allow=always -c 'url.file://%s/.insteadOf=https://example.invalid/' \"$@\"\n", dir)), 0o700)
+	tr, err := publish.NewTransport(landingReadToken{}, publish.TransportOptions{RemoteBase: "https://example.invalid", GitPath: wrapper, CredentialDir: filepath.Join(dir, "credentials")})
+	landingOK(t, err)
+	transport, err := engine.NewGitPublicationTransport(tr)
+	landingOK(t, err)
+	return transport
+}
+
 func landingGit(t *testing.T) (*engine.GitPublicationTransport, string, string, string, string) {
 	t.Helper()
 	work, _ := newRecipeRepo(t)
@@ -64,12 +75,7 @@ func landingGit(t *testing.T) (*engine.GitPublicationTransport, string, string, 
 	write("fixture.txt", "Current(1)\n")
 	tip := commit("Rename Old to Current")
 	git("push", remote, "main", "change", "change:refs/pull/11/head")
-	wrapper := filepath.Join(dir, "git")
-	execfixture.Write(t, wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexec git -c protocol.file.allow=always -c 'url.file://%s/.insteadOf=https://example.invalid/' \"$@\"\n", dir)), 0o700)
-	tr, err := publish.NewTransport(landingReadToken{}, publish.TransportOptions{RemoteBase: "https://example.invalid", GitPath: wrapper, CredentialDir: filepath.Join(dir, "credentials")})
-	landingOK(t, err)
-	transport, err := engine.NewGitPublicationTransport(tr)
-	landingOK(t, err)
+	transport := landingTransport(t, dir)
 	return transport, remote, fork, tip, head
 }
 
@@ -399,7 +405,7 @@ func TestLandingRefresh(t *testing.T) {
 				return nil
 			}))
 		}
-		if err := r.refreshLanding(ctx, &p); err != nil {
+		if err := r.refreshLanding(ctx, &p); (n < 2) != (err == nil) || n == 2 && !errors.Is(err, domain.ErrAutomationUnsupported) {
 			t.Fatal(n, p.failure, err)
 		}
 		if runTestGit(t, remote, "rev-parse", "change") != replay.Head {
@@ -418,6 +424,12 @@ func TestLandingRefresh(t *testing.T) {
 				t.Fatal("wrong verified candidate", candidate)
 			}
 			l := landingRefresh{ActiveResourceReconciler: &r, landingPass: &p, selected: candidate.Selection, scrutiny: candidate.Scrutiny, evidence: candidate.Replay, deadline: f.now.Add(time.Minute)}
+			reselect(&p)
+			landingOK(t, a.st.Read(ctx, func(tx *store.ReadTx) error {
+				var err error
+				l.selected, err = tx.LandingSelection(ctx, 42)
+				return err
+			}))
 			_, err = l.fresh(ctx)
 			landingOK(t, err)
 			clean := runtime.review

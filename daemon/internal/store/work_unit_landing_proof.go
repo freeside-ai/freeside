@@ -66,6 +66,11 @@ func (tx *ReadTx) WorkUnitBindingForPull(ctx context.Context, unit domain.WorkUn
 	return tx.bindingForPull(ctx, b, pull)
 }
 
+func LandingCreditRefused(err error) bool {
+	return errors.Is(err, domain.ErrAutomationDenied) || IsRowVerdict(err) || errors.Is(err, domain.ErrVerificationFloorRegressed) ||
+		errors.Is(err, domain.ErrRequirementSetUntrusted) || errors.Is(err, domain.ErrRequirementDefinitionMismatch)
+}
+
 func (tx *ReadTx) bindingForPull(ctx context.Context, b domain.WorkUnitPRBinding, pull domain.PullMergeFact) (domain.WorkUnitPRBinding, bool, error) {
 	if !pull.Merged || pull.HeadSHA == b.HeadSHA || pull.BaseRef != b.BaseRef || pull.RepositoryID != b.RepositoryID || pull.PRNumber != b.PRNumber || pull.Repo != b.Repo {
 		return b, false, nil
@@ -78,8 +83,7 @@ func (tx *ReadTx) bindingForPull(ctx context.Context, b domain.WorkUnitPRBinding
 	pending := false
 	for _, p := range proofs {
 		waiting, err := tx.checkLanding(ctx, b, p, &pull)
-		if errors.Is(err, domain.ErrAutomationDenied) || IsRowVerdict(err) || errors.Is(err, domain.ErrVerificationFloorRegressed) ||
-			errors.Is(err, domain.ErrRequirementSetUntrusted) || errors.Is(err, domain.ErrRequirementDefinitionMismatch) {
+		if LandingCreditRefused(err) {
 			continue
 		}
 		if err != nil {
@@ -92,7 +96,41 @@ func (tx *ReadTx) bindingForPull(ctx context.Context, b domain.WorkUnitPRBinding
 		b.HeadSHA = pull.HeadSHA
 		return b, false, nil
 	}
-	return b, pending, nil
+	if !pending {
+		pending, err = tx.landingCreditAwaited(ctx, b.UnitID, pull, proofs)
+	}
+	return b, pending, err
+}
+
+func (tx *ReadTx) landingCreditAwaited(ctx context.Context, unit domain.WorkUnitID, pull domain.PullMergeFact, proofs []domain.WorkUnitLandingProof) (bool, error) {
+	selected, err := tx.LandingSelection(ctx, pull.RepositoryID)
+	if err != nil || selected.Occurrence == "" || selected.PR != pull.PRNumber ||
+		slices.ContainsFunc(proofs, func(p domain.WorkUnitLandingProof) bool { return p.Occurrence == selected.Occurrence }) {
+		return false, err
+	}
+	control, err := tx.LatestAutomationControl(ctx, pull.RepositoryID, domain.LandApprovedPRs)
+	if err != nil || !control.Enabled || control.Paused || control.Designation.Generation != selected.Generation {
+		return false, err
+	}
+	o, err := tx.AutomationOccurrence(ctx, selected.Occurrence)
+	if err != nil || o.Landing == nil || o.Landing.Binding == nil || o.Landing.Binding.UnitID != unit {
+		return false, err
+	}
+	history, err := tx.LandingTransitions(ctx, selected.Occurrence)
+	if err != nil || len(history) == 0 || history[len(history)-1].Head != pull.HeadSHA ||
+		slices.ContainsFunc(history, func(t domain.LandingTransition) bool { return t.HandBack != nil || t.Rework }) {
+		return false, err
+	}
+	progress, err := tx.AutomationProgress(ctx, control.Designation.Scope)
+	if err != nil || len(progress.Gaps) > 0 {
+		return false, err
+	}
+	work, err := tx.UnfinishedAutomation(ctx, selected.Occurrence)
+	if err != nil || slices.ContainsFunc(work, func(w AutomationWork) bool { return w.Uncertain != nil }) {
+		return false, err
+	}
+	settled, err := tx.LandingSettled(ctx, selected.Occurrence, pull.RepositoryID, pull.PRNumber)
+	return !settled, err
 }
 
 type landingEpisode struct {
