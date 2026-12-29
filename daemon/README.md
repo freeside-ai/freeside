@@ -838,8 +838,9 @@ ones. Renaming a declared test needs its declaration renamed too.
 
 ## Delegating an Automation
 
-Both roles start disabled. This release provides the controls and common
-dispatcher. It installs no fencing service or write adapter. A missing
+Both roles start disabled. This release provides the controls, the common
+dispatcher, and the landing role's own update, hand-back, and merge clients.
+It installs no fencing service. A missing
 authority leaves admission unavailable. An unsupported operation cannot
 reserve or send. Keep both duties with their incumbents.
 
@@ -1270,7 +1271,8 @@ service ships here. Without the independent evidence, leave landing off.
 Only a successful selection in the current scan starts preparation. A
 saved choice keeps the slot occupied during recovery. Both duties stay
 off by default. This stage can update the PR branch or hand it back.
-It cannot approve, merge, grant completion credit, or start cleanup.
+It cannot approve or start cleanup. A head that passes unchanged goes
+straight to [the merge](#verify-a-landing-merge).
 
 - **Scope and policy.** Match the fetched original delta to the witnessed
   proposal, or the last confirmed delta to its recorded tip. Both sides
@@ -1290,6 +1292,8 @@ It cannot approve, merge, grant completion credit, or start cleanup.
   the complete change against the tip. Any finding requires a decision and
   hands the PR back. Each distinct head and tip pair is one round with 15
   minutes, so waiting for CI on a pushed head doesn't spend the next round.
+  A pair that already passed gets a new 15 minutes on each later scan, so a
+  merge hold spends no round.
   An occurrence has at most 12 rounds, subject to the work unit's lower
   limit, with three check attempts per replay. Each fresh review counts
   toward the work unit's round limit even when only advisory evidence
@@ -1319,6 +1323,111 @@ attempts, replay evidence, and push recovery data. A verified candidate
 at `candidate/<occurrence>/<selection-serial>` names one unchanged head
 and tip. Recheck its selection and authority before use. A hand-back
 invalidates the approval even if the head stays unchanged.
+
+### Verify a Landing Merge
+
+The landing role merges only the verified candidate from the current scan.
+It is off by default and needs no cleanup role. The daemon sends the merge
+itself through the holder's App, saves the exact request first, and counts
+the merge only after a separate read of GitHub.
+
+- **Rechecks.** Just before sending, the daemon rereads the holder, fence,
+  policy, revocations, approval, approver permission, head, base, tip,
+  threads, advisories, and required checks. A change stops the merge.
+- **Live rules.** The base must require at least one status check and an
+  up-to-date branch, and must use no merge queue. Each required check needs
+  a passing run from a workflow in the signed inventory. A rule that names
+  an App must name GitHub Actions.
+- **Merge settings.** Allow merge commits, and set the default title to the
+  pull request title and the default message to blank. The daemon sends the
+  title itself as `<PR title> (#N)`, so an edit to the default can't change
+  it. GitHub doesn't document what an empty message does under another
+  default, so any other setting holds.
+- **Tokens.** The merge token has `contents: write` and `metadata: read`.
+  A second token with `administration: read` and `metadata: read` reads the
+  rules. Never widen either to clear a hold.
+- **Holds.** A missing guarantee holds the PR, names the next step in
+  `Holds`, and changes no label. It is not a hand-back.
+
+**Race window.** GitHub checks the head SHA when it merges. Between the last
+read and that write, someone can still retarget the PR, withdraw the
+approval, reopen a thread, or edit the rules, the settings, or the title.
+The base can also advance, which GitHub refuses only while its strict rule
+applies to the App. The signed decision must therefore state that the App can
+merge only into that base, can't bypass the rules, and that the owner accepts
+what remains. `main` has no rule here that limits the App to one base, so
+expect preflight to keep denying `merge_pr` until an owner adds one. A merge
+queue set through classic branch protection is invisible to these reads.
+GitHub refuses the direct merge in that case.
+
+**After sending.** A separate read must show the PR merged by the holder's
+bot, no earlier than the attempt, with the expected head, base, parents in
+order, and tree. Then the daemon records the receipt and any work-unit
+credit, and the next scan chooses the next PR on the new tip.
+
+| What the read shows | What the daemon does |
+| --- | --- |
+| The expected merge | Adopts it, even while paused or revoked, once a scan covers the repository without gaps |
+| Merged by someone else | Closes the attempt and claims no merge |
+| Refused by GitHub, still unmerged | Retries after backoff, repeating every check |
+| Still open with no reply | Holds. It never sends a second request |
+| Closed unmerged, or a merge that doesn't match | Holds until a signed receipt settles it |
+
+When a person merges a head the daemon updated, the work unit gets credit
+only for a merge commit with no daemon merge attempt on record. A squash or
+rebase merge of that head earns none. Either way the slot is freed. Until a
+scan decides, a running role keeps the task open. Pausing or revoking the
+role ends that wait without credit, and so does a scan gap or an update with
+an unknown outcome. Pause the role before you disable its project, because
+nothing scans a disabled project. Heads the daemon never updated keep the
+ordinary completion rules.
+
+#### Check Readiness
+
+Run these with `role=land-approved-prs` and the arguments from
+[Delegating an Automation](#delegating-an-automation). They send no merge.
+
+1. **`inspect`** shows `Enabled` false, `Holder` `none`, and `Uncertain` 0
+   on a daemon that has never held the role.
+2. **`preflight`** lists `merge_pr` in `Checks`. An empty `Denied` list means
+   the App identity, permissions, target restriction, strict rules without
+   bypass, and accepted race are all signed, and the merge client is
+   installed. Each entry names what is missing. `transport unavailable` means
+   the daemon has no working App client. `Unproven` always says that an
+   actual write requires a live operation. Also check `inspect rules`.
+3. **`Admission`** is `verified` and `Next` is set only when the signed
+   holder, build, policy, and handover match. Stop here unless the owner has
+   approved the transfer.
+
+#### Exercise a Rollback
+
+Refresh the `Holder`, `Generation`, and `Revision` arguments from `inspect`
+after each step.
+
+1. **`pause`** returns `Paused` true. No new merge can start. A merge already
+   sent is still confirmed by reading.
+2. **`drain`** fails with `paused with unresolved attempts` while a merge
+   outcome is unknown, and `Holds` names the PR and attempt. Look at the PR
+   on GitHub. If it merged, the next scan settles the attempt. If it is still
+   open or closed unmerged, the administrator proves the request can no
+   longer land and signs a receipt under `receipts/<attempt-digest-hex>`. Run
+   `drain` again and expect `Uncertain` 0. Check `Unfinished` as well.
+3. **`revoke`** returns `Enabled` false and `Revoked` true. It works without
+   the authority service. `resume` then fails.
+4. **Recovery** is `resume` for a paused holder, or a verified `transfer` to
+   a newer generation for a revoked one. Transfer returns `Paused` true, so
+   finish with `resume`. Both refuse while any outcome is unknown.
+
+The tests cover this with offline fixtures and the built command:
+
+```sh
+bash scripts/check.sh daemon test -- ./internal/daemoncompose/... ./cmd/freesided/... -run 'TestLandingMerge|TestAutomationCommands'
+DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- ./internal/daemoncompose/... -run TestLandingMergeQueue
+```
+
+The second command needs the host that
+[runs the evaluator](#verify-landing-readiness-offline). Passing fixtures
+prove nothing about a live repository, its rules, or its App.
 
 ### Reproduce the Cleanup Projection
 
@@ -1375,6 +1484,9 @@ database. Each occurrence directory keeps content-addressed proposal
 and refusal receipts across retries.
 
 ### Dispatch Automation Effects
+
+The common dispatcher refuses `UpdatePRRef`, `MergePR`, and the hand-back
+actions. Only the landing scan can send those.
 
 Register each exact effect separately. Its logical key binds the occurrence,
 action, and specific target, including host and checkout for local work.
@@ -1505,7 +1617,9 @@ credentials outside the daemon.
 
 ### Completion After Delegated Landing
 
-Migration 0183 adds evidence only. No live producer is enabled.
+The [landing merge](#verify-a-landing-merge) writes this evidence for a head
+the daemon updated. The landing role is off by default, so nothing is
+recorded until an owner delegates it.
 `EffectiveWorkUnitPRBinding` still returns the published or proven clean
 rebase head. Use `WorkUnitBindingForPull` for one observed merge. A true
 second result means an exact attempt still lacks its receipt. The returned

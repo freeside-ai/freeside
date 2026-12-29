@@ -14,6 +14,9 @@ func (a *AutomationController) supports(action domain.AutomationAction) bool {
 	if action == domain.UpdatePRRef {
 		return a.mint != nil
 	}
+	if action == domain.MergePR {
+		return a.mint != nil && a.reader != nil && a.reader() != nil && a.merger != nil && a.merger(domain.AutomationHolder{}) != nil
+	}
 	if handBackAction(action) {
 		return a.reader != nil && a.reader() != nil
 	}

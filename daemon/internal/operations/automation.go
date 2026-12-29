@@ -2,6 +2,7 @@ package operations
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -30,6 +31,29 @@ func (c *AutomationCheck) ObserveInstallation(p *publish.AutomationProbe) {
 		c.Denied = append(c.Denied, "installation lacks "+right)
 	}
 	slices.Sort(c.Denied)
+}
+
+const (
+	mergeTarget = "server restriction to exact base"
+	mergeStrict = "strict up-to-date checks without bypass"
+	mergeRace   = "owner acceptance of residual race"
+)
+
+func (c AutomationCheck) Hold() string {
+	steps := make([]string, 0, len(c.Denied))
+	for _, missing := range c.Denied {
+		switch missing {
+		case mergeTarget:
+			steps = append(steps, "The signed decision lacks a server restriction to the exact base. Limit the App's merges to that branch and have it signed")
+		case mergeStrict:
+			steps = append(steps, "The signed decision lacks strict up-to-date checks without bypass. Require them for the App and have them signed")
+		case mergeRace:
+			steps = append(steps, "The signed decision lacks acceptance of the race between the last read and the merge. The owner must review and accept it")
+		default:
+			steps = append(steps, "The signed decision does not admit the App: "+missing+". Correct it and repeat preflight")
+		}
+	}
+	return strings.Join(steps, ". ")
 }
 
 func AutomationPreflight(h domain.AutomationHolder, base string, p publish.AutomationProbe) []AutomationCheck {
@@ -75,13 +99,13 @@ func AutomationPreflight(h domain.AutomationHolder, base string, p publish.Autom
 		switch a {
 		case domain.MergePR:
 			if base == "" || p.Target != base || !p.TargetOnly {
-				c.Denied = append(c.Denied, "server restriction to exact base")
+				c.Denied = append(c.Denied, mergeTarget)
 			}
 			if !p.Strict || !p.NoBypass {
-				c.Denied = append(c.Denied, "strict up-to-date checks without bypass")
+				c.Denied = append(c.Denied, mergeStrict)
 			}
 			if !p.RaceAccepted {
-				c.Denied = append(c.Denied, "owner acceptance of residual race")
+				c.Denied = append(c.Denied, mergeRace)
 			}
 		case domain.UpdatePRRef:
 			if !p.Lease {

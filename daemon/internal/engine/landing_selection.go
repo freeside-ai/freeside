@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"time"
@@ -156,6 +157,27 @@ func (w LandingWitness) checks(f publish.LandingFacts) bool {
 		}
 	}
 	return true
+}
+
+const githubActionsApp = 15368
+
+func (w LandingWitness) MergeHold(rules publish.LandingRules, f publish.LandingFacts) string {
+	switch {
+	case rules.Queue:
+		return "The base branch uses a merge queue. Remove the queue or land this pull request yourself"
+	case len(rules.Checks) == 0:
+		return "The base branch requires no status check. Require at least one check in its live rules"
+	case !rules.Strict:
+		return "The base branch accepts an out-of-date head. Require branches to be up to date before merging"
+	case !w.checks(f):
+		return "A required check has not passed on this head. Verify each one from its trusted workflow"
+	}
+	for _, check := range rules.Checks {
+		if check.App != 0 && check.App != githubActionsApp || !slices.ContainsFunc(w.Required, func(c LandingCheck) bool { return c.Name == check.Name }) {
+			return fmt.Sprintf("Required check %q has no trusted producer. Add its workflow to the signed evidence or correct the branch rule", check.Name)
+		}
+	}
+	return ""
 }
 
 func (i LandingInventory) LandingHold(p publish.AutomationPull, e domain.AutomationEvent, f publish.LandingFacts, resume bool, advice landreadiness.Advice) string {

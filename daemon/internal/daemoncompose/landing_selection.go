@@ -366,6 +366,11 @@ func (r *ActiveResourceReconciler) commitLanding(ctx context.Context, tx *store.
 	}
 	if len(backlog.unfinished) > 0 && !canRetryLanding(ctx, &tx.ReadTx, p, backlog) {
 		p.failure = "Reconcile unfinished landing attempts and confirm their receipts before selecting or resuming"
+		if work, err := tx.UnfinishedAutomation(ctx, p.snap.selection.Occurrence); err != nil {
+			return err
+		} else if slices.ContainsFunc(work, func(w store.AutomationWork) bool { return w.Exhausted }) {
+			p.failure = fmt.Sprintf("PR #%d: The landing attempt limit is used up. Correct the last failure, then obtain fresh approval", p.snap.selection.PR)
+		}
 		return store.ErrStaleWrite
 	}
 	if proof != nil && proof.Request.Occurrence == "" {

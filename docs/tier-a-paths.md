@@ -27,6 +27,10 @@ lists only the names resolved against it. Entries are relative to
   `internal/engine/landing_refresh.go`, `internal/publish/landing_refresh.go`,
   and `internal/store/landing_refresh.go` bind a replay, its checks, and
   the leased update to the selected approval and witnessed push history.
+- **Landing merge.** `internal/daemoncompose/landing_merge.go` and
+  `internal/publish/landing_merge.go` recheck the authority and live base
+  rules before the one merge request, and decide from a separate read what
+  GitHub merged.
 - **Landing selection.** `internal/daemoncompose/landing_selection.go`,
   `internal/engine/landing_selection.go`, `internal/publish/landing.go`,
   `internal/publish/forge_automation.go`,
