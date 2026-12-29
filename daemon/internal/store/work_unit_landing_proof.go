@@ -96,6 +96,7 @@ func (tx *ReadTx) bindingForPull(ctx context.Context, b domain.WorkUnitPRBinding
 }
 
 type landingEpisode struct {
+	base       domain.BaseRevision
 	occurrence domain.AutomationOccurrence
 	controls   []domain.AutomationControl
 	snapshot   domain.AutomationSnapshot
@@ -188,6 +189,7 @@ func LandingExclusions(profile domain.AutomationTrustProfile, project []string) 
 
 func (tx *ReadTx) landingEpisode(ctx context.Context, b domain.WorkUnitPRBinding, p domain.WorkUnitLandingProof, through int64) (landingEpisode, error) {
 	var e landingEpisode
+	e.base = domain.BaseRevision{Repo: b.Repo, RepositoryID: b.RepositoryID, BaseRef: b.BaseRef}
 	o, err := tx.AutomationOccurrence(ctx, p.Occurrence)
 	if err != nil {
 		return e, err
@@ -431,9 +433,9 @@ func (tx *ReadTx) checkLandingAttempt(ctx context.Context, e *landingEpisode, ef
 }
 
 func (tx *ReadTx) checkLandingReviews(ctx context.Context, e *landingEpisode, t domain.LandingTransition, tipRecipe domain.Digest) error {
-	b := e.occurrence.Landing.Binding
-	base := domain.BaseRevision{Repo: b.Repo, RepositoryID: b.RepositoryID, BaseRef: b.BaseRef, BaseSHA: t.Tip}
-	recipes, err := tx.EffectiveApprovedRecipes(ctx, b.RepositoryID)
+	base := e.base
+	base.BaseSHA = t.Tip
+	recipes, err := tx.EffectiveApprovedRecipes(ctx, base.RepositoryID)
 	if err != nil {
 		return err
 	}

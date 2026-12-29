@@ -14,6 +14,10 @@ import (
 )
 
 type AutomationPull struct {
+	NodeID                    string
+	CreatedAt                 time.Time
+	Labels                    []string
+	Timeline                  []timelineChange
 	Number                    int
 	UpdatedAt                 time.Time
 	Open, Draft, Approved     bool
@@ -162,13 +166,21 @@ func (s automationScan) observe(ctx context.Context, w AutomationWatch, listed a
 		HeadRepositoryID: p.Head.Repo.ID, MergedAt: p.MergedAt, MergeCommit: p.MergeCommit,
 	}
 	if landing {
-		pull.History, err = s.history(ctx, p)
+		pull.NodeID, pull.CreatedAt = p.NodeID, p.Created
+		for _, label := range p.Labels {
+			if label.Name == "" || slices.ContainsFunc(pull.Labels, func(name string) bool { return strings.EqualFold(name, label.Name) }) {
+				return AutomationPull{}, errors.New("invalid pull labels")
+			}
+			pull.Labels = append(pull.Labels, label.Name)
+		}
+		pull.History, err = s.history(ctx, p, &pull.Timeline)
 	}
 	return pull, err
 }
 
 const automationTimeline = `query($owner:String!, $repo:String!, $number:Int!, $cursor:String) {
  repository(owner:$owner,name:$repo) {
+  databaseId
   pullRequest(number:$number) {
    id updatedAt headRefOid baseRefName headRefName state
    timelineItems(first:100,after:$cursor,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]) {
@@ -183,13 +195,19 @@ const automationTimeline = `query($owner:String!, $repo:String!, $number:Int!, $
   }
  }
 }
-fragment identity on Actor { ... on User { databaseId } ... on Bot { databaseId } }`
+fragment identity on Actor { __typename login ... on User { databaseId } ... on Bot { databaseId } }`
+
+type landingActor struct {
+	Type       string `json:"__typename"`
+	Login      string
+	DatabaseID int64
+}
 
 type timelineChange struct {
 	Type                      string `json:"__typename"`
 	ID                        string
 	CreatedAt                 time.Time
-	Actor                     struct{ DatabaseID int64 }
+	Actor                     landingActor
 	Label                     struct{ Name string }
 	Labelable, PullRequest    struct{ ID string }
 	BeforeCommit, AfterCommit struct{ OID string }
@@ -205,7 +223,7 @@ func (v timelineChange) change(p automationPR) (AutomationChange, error) {
 		if v.Labelable.ID != p.NodeID || v.Label.Name == "" {
 			return c, errors.New("mismatched label provenance")
 		}
-		if v.Label.Name != "approved" {
+		if !strings.EqualFold(v.Label.Name, "approved") {
 			return AutomationChange{}, nil
 		}
 		c.Kind = domain.ApprovalObserved
@@ -226,7 +244,7 @@ func (v timelineChange) change(p automationPR) (AutomationChange, error) {
 	return c, nil
 }
 
-func (s automationScan) history(ctx context.Context, p automationPR) ([]AutomationChange, error) {
+func (s automationScan) history(ctx context.Context, p automationPR, timeline *[]timelineChange) ([]AutomationChange, error) {
 	var cursor *string
 	var changes []AutomationChange
 	seen := map[string]timelineChange{}
@@ -237,6 +255,7 @@ func (s automationScan) history(ctx context.Context, p automationPR) ([]Automati
 			Errors []any
 			Data   struct {
 				Repository struct {
+					DatabaseID  int64
 					PullRequest struct {
 						ID, HeadRefOID, BaseRefName, HeadRefName, State string
 						UpdatedAt                                       time.Time
@@ -262,7 +281,7 @@ func (s automationScan) history(ctx context.Context, p automationPR) ([]Automati
 			state = "MERGED"
 		}
 		t := pr.TimelineItems
-		if len(response.Errors) > 0 || pr.ID != p.NodeID || pr.HeadRefOID != p.Head.SHA || pr.BaseRefName != p.Base.Ref || pr.HeadRefName != p.Head.Ref ||
+		if len(response.Errors) > 0 || response.Data.Repository.DatabaseID != s.repositoryID || pr.ID != p.NodeID || pr.HeadRefOID != p.Head.SHA || pr.BaseRefName != p.Base.Ref || pr.HeadRefName != p.Head.Ref ||
 			pr.State != state || !pr.UpdatedAt.Equal(p.Updated) || t.Nodes == nil || t.TotalCount == nil || t.PageInfo.HasNextPage == nil ||
 			(page > 0 && total != *t.TotalCount) {
 			return nil, errors.New("incomplete or mismatched pull history")
@@ -280,6 +299,7 @@ func (s automationScan) history(ctx context.Context, p automationPR) ([]Automati
 				return nil, err
 			}
 			seen[node.ID] = node
+			*timeline = append(*timeline, node)
 			if change.ID != "" {
 				changes = append(changes, change)
 			}

@@ -49,6 +49,8 @@ type ActiveResourceReconciler struct {
 	projects                 *activeResourceProjects
 	tipWatches               func() []repositoryTipWatch
 	automationProjects       func() []ServedProject
+	automation               *AutomationController
+	landingReader            func(domain.AutomationHolder) landingReader
 	guidanceFetch            store.GuidanceFetch
 	discoverAutomation       func(context.Context, publish.AutomationWatch) ([]publish.AutomationPull, error)
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)

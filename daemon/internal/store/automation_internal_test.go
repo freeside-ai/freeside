@@ -793,6 +793,10 @@ func TestAutomationUnprovedApprovalSupersedesPriorGrant(t *testing.T) {
 		if _, err := tx.BeginAutomation(ctx, unknown); err == nil {
 			t.Fatal("unproved approval started work")
 		}
+		unknown.Event.Approval.Head = f.occurrence.Event.Approval.Head
+		if _, err := tx.BeginAutomation(ctx, unknown); !errors.Is(err, ErrImmutableConflict) {
+			t.Fatal("caller supplied a head for the raw event", err)
+		}
 		if _, err := tx.StartAutomationAttempt(ctx, f.key, 0, f.live); !errors.Is(err, domain.ErrAutomationDenied) {
 			t.Fatal("earlier approval survived")
 		}

@@ -98,13 +98,21 @@ func (s *FollowUpFilingTokenSource) Token(ctx context.Context, repo string) (Ins
 }
 
 type IssueReadTokenSource struct {
-	minter *Minter
-	now    func() time.Time
-	cache  *tokenCache
+	minter      *Minter
+	now         func() time.Time
+	cache       *tokenCache
+	permissions Permissions
+	scopes      map[string]string
+	landing     *domain.AutomationHolder
 }
 
 func NewIssueReadTokenSource(m *Minter, now func() time.Time) *IssueReadTokenSource {
-	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now)}
+	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now), permissions: IssueReadPermissions, scopes: issueReadPermissionScopes}
+}
+
+func NewLandingReadTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder) TokenSource {
+	p := Permissions{Metadata: "read", PullRequests: "read", Contents: "read", Actions: "read"}
+	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now), permissions: p, scopes: p.automationScopes(), landing: &holder}
 }
 
 func (*IssueReadTokenSource) Format(f fmt.State, _ rune) {
@@ -119,14 +127,26 @@ func (s *IssueReadTokenSource) Token(ctx context.Context, repo string) (Installa
 	if err != nil {
 		return InstallationToken{}, err
 	}
+	if h := s.landing; h != nil && (h.Validate() != nil || h.Scope.Role != domain.LandApprovedPRs || repositoryID != h.Scope.RepositoryID || binding.AccountID != h.OwnerID || binding.RegistrationID != h.AppID || binding.InstallationID != h.AppInstallationID) {
+		return InstallationToken{}, domain.ErrAutomationDenied
+	}
 	key := tokenCacheKey{
 		registrationID: binding.RegistrationID,
 		installationID: binding.InstallationID,
 		repositoryID:   repositoryID,
 	}
 	return s.cache.get(ctx, key, func() (InstallationToken, error) {
-		return s.minter.mintResolved(ctx, binding, parsed, repositoryID,
-			IssueReadPermissions, issueReadPermissionScopes)
+		if h := s.landing; h != nil {
+			app, err := s.minter.keystore.LoadApp(binding.RegistrationOwnerID)
+			if err != nil || app.AppID != h.AppID {
+				return InstallationToken{}, domain.ErrAutomationDenied
+			}
+			bot, err := lookupAppBotIdentity(ctx, app, s.minter.client, s.minter.baseURL, "")
+			if err != nil || bot.BotUserID != h.BotID {
+				return InstallationToken{}, domain.ErrAutomationDenied
+			}
+		}
+		return s.minter.mintResolved(ctx, binding, parsed, repositoryID, s.permissions, s.scopes)
 	})
 }
 

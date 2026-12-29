@@ -1170,6 +1170,60 @@ prior snapshot in `Replaces` and retain the signed decision identified
 by `Decision`. A guidance rollback never changes code. Preserve previous
 snapshots and revocations. Revalidate separately before resuming a role.
 
+### Inspect a Landing Selection
+
+Both duties remain off by default. Use `freesided automation inspect`
+with the landing scope above. Its `Landing` record shows the last choice
+for the numeric repository across project aliases. Compare `Event` and
+`ApprovedHead` with `Head` and the observed default `Tip`. An empty
+`Advice` means the scan did not confirm a choice. An occurrence may
+still occupy the slot while evidence or a prior attempt is unresolved.
+Read `Holds` for recovery. The first 100 reasons include the blocking
+decision before other exclusions. `OmittedHolds` counts the rest.
+Inspection grants no authority to act.
+
+The proposed inputs below describe the offline protocol. No witness
+service ships here. Without the independent evidence, leave landing off.
+
+- **At grant time**, the two independently pinned authorities must witness
+  the label event and exact ref state together. Preserve the original
+  observation with its empty head. Sign the Go JSON of
+  `daemoncompose.witnessedApproval` with both keys and retain
+  `approvalSignatures` under `automation/evidence/<digest-hex>` for that
+  record. Bind the holder and generation, event time, actor and permission,
+  refs, head, monotonic ref version, source evidence digest, and complete
+  original proposed tree changes. Never sign a reconstruction from a poll.
+- **For restoration**, use `shared` for indistinguishable accounts and
+  `restoration` for a known fixer. Include the run and verification
+  evidence digests, PR, head, verified ref version, event, verification
+  time, and owner acceptance of attribution risk. Reserve `individual`
+  for a distinguishable ordinary grant, including a new human decision
+  after hand-back. Keep private directions and owner
+  credentials outside Freeside.
+- **On each scan**, the signed `landing-observe` decision carries
+  `engine.LandingInventory`. Its challenge payload identifies the open
+  pulls in discovery order. Independently confirm the complete set, release
+  decision, default tip and AGENTS.md digest, and each grant by event ID.
+  Supply every intervening ref update in order, including ordinary pushes.
+  Increment the ref version for each. Confirm native stack absence, merged
+  prerequisites, a single explicit sorted project scope, reviewer account
+  ID where required, and all required Actions workflow, run, and job IDs.
+  A configured review bot must post the Landing Record's completion
+  marker as a separate `<!-- marker -->` line and one line beginning
+  with `**Completed**` with the full head in backticks.
+  A partial review or abbreviated head does not qualify.
+  Unsupported producers or incomplete pages hold selection. The project
+  declaration and effective binding also apply to a bound work unit.
+- **For ordering**, supply an empty `OwnerOrder` array for approval time,
+  or authenticated PR and grant event pairs in owner order. Resolve ties
+  explicitly. A second signed `landing-select` decision must confirm the
+  same inventory by digest after fresh reads. A missing or stale witness,
+  unrelated push, or hand-back requires a new provable grant. A verified
+  continuation also needs matching stored updates, attempts, and receipts.
+  After a restart, reconcile the full repository before resuming.
+  Once a selection is released, obtain a new approval to select that PR
+  again, even if it reopens with the same head.
+
 ### Dispatch Automation Effects
 
 Register each exact effect separately. Its logical key binds the occurrence,

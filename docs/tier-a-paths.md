@@ -17,6 +17,12 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/command_receipt.go`, and
   `../app/Sources/FreesideAPI/CommandResultTrust.swift` bind operator
   requests and receipts and limit the evidence exposed to clients.
+- **Landing selection.** `internal/daemoncompose/landing_selection.go`,
+  `internal/engine/landing_selection.go`, `internal/publish/landing.go`,
+  `internal/publish/forge_automation.go`,
+  `internal/publish/reconcile_automation.go`, and
+  `internal/store/landing_selection.go` bind one repository choice to the
+  witnessed approval, current forge reads, and effective work unit.
 - **Landing readiness.** `internal/landreadiness/`,
   `internal/store/automation_readiness.go`, `../scripts/package-land-readiness.sh`,
   and `../scripts/test-land-readiness.sh` pin, confine, and validate the

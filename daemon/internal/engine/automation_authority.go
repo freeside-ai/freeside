@@ -168,27 +168,26 @@ type AutomationChanges struct {
 }
 
 func (c AutomationChanges) Permitted(exclusions, scope []string) bool {
-	if !c.Complete || len(exclusions) == 0 {
+	return c.Complete && LandingChangesPermitted(c.Proposed, exclusions, scope) && LandingChangesPermitted(c.Integrated, exclusions, scope)
+}
+
+func LandingChangesPermitted(changes []domain.LandingTreeChange, exclusions, scope []string) bool {
+	if len(changes) == 0 || len(exclusions) == 0 {
 		return false
 	}
-	for _, changes := range [][]domain.LandingTreeChange{c.Proposed, c.Integrated} {
-		if len(changes) == 0 {
+	last := ""
+	for _, v := range changes {
+		if !fs.ValidPath(v.Path) || v.Path == "." || strings.ContainsAny(v.Path, "\\\x00") || v.Path <= last || v.Before == v.After ||
+			!importer.MatchesAllowlist(scope, v.Path) || pathfold.MatchAny(exclusions, v.Path, false) ||
+			pathfold.MatchAny(exclusions, v.Path, true) || pathfold.MatchAny(exclusions, pathfold.NormalizeAliases(v.Path), true) {
 			return false
 		}
-		last := ""
-		for _, v := range changes {
-			if !fs.ValidPath(v.Path) || v.Path == "." || strings.ContainsAny(v.Path, "\\\x00") || v.Path <= last || v.Before == v.After ||
-				!importer.MatchesAllowlist(scope, v.Path) || pathfold.MatchAny(exclusions, v.Path, false) ||
-				pathfold.MatchAny(exclusions, v.Path, true) || pathfold.MatchAny(exclusions, pathfold.NormalizeAliases(v.Path), true) {
+		for _, entry := range []domain.LandingTreeEntry{v.Before, v.After} {
+			if entry != (domain.LandingTreeEntry{}) && ((entry.Mode != "100644" && entry.Mode != "100755") || !pathfold.ValidSHA1Hex(entry.Object)) {
 				return false
 			}
-			for _, entry := range []domain.LandingTreeEntry{v.Before, v.After} {
-				if entry != (domain.LandingTreeEntry{}) && ((entry.Mode != "100644" && entry.Mode != "100755") || !pathfold.ValidSHA1Hex(entry.Object)) {
-					return false
-				}
-			}
-			last = v.Path
 		}
+		last = v.Path
 	}
 	return true
 }

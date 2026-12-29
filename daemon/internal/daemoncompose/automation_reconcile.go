@@ -20,10 +20,11 @@ type automationCandidate struct {
 }
 
 type automationSnapshot struct {
-	control  domain.AutomationControl
-	progress domain.AutomationProgress
-	events   []domain.AutomationEvent
-	adoption int64
+	control   domain.AutomationControl
+	progress  domain.AutomationProgress
+	events    []domain.AutomationEvent
+	adoption  int64
+	selection store.LandingSelection
 }
 
 func readAutomation(ctx context.Context, tx *store.ReadTx, project ServedProject, scope domain.AutomationScope) (automationSnapshot, error) {
@@ -75,6 +76,15 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		if err != nil || !snap.control.Enabled {
 			return err
 		}
+		if scope.Role == domain.LandApprovedPRs && r.automation != nil {
+			if _, err = tx.CurrentAutomationControl(ctx, scope); err != nil {
+				return err
+			}
+			snap.selection, err = tx.LandingSelection(ctx, scope.RepositoryID)
+			if err != nil {
+				return err
+			}
+		}
 		snap.events, err = tx.AutomationEvents(ctx, scope)
 		return err
 	})
@@ -119,10 +129,20 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		} else if next.Through > max(through, next.Cutoff) {
 			next.Gaps = []domain.AutomationGap{{First: max(through, next.Cutoff) + 1, Last: next.Through}}
 		}
-		return tx.AdvanceAutomationProgress(ctx, next)
+		if err := tx.AdvanceAutomationProgress(ctx, next); err != nil {
+			return err
+		}
+		snap.progress = next
+		return nil
 	})
 	if err != nil || gap != nil {
 		return nil, errors.Join(err, gap)
+	}
+	if scope.Role == domain.LandApprovedPRs && r.automation != nil {
+		if len(snap.progress.Gaps) > 0 {
+			return nil, store.ErrStaleWrite
+		}
+		return candidates, r.selectLanding(ctx, watch, snap, pulls, candidates)
 	}
 	return candidates, nil
 }

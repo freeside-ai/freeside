@@ -457,6 +457,7 @@ func startDaemon(parent context.Context, stop func(), cfg StartOptions, driverle
 	verificationProgress := engine.NewVerificationProgress()
 	usageRefreshAge, usage, claudeUsageCaptures := newUsageCollection(st, cfg, late)
 	cfg.automation = installedAutomation(st, cfg)
+	claudeStartup.automation = cfg.automation
 	cfg.automation.runningBuild = build
 	cfg.automation.bindForge(late)
 	if err := cfg.automation.recoverAtStart(ctx); err != nil {
