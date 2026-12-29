@@ -1141,7 +1141,9 @@ func (d *Daemon) startClaudeLoops(
 		d.ComponentExited(parent, ctx, daemonshell.ComponentScheduler, err)
 	})
 	d.Go(func() {
-		err := activeReconciler.Run(ctx,
+		reconciler := *activeReconciler
+		reconciler.automation = cfg.automation
+		err := reconciler.Run(ctx,
 			DefaultActiveResourceInterval, OperatorActiveResourceInterval, cfg.Logger)
 		d.ComponentExited(parent, ctx, daemonshell.ComponentActiveResource, err)
 	})

@@ -306,6 +306,15 @@ func (r ActiveResourceReconciler) Run(
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var passes sync.WaitGroup
+	var maintenanceReady <-chan struct{}
+	if r.automation != nil && r.automation.maintenance != nil {
+		m := r.automation.maintenance
+		if m.named != nil {
+			maintenanceReady = m.named.maintenanceReady
+		}
+		defer m.tasks.Wait()
+		defer m.scans.Wait()
+	}
 	defer passes.Wait()
 	defer cancel()
 	type passOutcome struct {
@@ -316,6 +325,9 @@ func (r ActiveResourceReconciler) Run(
 	outcomes := make(chan passOutcome)
 	started, wokeAt := 0, 0
 	start := func() {
+		if r.automation != nil {
+			r.automation.wakeMaintenance(ctx, logger)
+		}
 		started++
 		seq := started
 		passes.Go(func() {
@@ -377,6 +389,9 @@ func (r ActiveResourceReconciler) Run(
 		case <-ctx.Done():
 			logger.Info("active resource reconciler stopped")
 			return nil
+		case <-maintenanceReady:
+			r.automation.wakeMaintenance(ctx, logger)
+			continue
 		case outcome := <-outcomes:
 			wasActive := operatorActive
 			if err := report(outcome.result, outcome.err); err != nil {

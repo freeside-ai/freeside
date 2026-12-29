@@ -24,6 +24,7 @@ import (
 )
 
 type AutomationController struct {
+	maintenance  *hostMaintenance
 	active       sync.Map
 	runningBuild domain.Digest
 	st           *store.Store
@@ -116,11 +117,20 @@ func (a *AutomationController) readFile(path string, out any) error {
 	}
 	root, err := os.OpenRoot(a.root)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return domain.ErrAutomationDenied
+		}
 		return domain.ErrAutomationUnsupported
 	}
 	defer func() { _ = root.Close() }()
 	f, err := root.Open(path)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return domain.ErrAutomationDenied
+		}
+		if _, statErr := root.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+			return domain.ErrAutomationDenied
+		}
 		return domain.ErrAutomationUnsupported
 	}
 	defer func() { _ = f.Close() }()
@@ -394,6 +404,7 @@ func (a *AutomationController) checkPin(ctx context.Context, tx *store.ReadTx, l
 	if err := tx.CheckAutomationSnapshotRevocations(ctx, p); err != nil {
 		return err
 	}
+	targets := map[hostTarget]domain.AutomationGrantID{}
 	for i, gid := range p.Grants {
 		var g domain.AutomationGrant
 		switch live.Challenge.Operation {
@@ -418,6 +429,13 @@ func (a *AutomationController) checkPin(ctx context.Context, tx *store.ReadTx, l
 		now := a.now()
 		if revoked || !p.Includes(g) || g.Bounds != live.consent.Enrollment.Bounds || now.Before(g.ValidFrom) || !now.Before(g.ValidUntil) {
 			return domain.ErrAutomationDenied
+		}
+		if g.Host != nil {
+			target := cleanupTarget("", g.Host, g.Action)
+			if existing, ok := targets[target]; ok && existing != gid {
+				return domain.ErrAutomationDenied
+			}
+			targets[target] = gid
 		}
 	}
 	return nil

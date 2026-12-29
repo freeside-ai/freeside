@@ -21,6 +21,7 @@ type AutomationCommand struct {
 
 type AutomationStatus struct {
 	Landing                  *store.LandingSelection `json:",omitempty"`
+	HostCleanup              []hostCleanupStatus
 	Holder, Next, Snapshot   domain.Digest
 	Designation              domain.AutomationHolder
 	Revision, Generation     int64
@@ -33,7 +34,7 @@ type AutomationStatus struct {
 	Checks                   []operations.AutomationCheck
 }
 
-func automationState(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (domain.AutomationControl, AutomationStatus, error) {
+func (a *AutomationController) automationState(ctx context.Context, tx *store.ReadTx, s domain.AutomationScope) (domain.AutomationControl, AutomationStatus, error) {
 	var v AutomationStatus
 	p, err := tx.GetProject(ctx, s.Project)
 	if err != nil || p.RepositoryID != s.RepositoryID {
@@ -72,7 +73,10 @@ func automationState(ctx context.Context, tx *store.ReadTx, s domain.AutomationS
 			return c, v, err
 		}
 	}
-	backlog, err := automationBacklog(ctx, tx, s)
+	backlog, err := a.automationBacklog(ctx, tx, s)
+	for _, task := range backlog.hosts {
+		v.HostCleanup = append(v.HostCleanup, task.status)
+	}
 	v.Uncertain, v.Unfinished = len(backlog.unknown), len(backlog.unfinished)
 	return c, v, err
 }
@@ -84,7 +88,7 @@ func (a *AutomationController) Run(ctx context.Context, q AutomationCommand) (Au
 	}
 	read := func(tx *store.ReadTx) error {
 		var err error
-		_, v, err = automationState(ctx, tx, q.Scope)
+		_, v, err = a.automationState(ctx, tx, q.Scope)
 		if err != nil || q.Operation != "inspect" || q.Scope.Role != domain.LandApprovedPRs || v.Revision == 0 {
 			return err
 		}
@@ -167,7 +171,7 @@ func (a *AutomationController) Run(ctx context.Context, q AutomationCommand) (Au
 					return v, err
 				}
 				err = a.st.Read(ctx, func(tx *store.ReadTx) error {
-					old, current, err := automationState(ctx, tx, q.Scope)
+					old, current, err := a.automationState(ctx, tx, q.Scope)
 					if err != nil {
 						return err
 					}
@@ -195,7 +199,7 @@ func (a *AutomationController) Run(ctx context.Context, q AutomationCommand) (Au
 					v.Checks[i].ObserveInstallation(installation)
 				}
 				action := domain.AutomationAction(check.Operation)
-				if slices.Contains(domain.AllAutomationActions, action) && (a.transport == nil || !a.transport.Supports(action)) {
+				if slices.Contains(domain.AllAutomationActions, action) && !a.supports(action) {
 					v.Checks[i].Denied = append(v.Checks[i].Denied, "transport unavailable")
 				}
 			}
@@ -210,7 +214,7 @@ func (a *AutomationController) Run(ctx context.Context, q AutomationCommand) (Au
 	}
 	a.mu.Lock()
 	err = a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		c, current, err := automationState(ctx, &tx.ReadTx, q.Scope)
+		c, current, err := a.automationState(ctx, &tx.ReadTx, q.Scope)
 		if err != nil {
 			return err
 		}
@@ -281,7 +285,7 @@ func (a *AutomationController) checkInstall(ctx context.Context, tx *store.ReadT
 		if update || old.Revision == 0 || old.Enabled && !old.Paused || h.Generation <= old.Designation.Generation {
 			return domain.ErrAutomationDenied
 		}
-		work, err := automationBacklog(ctx, tx, old.Designation.Scope)
+		work, err := a.automationBacklog(ctx, tx, old.Designation.Scope)
 		if err != nil {
 			return err
 		}
@@ -312,7 +316,7 @@ func (a *AutomationController) checkInstall(ctx context.Context, tx *store.ReadT
 			if other.Designation.Generation > live.handover.Previous.Generation || other.Enabled && (!other.Paused || !live.handover.Retains(other.Designation)) {
 				return domain.ErrAutomationDenied
 			}
-			pending, err := unknownAutomation(ctx, tx, other.Designation.Scope)
+			pending, err := a.unknownAutomation(ctx, tx, other.Designation.Scope)
 			if err != nil {
 				return err
 			}
@@ -408,7 +412,7 @@ func (a *AutomationController) resume(ctx context.Context, tx *store.ReadTx, c d
 	if _, _, err := a.verify(ctx, tx, live); err != nil {
 		return err
 	}
-	pending, err := unknownAutomation(ctx, tx, c.Designation.Scope)
+	pending, err := a.unknownAutomation(ctx, tx, c.Designation.Scope)
 	if err != nil {
 		return err
 	}
@@ -535,7 +539,7 @@ func (a *AutomationController) Record(ctx context.Context, tx *store.InternalTx,
 		}
 	}
 	if r.Action == domain.ReconcileAutomation {
-		pending, err := unknownAutomation(ctx, &tx.ReadTx, r.Scope())
+		pending, err := a.unknownAutomation(ctx, &tx.ReadTx, r.Scope())
 		if err != nil {
 			return err
 		}
@@ -547,7 +551,7 @@ func (a *AutomationController) Record(ctx context.Context, tx *store.InternalTx,
 				return domain.ErrAutomationDenied
 			}
 		}
-		return a.reconcile(ctx, tx, r.Scope(), attempts)
+		return a.reconcile(ctx, tx, r.Scope(), attempts, nil)
 	}
 	return nil
 }

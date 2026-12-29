@@ -236,10 +236,35 @@ func TestAutomationFirstTransferAdoptsOnlyReleasedWork(t *testing.T) {
 func TestAutomationAdoptsPendingManualMerge(t *testing.T) {
 	t.Parallel()
 	f := newRoleDelegation(t, domain.MergeCleanup)
+	event := f.adoptManual(servedTipA, servedTipB).Event
+	ctx := t.Context()
+	scope := event.Scope
+	live := automationAdmission{handover: f.handover, shared: f.handover}
+	live.shared.Releases = nil
+	if live.coversEvent(event) {
+		t.Fatal("missing renewed cleanup transfer")
+	}
+	release := f.handover.Releases[0]
+	release.Head, release.LiveHead = servedTipB, servedTipB
+	live.shared.Releases = []engine.AutomationRelease{release}
+	if live.coversEvent(event) {
+		t.Fatal("renewal for another head")
+	}
+	scope.Role = domain.LandApprovedPRs
+	v, err := f.a.Run(ctx, AutomationCommand{Scope: scope, Operation: "inspect"})
+	requireDelegation(t, err)
+	if v.Enabled || v.Revision != 0 {
+		t.Fatal("manual merge started a landing queue")
+	}
+}
+
+func (f *delegationFixture) adoptManual(head, merge string) domain.AutomationOccurrence {
+	t := f.t
+	t.Helper()
 	ctx := t.Context()
 	scope := f.decision.Designation.Scope
 	at := f.handover.Cutoff.Add(-time.Minute)
-	pull := publish.AutomationPull{Number: 19, MergedAt: &at, HeadRepositoryID: scope.RepositoryID, HeadRef: "refs/heads/change", BaseRef: "refs/heads/main", HeadSHA: servedTipA, MergeCommit: servedTipB}
+	pull := publish.AutomationPull{Number: 19, MergedAt: &at, HeadRepositoryID: scope.RepositoryID, HeadRef: "refs/heads/change", BaseRef: "refs/heads/main", HeadSHA: head, MergeCommit: merge}
 	f.handover.ReplayFrom = at.Unix() - 1
 	f.handover.Installations[0].Pending = []int{pull.Number}
 	f.handover.Releases = []engine.AutomationRelease{{Role: scope.Role, PR: pull.Number, Generation: 1, Head: pull.HeadSHA, LiveHead: pull.HeadSHA, Merged: true, MergeCommit: pull.MergeCommit, To: "freeside"}}
@@ -266,25 +291,13 @@ func TestAutomationAdoptsPendingManualMerge(t *testing.T) {
 		return tx.ObserveAutomation(ctx, event, &progress)
 	}))
 	o := domain.AutomationOccurrence{Event: event, Cleanup: &domain.CleanupArtifact{HeadRepositoryID: scope.RepositoryID, HeadRef: pull.HeadRef, ClosingIssues: []int{}, Proof: delegationID(t, event)}}
-	_, err = f.a.Begin(ctx, o)
+	id, err := f.a.Begin(ctx, o)
 	requireDelegation(t, err)
-	live := automationAdmission{handover: f.handover, shared: f.handover}
-	live.shared.Releases = nil
-	if live.coversEvent(event) {
-		t.Fatal("missing renewed cleanup transfer")
-	}
-	release := f.handover.Releases[0]
-	release.Head, release.LiveHead = servedTipB, servedTipB
-	live.shared.Releases = []engine.AutomationRelease{release}
-	if live.coversEvent(event) {
-		t.Fatal("renewal for another head")
-	}
-	scope.Role = domain.LandApprovedPRs
-	v, err := f.a.Run(ctx, AutomationCommand{Scope: scope, Operation: "inspect"})
-	requireDelegation(t, err)
-	if v.Enabled || v.Revision != 0 {
-		t.Fatal("manual merge started a landing queue")
-	}
+	requireDelegation(t, f.a.st.Read(ctx, func(tx *store.ReadTx) error {
+		o, err = tx.AutomationOccurrence(ctx, id)
+		return err
+	}))
+	return o
 }
 
 func TestAutomationRetainedRoleRequiresCurrentTransfer(t *testing.T) {

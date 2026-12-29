@@ -26,6 +26,8 @@ type maintenanceFixture struct {
 	calls     atomic.Int32
 }
 
+func (f *maintenanceFixture) StartMaintenance(send func() error) error { return send() }
+
 func (f *maintenanceFixture) Current(context.Context, domain.Digest) (MaintenanceProof, error) {
 	return f.proof, nil
 }
@@ -65,7 +67,7 @@ func maintenanceTestAccount() (Account, error) {
 }
 
 func (f *maintenanceFixture) gate() *MaintenanceGate {
-	return &MaintenanceGate{Host: f.q.Scope.Host, Registry: f, Operations: f, lookupAccount: maintenanceTestAccount}
+	return &MaintenanceGate{Host: f.q.Scope.Host, Registry: f, Operations: f, LookupAccount: maintenanceTestAccount}
 }
 
 func maintenanceCase(t *testing.T, id domain.ExecutionHostID) *maintenanceFixture {
@@ -154,6 +156,7 @@ func TestMaintenanceGateUsesRegisteredGitCheckout(t *testing.T) {
 		f := maintenanceCase(t, id)
 		tree := mt.New(t, f.discovery.Registrations[0], id == domain.DaemonHostID)
 		idle := tree.Git(t, "repo", "rev-parse", "idle")
+		var server *Server
 		runFor := func(f *maintenanceFixture) func(context.Context, domain.MaintenanceRequest, MaintenanceAuthority) (domain.MaintenanceResult, error) {
 			g := f.gate()
 			g.Operations = tree.Executor()
@@ -161,6 +164,7 @@ func TestMaintenanceGateUsesRegisteredGitCheckout(t *testing.T) {
 				return g.Local
 			}
 			s := serveWithGate(t, "build", maintenanceAccount(f.q), g, &fakeServed{digest: digestOf("config")})
+			server = s.server
 			return newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{}).Maintenance
 		}
 		run := runFor(f)
@@ -190,6 +194,9 @@ func TestMaintenanceGateUsesRegisteredGitCheckout(t *testing.T) {
 		}
 		if _, err = run(t.Context(), f.q, f); err == nil || !f.used.Load() || tree.Git(t, "repo", "rev-parse", "main") != tree.Old {
 			t.Fatal("lost authority", id, err)
+		}
+		if server != nil {
+			server.Close()
 		}
 		tree.Check = nil
 		for n, status := range []domain.MaintenanceStatus{domain.MaintenanceCompleted, domain.MaintenanceAlreadyComplete} {
@@ -236,7 +243,7 @@ func TestMaintenanceChecksActualAccount(t *testing.T) {
 	f := maintenanceCase(t, domain.DaemonHostID)
 	g := f.gate()
 	for _, actual := range []Account{{Name: "run", UID: 502}, {Name: "other", UID: 501}, {Name: "root", UID: 0}} {
-		g.lookupAccount = func() (Account, error) { return actual, nil }
+		g.LookupAccount = func() (Account, error) { return actual, nil }
 		if _, err := g.Local(t.Context(), f.q, f); err == nil || f.used.Load() {
 			t.Fatalf("admitted wrong run account %+v", actual)
 		}

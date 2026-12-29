@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -22,6 +23,25 @@ type maintenanceResultBody struct {
 
 type MaintenanceAuthority interface {
 	Current(context.Context, domain.Digest) (MaintenanceProof, error)
+}
+
+type MaintenanceDispatch interface {
+	MaintenanceAuthority
+	StartMaintenance(func() error) error
+}
+
+func startMaintenance(ctx context.Context, q domain.MaintenanceRequest, authority MaintenanceAuthority, start func([]byte) error) error {
+	begin := func() error {
+		data, err := authorizeMaintenance(ctx, q, authority)
+		if err != nil {
+			return err
+		}
+		return start(data)
+	}
+	if dispatch, ok := authority.(MaintenanceDispatch); ok && q.Apply != nil {
+		return dispatch.StartMaintenance(begin)
+	}
+	return begin()
 }
 
 type MaintenanceProof struct {
@@ -79,14 +99,14 @@ type MaintenanceGate struct {
 	Host          domain.ExecutionHostID
 	Registry      MaintenanceRegistry
 	Operations    MaintenanceOperations
-	lookupAccount func() (Account, error)
+	LookupAccount func() (Account, error)
 }
 
 func (g *MaintenanceGate) enabled(account Account) bool {
 	if g == nil || g.Host == "" || g.Registry == nil || g.Operations == nil {
 		return false
 	}
-	lookup := g.lookupAccount
+	lookup := g.LookupAccount
 	if lookup == nil {
 		lookup = launcherAccount
 	}
@@ -102,11 +122,24 @@ func (g *MaintenanceGate) Local(ctx context.Context, q domain.MaintenanceRequest
 	if !g.enabled(maintenanceAccount(q)) || g.Host != domain.DaemonHostID || q.Scope.Host != g.Host {
 		return domain.MaintenanceResult{}, domain.ErrAutomationUnsupported
 	}
-	data, err := authorizeMaintenance(ctx, q, authority)
+	if q.Apply == nil {
+		return g.run(ctx, q, nil)
+	}
+	var result domain.MaintenanceResult
+	var runErr error
+	done := make(chan struct{})
+	err := startMaintenance(ctx, q, authority, func(data []byte) error {
+		go func() {
+			defer close(done)
+			result, runErr = g.run(ctx, q, data)
+		}()
+		return nil
+	})
 	if err != nil {
 		return domain.MaintenanceResult{}, err
 	}
-	return g.run(ctx, q, data)
+	<-done
+	return result, runErr
 }
 
 func (g *MaintenanceGate) run(ctx context.Context, q domain.MaintenanceRequest, data []byte) (domain.MaintenanceResult, error) {
@@ -213,10 +246,6 @@ func (c *Client) Maintenance(ctx context.Context, q domain.MaintenanceRequest, a
 	if h.maintenanceVersion != maintenanceVersion || h.maintenanceHost != q.Scope.Host || h.Account != maintenanceAccount(q) || h.challenge == "" || !shortText(h.challenge) {
 		return zero, domain.ErrAutomationUnsupported
 	}
-	data, err := authorizeMaintenance(ctx, q, authority)
-	if err != nil {
-		return zero, err
-	}
 	stop := context.AfterFunc(ctx, func() { _ = cc.conn.Close() })
 	defer stop()
 	body := maintenanceBody{Challenge: h.challenge, Request: q}
@@ -224,7 +253,18 @@ func (c *Client) Maintenance(ctx context.Context, q domain.MaintenanceRequest, a
 	if err != nil {
 		return zero, err
 	}
-	if err := cc.write(frame{Kind: kindMaintenance, Maintenance: &body}); err != nil {
+	var data []byte
+	err = startMaintenance(ctx, q, authority, func(verified []byte) error {
+		data = verified
+		if err := cc.conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+			return err
+		}
+		if err := cc.write(frame{Kind: kindMaintenance, Maintenance: &body}); err != nil {
+			return err
+		}
+		return cc.conn.SetWriteDeadline(time.Time{})
+	})
+	if err != nil {
 		return zero, err
 	}
 	w := chunkWriter{w: cc.conn}
