@@ -1,0 +1,6 @@
+(version 1)
+(deny default)
+(allow process-exec (require-all (process-path "/usr/bin/sandbox-exec") (literal "/usr/bin/awk")))
+(allow file-read* file-map-executable (literal "/usr/bin/awk") (literal "/usr/lib/dyld"))
+(allow file-read* (literal "/") (literal "/dev/fd/3"))
+(deny syscall-unix (syscall-number SYS_getdirentries64 SYS_getattrlistbulk SYS_getdirentries SYS_getdirentriesattr))

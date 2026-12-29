@@ -1129,6 +1129,47 @@ refusal also assumes the publisher's protected branch never moves back. If
 it returns to the restored merge, a new enrollment admits that and then
 stops refusing the replaced text.
 
+### Verify Landing Readiness Offline
+
+Both duties stay disabled. `Store.EvaluateReadiness` gives advice for
+one PR. The trusted caller supplies the current observation twice, before
+execution and at acceptance. Supply the independently admitted snapshot
+ID, installed build digest, and release decision digest from the release
+authority. Never derive admission from the candidate. The caller must
+still verify approval, head history, current checks, stack status, scope,
+and all other landing conditions independently. Historical CI runs are
+only evidence about past heads. Child output cannot request more reads.
+
+The program, manifest, and vectors under
+`internal/landreadiness/testdata/release/` are unchanged excerpts from
+[freeasinbird/free-skills](https://github.com/freeasinbird/free-skills/tree/bdaecadfd2819bf8788404a7113eb25f5738f694/skills/land-approved-prs/export)
+under [CC BY-SA 4.0](internal/landreadiness/testdata/release/LICENSE).
+From the repository root, run `bash scripts/package-land-readiness.sh`
+to verify the inventory. Pass a new output directory to reproduce it.
+Review every change to the inventory, interpreter, invocation, or isolation
+profile and obtain independent release admission. The snapshot's
+`Evaluator` is `landreadiness.Evaluator()`. Its `Facts` is the digest of
+the ordered v1 manifest fact rows including line feeds. Guidance refresh
+can change wording only within the pinned integration.
+
+Only the arm64 cgo build on macOS 26B131 with the pinned BWK 20200816
+and Seatbelt launcher can run the evaluator. Verify on that host outside
+an enclosing sandbox with
+`DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- -count=1 -v ./internal/landreadiness/...`.
+Require a passing TestPilot, including the denial probes. A skipped test
+proves no host support. Unknown identities, failed isolation, exceeded
+limits, bad framing, stale inputs, and unavailable or revoked admission
+give no usable advice. A missing source enrollment uses the admitted
+built-in release alone.
+
+Preserve `automation-readiness/` beside the database for preselection
+receipts. Occurrence advice stays with the occurrence. Each receipt binds
+the target and exact input digest to the release, program, and outcome.
+For recovery, independently admit a new build and snapshot, supply the
+prior snapshot in `Replaces` and retain the signed decision identified
+by `Decision`. A guidance rollback never changes code. Preserve previous
+snapshots and revocations. Revalidate separately before resuming a role.
+
 ### Dispatch Automation Effects
 
 Register each exact effect separately. Its logical key binds the occurrence,
