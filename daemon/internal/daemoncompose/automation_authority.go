@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
+const maxContentBytes = 1 << 20
+
 type AutomationController struct {
 	maintenance  *hostMaintenance
 	active       sync.Map
@@ -36,13 +39,15 @@ type AutomationController struct {
 	mode         domain.OperatingMode
 	mu           sync.Mutex
 	reader       func() *publish.AutomationReader
-	transport    automationTransport
+	transports   []automationTransport
+	cleanup      func() *cleanupForge
 	merger       func(domain.AutomationHolder) *publish.LandingMerger
 	mint         func(context.Context, string, domain.AutomationHolder, domain.AutomationAction) (publish.InstallationToken, error)
 }
 
 func installedAutomation(st *store.Store, cfg StartOptions) *AutomationController {
 	a := &AutomationController{st: st, now: nowOrWallClock(cfg.Now), session: rand.Text()}
+	a.transports = []automationTransport{cleanupTransport{a}}
 	if cfg.ReadinessEnvironment != "prod" || !filepath.IsAbs(cfg.StateDir) {
 		return a
 	}
@@ -61,6 +66,17 @@ func (a *AutomationController) bindForge(late *StartupBindings) {
 			return c.automationReader
 		}
 		return nil
+	}
+	a.cleanup = func() *cleanupForge {
+		c := late.claude.Load()
+		if c == nil || c.automationMinter == nil {
+			return nil
+		}
+		git, ok := c.publicationTransport.(*engine.GitPublicationTransport)
+		if !ok {
+			return nil
+		}
+		return &cleanupForge{reader: c.cleanupReader, writer: gitHubCleanupWriter, remove: git.DeleteBranch}
 	}
 	a.merger = func(h domain.AutomationHolder) *publish.LandingMerger {
 		c := late.claude.Load()
@@ -133,7 +149,7 @@ type automationAdmission struct {
 	handover, shared engine.AutomationHandover
 }
 
-func (a *AutomationController) readFile(path string, out any) error {
+func (a *AutomationController) openFile(path string, read func(io.Reader) error) error {
 	if !filepath.IsAbs(a.root) {
 		return domain.ErrAutomationUnsupported
 	}
@@ -160,7 +176,29 @@ func (a *AutomationController) readFile(path string, out any) error {
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
 		return domain.ErrAutomationDenied
 	}
-	return strictjson.DecodeReader(f, out, strictjson.RejectInvalidUTF8, 8<<20)
+	return read(f)
+}
+
+func (a *AutomationController) readFile(path string, out any) error {
+	return a.openFile(path, func(r io.Reader) error {
+		return strictjson.DecodeReader(r, out, strictjson.RejectInvalidUTF8, 8<<20)
+	})
+}
+
+func (a *AutomationController) readContent(dir string, id domain.Digest) ([]byte, error) {
+	if !contentaddr.Valid(string(id)) {
+		return nil, domain.ErrAutomationDenied
+	}
+	var raw []byte
+	err := a.openFile(filepath.Join(dir, contentaddr.Hex(string(id))), func(r io.Reader) error {
+		var err error
+		raw, err = io.ReadAll(io.LimitReader(r, maxContentBytes+1))
+		if err != nil || len(raw) > maxContentBytes || contentaddr.Sum(raw) != string(id) {
+			return domain.ErrAutomationDenied
+		}
+		return nil
+	})
+	return raw, err
 }
 
 func (a *AutomationController) consent(s domain.AutomationScope) (automationConsent, error) {

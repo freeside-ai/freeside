@@ -23,7 +23,16 @@ func (a *AutomationController) supports(action domain.AutomationAction) bool {
 	if action == domain.FastForwardLocalBase || action == domain.PruneLocalRef || action == domain.RemoveCheckout {
 		return a.maintenance != nil
 	}
-	return a.transport != nil && a.transport.Supports(action)
+	return a.transportFor(action) != nil
+}
+
+func (a *AutomationController) transportFor(action domain.AutomationAction) automationTransport {
+	for _, t := range a.transports {
+		if t.Supports(action) {
+			return t
+		}
+	}
+	return nil
 }
 
 type preparedMaintenance struct {

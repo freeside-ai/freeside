@@ -31,6 +31,7 @@ type automationAuthorization struct {
 
 type automationTransport interface {
 	Supports(domain.AutomationAction) bool
+	Check(context.Context, domain.AutomationOccurrence, domain.AutomationEffect) error
 	Start(context.Context, domain.AutomationIntent, domain.AutomationOccurrence, domain.AutomationEffect, publish.InstallationToken) <-chan domain.AutomationReceipt
 }
 
@@ -252,6 +253,15 @@ func (a *AutomationController) proof(ctx context.Context, tx *store.ReadTx, live
 	} else if o.Event.Merge.BaseRef != x.Base || o.Event.Merge.Repo != project.Repo {
 		return zero, "", domain.ErrAutomationDenied
 	}
+	if cleanupAction(e.Action) {
+		policy, err := a.cleanupPolicy(live.consent.Enrollment.Bounds.Policy)
+		if err != nil {
+			return zero, "", err
+		}
+		if !policy.Permits(e) {
+			return zero, "", domain.ErrAutomationDenied
+		}
+	}
 	checks := operations.AutomationPreflight(live.Designation, project.BaseRef, live.Probe)
 	if !slices.ContainsFunc(checks, func(c operations.AutomationCheck) bool {
 		return c.Operation == string(e.Action) && len(c.Denied) == 0 && (e.Host != nil || live.Probe.Permissions != nil)
@@ -337,18 +347,11 @@ func (a *AutomationController) dispatch(ctx context.Context, key domain.Digest, 
 		result, err = a.send(ctx, q, o, e, intent, repo, live.Designation)
 	}
 	if err != nil {
-		evidence, digestErr := domain.AutomationDigest(struct {
-			Intent  domain.AutomationIntent
-			NotSent bool
-		}{intent, true})
+		receipt, digestErr := notSent(intent, a.now())
 		if digestErr != nil {
 			return digestErr
 		}
-		id, digestErr := domain.AutomationDigest(intent)
-		if digestErr != nil {
-			return digestErr
-		}
-		if saveErr := a.settle(context.WithoutCancel(ctx), intent, e, domain.AutomationReceipt{Attempt: id, Payload: intent.Payload, Observed: a.now().UTC(), Absence: &evidence}); saveErr != nil {
+		if saveErr := a.settle(context.WithoutCancel(ctx), intent, e, receipt); saveErr != nil {
 			return saveErr
 		}
 		return err
@@ -364,13 +367,35 @@ func (a *AutomationController) dispatch(ctx context.Context, key domain.Digest, 
 	}
 }
 
+func notSent(i domain.AutomationIntent, now time.Time) (domain.AutomationReceipt, error) {
+	r := domain.AutomationReceipt{Payload: i.Payload, Observed: now.UTC()}
+	evidence, err := domain.AutomationDigest(struct {
+		Intent  domain.AutomationIntent
+		NotSent bool
+	}{i, true})
+	if err != nil {
+		return r, err
+	}
+	r.Absence = &evidence
+	r.Attempt, err = domain.AutomationDigest(i)
+	return r, err
+}
+
 func (a *AutomationController) send(ctx context.Context, q automationChallenge, o domain.AutomationOccurrence, e domain.AutomationEffect, i domain.AutomationIntent, repo string, h domain.AutomationHolder) (<-chan domain.AutomationReceipt, error) {
 	var token publish.InstallationToken
+	var transport automationTransport
 	if e.Host == nil {
+		transport = a.transportFor(e.Action)
+		if transport == nil {
+			return nil, domain.ErrAutomationUnsupported
+		}
 		var err error
 		token, err = a.mint(ctx, repo, h, e.Action)
 		if err != nil {
 			return nil, domain.ErrAutomationDenied
+		}
+		if err := transport.Check(ctx, o, e); err != nil {
+			return nil, err
 		}
 	}
 	live, err := a.admit(ctx, q)
@@ -406,7 +431,7 @@ func (a *AutomationController) send(ctx context.Context, q automationChallenge, 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		result = a.transport.Start(ctx, i, o, e, token)
+		result = transport.Start(ctx, i, o, e, token)
 		return nil
 	})
 	return result, err

@@ -80,7 +80,7 @@ func (f *delegationFixture) cleanup(o domain.AutomationOccurrence) *hostMaintena
 		return *o.Event.Merge, *o.Cleanup, nil
 	}}
 	f.a.maintenance = m
-	f.a.transport = nil
+	f.a.transports = nil
 	f.a.mint = nil
 	return m
 }

@@ -538,7 +538,7 @@ func (s *mergeScene) restart() {
 	s.t.Helper()
 	old := s.a
 	s.a = installedAutomation(old.st, StartOptions{Now: old.now})
-	s.a.root, s.a.mode, s.a.runningBuild, s.a.session, s.a.transport = old.root, old.mode, old.runningBuild, old.session, old.transport
+	s.a.root, s.a.mode, s.a.runningBuild, s.a.session, s.a.transports = old.root, old.mode, old.runningBuild, old.session, old.transports
 	s.connect()
 	landingOK(s.t, s.a.recoverAtStart(s.t.Context()))
 }
