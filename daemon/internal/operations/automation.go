@@ -85,8 +85,6 @@ func AutomationPreflight(h domain.AutomationHolder, base string, p publish.Autom
 	add("inspect issues", publish.Permissions{Metadata: "read", Issues: "read"})
 	add("inspect rules", publish.Permissions{Metadata: "read", Administration: "read"})
 	add("inspect CI", publish.Permissions{Metadata: "read", Actions: "read"})
-	stack := add("retarget stack", publish.Permissions{Metadata: "read", PullRequests: "write"})
-	stack.Denied = append(stack.Denied, "no retarget action")
 	for _, a := range domain.AllAutomationActions {
 		if a.Role() != h.Scope.Role {
 			continue
@@ -117,7 +115,7 @@ func AutomationPreflight(h domain.AutomationHolder, base string, p publish.Autom
 			}
 		case domain.RemoveCheckout, domain.PruneLocalRef, domain.FastForwardLocalBase:
 			c.Unproven = append(c.Unproven, "local checkout and operation consent")
-		case domain.EditTracker, domain.RetryCI, domain.MarkRework, domain.ClearRework, domain.ReportHandBack, domain.WithdrawApproval:
+		case domain.EditTracker, domain.RetargetPR, domain.RetryCI, domain.MarkRework, domain.ClearRework, domain.ReportHandBack, domain.WithdrawApproval:
 		}
 		if rights.Metadata != "" {
 			c.Unproven = append(c.Unproven, "actual write requires a live operation")

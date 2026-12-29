@@ -58,6 +58,33 @@ func TestAutomationEvidenceAndIntent(t *testing.T) {
 	}
 	golden.Assert(t, "automation", b)
 
+	retarget := domain.AutomationEffect{
+		Occurrence: id, Action: domain.RetargetPR, Head: head,
+		Retarget: &domain.AutomationRetarget{Number: 18, Head: tip, OldBaseRef: "refs/heads/change", NewBaseRef: "refs/heads/main"},
+	}
+	child, err := retarget.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = json.MarshalIndent([]any{retarget, child}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden.Assert(t, "automation_retarget", b)
+	for _, change := range []func(*domain.AutomationRetarget){
+		func(v *domain.AutomationRetarget) { v.Number = 0 },
+		func(v *domain.AutomationRetarget) { v.Head = "" },
+		func(v *domain.AutomationRetarget) { v.OldBaseRef = "change" },
+		func(v *domain.AutomationRetarget) { v.NewBaseRef = v.OldBaseRef },
+	} {
+		wrong, payload := retarget, *retarget.Retarget
+		change(&payload)
+		wrong.Retarget = &payload
+		if wrong.Validate() == nil {
+			t.Errorf("accepted child retarget %+v", payload)
+		}
+	}
+
 	bound := *o.Landing
 	bound.Binding = &domain.WorkUnitPRBinding{UnitID: "unit", Repo: "a/b", RepositoryID: 123, PRNumber: 17, BaseRef: "main", HeadSHA: head, RecordedAt: now}
 	withBinding := o
