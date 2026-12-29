@@ -232,7 +232,7 @@ func TestAutomationPageCoverage(t *testing.T) {
 
 func TestAutomationTimelineProvenance(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"complete", "other PR", "partial", "missing actor", "mismatched head", "missing push"} {
+	for _, mode := range []string{"complete", "other PR", "other repo", "partial", "missing actor", "mismatched head", "missing push"} {
 		t.Run(mode, func(t *testing.T) {
 			pulls, err := discoverFixture(t, domain.LandApprovedPRs, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -247,12 +247,14 @@ func TestAutomationTimelineProvenance(t *testing.T) {
 					if err != nil || !strings.Contains(string(body), "query(") || strings.Contains(string(body), "mutation") {
 						t.Error("expected a timeline query")
 					}
-					response := `{"data":{"repository":{"pullRequest":{"id":"PR9","headRefOid":"` + automationHead + `","baseRefName":"main","headRefName":"main","state":"OPEN","updatedAt":"2026-12-27T19:01:00Z","timelineItems":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"more"},"nodes":[{"__typename":"LabeledEvent","createdAt":"2026-12-27T18:59:00Z","id":"grant","actor":{"databaseId":5},"label":{"name":"approved"},"labelable":{"id":"PR9"}}]}}}}}`
+					response := `{"data":{"repository":{"databaseId":42,"pullRequest":{"id":"PR9","headRefOid":"` + automationHead + `","baseRefName":"main","headRefName":"main","state":"OPEN","updatedAt":"2026-12-27T19:01:00Z","timelineItems":{"totalCount":2,"pageInfo":{"hasNextPage":true,"endCursor":"more"},"nodes":[{"__typename":"LabeledEvent","createdAt":"2026-12-27T18:59:00Z","id":"grant","actor":{"databaseId":5},"label":{"name":"approved"},"labelable":{"id":"PR9"}}]}}}}}`
 					if strings.Contains(string(body), `"cursor":"more"`) {
 						response = strings.Replace(response, `"hasNextPage":true`, `"hasNextPage":false`, 1)
 						response = strings.Replace(response, `"nodes":[`, `"nodes":[{"__typename":"HeadRefForcePushedEvent","id":"push","createdAt":"2026-12-27T19:00:00Z","actor":{"databaseId":8},"pullRequest":{"id":"PR9"},"beforeCommit":{"oid":"`+automationCommit+`"},"afterCommit":{"oid":"`+automationHead+`"}},`, 1)
 					}
 					switch mode {
+					case "other repo":
+						response = strings.Replace(response, `"databaseId":42`, `"databaseId":99`, 1)
 					case "other PR":
 						response = strings.Replace(response, `"labelable":{"id":"PR9"`, `"labelable":{"id":"PR8"`, 1)
 					case "partial":

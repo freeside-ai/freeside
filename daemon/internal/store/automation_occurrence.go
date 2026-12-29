@@ -48,14 +48,30 @@ func (tx *ReadTx) checkAutomationBinding(ctx context.Context, o domain.Automatio
 }
 
 func (tx *InternalTx) BeginAutomation(ctx context.Context, o domain.AutomationOccurrence) (domain.Digest, error) {
+	return tx.beginAutomation(ctx, o, "")
+}
+
+type landingPayload struct {
+	domain.LandingArtifact
+	ApprovedHead  string        `json:"approved_head,omitempty"`
+	GrantEvidence domain.Digest `json:"grant_evidence,omitempty"`
+}
+
+func (tx *InternalTx) beginAutomation(ctx context.Context, o domain.AutomationOccurrence, grant domain.Digest) (domain.Digest, error) {
 	if err := o.Validate(); err != nil {
 		return "", err
 	}
-	observed, err := tx.canonicalAutomationEvent(ctx, o.Event)
+	raw := o.Event
+	if grant != "" {
+		raw.Approval = &domain.AutomationLabelEvent{ActorID: o.Event.Approval.ActorID}
+	}
+	observed, err := tx.canonicalAutomationEvent(ctx, raw)
 	if err != nil {
 		return "", err
 	}
-	o.Event = observed
+	if grant == "" {
+		o.Event = observed
+	}
 	s := o.Event.Scope
 	c, err := tx.CurrentAutomationControl(ctx, s)
 	if err != nil {
@@ -94,13 +110,17 @@ func (tx *InternalTx) BeginAutomation(ctx context.Context, o domain.AutomationOc
 	if err != nil {
 		return "", err
 	}
-	event, err := domain.AutomationDigest(o.Event)
+	event, err := domain.AutomationDigest(observed)
 	if err != nil {
 		return "", err
 	}
 	var landing, cleanup *string
 	if o.Landing != nil {
-		b, err := json.Marshal(o.Landing)
+		payload := landingPayload{LandingArtifact: *o.Landing, GrantEvidence: grant}
+		if grant != "" {
+			payload.ApprovedHead = o.Event.Approval.Head
+		}
+		b, err := json.Marshal(payload)
 		if err != nil {
 			return "", err
 		}
@@ -134,8 +154,16 @@ func scanAutomationOccurrence(row scanner) (domain.AutomationOccurrence, error) 
 		return o, err
 	}
 	if landing != nil {
-		if err := json.Unmarshal(landing, &o.Landing); err != nil {
+		var payload landingPayload
+		if err := json.Unmarshal(landing, &payload); err != nil {
 			return o, err
+		}
+		o.Landing = &payload.LandingArtifact
+		if payload.GrantEvidence != "" {
+			if o.Event.Approval == nil || o.Event.Approval.Head != "" {
+				return o, ErrImmutableConflict
+			}
+			o.Event.Approval.Head = payload.ApprovedHead
 		}
 	} else if err := json.Unmarshal(cleanup, &o.Cleanup); err != nil {
 		return o, err

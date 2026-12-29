@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -199,6 +200,46 @@ func TestIssueReadTokenSourceScopesCacheAndAudit(t *testing.T) {
 		if record.Requested != publish.IssueReadPermissions || record.Granted != publish.IssueReadPermissions {
 			t.Errorf("audit scopes requested=%+v granted=%+v", record.Requested, record.Granted)
 		}
+	}
+}
+
+func TestLandingReadTokenRejectsWriteAccess(t *testing.T) {
+	t.Parallel()
+	h := domain.AutomationHolder{Scope: domain.AutomationScope{Project: "project", RepositoryID: fixtureRepositoryID, Role: domain.LandApprovedPRs}, OwnerID: testOwnerID, AppID: fixtureAppID, BotID: 17, AppInstallationID: 777, Operator: "owner", Installation: "machine", Generation: 1}
+	want := map[string]string{"metadata": "read", "pull_requests": "read", "actions": "read", "contents": "read"}
+	for _, contents := range []string{"read", "write"} {
+		t.Run(contents, func(t *testing.T) {
+			srv := newMintServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/users/freeside-publish[bot]" {
+					_, _ = fmt.Fprint(w, `{"login":"freeside-publish[bot]","type":"Bot","id":17}`)
+					return
+				}
+				var request struct {
+					Permissions map[string]string
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !maps.Equal(request.Permissions, want) {
+					t.Errorf("landing read permissions %v, error %v", request.Permissions, err)
+				}
+				granted := maps.Clone(want)
+				granted["contents"] = contents
+				writeFilingTokenResponse(t, w, granted)
+			})
+			defer srv.Close()
+			m := newCoveredMinter(newRegisteredKeystore(t), srv.Client(), srv.URL, &captureRecorder{}, conformantTrust(t), fixedNow)
+			wrong := h
+			wrong.AppInstallationID++
+			if _, err := publish.NewLandingReadTokenSource(m, fixedNow, wrong).Token(t.Context(), testTrustRepo); !errors.Is(err, domain.ErrAutomationDenied) {
+				t.Fatal("accepted a different installation", err)
+			}
+			token, err := publish.NewLandingReadTokenSource(m, fixedNow, h).Token(t.Context(), testTrustRepo)
+			if contents == "write" {
+				if !errors.Is(err, publish.ErrGrantMismatch) || token.Token.Reveal() != "" {
+					t.Fatal("accepted a write grant")
+				}
+			} else if err != nil || token.RepositoryID != fixtureRepositoryID {
+				t.Fatal("rejected read-only grant", err)
+			}
+		})
 	}
 }
 

@@ -255,11 +255,15 @@ AND NOT (project=? AND event_id=?) ORDER BY position,event_id`,
 	return p, pushes, nil
 }
 
-func (tx *InternalTx) saveReadiness(ctx context.Context, b readinessBinding, disposition string) (domain.Digest, error) {
-	data, err := json.Marshal(struct {
+func readinessRecord(b readinessBinding, disposition string) ([]byte, error) {
+	return json.Marshal(struct {
 		readinessBinding
 		Disposition string
 	}{b, disposition})
+}
+
+func (tx *InternalTx) saveReadiness(ctx context.Context, b readinessBinding, disposition string) (domain.Digest, error) {
+	data, err := readinessRecord(b, disposition)
 	if err != nil {
 		return "", err
 	}

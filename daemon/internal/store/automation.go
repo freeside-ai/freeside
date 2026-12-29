@@ -344,6 +344,10 @@ func (tx *ReadTx) checkAutomationProgress(ctx context.Context, p domain.Automati
 }
 
 func (tx *InternalTx) saveAutomationProgress(ctx context.Context, p domain.AutomationProgress) error {
+	return tx.writeProgress(ctx, landingProgress{AutomationProgress: p})
+}
+
+func (tx *InternalTx) writeProgress(ctx context.Context, p landingProgress) error {
 	return tx.insertAutomation(ctx, `INSERT INTO automation_progress
     (id,body,project,repository,role,revision)
     VALUES(?1,?2,

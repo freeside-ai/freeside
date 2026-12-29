@@ -39,6 +39,7 @@
 //     the cordon
 //   - automation_authority.go role transfers, grant enrollment, and
 //     protected landing changes
+//   - landing_selection.go approval evidence, eligibility, and landing order
 //   - project_authority.go per-task view of a project's current settings for
 //     admission, publication, and hand-back gates
 //   - project_readiness_gate.go gate refusing new work when a project is not

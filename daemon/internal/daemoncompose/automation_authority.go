@@ -84,6 +84,7 @@ type automationChallenge struct {
 }
 
 type automationDecision struct {
+	Landing                                *engine.LandingInventory `json:",omitempty"`
 	Challenge                              automationChallenge
 	Designation                            domain.AutomationHolder
 	Exclusive, Admitted, InventoryComplete bool
@@ -216,6 +217,33 @@ func (a *AutomationController) admit(ctx context.Context, q automationChallenge)
 		}
 	}
 	return live, nil
+}
+
+type witnessedApproval struct {
+	Holder domain.AutomationHolder
+	At     time.Time
+	Grant  engine.LandingGrant
+}
+
+type approvalSignatures struct {
+	Administrator, Machine []byte
+}
+
+func (a *AutomationController) witnessedGrant(live automationAdmission, g engine.LandingGrant) (domain.Digest, error) {
+	record := witnessedApproval{Holder: live.Designation, At: g.Event.At, Grant: g}
+	id, err := domain.AutomationDigest(record)
+	if err != nil {
+		return "", err
+	}
+	var signatures approvalSignatures
+	if err = a.readFile(filepath.Join("evidence", contentaddr.Hex(string(id))), &signatures); err != nil {
+		return "", err
+	}
+	message, err := json.Marshal(record)
+	if err != nil || !ed25519.Verify(live.consent.Administrator, message, signatures.Administrator) || !ed25519.Verify(live.consent.Machine, message, signatures.Machine) {
+		return "", domain.ErrAutomationDenied
+	}
+	return id, nil
 }
 
 func (a *AutomationController) transferEvidence(id domain.Digest) (engine.AutomationHandover, error) {

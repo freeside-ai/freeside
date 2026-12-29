@@ -20,6 +20,7 @@ type AutomationCommand struct {
 }
 
 type AutomationStatus struct {
+	Landing                  *store.LandingSelection `json:",omitempty"`
 	Holder, Next, Snapshot   domain.Digest
 	Designation              domain.AutomationHolder
 	Revision, Generation     int64
@@ -84,7 +85,33 @@ func (a *AutomationController) Run(ctx context.Context, q AutomationCommand) (Au
 	read := func(tx *store.ReadTx) error {
 		var err error
 		_, v, err = automationState(ctx, tx, q.Scope)
-		return err
+		if err != nil || q.Operation != "inspect" || q.Scope.Role != domain.LandApprovedPRs || v.Revision == 0 {
+			return err
+		}
+		selection, err := tx.LandingSelection(ctx, q.Scope.RepositoryID)
+		if err != nil {
+			return err
+		}
+		progress, err := tx.AutomationProgress(ctx, v.Designation.Scope)
+		if err != nil {
+			return err
+		}
+		var reason string
+		switch {
+		case !v.Enabled || v.Paused || v.Revoked:
+			reason = "Inactive landing role. Revalidate the designation and consent before a new scan"
+		case selection.Generation != v.Generation || selection.ControlRevision != v.Revision:
+			reason = "Scan the repository under the current landing designation and control"
+		case len(progress.Gaps) > 0 || selection.CoverageRevision != progress.Revision:
+			reason = "Reconcile incomplete repository history before selecting or resuming"
+		}
+		if reason != "" {
+			selection.Holds = []string{reason}
+			selection.Advice = ""
+			selection.OmittedHolds = 0
+		}
+		v.Landing = &selection
+		return nil
 	}
 	if err := a.st.Read(ctx, read); err != nil {
 		return v, err

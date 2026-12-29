@@ -75,6 +75,7 @@ type automationRef struct {
 }
 
 type automationPR struct {
+	Created       time.Time `json:"created_at"`
 	Number        int
 	NodeID        string `json:"node_id"`
 	State         string
@@ -88,7 +89,7 @@ type automationPR struct {
 }
 
 func (p automationPR) approved() bool {
-	return slices.ContainsFunc(p.Labels, func(l struct{ Name string }) bool { return l.Name == "approved" })
+	return slices.ContainsFunc(p.Labels, func(l struct{ Name string }) bool { return strings.EqualFold(l.Name, "approved") })
 }
 
 func (s automationScan) validateState(p automationPR) error {

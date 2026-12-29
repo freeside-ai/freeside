@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -239,6 +240,7 @@ func (b *StartupBindings) reviewConfiguration() domain.Digest {
 }
 
 type ClaudeStartupConfig struct {
+	automation       *AutomationController
 	Claude           *ClaudeDriverConfig
 	recoveryOnly     bool
 	Logger           *slog.Logger
@@ -608,6 +610,10 @@ func ComposeClaudeLoops(
 		tipWatches = live.watches
 		automationProjects = live.automationProjects
 	}
+	landingReaderFor := func(h domain.AutomationHolder) landingReader {
+		tokens := publish.NewLandingReadTokenSource(claudeWiring.automationMinter, time.Now, h)
+		return publish.NewAutomationReader(tokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase)
+	}
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
 		commitTaskStop:      workflow.CommitTaskStop,
@@ -626,6 +632,8 @@ func ComposeClaudeLoops(
 		automationProjects:  automationProjects,
 		guidanceFetch:       publish.NewGuidanceReader().Fetch,
 		discoverAutomation:  claudeWiring.automationReader.Discover,
+		automation:          cfg.automation,
+		landingReader:       landingReaderFor,
 		observeTip:          claudeWiring.observeRepositoryTip,
 		prerequisiteWatches: workflow.PrerequisiteWatches,
 		observeRepositoryID: claudeWiring.observeRepositoryID,
