@@ -118,7 +118,7 @@ func (tx *ReadTx) matchAutomation(ctx context.Context, e domain.AutomationEffect
 	}
 	for _, n := range holds {
 		h := n.Hold
-		if h.Action == e.Action && (h.PR == 0 || h.PR == o.Event.PR) && (h.Host == nil ||
+		if !h.JudgmentOnly && h.Action == e.Action && (h.PR == 0 || h.PR == o.Event.PR) && (h.Host == nil ||
 			(e.Host != nil && h.Host.ID == e.Host.ID && h.Host.Checkout == e.Host.Checkout)) {
 			return zero, domain.ErrAutomationDenied
 		}

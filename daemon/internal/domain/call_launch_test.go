@@ -87,7 +87,7 @@ func TestCompareLineage(t *testing.T) {
 
 func TestJudgingAndWritingRoles(t *testing.T) {
 	var judging []domain.RoleName
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		if role.JudgesWrittenWork() {
 			judging = append(judging, role)
 		}

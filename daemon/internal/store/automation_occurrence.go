@@ -191,10 +191,29 @@ func (tx *InternalTx) RecordAutomationAdvice(ctx context.Context, a domain.Autom
 }
 
 func (tx *ReadTx) AutomationAdvice(ctx context.Context, id domain.Digest) ([]domain.AutomationAdvice, error) {
-	return queryAll(ctx, tx.tx, scanAutomation[domain.AutomationAdvice],
+	advice, err := queryAll(ctx, tx.tx, scanAutomation[domain.AutomationAdvice],
 		`SELECT id,body FROM automation_advice
 WHERE occurrence=? ORDER BY rowid`,
 		id)
+	if err != nil || len(advice) == 0 {
+		return advice, err
+	}
+	attempts, err := tx.JudgmentAttempts(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, attempt := range attempts {
+		if attempt.LateUsage == nil {
+			continue
+		}
+		for i := range advice {
+			if advice[i].CallID == attempt.ID {
+				advice[i].Usage = *attempt.LateUsage
+				break
+			}
+		}
+	}
+	return advice, nil
 }
 
 func (tx *ReadTx) LandingTransitions(ctx context.Context, id domain.Digest) ([]domain.LandingTransition, error) {

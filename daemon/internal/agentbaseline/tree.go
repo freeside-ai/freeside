@@ -42,7 +42,7 @@ var WriterRoles = []domain.RoleName{domain.RoleSpecifier, domain.RoleImplementer
 
 func JudgmentRoles() []domain.RoleName {
 	var roles []domain.RoleName
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		if len(role.Sites()) > 0 {
 			roles = append(roles, role)
 		}

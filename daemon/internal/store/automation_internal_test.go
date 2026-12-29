@@ -713,6 +713,28 @@ func TestAutomationReplacePayloadKeepsObligation(t *testing.T) {
 	}))
 }
 
+func TestAutomationJudgmentNoticeLeavesEffectAuthorityUnchanged(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openTemplateStore(t, Options{})
+	automationOK(t, s.WriteInternal(ctx, func(tx *InternalTx) error {
+		f := seedAutomation(t, tx, domain.MergeCleanup)
+		notice := domain.AutomationHold{
+			Scope: f.occurrence.Event.Scope, PR: f.occurrence.Event.PR, Action: f.effect.Action,
+			JudgmentOnly: true, Evidence: f.key, NextStep: "Review the proposed tracker.",
+		}
+		automationOK(t, tx.RaiseAutomationHold(ctx, notice))
+		_, err := tx.matchAutomation(ctx, f.effect, f.live)
+		automationOK(t, err)
+		notice.JudgmentOnly = false
+		automationOK(t, tx.RaiseAutomationHold(ctx, notice))
+		if _, err := tx.matchAutomation(ctx, f.effect, f.live); !errors.Is(err, domain.ErrAutomationDenied) {
+			t.Fatal("ignored effect hold", err)
+		}
+		return nil
+	}))
+}
+
 func TestAutomationDismissalKeepsHold(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

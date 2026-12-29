@@ -325,6 +325,14 @@ func (l *ledger) reserveCall(
 	next, exhausted := advanceUsage(l.state.Usage, site, project, root, usage{
 		Calls: 1, ComputeUnits: site.MaxComputeUnits, Starvation: site.Timeout,
 	}, now)
+	if site.ID == IntegrationSiteID || site.ID == CleanupSiteID {
+		for key, limits := range map[string]Limits{"project:" + project: site.Budget.Project, "global": site.Budget.Global} {
+			u := next[key]
+			if exhausted || u.Calls > limits.Calls/2 || u.ComputeUnits > limits.ComputeUnits/2 || u.Starvation > limits.Starvation/2 {
+				return callRecord{}, errBudgetExhausted
+			}
+		}
+	}
 	ordinal := next["site:"+site.ID].Calls
 	called := callRecord{
 		Site: site.ID, Project: project, RootLineage: root, Producer: producer,

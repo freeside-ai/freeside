@@ -392,12 +392,17 @@ func ValidLaunchValue(value string) bool {
 }
 
 type Observed struct {
+	ZeroMeasured    bool
 	ModelID         string
 	ServingOperator string
 	OutputTokens    int64
 }
 
 const maxObservedIDBytes = 256
+
+func (o Observed) measured() bool {
+	return o.valid() && (o.OutputTokens > 0 || o.ZeroMeasured)
+}
 
 func (o Observed) valid() bool {
 	for _, id := range []string{o.ModelID, o.ServingOperator} {
@@ -483,6 +488,7 @@ type CallIdentity struct {
 }
 
 type CallResult struct {
+	OutputTokens              *int64
 	Output                    []byte
 	Producer                  string
 	InputDigest               string

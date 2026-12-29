@@ -135,11 +135,20 @@ type Finding struct {
 	External  *ExternalFindingProvenance `json:"external,omitempty"`
 }
 
-func (f Finding) Validate() error {
+func (f Finding) Validate() error { return f.validate(false) }
+
+func (f Finding) ValidateForReview(a ReviewAdmission) error {
+	if a.Automation != nil && (f.RunID != "" || f.External != nil || f.Location == nil) {
+		return ErrParentKeyMismatch
+	}
+	return f.validate(a.Automation != nil)
+}
+
+func (f Finding) validate(occurrence bool) error {
 	if f.ID == "" {
 		return fmt.Errorf("finding id: %w", ErrEmptyID)
 	}
-	if f.RunID == "" {
+	if f.RunID == "" && !occurrence {
 		return fmt.Errorf("finding %s run_id: %w", f.ID, ErrEmptyID)
 	}
 	if f.Severity != "" && !f.Severity.valid() {

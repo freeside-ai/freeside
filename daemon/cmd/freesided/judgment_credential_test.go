@@ -191,11 +191,7 @@ func (r *judgmentCredentialRig) client(tree agenttree.Tree, health inference.Hea
 
 func (r *judgmentCredentialRig) call(client *inference.Client, site inference.Site) inference.CallResult {
 	r.t.Helper()
-	fields := map[string]inference.InputField{}
-	for _, policy := range site.Fields {
-		fields[policy.Name] = inference.InputField{Value: "data", Sensitivity: policy.Sensitivity}
-	}
-	result, err := client.Call(context.Background(), site.ID, "project-1", "run-1", fields)
+	result, err := callJudgmentSite(context.Background(), client, site)
 	if err != nil {
 		r.t.Fatal(err)
 	}

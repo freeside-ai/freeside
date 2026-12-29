@@ -128,6 +128,15 @@ func (tx *ReadTx) RestartReadinessReport(
 
 func (tx *ReadTx) runningCordonedReview(ctx context.Context, id domain.InvocationID) (bool, error) {
 	admission, err := tx.GetReviewAdmission(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		active, lookupErr := tx.ActiveJudgmentReview(ctx)
+		if lookupErr != nil {
+			return false, lookupErr
+		}
+		if active.ID == id {
+			return false, nil
+		}
+	}
 	if err != nil {
 		return false, err
 	}
@@ -195,6 +204,13 @@ func (tx *ReadTx) reviewSlotsHeld(ctx context.Context) ([]domain.InvocationID, e
 		return nil, fmt.Errorf("list review admissions: %w", err)
 	}
 	var held []domain.InvocationID
+	active, err := tx.ActiveJudgmentReview(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if active.ID != "" {
+		held = append(held, active.ID)
+	}
 	for _, id := range ids {
 		ok, err := tx.reviewSlotHeld(ctx, id)
 		if err != nil {

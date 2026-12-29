@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 type AttentionType string
 
 const (
@@ -624,20 +626,23 @@ const (
 	RoleAttentionDiscussion RoleName = "attention_discussion"
 	RoleBriefer             RoleName = "briefer"
 	RoleTriager             RoleName = "triager"
+	RoleAutomationAdvisor   RoleName = "automation_advisor"
 )
 
-var AllRoleNames = []RoleName{
+var AllAgentRoles = []RoleName{
 	RoleSpecifier, RoleImplementer, RoleRemediator, RoleReviewer, RoleShadowReviewer,
 	RoleDiagnostic, RoleTaskNamer, RolePublicationAuthor, RoleFindingClassifier,
 	RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer,
-	RoleTriager,
+	RoleTriager, RoleAutomationAdvisor,
 }
+
+var AllRoleNames = slices.DeleteFunc(slices.Clone(AllAgentRoles), func(role RoleName) bool { return role == RoleAutomationAdvisor })
 
 func (r RoleName) valid() bool {
 	switch r {
 	case RoleSpecifier, RoleImplementer, RoleRemediator, RoleReviewer, RoleShadowReviewer,
 		RoleDiagnostic, RoleTaskNamer, RolePublicationAuthor, RoleFindingClassifier,
-		RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer, RoleTriager:
+		RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer, RoleTriager, RoleAutomationAdvisor:
 		return true
 	default:
 		return false

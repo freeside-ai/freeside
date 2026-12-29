@@ -60,6 +60,9 @@ func (d scenarioJudgmentDriver) Complete(
 	_ context.Context, request inference.Request, _ inference.Secret,
 ) (inference.Response, error) {
 	answer, ok := scenarioJudgmentAnswers[request.SiteID]
+	if request.SiteID == inference.IntegrationSiteID || request.SiteID == inference.CleanupSiteID {
+		answer, ok = inferencefake.AutomationJudgment(request.Fields), true
+	}
 	if !ok {
 		return inference.Response{}, fmt.Errorf("scenario has no answer for judgment site %s", request.SiteID)
 	}

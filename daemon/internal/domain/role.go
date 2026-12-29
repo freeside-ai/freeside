@@ -10,7 +10,7 @@ func (r RoleName) LaunchShape() LaunchShape {
 	case RoleSpecifier, RoleImplementer, RoleRemediator, RoleReviewer, RoleShadowReviewer:
 		return LaunchShapeWard
 	case RoleDiagnostic, RoleTaskNamer, RolePublicationAuthor, RoleFindingClassifier,
-		RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer, RoleTriager:
+		RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer, RoleTriager, RoleAutomationAdvisor:
 		return LaunchShapeWardless
 	}
 	return ""
@@ -25,7 +25,7 @@ func (r RoleName) Stage() (StageName, bool) {
 	case RoleReviewer, RoleShadowReviewer:
 		return StageNameReview, true
 	case RoleDiagnostic, RoleTaskNamer, RolePublicationAuthor, RoleFindingClassifier,
-		RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer, RoleTriager:
+		RoleFindingAdjudicator, RoleDriftAuditor, RoleAttentionDiscussion, RoleBriefer, RoleTriager, RoleAutomationAdvisor:
 		return "", false
 	}
 	return "", false
@@ -47,6 +47,8 @@ func (r RoleName) Sites() []string {
 		return []string{"attention_discussion"}
 	case RoleDriftAuditor:
 		return []string{"drift_auditor"}
+	case RoleAutomationAdvisor:
+		return []string{"automation_integration", "automation_cleanup"}
 	case RoleTriager:
 		return []string{"specifier_triage"}
 	case RoleBriefer:
@@ -58,7 +60,7 @@ func (r RoleName) Sites() []string {
 }
 
 func RoleForSite(site string) (RoleName, bool) {
-	for _, role := range AllRoleNames {
+	for _, role := range AllAgentRoles {
 		if slices.Contains(role.Sites(), site) {
 			return role, true
 		}
@@ -74,7 +76,7 @@ func (r RoleName) JudgesWrittenWork() bool {
 		return true
 	case RoleSpecifier, RoleImplementer, RoleRemediator, RoleShadowReviewer,
 		RoleDiagnostic, RoleTaskNamer, RolePublicationAuthor, RoleFindingClassifier,
-		RoleAttentionDiscussion, RoleBriefer, RoleTriager:
+		RoleAttentionDiscussion, RoleBriefer, RoleTriager, RoleAutomationAdvisor:
 		return false
 	}
 	return false

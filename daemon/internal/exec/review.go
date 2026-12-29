@@ -123,7 +123,7 @@ func (e ReviewVerificationEvidence) Validate() error {
 
 func (r ReviewRequest) Validate() error {
 	switch {
-	case r.RunID == "":
+	case r.RunID == "" && r.Admission.Automation == nil:
 		return fmt.Errorf("review request run_id: %w", domain.ErrEmptyID)
 	case r.Round < 1:
 		return fmt.Errorf("review request round %d: %w", r.Round, domain.ErrNonPositive)
@@ -238,7 +238,7 @@ func (r ReviewResult) Validate() error {
 	}
 	seen := make(map[domain.FindingID]struct{}, len(r.Findings))
 	for i, f := range r.Findings {
-		if err := f.Validate(); err != nil {
+		if err := f.ValidateForReview(r.Admission); err != nil {
 			return fmt.Errorf("review result findings[%d]: %w", i, err)
 		}
 		if f.Source == "" || f.Message == "" {

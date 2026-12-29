@@ -1039,6 +1039,45 @@ revocations by the digest of the holder, grant, snapshot, source, guidance
 bytes, evaluator, capability set, lineage, or build. A control change cannot
 erase a revocation.
 
+### Ask for Automation Advice
+
+The unattended workflow exposes `ClaudeWorkflow.Automation` for explicit
+calls. Observation never dispatches an agent. Neither duty is enabled by
+the lineup. Without `lineup.role.automation_advisor` both proposal sites
+are off. An optional `lineup.role.automation_advisor.alternate.<enrollment>`
+selects another subscription with the same model, effort, and prompt.
+Routing ranks only those enrollments under the current pool policy.
+The advisor uses Claude Code setup tokens and has no workspace or tools.
+
+Pass the occurrence ID and a reader that reloads current facts from the
+deterministic workflow on each call. Include the exact approved policy
+bytes, PR, base, and observed head. For cleanup, use the verified merge
+commit as the base. Supply evidence and named choices separately. The
+service adds the reserved evidence key `candidate` and loads the
+occurrence's ordered guidance itself. `Propose` returns one supplied
+name with an evidence reference. Integration needs one unambiguous
+choice. A request for judgment stops the caller.
+
+For `Review`, the reader must also supply the isolated candidate head
+and passing verification evidence for that base and head. The workflow
+owns verification. The service checks the recipe against the approved
+set and runs a fresh cordoned Claude reviewer with trusted base
+instructions and a read-only candidate checkout. An unavailable reviewer
+holds the request. Only verified journal findings can be reused.
+Neither result grants permission to act.
+
+Retry `ErrJudgmentPending` with the same occurrence and reader, respecting
+any saved reset time. `ErrJudgmentHeld` requires attention. The database
+reserves a call before dispatch, with at most three attempts per input
+within 15 minutes and twelve attempts per occurrence. A quota wait holds
+no worker. Proposals use at most the first half of shared project and
+global inference budgets. One active occurrence review counts against
+ordinary host and pool capacity. Replay rechecks controls, guidance,
+policy, and facts. A lost proposal with no durable answer holds for
+reconciliation and retains any measured output tokens. An unfinished
+review can rejoin its recorded invocation. Neither path spends an
+effect grant.
+
 ### Enroll and Recover Automation Guidance
 
 Use a stopped daemon and its existing private database. These commands

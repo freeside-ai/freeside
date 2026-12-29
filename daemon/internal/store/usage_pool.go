@@ -297,6 +297,13 @@ func (tx *ReadTx) reviewSlotHolders(
 		return nil, fmt.Errorf("list review admissions: %w", err)
 	}
 	var holders []domain.AuthIdentityID
+	review, err := tx.ActiveJudgmentReview(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if review.ID != "" && review.ID != exclude {
+		holders = append(holders, review.Reviewer)
+	}
 	for _, id := range ids {
 		held, err := tx.reviewSlotHeld(ctx, id)
 		if err != nil {

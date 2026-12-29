@@ -210,7 +210,7 @@ func TestBaselineTreeNamesTheJudgmentSelectionForJudgmentRoles(t *testing.T) {
 	want := []domain.RoleName{
 		domain.RoleDiagnostic, domain.RoleTaskNamer, domain.RolePublicationAuthor,
 		domain.RoleFindingClassifier, domain.RoleFindingAdjudicator, domain.RoleDriftAuditor,
-		domain.RoleAttentionDiscussion, domain.RoleTriager,
+		domain.RoleAttentionDiscussion, domain.RoleTriager, domain.RoleAutomationAdvisor,
 	}
 	if !slices.Equal(roles, want) {
 		t.Fatalf("judgment roles = %v, want %v", roles, want)
@@ -275,7 +275,7 @@ func TestBaselineLineupCoversEveryRole(t *testing.T) {
 
 	keys := map[string]bool{}
 	for _, line := range tree.Lineup {
-		if !slices.Contains(domain.AllRoleNames, domain.RoleName(line.Key)) {
+		if !slices.Contains(domain.AllAgentRoles, domain.RoleName(line.Key)) {
 			t.Errorf("lineup key %q is not a role name", line.Key)
 		}
 		if keys[line.Key] {
@@ -283,7 +283,7 @@ func TestBaselineLineupCoversEveryRole(t *testing.T) {
 		}
 		keys[line.Key] = true
 	}
-	for _, role := range domain.AllRoleNames {
+	for _, role := range domain.AllAgentRoles {
 		reason, off := rolesOff[role]
 		switch {
 		case keys[string(role)] && off:
@@ -295,7 +295,7 @@ func TestBaselineLineupCoversEveryRole(t *testing.T) {
 		}
 	}
 	for role := range rolesOff {
-		if !slices.Contains(domain.AllRoleNames, role) {
+		if !slices.Contains(domain.AllAgentRoles, role) {
 			t.Errorf("rolesOff names %q, which is not a role", role)
 		}
 	}

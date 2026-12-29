@@ -251,15 +251,19 @@ func (a AutomationAdvice) Validate() error {
 }
 
 type AutomationHold struct {
-	Scope    AutomationScope  `json:"scope"`
-	PR       int              `json:"pr"`
-	Host     *AutomationHost  `json:"host"`
-	Action   AutomationAction `json:"action"`
-	Evidence Digest           `json:"evidence"`
-	NextStep string           `json:"next_step"`
+	JudgmentOnly bool             `json:"judgment_only,omitempty"`
+	Scope        AutomationScope  `json:"scope"`
+	PR           int              `json:"pr"`
+	Host         *AutomationHost  `json:"host"`
+	Action       AutomationAction `json:"action"`
+	Evidence     Digest           `json:"evidence"`
+	NextStep     string           `json:"next_step"`
 }
 
 func (h AutomationHold) Validate() error {
+	if h.JudgmentOnly && (h.PR <= 0 || h.Host != nil || (h.Action != ReportHandBack && h.Action != EditTracker)) {
+		return errors.New("invalid judgment notice")
+	}
 	if h.Scope.Validate() != nil || h.Action.Role() != h.Scope.Role || !automationDigests(h.Evidence) ||
 		!automationLine(h.NextStep) || h.PR < 0 || (h.PR == 0 && h.Host == nil) || (h.Host != nil && (!h.Host.valid() || !h.Action.localMaintenance())) {
 		return errors.New("invalid automation hold")

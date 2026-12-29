@@ -265,6 +265,7 @@ func (cfg ClaudeStartupConfig) judgmentRoles(roles JudgmentRoles) inference.Role
 }
 
 type ClaudeWorkflow struct {
+	Automation      *engine.AutomationJudgments
 	ClaudeWiring    *ClaudeComposition
 	Workflow        *engine.Engine
 	SettleDiscovery func()
@@ -514,7 +515,13 @@ func ComposeClaudeWorkflow(
 	}); ok {
 		guarded.SetTaskWorkGuard(workflow.BeginRunWork)
 	}
+	automation := composeAutomationJudgments(cfg, st, claudeWiring, workflow, judgments, blobs)
 	finishReconcile := func(runCtx context.Context) error {
+		if cfg.Claude.OperatingMode == domain.ModeUnattended {
+			if err := engine.RecoverOccurrenceReview(runCtx, st, claudeWiring.occurrenceRecoverySource()); err != nil {
+				return fmt.Errorf("recover automation review: %w", err)
+			}
+		}
 		recovery, reconcileErr := claudeWiring.driver.Reconcile(runCtx, heldClaudeRecovery)
 		if reconcileErr != nil {
 			return fmt.Errorf("reconcile orphaned handoffs: %w", reconcileErr)
@@ -534,6 +541,7 @@ func ComposeClaudeWorkflow(
 		finishReconcile = nil
 	}
 	return &ClaudeWorkflow{
+		Automation:   automation,
 		ClaudeWiring: claudeWiring, Workflow: workflow,
 		SettleDiscovery: settleDiscovery,
 		FinishReconcile: finishReconcile,

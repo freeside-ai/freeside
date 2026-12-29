@@ -5,9 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
+type OccurrenceReview struct {
+	Deadline   time.Time `json:"deadline"`
+	Occurrence Digest    `json:"occurrence"`
+	Facts      Digest    `json:"facts"`
+}
+
 type ReviewAdmission struct {
+	Automation     *OccurrenceReview     `json:"automation,omitempty"`
 	InvocationID   InvocationID          `json:"invocation_id"`
 	RunID          RunID                 `json:"run_id"`
 	Role           RoleName              `json:"role"`
@@ -64,7 +73,10 @@ func (a ReviewAdmission) Validate() error {
 	switch {
 	case a.InvocationID == "":
 		return fmt.Errorf("review admission invocation_id: %w", ErrEmptyID)
-	case a.RunID == "":
+	case a.Automation != nil && (a.Automation.Deadline.IsZero() || a.Automation.Deadline.Location() != time.UTC ||
+		a.RunID != "" || a.Role != RoleReviewer || !a.Cordoned() || a.AgentBinding.SelectionSource != AgentSelectionSourceLineup || !contentaddr.Valid(string(a.Automation.Occurrence)) || !contentaddr.Valid(string(a.Automation.Facts))):
+		return ErrReviewAdmissionInvalid
+	case a.RunID == "" && a.Automation == nil:
 		return fmt.Errorf("review admission run_id: %w", ErrEmptyID)
 	case a.Role != RoleReviewer && a.Role != RoleShadowReviewer:
 		return fmt.Errorf("review admission role %q: %w", a.Role, ErrInvalidRoleName)

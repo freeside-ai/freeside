@@ -58,7 +58,11 @@ func (d *Driver) acquire(ctx context.Context, site string, cancel context.Cancel
 		return nil, errCompletion
 	}
 	if active := d.active; active != nil {
-		if active.site != inference.TaskNamerSiteID || site == inference.TaskNamerSiteID {
+		if site == inference.IntegrationSiteID || site == inference.CleanupSiteID {
+			return nil, errCompletion
+		}
+		automation := active.site == inference.IntegrationSiteID || active.site == inference.CleanupSiteID
+		if !automation && (active.site != inference.TaskNamerSiteID || site == inference.TaskNamerSiteID) {
 			return nil, errCompletion
 		}
 		d.preempting = true
@@ -201,7 +205,8 @@ func (d *Driver) CompleteAndConfirm(ctx context.Context, req inference.Request, 
 	err = procbound.Run(cmd, time.Second)
 	quiescent = procbound.ConfirmExit(cmd, time.Second) == nil
 	if err := processFailure(quiescent, output.overflowed, callCtx.Err() != nil, err, output.Bytes()); err != nil {
-		return inference.Response{}, quiescent, err
+		measured, _ := decodeCompletion(output.Bytes(), req, site)
+		return inference.Response{Observed: measured.Observed}, quiescent, err
 	}
 	result, err = decodeCompletion(output.Bytes(), req, site)
 	return result, quiescent, err
@@ -326,40 +331,44 @@ func decodeCompletion(body []byte, req inference.Request, site inference.Site) (
 		result.Type != "result" || result.IsError == nil {
 		return inference.Response{}, failure(inference.DriverCauseCompletionMalformed)
 	}
+	var measured inference.Response
+	if result.Usage != nil && result.Usage.Output != nil && *result.Usage.Output >= 0 {
+		measured.Observed = inference.Observed{OutputTokens: *result.Usage.Output, ZeroMeasured: *result.Usage.Output == 0}
+	}
 	if result.Subtype != "success" || *result.IsError {
-		return inference.Response{}, failure(inference.DriverCauseCompletionReportedError)
+		return measured, failure(inference.DriverCauseCompletionReportedError)
 	}
 	if result.Turns != 1 {
-		return inference.Response{}, failure(inference.DriverCauseCompletionTurns)
+		return measured, failure(inference.DriverCauseCompletionTurns)
 	}
 	if result.Stop != "end_turn" {
-		return inference.Response{}, failure(inference.DriverCauseCompletionStopReason)
+		return measured, failure(inference.DriverCauseCompletionStopReason)
 	}
 	if result.Usage == nil || result.Usage.Output == nil || result.Usage.Tools == nil ||
 		*result.Usage.Output < 1 || *result.Usage.Output > req.MaxComputeUnits {
-		return inference.Response{}, failure(inference.DriverCauseCompletionUsage)
+		return measured, failure(inference.DriverCauseCompletionUsage)
 	}
 	usage, ok := result.Models[req.Model]
 	if len(result.Models) != 1 || !ok {
-		return inference.Response{}, failure(inference.DriverCauseCompletionModelMismatch)
+		return measured, failure(inference.DriverCauseCompletionModelMismatch)
 	}
 	if usage.Output == nil || *usage.Output != *result.Usage.Output || usage.WebSearch == nil {
-		return inference.Response{}, failure(inference.DriverCauseCompletionUsage)
+		return measured, failure(inference.DriverCauseCompletionUsage)
 	}
 	if len(result.Denials) != 0 || *usage.WebSearch != 0 {
-		return inference.Response{}, failure(inference.DriverCauseCompletionToolUse)
+		return measured, failure(inference.DriverCauseCompletionToolUse)
 	}
 	for _, calls := range *result.Usage.Tools {
 		if calls != 0 {
-			return inference.Response{}, failure(inference.DriverCauseCompletionToolUse)
+			return measured, failure(inference.DriverCauseCompletionToolUse)
 		}
 	}
 	if len(result.Result) > req.MaxOutput {
-		return inference.Response{}, failure(inference.DriverCauseAnswerTooLarge)
+		return measured, failure(inference.DriverCauseAnswerTooLarge)
 	}
 	output, ok := selectOutput(site, result.Result)
 	if !ok {
-		return inference.Response{}, failure(inference.DriverCauseAnswerNotFound)
+		return measured, failure(inference.DriverCauseAnswerNotFound)
 	}
 	return inference.Response{
 		Output: output, ComputeUnits: *result.Usage.Output,
@@ -370,6 +379,9 @@ func decodeCompletion(body []byte, req inference.Request, site inference.Site) (
 func selectOutput(site inference.Site, text string) ([]byte, bool) {
 	if trimmed := strings.TrimSpace(text); site.ValidateOutput([]byte(trimmed)) == nil {
 		return []byte(trimmed), true
+	}
+	if site.ID == inference.IntegrationSiteID || site.ID == inference.CleanupSiteID {
+		return nil, false
 	}
 	spans := objectSpans(text)
 	budget := maxSelectionPasses * len(text)
@@ -427,6 +439,10 @@ func siteFor(id string) (inference.Site, bool) {
 		return inference.AdjudicatorSite(inference.Budget{}), true
 	case inference.DuplicateSearchSiteID:
 		return inference.DuplicateSearchSite(inference.Budget{}), true
+	case inference.IntegrationSiteID:
+		return inference.IntegrationSite(inference.Budget{}), true
+	case inference.CleanupSiteID:
+		return inference.CleanupSite(inference.Budget{}), true
 	case inference.FollowUpFilingAuthorSiteID:
 		return inference.FollowUpFilingAuthorSite(inference.Budget{}), true
 	case inference.DriftAuditorSiteID:
@@ -449,6 +465,12 @@ func promptFor(req inference.Request) (string, inference.Site, error) {
 		return "", site, errCompletion
 	}
 	rolePrompt := string(req.RolePrompt)
+	if req.SiteID == inference.IntegrationSiteID || req.SiteID == inference.CleanupSiteID {
+		expected, _ := inference.CodeOwnedRolePrompt(domain.RoleAutomationAdvisor)
+		if !bytes.Equal(expected.Body, req.RolePrompt) || expected.Digest != req.RolePromptDigest {
+			return "", site, errCompletion
+		}
+	}
 	if role, _ := domain.RoleForSite(req.SiteID); role == domain.RolePublicationAuthor && rolePrompt == "" {
 		return "", site, errCompletion
 	}

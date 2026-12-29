@@ -132,9 +132,10 @@ func validAgentName(name string) bool {
 }
 
 type Lineup struct {
-	lines     map[RoleName]LineupSelection
-	shadows   map[RoleName]LineupShadowLine
-	escalated map[RoleName]map[string]LineupSelection
+	advisorAlternates []LineupSelection
+	lines             map[RoleName]LineupSelection
+	shadows           map[RoleName]LineupShadowLine
+	escalated         map[RoleName]map[string]LineupSelection
 }
 
 func ResolveLineup(keys []PolicyKey) (Lineup, error) {
@@ -164,6 +165,13 @@ func ResolveLineup(keys []PolicyKey) (Lineup, error) {
 			continue
 		}
 		segment, name, _ := strings.Cut(tail, ".")
+		if role == RoleAutomationAdvisor && segment == "alternate" {
+			if name == "" || name != selection.Names.Enrollment || slices.ContainsFunc(lineup.advisorAlternates, func(l LineupSelection) bool { return l.Names.Enrollment == name }) {
+				return Lineup{}, ErrInvalidLineupKey
+			}
+			lineup.advisorAlternates = append(lineup.advisorAlternates, selection)
+			continue
+		}
 		if segment == lineupEscalatedSegment {
 			if name == "" || !ValidLaunchOptionValue(name) {
 				return Lineup{}, fmt.Errorf("lineup key %q: %w", key.Key, ErrInvalidLineupKey)
@@ -213,7 +221,21 @@ func ResolveLineup(keys []PolicyKey) (Lineup, error) {
 			}
 		}
 	}
+	for _, other := range lineup.advisorAlternates {
+		main, ok := lineup.Line(RoleAutomationAdvisor)
+		if !ok || main.Names.Enrollment == other.Names.Enrollment || main.PromptName != other.PromptName || main.PromptDigest != other.PromptDigest || main.Names.Model != other.Names.Model || main.Names.Effort != other.Names.Effort {
+			return Lineup{}, ErrInvalidLineupKey
+		}
+	}
 	return lineup, nil
+}
+
+func (l Lineup) AdvisorLines() []LineupSelection {
+	primary, ok := l.Line(RoleAutomationAdvisor)
+	if !ok {
+		return nil
+	}
+	return append([]LineupSelection{primary}, l.advisorAlternates...)
 }
 
 func ValidateLineupPolicyKeys(keys []PolicyKey) error {
