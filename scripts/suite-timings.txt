@@ -43,6 +43,7 @@ test-check-skill-mirrors.sh 1
 test-check-tier-a-paths.sh 1
 test-convergence-phases.sh 1
 test-cordoned-verify-bench.sh 1
+test-land-readiness.sh 1
 test-landing-measures.sh 1
 test-merge-result-audit-terminal.sh 1
 test-mktemp-templates.sh 1

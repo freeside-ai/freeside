@@ -17,6 +17,10 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/command_receipt.go`, and
   `../app/Sources/FreesideAPI/CommandResultTrust.swift` bind operator
   requests and receipts and limit the evidence exposed to clients.
+- **Landing readiness.** `internal/landreadiness/`,
+  `internal/store/automation_readiness.go`, `../scripts/package-land-readiness.sh`,
+  and `../scripts/test-land-readiness.sh` pin, confine, and validate the
+  offline evaluator and bind its advice to the approved release.
 - **Automation guidance.** `internal/skillguidance/`,
   `internal/store/automation_guidance.go`, `cmd/freesided/main.go`, and
   `cmd/freesided/automation_guidance.go` bind source policy, admission,
