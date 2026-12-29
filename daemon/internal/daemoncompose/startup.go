@@ -634,6 +634,7 @@ func ComposeClaudeLoops(
 		excerpts:            blobs,
 		appBotIdentity:      claudeWiring.appBotIdentity,
 		handBackLabels:      claudeWiring.handBackLabels,
+		handBackEvent:       claudeWiring.automationReader.HandBackLabelEvent,
 		mergeBase:           claudeWiring.mergeBase,
 		evictConcluded:      claudeWiring.evictConcluded,
 		tipWatches:          tipWatches,

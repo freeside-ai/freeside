@@ -205,6 +205,7 @@
 //     adoption, and their gates
 //   - automation.go, automation_evidence.go, automation_effect.go role
 //     controls, grants, observation and occurrence evidence, and replay (§5.20)
+//   - landing_hand_back.go repair decisions and label confirmation (§5.20)
 //   - maintenance.go registered host maintenance and cleanup receipts (§5.20)
 //   - trust_profile.go automation trust profile and workflow audit (§5.5)
 //   - workflow_audit_evidence.go the canonical workflow-audit evidence body

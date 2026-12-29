@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,10 +48,11 @@ func HandBackLabelBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest,
 }
 
 type HandBackLabelRemover struct {
-	store    *store.Store
-	forge    *forge
-	labels   HandBackLabelLookup
-	projects keyedrun.Group[domain.ProjectID]
+	ClearInternal func(context.Context, domain.ReadyItemPRBinding, store.RepairSlot) error
+	store         *store.Store
+	forge         *forge
+	labels        HandBackLabelLookup
+	projects      keyedrun.Group[domain.ProjectID]
 }
 
 type HandBackLabelLookup func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (string, error)
@@ -128,19 +130,34 @@ func (r *HandBackLabelRemover) removeEach(
 
 func (r *HandBackLabelRemover) remove(ctx context.Context, runID domain.RunID) error {
 	var (
-		ready domain.ReadyItemPRBinding
-		label string
-		due   bool
+		ready        domain.ReadyItemPRBinding
+		label        string
+		due, pending bool
+		eventID      string
 	)
-	if err := r.store.Read(ctx, func(tx *store.ReadTx) error {
+	selectRemoval := func(tx *store.ReadTx) error {
+		due, pending, label, eventID = false, false, "", ""
 		var err error
-		if ready, due, err = tx.HandBackReadyBinding(ctx, runID); err != nil || !due {
+		var origin domain.PublicationSuccessor
+		if ready, origin, err = tx.HandBackReady(ctx, runID); err != nil {
+			return err
+		}
+		due = origin.HandsBack()
+		if !due {
+			pending, err = tx.ExternalRemovalPending(ctx, runID)
+			if err == nil && !pending {
+				_, pending, err = tx.ClosedRepair(ctx, runID)
+			}
 			return err
 		}
 		_, err = tx.GetOutbox(ctx, HandBackLabelRemovalKey(ready.ItemID))
 		if !errors.Is(err, store.ErrNotFound) {
 			due = false
 			return err
+		}
+		if origin.InternalHandBack() {
+			label = reworkLabel
+			return nil
 		}
 		run, err := tx.GetRun(ctx, runID)
 		if err != nil {
@@ -149,24 +166,73 @@ func (r *HandBackLabelRemover) remove(ctx context.Context, runID domain.RunID) e
 		if label, err = r.labels(ctx, tx, run.ProjectID); err != nil {
 			return err
 		}
-		if label == "" {
+		var original string
+		original, eventID, err = tx.ExternalHandBackLabel(ctx, origin.Key())
+		if err != nil {
+			return err
+		}
+		if label == "" || label != original {
 			due = false
-			return nil
+			pending, err = tx.ExternalRemovalPending(ctx, runID)
+			return err
 		}
 		return ValidateLabelName(label)
+	}
+	if err := r.store.Read(ctx, selectRemoval); err != nil || !due && !pending {
+		return err
+	}
+	var slot store.RepairSlot
+	if err := r.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := selectRemoval(&tx.ReadTx); err != nil {
+			return err
+		}
+		if pending {
+			return tx.RetireObsoleteRemoval(ctx, runID, ready.ItemID)
+		}
+		if !due {
+			return nil
+		}
+		var err error
+		slot, err = tx.BeginLabelRemoval(ctx, ready, HandBackLabelRemovalKey(ready.ItemID))
+		if err == nil && (slot.Occurrence != "") != (eventID == "") {
+			return store.ErrStaleWrite
+		}
+		return err
 	}); err != nil || !due {
 		return err
 	}
-	return r.removeFor(ctx, ready, label)
+	return r.finishRemoval(ctx, ready, label, eventID, slot)
 }
 
-func (r *HandBackLabelRemover) removeFor(ctx context.Context, ready domain.ReadyItemPRBinding, label string) error {
+func (r *HandBackLabelRemover) finishRemoval(ctx context.Context, ready domain.ReadyItemPRBinding, label, eventID string, slot store.RepairSlot) error {
 	repo, err := parseRepo(ready.Repo)
 	if err != nil {
 		return err
 	}
-	if err := r.forge.removeLabel(ctx, repo, ready.PRNumber, label); err != nil {
-		return err
+	key := HandBackLabelRemovalKey(ready.ItemID)
+	if slot.Occurrence != "" {
+		if r.ClearInternal == nil || label != reworkLabel {
+			return domain.ErrAutomationDenied
+		}
+		if err := r.ClearInternal(ctx, ready, slot); err != nil {
+			return err
+		}
+	} else {
+		read := func() (string, error) {
+			return r.forge.handBackLabelEvent(ctx, repo, ready.RepositoryID, ready.PRNumber, ready.BaseRef, ready.HeadSHA, label, eventID)
+		}
+		latest, err := read()
+		if err != nil {
+			return err
+		}
+		if latest == eventID {
+			if err := r.forge.removeLabel(ctx, repo, ready.PRNumber, label); err != nil {
+				return err
+			}
+			if after, err := read(); err != nil || after != "" {
+				return errors.Join(err, domain.ErrAutomationDenied)
+			}
+		}
 	}
 	payload, err := json.Marshal(handBackLabelRemoval{
 		ItemID: ready.ItemID, RunID: ready.RunID, Repo: ready.Repo, PRNumber: ready.PRNumber,
@@ -179,9 +245,63 @@ func (r *HandBackLabelRemover) removeFor(ctx context.Context, ready domain.Ready
 		if err != nil {
 			return err
 		}
-		_, err = HandBackLabelBackupPayloadDigests(row)
-		return err
+		if _, err = HandBackLabelBackupPayloadDigests(row); err != nil {
+			return err
+		}
+		return tx.FinishLabelRemoval(ctx, ready, key)
 	})
+}
+
+func (r *AutomationReader) HandBackLabelEvent(ctx context.Context, pull domain.PullMergeFact, label string) (string, error) {
+	if r == nil {
+		return "", domain.ErrAutomationUnsupported
+	}
+	repo, err := parseRepo(pull.Repo)
+	if err != nil {
+		return "", err
+	}
+	return r.forge.handBackLabelEvent(ctx, repo, pull.RepositoryID, pull.PRNumber, pull.BaseRef, pull.HeadSHA, label, "")
+}
+
+func (f *forge) handBackLabelEvent(ctx context.Context, repo repoRef, repositoryID int64, number int, base, head, label, removing string) (string, error) {
+	s := automationScan{forge: f, repo: repo, repositoryID: repositoryID}
+	var p automationPR
+	path := fmt.Sprintf("/repos/%s/pulls/%d", repo.path(), number)
+	if _, _, err := s.read(ctx, path, "", nil, &p); err != nil {
+		return "", err
+	}
+	s.ownerID = p.Base.Repo.Owner.ID
+	if s.ownerID <= 0 || p.Number != number || p.Merged == nil || s.validateState(p) != nil || s.validateRefs(p) != nil {
+		return "", domain.ErrAutomationDenied
+	}
+	if p.State != "open" || p.Head.SHA != head || p.Base.Ref != strings.TrimPrefix(base, "refs/heads/") {
+		return "", domain.ErrAutomationDenied
+	}
+	present := slices.ContainsFunc(p.Labels, func(l struct{ Name string }) bool { return l.Name == label })
+	if !present && removing == "" {
+		return "", nil
+	}
+	var events []timelineChange
+	if _, err := s.timeline(ctx, p, &events); err != nil {
+		return "", err
+	}
+	var latest string
+	applied := false
+	for _, v := range events {
+		if v.Label.Name == label {
+			applied = v.Type == "LabeledEvent"
+			if applied {
+				latest = v.ID
+			}
+		}
+	}
+	if applied != present || latest == "" || !present && latest != removing || present && latest == removing && p.approved() {
+		return "", domain.ErrAutomationDenied
+	}
+	if !present {
+		return "", nil
+	}
+	return latest, nil
 }
 
 func (f *forge) removeLabel(ctx context.Context, repo repoRef, number int, label string) error {

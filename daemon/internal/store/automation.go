@@ -398,8 +398,10 @@ func (tx *ReadTx) AutomationHolds(ctx context.Context, s domain.AutomationScope)
 		return n, err
 	},
 		`SELECT h.body,d.notice IS NOT NULL FROM automation_holds h LEFT JOIN automation_dismissals d ON d.notice=h.id
-WHERE project=? AND repository=? AND role=? ORDER BY h.rowid`,
-		s.Project, s.RepositoryID, s.Role)
+WHERE project=? AND repository=? AND role=? AND NOT EXISTS (
+ SELECT 1 FROM landing_confirmations c WHERE c.decision=json_extract(h.body,'$.evidence') AND json_extract(h.body,'$.action')=?
+) ORDER BY h.rowid`,
+		s.Project, s.RepositoryID, s.Role, domain.ClearRework)
 }
 
 type AutomationRevocation struct {

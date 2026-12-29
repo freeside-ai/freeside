@@ -39,6 +39,7 @@ func handBackReconciler(st *store.Store, labels []string, comment bool) (*Active
 		return observed, nil
 	}
 	reconciler.handBackLabels = staticHandBackLabel(handBackTestLabel)
+	reconciler.handBackEvent = func(context.Context, domain.PullMergeFact, string) (string, error) { return "applied", nil }
 	var reads []string
 	reconciler.mergeBase = func(_ context.Context, repo, baseRef, head string) (string, error) {
 		reads = append(reads, repo+" "+baseRef+"..."+head)
@@ -131,6 +132,48 @@ func TestActiveResourceHandBackWaitsForAComment(t *testing.T) {
 	if len(*reads) != 0 {
 		t.Fatalf("merge base read with no cycle due: %q", *reads)
 	}
+}
+
+func TestActiveResourceHandBackDisabledDuringMergeBaseRead(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	item := reentryReadyItem(t, st, "run-hand-back-disabled")
+	armActiveTestSchedules(t, st, item)
+	activateExternalTestProfile(t, st, activeResourceTestTime.Add(-time.Hour), externalTestMaintainer())
+	r, reads := handBackReconciler(st, []string{handBackTestLabel}, true)
+	r.handBackLabels = func(context.Context, *store.ReadTx, domain.ProjectID) (string, error) {
+		if len(*reads) > 0 {
+			return "", nil
+		}
+		return handBackTestLabel, nil
+	}
+	reconcileClean(t, r, "first pass")
+	result, err := r.Reconcile(t.Context())
+	if err != nil || len(result.Failures) != 1 || !errors.Is(result.Failures[0], store.ErrStaleWrite) {
+		t.Fatalf("changed hand-back setting: %+v %v", result, err)
+	}
+	assertNoReentry(t, st, *item.Subject.RunID)
+}
+
+func TestActiveResourceHandBackLosesLabelWhileReadingMergeBase(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	item := reentryReadyItem(t, st, "run-hand-back-withdrawn")
+	armActiveTestSchedules(t, st, item)
+	activateExternalTestProfile(t, st, activeResourceTestTime.Add(-time.Hour), externalTestMaintainer())
+	r, reads := handBackReconciler(st, []string{handBackTestLabel}, true)
+	r.handBackEvent = func(context.Context, domain.PullMergeFact, string) (string, error) {
+		if len(*reads) > 0 {
+			return "", nil
+		}
+		return "applied", nil
+	}
+	reconcileClean(t, r, "first pass")
+	reconcileClean(t, r, "second pass")
+	if len(*reads) != 1 {
+		t.Fatalf("merge base reads = %v", *reads)
+	}
+	assertNoReentry(t, st, *item.Subject.RunID)
 }
 
 func TestActiveResourceHandBackWithoutMergeBaseReaderReportsAndStartsNothing(t *testing.T) {

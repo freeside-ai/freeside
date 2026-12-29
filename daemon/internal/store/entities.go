@@ -1902,6 +1902,13 @@ func (tx *WriteTx) PutCommand(ctx context.Context, command domain.Command) error
 		return fmt.Errorf("put command %q: %w", command.CommandID,
 			&ClosedItemError{CommandID: command.CommandID, Item: item})
 	}
+	if command.Action == domain.ActionReturnToAgent {
+		var reserved bool
+		if err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ready_item_pr_bindings b JOIN landing_repair_slots s
+ ON b.repository_id=s.repository AND b.pr_number=s.pr WHERE b.item_id=?)`, item.ID).Scan(&reserved); err != nil || reserved {
+			return errors.Join(err, ErrStaleWrite)
+		}
+	}
 	if !command.BindsSameAs(item) {
 		return fmt.Errorf("put command %q: %w", command.CommandID,
 			&StaleCommandError{CommandID: command.CommandID, Replacement: item})

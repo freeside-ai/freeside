@@ -56,7 +56,7 @@ func transferEffectKey(event domain.AutomationEvent, effect domain.AutomationEff
 
 func (live automationAdmission) coversEvent(event domain.AutomationEvent) bool {
 	id, err := transferEventID(event)
-	if err != nil || event.Position != event.At.Unix() || slices.Contains(live.handover.HandBacks, id) || slices.Contains(live.shared.HandBacks, id) {
+	if err != nil || !live.admitsRestoration(event) || event.Position != event.At.Unix() || slices.Contains(live.handover.HandBacks, id) || slices.Contains(live.shared.HandBacks, id) {
 		return false
 	}
 	for _, r := range live.RepairSlots {
@@ -93,6 +93,8 @@ func (a *AutomationController) Begin(ctx context.Context, o domain.AutomationOcc
 	s := o.Event.Scope
 	var c domain.AutomationControl
 	var pin domain.AutomationSnapshot
+	var report store.RepairSlot
+	var confirmation domain.LandingConfirmation
 	err := a.st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		c, err = tx.CurrentAutomationControl(ctx, s)
@@ -100,6 +102,14 @@ func (a *AutomationController) Begin(ctx context.Context, o domain.AutomationOcc
 			return err
 		}
 		pin, err = tx.LastAutomationSnapshot(ctx, s)
+		if err != nil || o.Landing == nil || o.Landing.Binding != nil {
+			return err
+		}
+		slot, _, err := tx.RepairSlot(ctx, s.RepositoryID, o.Event.PR)
+		if err == nil && slot.Confirmation != "" && !slot.Consumed && !slot.Parked {
+			report = slot
+			confirmation, err = tx.LandingConfirmation(ctx, slot.Confirmation)
+		}
 		return err
 	})
 	if err != nil {
@@ -109,7 +119,20 @@ func (a *AutomationController) Begin(ctx context.Context, o domain.AutomationOcc
 	if err != nil {
 		return "", err
 	}
-	live, err := a.admit(ctx, automationChallenge{Scope: s, Operation: "begin", Revision: c.Revision, Snapshot: o.Snapshot})
+	payload, err := domain.AutomationDigest(o)
+	if err != nil {
+		return "", err
+	}
+	if report.Occurrence != "" && report.Occurrence != payload {
+		target, current, err := a.handBackTarget(ctx, report.Occurrence)
+		if err != nil || current != report || target.Occurrence.Landing.Binding != nil || !a.supports(domain.ReportHandBack) || o.Landing.HeadRef != target.Occurrence.Landing.HeadRef || o.Landing.BaseRef != target.Occurrence.Landing.BaseRef {
+			return "", domain.ErrAutomationDenied
+		}
+		if err := target.ConfirmRetirement(ctx, a.reader(), confirmation.Swap.Rework, o.Event); err != nil {
+			return "", err
+		}
+	}
+	live, err := a.admit(ctx, automationChallenge{Scope: s, Operation: "begin", Revision: c.Revision, Snapshot: o.Snapshot, Payload: payload})
 	if err != nil {
 		return "", err
 	}
@@ -135,6 +158,16 @@ func (a *AutomationController) Begin(ctx context.Context, o domain.AutomationOcc
 				return readErr
 			}
 			local = !slices.ContainsFunc(prior, func(p domain.AutomationOccurrence) bool { return p.Event.ID == o.Event.ID })
+		}
+		if r := live.Restoration; r != nil && o.Event.Approval != nil {
+			if err := tx.CheckRepairReturn(ctx, o.Event, r.Decision, r.Generation, r.VerifiedAt); err != nil {
+				return err
+			}
+		}
+		if report.Occurrence != "" && report.Occurrence != payload {
+			if err := tx.RetireExternalReport(ctx, report, o.Event); err != nil {
+				return err
+			}
 		}
 		id, err = tx.BeginAutomation(ctx, o)
 		if err == nil && local {
@@ -194,6 +227,11 @@ func (a *AutomationController) proof(ctx context.Context, tx *store.ReadTx, live
 		}
 	}
 	if o.Landing != nil {
+		if r := live.Restoration; r != nil {
+			if err := tx.CheckRepairReturn(ctx, o.Event, r.Decision, r.Generation, r.VerifiedAt); err != nil {
+				return zero, "", err
+			}
+		}
 		if o.Landing.BaseRef != x.Base || o.Event.Approval.ActorID == p.Holder.BotID ||
 			!x.Changes.Permitted(protected, o.Landing.DeclaredScope) || !x.Changes.Permitted(protected, project.AllowedPaths) {
 			return zero, "", domain.ErrAutomationDenied
@@ -255,6 +293,9 @@ func (a *AutomationController) dispatch(ctx context.Context, key domain.Digest, 
 	})
 	if err != nil {
 		return err
+	}
+	if handBackAction(e.Action) {
+		return domain.ErrAutomationDenied
 	}
 	if !a.supports(e.Action) || (e.Host == nil) != (local == nil) || (e.Host == nil && a.mint == nil) ||
 		(local != nil && (q.Payload != local.payload || !local.matches(o, e))) {
@@ -488,6 +529,9 @@ func (a *AutomationController) reconcile(ctx context.Context, tx *store.Internal
 	}
 	for id, w := range pending {
 		if targets != nil && !slices.Contains(targets, id) {
+			continue
+		}
+		if _, busy := a.active.Load(w.Effect.Occurrence); busy {
 			continue
 		}
 		if _, busy := a.active.Load(w.Uncertain.Obligation); busy {

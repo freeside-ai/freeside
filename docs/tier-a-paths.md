@@ -69,6 +69,11 @@ lists only the names resolved against it. Entries are relative to
   `internal/daemoncompose/startup.go` observe approvals and merges through
   the read-only GitHub reader in `internal/publish/` and commit coverage
   under the current project and role.
+- **Delegated hand-back and repair.** `internal/domain/landing_hand_back.go`,
+  `internal/store/landing_hand_back.go`, `internal/store/repair_slot.go`,
+  `internal/daemoncompose/landing_hand_back.go`, and
+  `internal/daemoncompose/repair_transfer.go` bind a decision to its sends,
+  admit one repair, and exclude competing repair writers across projects.
 - **Work-unit merge credit.** `internal/domain/work_unit_landing_proof.go`,
   `internal/store/work_unit_landing_proof.go`, `internal/store/work_unit.go`,
   `internal/daemoncompose/active_resource.go`, and

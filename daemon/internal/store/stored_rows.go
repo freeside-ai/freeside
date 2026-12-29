@@ -132,6 +132,24 @@ var storedRowKinds = []storedRowKind{
 	{"automation progress", []string{"automation_progress"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.AutomationProgress], `SELECT id,body FROM automation_progress`))
 	})},
+	{"external hand-back labels", []string{"external_hand_back_labels"}, eachKey(`SELECT publication FROM external_hand_back_labels`, "s", func(ctx context.Context, tx *ReadTx, k rowKey) error {
+		return discard2(tx.ExternalHandBackLabel(ctx, k.s[0]))
+	})},
+	{"landing decisions", []string{"landing_hand_backs"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingHandBack], `SELECT id,body FROM landing_hand_backs`))
+	})},
+	{"landing confirmations", []string{"landing_confirmations"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingConfirmation], `SELECT id,body FROM landing_confirmations`))
+	})},
+	{"landing consumptions", []string{"landing_consumptions"}, eachKey(`SELECT publication FROM landing_consumptions`, "s", func(ctx context.Context, tx *ReadTx, k rowKey) error {
+		return discard(tx.GetOutbox(ctx, k.s[0]))
+	})},
+	{"repair returns", []string{"landing_repair_returns"}, eachKey(`SELECT decision FROM landing_repair_returns`, "s", func(ctx context.Context, tx *ReadTx, k rowKey) error {
+		return discard(tx.LandingDecision(ctx, domain.Digest(k.s[0])))
+	})},
+	{"repair slots", []string{"landing_repair_slots"}, eachKey(`SELECT repository,pr FROM landing_repair_slots`, "nn", func(ctx context.Context, tx *ReadTx, k rowKey) error {
+		return discard2(tx.RepairSlot(ctx, k.n[0], int(k.n[1])))
+	})},
 	{"landing steps", []string{"landing_steps"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(queryAll(ctx, tx.tx, scanAutomation[domain.LandingStep], `SELECT id,body FROM landing_steps`))
 	})},

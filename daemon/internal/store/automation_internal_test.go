@@ -44,7 +44,7 @@ func seedAutomation(t *testing.T, tx *InternalTx, role domain.AutomationRole) au
 	return seedAutomationKey(t, tx, role, nil)
 }
 
-func seedAutomationKey(t *testing.T, tx *InternalTx, role domain.AutomationRole, keyForRecovery ed25519.PublicKey) automationFixture {
+func seedAutomationKey(t *testing.T, tx *InternalTx, role domain.AutomationRole, keyForRecovery ed25519.PublicKey, additional ...domain.AutomationAction) automationFixture {
 	t.Helper()
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -116,6 +116,14 @@ func seedAutomationKey(t *testing.T, tx *InternalTx, role domain.AutomationRole,
 		automationOK(t, err)
 		p.Grants = append(p.Grants, reportID)
 	}
+	for _, action := range additional {
+		extra := g
+		extra.Action = action
+		automationOK(t, tx.RecordAutomationGrant(ctx, extra))
+		extraID, err := extra.ID()
+		automationOK(t, err)
+		p.Grants = append(p.Grants, extraID)
+	}
 	automationOK(t, tx.AcceptAutomationSnapshot(ctx, p))
 	automationOK(t, tx.EnrollGuidance(ctx, guidancetest.Policy(t, p, keyForRecovery)))
 	p = admitFixture(t, tx, s, "a", "v1")
@@ -154,6 +162,52 @@ func admitFixture(t *testing.T, tx *InternalTx, s domain.AutomationScope, letter
 	p, err := tx.LastAutomationSnapshot(ctx, s)
 	automationOK(t, err)
 	return p
+}
+
+func TestAutomationApprovalAfterSettledPush(t *testing.T) {
+	t.Parallel()
+	for _, laterPush := range []bool{false, true} {
+		checkApprovalAfterSettledPush(t, laterPush)
+	}
+}
+
+func checkApprovalAfterSettledPush(t *testing.T, laterPush bool) {
+	t.Helper()
+	ctx := t.Context()
+	s := openTemplateStore(t, Options{})
+	automationOK(t, s.WriteInternal(ctx, func(tx *InternalTx) error {
+		f := seedAutomationKey(t, tx, domain.LandApprovedPRs, nil, domain.UpdatePRRef)
+		next := f.occurrence
+		head := f.effect.Merge.Tip
+		e := domain.AutomationEffect{
+			Occurrence: f.effect.Occurrence, Head: f.effect.Head, Action: domain.UpdatePRRef,
+			Update: &domain.AutomationRefUpdate{Ref: next.Landing.HeadRef, NewHead: head},
+		}
+		automationOK(t, tx.RecordAutomationEffect(ctx, e))
+		key, err := e.Key()
+		automationOK(t, err)
+		f.live.Grant, f.live.AuthorizedEffect = f.pin.Grants[2], automationID(t, e)
+		i, err := tx.StartAutomationAttempt(ctx, key, 0, f.live)
+		automationOK(t, err)
+		next.Event.ID, next.Event.Position, next.Event.At = "new approval", 9, f.live.Now.Add(time.Second)
+		next.Event.Approval = &domain.AutomationLabelEvent{ActorID: 23, Head: head}
+		if laterPush {
+			next.Event.Approval.Head = "4141414141414141414141414141414141414141"
+		}
+		automationOK(t, tx.ObserveAutomation(ctx, next.Event, &domain.AutomationProgress{Scope: next.Event.Scope, Revision: 3, Cutoff: 3, Through: 9}))
+		if _, err = tx.BeginAutomation(ctx, next); !errors.Is(err, ErrStaleWrite) {
+			t.Fatalf("uncertain push lost its reservation: %v", err)
+		}
+		_, err = tx.ReconcileAutomation(ctx, domain.AutomationReceipt{Attempt: automationID(t, i), Payload: i.Payload, Observed: f.live.Now, Landing: &domain.LandingReceipt{ResultHead: head, Evidence: f.key}})
+		automationOK(t, err)
+		_, err = tx.BeginAutomation(ctx, next)
+		automationOK(t, err)
+		work, err := tx.UnfinishedAutomation(ctx, e.Occurrence)
+		if len(work) != 0 {
+			t.Fatalf("superseded approval kept pending work: %+v", work)
+		}
+		return err
+	}))
 }
 
 func TestAutomationInterruptedIntent(t *testing.T) {

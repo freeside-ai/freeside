@@ -1084,6 +1084,9 @@ func (d *Daemon) startClaudeLoops(
 ) {
 	claudeSched := loops.ClaudeSched
 	activeReconciler := loops.ActiveReconciler
+	if activeReconciler != nil {
+		activeReconciler.automation = cfg.automation
+	}
 	intakeReconcilerLoop := loops.IntakeReconcilerLoop
 	d.Go(func() {
 		err := claudeWiring.FollowUpFiler.Run(ctx, defaultFollowUpFilingInterval, func(err error) {
@@ -1111,6 +1114,9 @@ func (d *Daemon) startClaudeLoops(
 		d.ComponentExited(parent, ctx, daemonshell.ComponentReviewReplies, err)
 	})
 	if claudeWiring.HandBackLabels != nil {
+		if cfg.automation != nil {
+			claudeWiring.HandBackLabels.ClearInternal = cfg.automation.clearHandBack
+		}
 		d.Go(func() {
 			err := claudeWiring.HandBackLabels.Run(ctx, time.Minute, func(err error) {
 				if cfg.Logger != nil {

@@ -252,7 +252,7 @@ func RecordProductionExecutionExport(
 			}
 			if current.reentersInPlace() {
 				if !remediatesExternalFindings(*current.Successor, round) &&
-					!current.Successor.AdmitsCheckFailureRemediation(domain.RemediationInvocationIntent(request)) {
+					!current.Successor.AdmitsReasonRemediation(domain.RemediationInvocationIntent(request)) {
 					return domain.ErrImmutableTransition
 				}
 				publication, successor = verified.publication, current.Successor

@@ -446,7 +446,7 @@ func authenticateFindinglessLineage(
 		return nil
 	}
 	if review.BaseSHA != intent.BaseSHA || review.Outcome != domain.ReviewClean ||
-		!successor.AdmitsCheckFailureRemediation(intent) {
+		!successor.AdmitsReasonRemediation(intent) {
 		return mismatch
 	}
 	return nil

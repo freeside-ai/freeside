@@ -1340,6 +1340,60 @@ Only proven absence permits a retry after backoff, under the same limits
 and fresh proof. An exhausted obligation stays visible. Dismissing a notice
 leaves its hold intact.
 
+### Delegated Hand-Back and Repair
+
+Neither duty is enabled by default. Migration 0185 adds the records for
+one repair writer per base repository ID and PR, across all projects.
+The lander dispatches an `UpdatePRRef` with the expected ref, old head,
+and new head. The attempt reserves that PR before the send. Record the
+confirmed landing transition before deciding on a pushed head. An
+unchanged head needs no push. `DecideHandBack` retires the approval and
+records the reason, disposition, and reporting obligations together.
+
+Call `ReportHandBack` for that occurrence. The App posts the reason and
+requests both label changes together. A partial swap, a later reversal,
+or an uncertain report leaves the PR reserved. Inspect the hold and the
+attempts. Reconcile the exact report receipt or prove absence through the
+independent recovery channel before retrying. A retry can recover the
+pair from the live head, current labels, and ordered events. Never add
+`approved` to reconstruct a pair. If the evidence disagrees, leave the PR
+for the owner to reconcile. Keep the decision even if the comment goes away.
+
+Only the confirmed outcome can start the internal cycle on a matching
+published work unit. An external PR receives the report without a new
+task. The normal external route still needs its label and an admitted
+conversation comment on the observed head. The App's own comment is
+excluded. External cleanup requires the label recorded at intake to
+match the current setting. If the setting changes or a legacy cycle
+has no recorded label, check the timeline and remove the original
+label manually if it still applies. A later label stays in place.
+
+The internal cycle verifies and reviews the adopted head at
+its merge base. A judgment, failed checks, or an unchanged repair stops
+for a person. A changed repair must pass verification, review, and
+handoff before the daemon can clear the original rework label.
+
+Use `TransferRepair` only in an explicit handover. It parks intake and
+removal, checks the drain, and requires separate ref control and signed
+observations of the base remote. The format 1 empty-tree commit at
+`refs/land/transfer/landing/<pr>` names the exact head, current shared
+generation, and standalone recipient. Keep the daemon parked after a
+fixer push. Verify the successor before renewing the ref. To take back
+the PR, verify relinquishment, the resulting head and labels, and removal
+of the exact leased ref. Retry an interrupted transfer with its original
+target. If the fixer already pushed, renew against the exact pending ref
+and verified successor. A missing ref by itself proves nothing. If the returned head
+differs from the task's effective binding, the daemon records a landing
+hold. Reconcile the task with that head before landing. A transfer and
+a new approval cannot give the task completion credit.
+
+Every new landing requires a fresh permitted approval. The signed
+inventory must identify shared accounts explicitly. For a standalone or
+indistinguishable restoration, the authority supplies independent evidence
+of owner direction, the repairing run, verification, and a later label
+event on that same live head. Keep private instructions and owner
+credentials outside the daemon.
+
 ### Completion After Delegated Landing
 
 Migration 0183 adds evidence only. No live producer is enabled.
