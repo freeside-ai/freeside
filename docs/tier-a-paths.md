@@ -28,6 +28,8 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/automation_occurrence.go`, and
   `internal/store/automation_attempt.go` bind role controls, evidence,
   grants, attempts, and receipts to the designated repository and target.
+  `internal/checkoutmaintenance/` checks host ownership, worktree and ref
+  identity, inactivity, and bundle contents before local maintenance.
   `internal/daemoncompose/automation_reconcile.go`,
   `internal/daemoncompose/active_resource.go`, and
   `internal/daemoncompose/startup.go` observe approvals and merges through
