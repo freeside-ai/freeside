@@ -1265,6 +1265,60 @@ service ships here. Without the independent evidence, leave landing off.
   Once a selection is released, obtain a new approval to select that PR
   again, even if it reopens with the same head.
 
+### Reproduce the Cleanup Projection
+
+The internal `Store.ProjectCleanup` adapter proposes tracker text and a
+report. It has no forge client, checkout access, or dispatch hook. Both
+duties stay disabled. A caller must supply a verified merge occurrence,
+one tracker, its ordered unit keys, references, and chart node IDs,
+and the states of the units and start prerequisites. Supply open issue
+bodies only. Treat reports
+and text as untrusted data. Recheck the whole proposal and fresh forge
+state independently before any publication.
+
+The [release descriptor](internal/cleanupprojection/release.json) pins
+[freeasinbird/free-skills](https://github.com/freeasinbird/free-skills/tree/6256047b492544bcd676977aeba3d87387e69dbd/skills/merge-cleanup/export),
+the only maintained source. The export and standalone view retain
+[CC BY-SA 4.0](internal/cleanupprojection/testdata/upstream/LICENSE).
+The vectors use a sorted JSON map from path to exact file contents.
+From the repository root, reproduce the package in a new directory.
+
+```sh
+python3 -I scripts/package-cleanup-projection.py /path/to/new-copy
+python3 -I scripts/package-cleanup-projection.py --git /path/to/free-skills /path/to/new-import
+bash scripts/check.sh scripts -- test-cleanup-projection.sh
+DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- ./internal/cleanupprojection/... ./internal/store/... -run 'Test(ReviewedVectors|Projection|Isolation|Release|RefuseForgedOutput)'
+```
+
+The first command uses the checked-in copy. The second reads only local
+Git objects at the pinned commit. Neither runs the export. The normal
+Mac test sandbox checks that nested confinement holds the projection.
+The dedicated run above gives the evaluator its own Seatbelt profile.
+Run it on arm64 macOS 27.2.1 build 26B131 with cgo,
+BWK 20200816, and the exact system binaries in the descriptor. Other
+hosts hold. A skip on another build supplies no isolation evidence.
+The runner sends code through a private pipe, caps each stream at
+1 MiB and 1,000 records, and allows three seconds per call, 30 seconds
+and 8 MiB in aggregate, and 256 units. It samples resident memory every
+two milliseconds, kills above 128 MiB, and rejects over-budget peaks
+at exit. Sampling allows transient overshoot. Missing evidence, a failed
+check, or a failed receipt write withholds advice.
+
+Review any change to the export, vectors, interpreter, host, profile,
+invocation, or limits as a new Freeside release. Repeat the offline build,
+all vectors, and the denial and positive controls before admission. Pin
+the descriptor's SHA-256 in `AutomationSnapshot.Evaluator` and the
+separate integration digest in the guidance policy. A compatible text
+refresh never replaces executable bytes.
+
+To restore an executable, pause the role, restore the reviewed Freeside
+build and matching host, and renew admission with its exact pins. Supply
+the earlier snapshot ID as `restoredFrom` on the new occurrence for
+audit. This grants nothing and cannot undo revocation. Guidance recovery
+above is separate. Retain `automation-guidance/projections/` beside the
+database. Each occurrence directory keeps content-addressed proposal
+and refusal receipts across retries.
+
 ### Dispatch Automation Effects
 
 Register each exact effect separately. Its logical key binds the occurrence,

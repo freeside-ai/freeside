@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "freeasinbird/free-skills@6256047b492544bcd676977aeba3d87387e69dbd",
+  "manifest": "ec26b0dc8a76a8bb8edfa6a2b86a928877dc0d579cac7e7318b4d0feedbf677b",
+  "integration": "e542551cfa0bfecff1e003a68ea234c23ec6ff089b2b8d5f9db0a7b3f099fdfe",
+  "view": "52719eac71c377e8d4c7a2c08ee20282d7c976ed2efc3f537102d4882472913e",
+  "license": "2003829cf643d61b00a76088dd31bb11b8029546f24c56b39fd492adb9281483",
+  "host": "darwin/arm64/26B131",
+  "awkVersion": "BWK 20200816",
+  "awk": "310e75b917c4d346cecb6ffab9ca88507870242347a6cf0110eef4aa73b6f809",
+  "sandbox": "10cf4a46a575e4747d2419cf343800db0d11ae6e6e9b8415998d3d8f336b2a92",
+  "profile": "04df770d18944d9c421d1cae53f8fdf4cb42e39c5ce70ce64b50302eff5b6978",
+  "invocation": "LC_ALL=C /usr/bin/sandbox-exec -p <profile> /usr/bin/awk -f /dev/fd/3",
+  "bytes": 1048576,
+  "lines": 1000,
+  "units": 256,
+  "totalBytes": 8388608,
+  "seconds": 3,
+  "totalSeconds": 30,
+  "residentBytes": 134217728,
+  "sampleMilliseconds": 2
+}
