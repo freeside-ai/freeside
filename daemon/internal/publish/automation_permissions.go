@@ -15,7 +15,7 @@ func AutomationPermissions(action domain.AutomationAction) (Permissions, error) 
 		p.Actions = "write"
 	case domain.MergePR, domain.UpdatePRRef, domain.RemoveBranch:
 		p.Contents = "write"
-	case domain.MarkRework, domain.ReportHandBack, domain.WithdrawApproval, domain.ClearRework:
+	case domain.MarkRework, domain.ReportHandBack, domain.WithdrawApproval, domain.ClearRework, domain.RetargetPR:
 		p.PullRequests = "write"
 	case domain.EditTracker:
 		p.Issues = "write"

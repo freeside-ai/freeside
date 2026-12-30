@@ -10695,6 +10695,7 @@ public enum Components {
             case clear_rework = "clear_rework"
             case merge_pr = "merge_pr"
             case edit_tracker = "edit_tracker"
+            case retarget_pr = "retarget_pr"
             case remove_branch = "remove_branch"
             case remove_checkout = "remove_checkout"
             case prune_local_ref = "prune_local_ref"
@@ -11494,6 +11495,8 @@ public enum Components {
             public var new_head: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/tracker_number`.
             public var tracker_number: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/child_pr`.
+            public var child_pr: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/ci_run_id`.
             public var ci_run_id: Swift.Int64?
             /// - Remark: Generated from `#/components/schemas/AutomationEffectStatus/ci_job_id`.
@@ -11524,6 +11527,7 @@ public enum Components {
             ///   - tip:
             ///   - new_head:
             ///   - tracker_number:
+            ///   - child_pr:
             ///   - ci_run_id:
             ///   - ci_job_id:
             ///   - host_id:
@@ -11537,6 +11541,7 @@ public enum Components {
                 tip: Swift.String? = nil,
                 new_head: Swift.String? = nil,
                 tracker_number: Swift.Int? = nil,
+                child_pr: Swift.Int? = nil,
                 ci_run_id: Swift.Int64? = nil,
                 ci_job_id: Swift.Int64? = nil,
                 host_id: Swift.String? = nil,
@@ -11550,6 +11555,7 @@ public enum Components {
                 self.tip = tip
                 self.new_head = new_head
                 self.tracker_number = tracker_number
+                self.child_pr = child_pr
                 self.ci_run_id = ci_run_id
                 self.ci_job_id = ci_job_id
                 self.host_id = host_id
@@ -11564,6 +11570,7 @@ public enum Components {
                 case tip
                 case new_head
                 case tracker_number
+                case child_pr
                 case ci_run_id
                 case ci_job_id
                 case host_id

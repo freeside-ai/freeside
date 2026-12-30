@@ -137,6 +137,7 @@ type AutomationEffectStatus struct {
 	Tip           *string                   `json:"tip,omitempty"`
 	NewHead       *string                   `json:"new_head,omitempty"`
 	TrackerNumber *int                      `json:"tracker_number,omitempty"`
+	ChildPR       *int                      `json:"child_pr,omitempty"`
 	CIRunID       *int64                    `json:"ci_run_id,omitempty"`
 	CIJobID       *int64                    `json:"ci_job_id,omitempty"`
 	Obligation    domain.Digest             `json:"obligation"`

@@ -28,6 +28,7 @@ func TestTransportArgvGolden(t *testing.T) {
 		HardenedConfig []string `json:"hardened_config"`
 		Fetch          []string `json:"fetch"`
 		Push           []string `json:"push"`
+		DeleteBranch   []string `json:"delete_branch"`
 		FetchHead      []string `json:"fetch_head"`
 		MergeTree      []string `json:"merge_tree"`
 		FetchPullHead  []string `json:"fetch_pull_head"`
@@ -51,6 +52,11 @@ func TestTransportArgvGolden(t *testing.T) {
 			"https://github.com/freeasinbird/example.git",
 			"0123456789abcdef0123456789abcdef01234567",
 			"feat/meaningful-task",
+		),
+		DeleteBranch: deleteArgs(
+			"https://github.com/freeasinbird/example.git",
+			"refs/heads/feat/meaningful-task",
+			"0123456789abcdef0123456789abcdef01234567",
 		),
 		FetchHead: fetchHeadArgs("https://github.com/freeasinbird/example.git", "feat/meaningful-task"),
 		MergeTree: mergeTreeArgs(

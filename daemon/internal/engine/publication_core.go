@@ -62,6 +62,13 @@ func NewGitPublicationTransport(transport *publish.Transport) (*GitPublicationTr
 	return &GitPublicationTransport{transport: transport}, nil
 }
 
+func (t *GitPublicationTransport) DeleteBranch(ctx context.Context, repo string, repositoryID int64, token publish.InstallationToken, effect domain.AutomationEffect, guard func(func() error) error) error {
+	if t == nil || t.transport == nil {
+		return errors.New("publication transport: nil git transport")
+	}
+	return t.transport.DeleteBranch(ctx, repo, repositoryID, token, effect, guard)
+}
+
 func (t *GitPublicationTransport) FetchBase(
 	ctx context.Context,
 	repo, baseRef, baseSHA, dir string,

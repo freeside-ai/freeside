@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -657,6 +658,8 @@ type ClaudeComposition struct {
 	rawJanitor                 *publish.InstallationJanitor
 	publicationTransport       engine.PublicationTransport
 	landing                    *landingRuntime
+	judgeCleanup               cleanupJudge
+	cleanupReaders             sync.Map
 	publisher                  *publish.Publisher
 	FollowUpFiler              *publish.FollowUpFiler
 	IssueCommentDispatcher     *publish.IssueCommentDispatcher

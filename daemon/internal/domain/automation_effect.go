@@ -28,6 +28,13 @@ type AutomationTrackerEdit struct {
 	Replacement Digest `json:"replacement"`
 }
 
+type AutomationRetarget struct {
+	Number     int    `json:"number"`
+	Head       string `json:"head"`
+	OldBaseRef string `json:"old_base_ref"`
+	NewBaseRef string `json:"new_base_ref"`
+}
+
 type AutomationEffect struct {
 	Occurrence  Digest                 `json:"occurrence"`
 	Action      AutomationAction       `json:"action"`
@@ -40,6 +47,7 @@ type AutomationEffect struct {
 	Branch      *string                `json:"branch"`
 	Host        *AutomationHost        `json:"host"`
 	Maintenance *MaintenanceComparison `json:"maintenance,omitempty"`
+	Retarget    *AutomationRetarget    `json:"retarget,omitempty"`
 }
 
 func (e AutomationEffect) Validate() error {
@@ -52,7 +60,7 @@ func (e AutomationEffect) Validate() error {
 	local := e.Action.localMaintenance()
 	if (e.Job != nil) != (e.Action == RetryCI) || (e.Update != nil) != (e.Action == UpdatePRRef) ||
 		(e.Report != nil) != (e.Action == ReportHandBack) || (e.Merge != nil) != (e.Action == MergePR) ||
-		(e.Tracker != nil) != (e.Action == EditTracker) || (e.Branch != nil) != (e.Action == RemoveBranch ||
+		(e.Tracker != nil) != (e.Action == EditTracker) || (e.Retarget != nil) != (e.Action == RetargetPR) || (e.Branch != nil) != (e.Action == RemoveBranch ||
 		e.Action == PruneLocalRef || e.Action == FastForwardLocalBase) || (e.Host != nil) != local {
 		return errors.New("mismatched effect payload")
 	}
@@ -83,6 +91,11 @@ func (e AutomationEffect) Validate() error {
 		if e.Tracker.Number < 1 || !automationDigests(e.Tracker.Previous, e.Tracker.Replacement) {
 			return errors.New("invalid tracker edit")
 		}
+	case RetargetPR:
+		if e.Retarget.Number < 1 || !pathfold.ValidSHA1Hex(e.Retarget.Head) || !automationRef(e.Retarget.OldBaseRef) ||
+			!automationRef(e.Retarget.NewBaseRef) || e.Retarget.OldBaseRef == e.Retarget.NewBaseRef {
+			return errors.New("invalid child retarget")
+		}
 	case RemoveBranch, PruneLocalRef, FastForwardLocalBase:
 		if !automationRef(*e.Branch) {
 			return errors.New("invalid branch")
@@ -101,6 +114,7 @@ type automationTarget struct {
 	Tracker    int              `json:"tracker"`
 	Host       ExecutionHostID  `json:"host"`
 	Checkout   string           `json:"checkout"`
+	Child      int              `json:"child,omitempty"`
 }
 
 func (e AutomationEffect) Key() (Digest, error) {
@@ -120,6 +134,9 @@ func (e AutomationEffect) Key() (Digest, error) {
 	}
 	if e.Tracker != nil {
 		t.Tracker = e.Tracker.Number
+	}
+	if e.Retarget != nil {
+		t.Child = e.Retarget.Number
 	}
 	if e.Host != nil {
 		t.Host = e.Host.ID

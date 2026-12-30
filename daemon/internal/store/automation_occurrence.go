@@ -284,6 +284,10 @@ func landingState(o domain.AutomationOccurrence, history []domain.LandingTransit
 	return head, handBack
 }
 
+func retargetsChild(o domain.AutomationOccurrence, r domain.AutomationRetarget) bool {
+	return r.Number != o.Event.PR && r.OldBaseRef == o.Cleanup.HeadRef && r.NewBaseRef == o.Event.Merge.BaseRef
+}
+
 func (tx *ReadTx) checkAutomationTarget(ctx context.Context, o domain.AutomationOccurrence, e domain.AutomationEffect) error {
 	if e.Action.Role() != o.Event.Scope.Role {
 		return domain.ErrAutomationDenied
@@ -297,7 +301,7 @@ func (tx *ReadTx) checkAutomationTarget(ctx context.Context, o domain.Automation
 			ref = o.Event.Merge.BaseRef
 		}
 		if e.Head != o.Event.Merge.HeadSHA || (e.Branch != nil && *e.Branch != ref) ||
-			(e.Maintenance != nil && !e.Maintenance.Matches(o)) {
+			(e.Maintenance != nil && !e.Maintenance.Matches(o)) || (e.Retarget != nil && !retargetsChild(o, *e.Retarget)) {
 			return domain.ErrAutomationDenied
 		}
 		return nil
@@ -327,7 +331,7 @@ func (tx *ReadTx) checkAutomationTarget(ctx context.Context, o domain.Automation
 			(e.Update != nil && e.Update.Ref != o.Landing.HeadRef) {
 			return domain.ErrAutomationDenied
 		}
-	case domain.RemoveBranch, domain.RemoveCheckout, domain.PruneLocalRef, domain.FastForwardLocalBase, domain.EditTracker:
+	case domain.RemoveBranch, domain.RemoveCheckout, domain.PruneLocalRef, domain.FastForwardLocalBase, domain.EditTracker, domain.RetargetPR:
 		return domain.ErrAutomationDenied
 	}
 	if targetHead != e.Head {

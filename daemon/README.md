@@ -839,8 +839,10 @@ ones. Renaming a declared test needs its declaration renamed too.
 ## Delegating an Automation
 
 Both roles start disabled. This release provides the controls, the common
-dispatcher, and the landing role's own update, hand-back, and merge clients.
-It installs no fencing service. A missing
+dispatcher, the landing role's own update, hand-back, and merge clients, and
+the three repository writes of
+[Merge Cleanup](#reconcile-a-merged-repository). It installs no fencing
+service. A missing
 authority leaves admission unavailable. An unsupported operation cannot
 reserve or send. Keep both duties with their incumbents.
 
@@ -859,7 +861,9 @@ minimum permissions, observations, denials, and unproven rights. An App
 grant cannot prove a write will succeed. Require an exact server-enforced
 target restriction and strict checks without bypass for merging. A protected
 default branch still permits a same-head retarget. Require owner acceptance
-of the remaining race. Stack retargeting has no supported action.
+of the remaining race. For `merge-cleanup`, `Holds` also names a missing or
+different cleanup policy and an unsupported tracker evaluator host, and
+each operation's `Denied` names a missing permission.
 
 For each change use the latest `Holder`, `Generation`, and `Revision`
 from inspection. Initially these are `none`, `0`, and `0`. Use `Next` from
@@ -1432,8 +1436,9 @@ prove nothing about a live repository, its rules, or its App.
 ### Reproduce the Cleanup Projection
 
 The internal `Store.ProjectCleanup` adapter proposes tracker text and a
-report. It has no forge client, checkout access, or dispatch hook. Both
-duties stay disabled. A caller must supply a verified merge occurrence,
+report. It has no forge client, checkout access, or dispatch hook of its own.
+[Merge Cleanup](#reconcile-a-merged-repository) gathers its inputs and sends
+its text. Both duties stay disabled. A caller must supply a verified merge occurrence,
 one tracker, its ordered unit keys, references, and chart node IDs,
 and the states of the units and start prerequisites. Supply open issue
 bodies only. Treat reports
@@ -1451,7 +1456,7 @@ From the repository root, reproduce the package in a new directory.
 python3 -I scripts/package-cleanup-projection.py /path/to/new-copy
 python3 -I scripts/package-cleanup-projection.py --git /path/to/free-skills /path/to/new-import
 bash scripts/check.sh scripts -- test-cleanup-projection.sh
-DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- ./internal/cleanupprojection/... ./internal/store/... -run 'Test(ReviewedVectors|Projection|Isolation|Release|RefuseForgedOutput)'
+DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- ./internal/cleanupprojection/... ./internal/store/... ./internal/daemoncompose/... -run 'Test(ReviewedVectors|Projection|Isolation|Release|RefuseForgedOutput|GatherInputs|TrackerCleanup)'
 ```
 
 The first command uses the checked-in copy. The second reads only local
@@ -1482,6 +1487,104 @@ audit. This grants nothing and cannot undo revocation. Guidance recovery
 above is separate. Retain `automation-guidance/projections/` beside the
 database. Each occurrence directory keeps content-addressed proposal
 and refusal receipts across retries.
+
+### Reconcile a Merged Repository
+
+Merge Cleanup runs without the lander. Once the role is enabled, each pass
+takes every verified merge into the project's base branch, by hand or by any
+lander, and applies the operator's policy. It sends three kinds of write.
+It retargets open child PRs, edits open trackers, and removes the merged
+branch. It never adds, restores, or removes an approval, and it never claims
+or starts work that a merge unblocks.
+
+**Supply the policy as a file.** Store the exact bytes at
+`automation/policies/<digest-hex>` in the production state directory, not
+writable by group or others. Put its digest in the consent's
+`Enrollment.Bounds.Policy` and in every grant. The daemon reads it again
+before each write. A missing, changed, or different policy stops new
+effects, and a policy can only narrow a grant. State every field.
+
+```json
+{
+  "version": 1,
+  "trackers": {"label": "tracker"},
+  "retarget_children": true,
+  "remove_branch": true,
+  "keep_branches": ["main", "release/*"],
+  "closure_wait_hours": 72
+}
+```
+
+- `trackers` names the label that marks a tracking issue. Use `null` for a
+  project without trackers.
+- `keep_branches` lists branch names or `path.Match` patterns that are never
+  removed. The default branch and protected branches are always kept. A PR
+  based on a kept branch keeps that base too, so merging `release/1` into
+  `main` moves no other PR.
+- `closure_wait_hours` is 1 through 2160. Work that waits longer, such as
+  a closing issue that stays open, turns into a hold and stays unfinished.
+  It still completes if the facts arrive later.
+
+**Check readiness** with `freesided automation preflight`. It needs no
+lander and writes nothing.
+
+**Read progress** with `freesided automation inspect`. `RepositoryCleanup`
+lists each merge apart from `HostCleanup`, with every obligation's `State`,
+`Reason`, and `Attempt`.
+
+| State | Meaning |
+| --- | --- |
+| `ready` | Allowed, and about to be sent or refused at dispatch. |
+| `waiting` | A fact or a retry can still arrive. Other obligations proceed. |
+| `held` | The facts conflict, the wait ran out, or the attempts are spent. |
+| `kept`, `unneeded` | Left alone on purpose, or already done. Final. |
+| `uncertain` | A request may have been sent and nothing settles it yet. |
+| `confirmed` | Observed on GitHub or proven by signed evidence. |
+
+`Unblocked` lists the units that a tracker edit made startable. A merge shows
+`complete` when nothing is left, and `transferred` when it began under an
+earlier holder. `Unfinished` counts cleanup that began but has no recorded
+effect, using the ID shown for the obligation or in `Pending`.
+
+- **Evidence.** The daemon verifies the merged head, refs, merge commit, and
+  closing issues before it begins. An issue counts only when GitHub shows
+  that it was completed by a merged PR in its repository or by a person with
+  write access. For any other completion, a configured advisor may choose to
+  skip or hold that tracker. Without an advisor it holds. A closing set
+  that changes after cleanup began holds the tracker work.
+- **Forks.** A merge from a fork refreshes trackers only. If the fork was
+  deleted, the merge evidence can't be verified and its cleanup waits.
+- **Trackers.** The pinned [cleanup projection](#reproduce-the-cleanup-projection)
+  writes the new text, so its host must be supported. An edit made first by
+  someone else causes a new projection from the new text. A tracker waits
+  while a stacked unit isn't settled on the base branch after its parent
+  merged. That means a retarget is pending, the unit's PR targets another
+  branch, or the parent merged into another branch and its merge commit
+  hasn't reached the base. GitHub links a PR to the unit only on the
+  default branch, so on any other branch an open PR from this repository
+  counts when it mentions the unit. If the wait can't end by
+  itself, such as after a squash merge, edit the unit's `stacked-on` line.
+- **Recovery.** After a lost reply or a restart, the next pass rereads the
+  target. A match with the requested result confirms the attempt. Otherwise
+  the attempt stays uncertain. Settle it with `drain` and signed evidence
+  under `receipts/`, as described in [Independent Admission](#independent-admission).
+  This includes a write that GitHub refused, because the daemon doesn't
+  treat an error reply as proof. Until it is settled, an uncertain attempt
+  uses one of its grant's concurrent slots. The same reread continues after
+  a revocation, when nothing new is sent.
+- **Rollback.** Pause and drain, then transfer the duty back. Put the `ID` of
+  each completed obligation in the handover's `Confirmed` list and each
+  episode still open in `UnfinishedCleanup`. Cleanup records and proposed
+  text stay under `automation/cleanup/`. They are a cache: losing a record
+  causes a fresh evaluation, never a repeated effect.
+
+**Four races remain.** GitHub offers no conditional update for an issue body
+or a PR's base, so an edit between the last read and the write can be
+overwritten. A PR opened on the merged branch between the last read and the
+removal isn't seen. The removal itself is conditional on the merged head, so
+a moved branch is never deleted. When a stacked unit's parent merges during a
+pass and the unit's PR never mentions it, a tracker can show the unit as
+startable before the next pass retargets that PR.
 
 ### Dispatch Automation Effects
 

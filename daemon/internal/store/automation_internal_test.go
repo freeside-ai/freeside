@@ -628,6 +628,20 @@ func TestAutomationStoredVariants(t *testing.T) {
 					}))
 				case domain.RemoveBranch:
 					x.Branch = &f.occurrence.Cleanup.HeadRef
+				case domain.RetargetPR:
+					x.Retarget = &domain.AutomationRetarget{Number: 88, Head: strings.Repeat("e", 40), OldBaseRef: f.occurrence.Cleanup.HeadRef, NewBaseRef: f.occurrence.Event.Merge.BaseRef}
+					for _, alter := range []func(*domain.AutomationRetarget){
+						func(r *domain.AutomationRetarget) { r.Number = f.occurrence.Event.PR },
+						func(r *domain.AutomationRetarget) { r.OldBaseRef = "refs/heads/other" },
+						func(r *domain.AutomationRetarget) { r.NewBaseRef = "refs/heads/other" },
+					} {
+						wrong, child := x, *x.Retarget
+						alter(&child)
+						wrong.Retarget = &child
+						if !errors.Is(tx.RecordAutomationEffect(ctx, wrong), domain.ErrAutomationDenied) {
+							t.Fatal("accepted a retarget outside the merge", child)
+						}
+					}
 				case domain.FastForwardLocalBase:
 					x = baseMaintenanceEffect(f.occurrence, e.Occurrence)
 					wrong := x
@@ -844,6 +858,12 @@ func TestAutomationManualForkCleanup(t *testing.T) {
 		remove := domain.AutomationEffect{Occurrence: e.Occurrence, Action: domain.RemoveBranch, Head: e.Head, Branch: &o.Cleanup.HeadRef}
 		if !errors.Is(tx.RecordAutomationEffect(ctx, remove), domain.ErrAutomationDenied) {
 			t.Fatal("fork branch treated as local")
+		}
+		child := domain.AutomationEffect{Occurrence: id, Action: domain.RetargetPR, Head: e.Head, Retarget: &domain.AutomationRetarget{
+			Number: o.Event.PR + 1, Head: strings.Repeat("e", 40), OldBaseRef: "refs/heads/feature", NewBaseRef: o.Event.Merge.BaseRef,
+		}}
+		if child.Validate() != nil || !errors.Is(tx.RecordAutomationEffect(ctx, child), domain.ErrAutomationDenied) {
+			t.Fatal("fork merge moved a child")
 		}
 		base := baseMaintenanceEffect(o, id)
 		base.Maintenance.HeadRef = "refs/heads/feature"

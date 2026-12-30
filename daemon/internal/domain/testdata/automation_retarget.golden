@@ -1,0 +1,21 @@
+[
+  {
+    "occurrence": "sha256:f4d87c195e7e1683b7ce63d15246bfaaf7157e19ad75a6284645589721d7b2ca",
+    "action": "retarget_pr",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "job": null,
+    "update": null,
+    "report": null,
+    "merge": null,
+    "tracker": null,
+    "branch": null,
+    "host": null,
+    "retarget": {
+      "number": 18,
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "old_base_ref": "refs/heads/change",
+      "new_base_ref": "refs/heads/main"
+    }
+  },
+  "sha256:0e784904286c9dd14e263f1ddb916ae0b550c282efebdf3114d9dcd1b7ee1f5b"
+]

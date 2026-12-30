@@ -26,15 +26,19 @@ func TestAutomationPreflightSeparatesOperationRights(t *testing.T) {
 		t.Fatalf("missing %s", name)
 		return true
 	}
-	if denied(string(domain.MergePR)) || !denied(string(domain.RetryCI)) || !denied("retarget stack") {
-		t.Fatal("CI or retarget rights conflated with merge")
+	if denied(string(domain.MergePR)) || !denied(string(domain.RetryCI)) {
+		t.Fatal("CI rights conflated with merge")
 	}
 	p.Target = "release"
 	if !denied(string(domain.MergePR)) {
 		t.Fatal("same-head retarget allowed")
 	}
 	h.Scope.Role = domain.MergeCleanup
-	if denied(string(domain.EditTracker)) || !denied(string(domain.RemoveBranch)) {
-		t.Fatal("unavailable branch lease blocked independent tracker cleanup")
+	if denied(string(domain.EditTracker)) || denied(string(domain.RetargetPR)) || !denied(string(domain.RemoveBranch)) {
+		t.Fatal("unavailable branch lease blocked independent tracker or child cleanup")
+	}
+	p.Permissions["pull_requests"] = "read"
+	if !denied(string(domain.RetargetPR)) || denied(string(domain.EditTracker)) {
+		t.Fatal("child retarget accepted without pull request write")
 	}
 }

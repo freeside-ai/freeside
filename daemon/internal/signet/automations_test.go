@@ -194,6 +194,10 @@ func seedAutomationHistory(t *testing.T, st *store.Store, p domain.AutomationSna
 				automationOK(t, err)
 			}
 		}
+		automationOK(t, tx.RecordAutomationEffect(ctx, domain.AutomationEffect{
+			Occurrence: id, Head: head, Action: domain.RetargetPR,
+			Retarget: &domain.AutomationRetarget{Number: 21, Head: tip, OldBaseRef: o.Cleanup.HeadRef, NewBaseRef: event.Merge.BaseRef},
+		}))
 		host := &domain.AutomationHost{ID: "offline", Account: domain.HostRunAccount{Name: new("agent")}, Checkout: privateAutomationText}
 		automationOK(t, tx.RecordAutomationEffect(ctx, domain.AutomationEffect{Occurrence: id, Action: domain.RemoveCheckout, Head: head, Host: host}))
 		return tx.RaiseAutomationHold(ctx, domain.AutomationHold{
@@ -258,7 +262,7 @@ func TestAutomationEvidenceAndHistory(t *testing.T) {
 		t.Fatal("lost uncertainty, hold, usage or wait")
 	}
 	states := map[int]string{}
-	var offlinePending bool
+	var offlinePending, childPending bool
 	for _, e := range merge.Effects {
 		if e.TrackerNumber != nil {
 			states[*e.TrackerNumber] = e.State
@@ -266,8 +270,11 @@ func TestAutomationEvidenceAndHistory(t *testing.T) {
 		if e.HostID != nil && *e.HostID == "offline" {
 			offlinePending = e.State == "pending"
 		}
+		if e.ChildPR != nil {
+			childPending = *e.ChildPR == 21 && e.Action == domain.RetargetPR && e.State == "pending"
+		}
 	}
-	if states[18] != "confirmed" || states[19] != "uncertain" || !offlinePending {
+	if states[18] != "confirmed" || states[19] != "uncertain" || !offlinePending || !childPending {
 		t.Fatal(states)
 	}
 	automationOK(t, st.WriteInternal(ctx, func(tx *store.InternalTx) error {

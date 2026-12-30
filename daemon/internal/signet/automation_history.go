@@ -154,6 +154,9 @@ func automationHistory(ctx context.Context, tx *store.ReadTx, o domain.Automatio
 		if e.Tracker != nil {
 			status.TrackerNumber = &e.Tracker.Number
 		}
+		if e.Retarget != nil {
+			status.ChildPR = &e.Retarget.Number
+		}
 		if e.Job != nil {
 			status.CIRunID, status.CIJobID = &e.Job.RunID, &e.Job.JobID
 		}

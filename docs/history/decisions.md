@@ -6053,3 +6053,15 @@ database schema during undo to absorb candidate tables.
 
 (Planned in #5017; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-24-0800-prove-execution-readiness-before-lifting-update-drain.md).)
+
+## Revision 182 ("Delegate Landing and Merge Cleanup Separately"):
+
+1. **Build two opt-in [Automations](../plan.md#520-automations)** under
+   [ADR 0005](../decisions/0005-repository-landing-and-cleanup.md), superseding
+   [revision 153](#revision-153-freeside-builds-no-lander).
+   One designated installation per duty can integrate human-approved PRs
+   or reconcile verified merges. Today's procedures remain in force until
+   separate owner handovers.
+
+(Owner decision on merge of the #5076 plan revision.
+[Decision note](../../devlog/2026-12-27-0557-automation-plan.md).)

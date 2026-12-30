@@ -38,6 +38,7 @@ type delegationFixture struct {
 	admin, machine ed25519.PrivateKey
 	response       atomic.Pointer[automationDecision]
 	effects        atomic.Pointer[map[domain.Digest]automationAuthorization]
+	authorize      atomic.Pointer[func(*automationDecision)]
 	sent           int
 	last           domain.AutomationIntent
 }
@@ -216,6 +217,9 @@ func (f *delegationFixture) serve(c net.Conn) {
 			d.Effect = &effect
 		}
 	}
+	if authorize := f.authorize.Load(); authorize != nil {
+		(*authorize)(&d)
+	}
 	b, err := json.Marshal(d)
 	if err != nil {
 		return
@@ -228,7 +232,14 @@ func newDelegation(t *testing.T) *delegationFixture {
 	return newRoleDelegation(t, domain.LandApprovedPRs)
 }
 
+const idleCleanupPolicy = `{"version":1,"trackers":null,"retarget_children":false,"remove_branch":false,"keep_branches":[],"closure_wait_hours":24}`
+
 func newRoleDelegation(t *testing.T, role domain.AutomationRole) *delegationFixture {
+	t.Helper()
+	return newPolicyDelegation(t, role, idleCleanupPolicy)
+}
+
+func newPolicyDelegation(t *testing.T, role domain.AutomationRole, policy string) *delegationFixture {
 	t.Helper()
 	ctx := t.Context()
 	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{readinessProject: storedProject(selectorRepo, 42, "main"), "alias": storedProject(selectorRepo, 42, "main")})
@@ -240,6 +251,7 @@ func newRoleDelegation(t *testing.T, role domain.AutomationRole) *delegationFixt
 	f.a.root = root
 	requireDelegation(t, os.Mkdir(filepath.Join(root, "evidence"), 0o700))
 	requireDelegation(t, os.Mkdir(filepath.Join(root, "receipts"), 0o700))
+	requireDelegation(t, os.Mkdir(filepath.Join(root, "policies"), 0o700))
 	for _, project := range []domain.ProjectID{readinessProject, "alias"} {
 		requireDelegation(t, bindStartupProject(ctx, st, imageServed(project, selectorRepo, 42)))
 	}
@@ -263,6 +275,10 @@ func newRoleDelegation(t *testing.T, role domain.AutomationRole) *delegationFixt
 	requireDelegation(t, err)
 	f.a.runningBuild = build
 	id := delegationID(t, "policy")
+	if role == domain.MergeCleanup {
+		id = domain.Digest(contentaddr.Sum([]byte(policy)))
+		requireDelegation(t, os.WriteFile(filepath.Join(root, "policies", contentaddr.Hex(string(id))), []byte(policy), 0o600))
+	}
 	b := domain.AutomationBounds{Mode: domain.ModeUnattended, Constructor: 1, Policy: id, Lineage: id, Capabilities: id, Profile: profile.ProfileDigest, Trust: delegationID(t, store.LandingExclusions(profile, engine.AutomationControlPaths))}
 	guidance := guidancetest.Policy(t, domain.AutomationSnapshot{Holder: h}, nil)
 	guidance.Holder, guidance.Release = domain.AutomationHolder{}, ""
@@ -305,12 +321,16 @@ func newRoleDelegation(t *testing.T, role domain.AutomationRole) *delegationFixt
 			f.serve(conn)
 		}
 	}()
-	f.a.transport = f
+	f.a.transports = []automationTransport{f}
 	f.a.mint = f.mint
 	return f
 }
 
 func (f *delegationFixture) Supports(a domain.AutomationAction) bool { return a == domain.RetryCI }
+func (f *delegationFixture) Check(context.Context, domain.AutomationOccurrence, domain.AutomationEffect) error {
+	return nil
+}
+
 func (f *delegationFixture) Start(_ context.Context, i domain.AutomationIntent, _ domain.AutomationOccurrence, _ domain.AutomationEffect, _ publish.InstallationToken) <-chan domain.AutomationReceipt {
 	f.sent++
 	f.last = i

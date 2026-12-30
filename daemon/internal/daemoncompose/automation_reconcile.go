@@ -100,6 +100,9 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 		return err
 	})
 	if err != nil || snap.control.Revision == 0 {
+		if err == nil && scope.Role == domain.MergeCleanup && r.automation != nil {
+			err = r.automation.settleObserved(ctx, scope)
+		}
 		return nil, err
 	}
 	watch := publish.AutomationWatch{Repo: project.Repo, Scope: scope, OwnerID: snap.control.Designation.OwnerID, Cutoff: snap.progress.Cutoff, Known: map[int]bool{}}
@@ -170,6 +173,12 @@ func (r *ActiveResourceReconciler) reconcileAutomation(ctx context.Context, proj
 			return candidates, errors.Join(err, r.mergeHold(ctx, scope, snap.selection, "Read on GitHub how this closed pull request ended. The next scan tries again"))
 		}
 		return candidates, errors.Join(denied, r.selectLanding(ctx, watch, snap, pulls, candidates))
+	}
+	if scope.Role == domain.MergeCleanup && r.automation != nil {
+		if len(snap.progress.Gaps) > 0 {
+			return nil, store.ErrStaleWrite
+		}
+		return candidates, r.automation.cleanRepository(ctx, project, snap.control, r.judgeCleanup)
 	}
 	return candidates, nil
 }

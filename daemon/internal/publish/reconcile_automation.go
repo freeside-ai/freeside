@@ -110,14 +110,8 @@ func (r *AutomationReader) Discover(ctx context.Context, w AutomationWatch) ([]A
 			pulls = append(pulls, pull)
 		}
 	}
-	for _, page := range pages {
-		check, err := s.page(ctx, page.collection, page.path, page.number, page)
-		if err != nil {
-			return nil, err
-		}
-		if check.next != page.next || check.last != page.last || !reflect.DeepEqual(check.pulls, page.pulls) {
-			return nil, errors.New("automation collection shifted during scan")
-		}
+	if err := s.unshifted(ctx, pages); err != nil {
+		return nil, err
 	}
 	if err := s.verifyRepository(ctx); err != nil {
 		return nil, err

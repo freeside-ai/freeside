@@ -103,7 +103,8 @@ type IssueReadTokenSource struct {
 	cache       *tokenCache
 	permissions Permissions
 	scopes      map[string]string
-	landing     *domain.AutomationHolder
+	holder      *domain.AutomationHolder
+	role        domain.AutomationRole
 }
 
 func NewIssueReadTokenSource(m *Minter, now func() time.Time) *IssueReadTokenSource {
@@ -111,15 +112,19 @@ func NewIssueReadTokenSource(m *Minter, now func() time.Time) *IssueReadTokenSou
 }
 
 func NewLandingReadTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder) TokenSource {
-	return landingTokenSource(m, now, holder, Permissions{Metadata: "read", PullRequests: "read", Contents: "read", Actions: "read"})
+	return automationTokenSource(m, now, holder, domain.LandApprovedPRs, Permissions{Metadata: "read", PullRequests: "read", Contents: "read", Actions: "read"})
 }
 
 func NewLandingRulesTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder) TokenSource {
-	return landingTokenSource(m, now, holder, Permissions{Metadata: "read", Administration: "read"})
+	return automationTokenSource(m, now, holder, domain.LandApprovedPRs, Permissions{Metadata: "read", Administration: "read"})
 }
 
-func landingTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder, p Permissions) TokenSource {
-	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now), permissions: p, scopes: p.automationScopes(), landing: &holder}
+func NewCleanupReadTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder) TokenSource {
+	return automationTokenSource(m, now, holder, domain.MergeCleanup, Permissions{Metadata: "read", PullRequests: "read", Contents: "read", Issues: "read"})
+}
+
+func automationTokenSource(m *Minter, now func() time.Time, holder domain.AutomationHolder, role domain.AutomationRole, p Permissions) TokenSource {
+	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now), permissions: p, scopes: p.automationScopes(), holder: &holder, role: role}
 }
 
 func (*IssueReadTokenSource) Format(f fmt.State, _ rune) {
@@ -134,7 +139,7 @@ func (s *IssueReadTokenSource) Token(ctx context.Context, repo string) (Installa
 	if err != nil {
 		return InstallationToken{}, err
 	}
-	if h := s.landing; h != nil && (h.Validate() != nil || h.Scope.Role != domain.LandApprovedPRs || repositoryID != h.Scope.RepositoryID || binding.AccountID != h.OwnerID || binding.RegistrationID != h.AppID || binding.InstallationID != h.AppInstallationID) {
+	if h := s.holder; h != nil && (h.Validate() != nil || h.Scope.Role != s.role || repositoryID != h.Scope.RepositoryID || binding.AccountID != h.OwnerID || binding.RegistrationID != h.AppID || binding.InstallationID != h.AppInstallationID) {
 		return InstallationToken{}, domain.ErrAutomationDenied
 	}
 	key := tokenCacheKey{
@@ -143,7 +148,7 @@ func (s *IssueReadTokenSource) Token(ctx context.Context, repo string) (Installa
 		repositoryID:   repositoryID,
 	}
 	return s.cache.get(ctx, key, func() (InstallationToken, error) {
-		if h := s.landing; h != nil {
+		if h := s.holder; h != nil {
 			app, err := s.minter.keystore.LoadApp(binding.RegistrationOwnerID)
 			if err != nil || app.AppID != h.AppID {
 				return InstallationToken{}, domain.ErrAutomationDenied

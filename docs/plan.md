@@ -6884,7 +6884,10 @@ The owner must accept the remaining attribution risk or keep landing off.
 A manual merge or another lander's merge suffices. Verify the repository,
 PR, merged head, exact refs, merge commit, and closing relations on GitHub.
 Apply trusted project rules once per repository, PR, merge commit, and
-obligation. Remove a remote branch only conditionally on its unchanged,
+obligation. Cleanup has three repository effects. Before removing the
+merged branch, retarget each open child PR in the same repository to the
+branch its parent merged into. Never add, restore, or remove an approval.
+Remove a remote branch only conditionally on its unchanged,
 unreused merged ref. Preserve concurrent edits. Here, refresh every open
 containing tracker of the verified closing issue, leave closed trackers
 alone, and report newly unblocked work without claiming or starting it.
@@ -9666,17 +9669,18 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 182 ("Delegate Landing and Merge Cleanup Separately")
+Revision 183 ("Retarget Children in Merge Cleanup")
 
-1. **Build two opt-in [Automations](#520-automations)** under
-   [ADR 0005](decisions/0005-repository-landing-and-cleanup.md), superseding
-   [revision 153](history/decisions.md#revision-153-freeside-builds-no-lander).
-   One designated installation per duty can integrate human-approved PRs
-   or reconcile verified merges. Today's procedures remain in force until
-   separate owner handovers.
+1. **[Merge Cleanup](#merge-cleanup) retargets open child PRs** before it
+   removes a merged branch, as a third repository effect next to tracker
+   edits and branch removal. Its App permissions grow by pull requests
+   write, minted for that effect alone.
+   [ADR 0005](decisions/0005-repository-landing-and-cleanup.md) records the
+   permission. The action and its first use ship together. Both duties stay
+   disabled by default.
 
-(Owner decision on merge of the #5076 plan revision.
-[Decision note](../devlog/2026-12-27-0557-automation-plan.md).)
+(Owner decision, 2026-12-29, for #5088.
+[Decision note](../devlog/2026-12-29-1155-repository-cleanup.md).)
 
 ## 14. Risks
 

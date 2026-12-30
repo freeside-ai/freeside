@@ -44,6 +44,7 @@ const (
 	ClearRework          AutomationAction = "clear_rework"
 	MergePR              AutomationAction = "merge_pr"
 	EditTracker          AutomationAction = "edit_tracker"
+	RetargetPR           AutomationAction = "retarget_pr"
 	RemoveBranch         AutomationAction = "remove_branch"
 	RemoveCheckout       AutomationAction = "remove_checkout"
 	PruneLocalRef        AutomationAction = "prune_local_ref"
@@ -52,13 +53,13 @@ const (
 
 var AllAutomationActions = []AutomationAction{
 	RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework,
-	ClearRework, MergePR, EditTracker, RemoveBranch, RemoveCheckout,
+	ClearRework, MergePR, EditTracker, RetargetPR, RemoveBranch, RemoveCheckout,
 	PruneLocalRef, FastForwardLocalBase,
 }
 
 func (v AutomationAction) valid() bool {
 	switch v {
-	case RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework, ClearRework, MergePR, EditTracker, RemoveBranch, RemoveCheckout, PruneLocalRef, FastForwardLocalBase:
+	case RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework, ClearRework, MergePR, EditTracker, RetargetPR, RemoveBranch, RemoveCheckout, PruneLocalRef, FastForwardLocalBase:
 		return true
 	default:
 		return false
@@ -69,7 +70,7 @@ func (a AutomationAction) Role() AutomationRole {
 	switch a {
 	case RetryCI, UpdatePRRef, ReportHandBack, WithdrawApproval, MarkRework, ClearRework, MergePR:
 		return LandApprovedPRs
-	case EditTracker, RemoveBranch, RemoveCheckout, PruneLocalRef, FastForwardLocalBase:
+	case EditTracker, RetargetPR, RemoveBranch, RemoveCheckout, PruneLocalRef, FastForwardLocalBase:
 		return MergeCleanup
 	}
 	return ""

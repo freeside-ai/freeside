@@ -42,6 +42,15 @@
     "https://github.com/freeasinbird/example.git",
     "0123456789abcdef0123456789abcdef01234567:refs/heads/feat/meaningful-task"
   ],
+  "delete_branch": [
+    "push",
+    "--atomic",
+    "--porcelain",
+    "--no-follow-tags",
+    "--force-with-lease=refs/heads/feat/meaningful-task:0123456789abcdef0123456789abcdef01234567",
+    "https://github.com/freeasinbird/example.git",
+    ":refs/heads/feat/meaningful-task"
+  ],
   "fetch_head": [
     "fetch",
     "--no-tags",

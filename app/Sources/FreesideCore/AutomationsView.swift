@@ -249,6 +249,7 @@ private struct AutomationOccurrenceView: View {
             Text("Head: \(effect.head) · Target: \(effect.tip ?? "unavailable")")
             if let head = effect.new_head { Text("New head: \(head)") }
             if let number = effect.tracker_number { Text("Tracker #\(number)") }
+            if let number = effect.child_pr { Text("Child PR #\(number)") }
             if let run = effect.ci_run_id { Text("CI run \(run)") }
             if let job = effect.ci_job_id { Text("CI job \(job)") }
             if effect.attempts.isEmpty { Text("No attempts reported.") }

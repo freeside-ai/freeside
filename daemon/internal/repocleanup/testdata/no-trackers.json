@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "trackers": null,
+  "retarget_children": true,
+  "remove_branch": true,
+  "keep_branches": ["main", "release/*"],
+  "closure_wait_hours": 24
+}

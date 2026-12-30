@@ -312,6 +312,11 @@ missing proof, and unsupported controls offer no action. A partial result
 can include a confirmed tracker edit, an uncertain call, and a pending host.
 Only the individual confirmed effect has succeeded.
 
+A `retarget_pr` effect moves an open child pull request off a merged branch.
+`child_pr` names that child. The member and the field are additive: an app
+that predates them shows the action as `unknown`, so the compatibility level
+and floor stay as they are.
+
 Send `control_automation` with the displayed epoch, project ID, numeric
 repository ID, role, generation, and control revision. Signet rechecks the
 operator and the selected control in the receipt transaction. A stale

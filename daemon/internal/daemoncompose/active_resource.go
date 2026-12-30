@@ -53,6 +53,7 @@ type ActiveResourceReconciler struct {
 	automation               *AutomationController
 	landingReader            func(domain.AutomationHolder) landingReader
 	landing                  *landingRuntime
+	judgeCleanup             cleanupJudge
 	guidanceFetch            store.GuidanceFetch
 	discoverAutomation       func(context.Context, publish.AutomationWatch) ([]publish.AutomationPull, error)
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)

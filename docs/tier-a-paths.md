@@ -45,6 +45,15 @@ lists only the names resolved against it. Entries are relative to
   `internal/store/automation_cleanup_projection.go`, and
   `../scripts/package-cleanup-projection.py` bind offline code, interpreter,
   isolation, and tracker inputs to an admitted cleanup occurrence.
+- **Repository cleanup.** `internal/repocleanup/`,
+  `internal/daemoncompose/repository_cleanup.go`,
+  `internal/daemoncompose/cleanup_trackers.go`,
+  `internal/daemoncompose/cleanup_dispatch.go`,
+  `internal/daemoncompose/cleanup_status.go`,
+  `internal/publish/repository_cleanup.go`, and
+  `internal/publish/branch_delete.go` bind the operator's cleanup policy and
+  current GitHub facts to child retargets, tracker edits, and branch removal
+  after a verified merge.
 - **Automation guidance.** `internal/skillguidance/`,
   `internal/store/automation_guidance.go`, `cmd/freesided/main.go`, and
   `cmd/freesided/automation_guidance.go` bind source policy, admission,

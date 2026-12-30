@@ -6986,7 +6986,7 @@ components:
     AutomationAction:
       description: Effect covered by a recorded grant or obligation.
       type: string
-      enum: [retry_ci, update_pr_ref, report_hand_back, withdraw_approval, mark_rework, clear_rework, merge_pr, edit_tracker, remove_branch, remove_checkout, prune_local_ref, fast_forward_local_base, unknown]
+      enum: [retry_ci, update_pr_ref, report_hand_back, withdraw_approval, mark_rework, clear_rework, merge_pr, edit_tracker, retarget_pr, remove_branch, remove_checkout, prune_local_ref, fast_forward_local_base, unknown]
 
     AutomationEventKind:
       description: Observed repository event that started the occurrence.
@@ -7189,6 +7189,7 @@ components:
         tip: {type: string}
         new_head: {type: string}
         tracker_number: {type: integer}
+        child_pr: {type: integer}
         ci_run_id: {type: integer, format: int64}
         ci_job_id: {type: integer, format: int64}
         host_id: {type: string}
