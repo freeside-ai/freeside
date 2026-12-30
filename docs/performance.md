@@ -233,7 +233,9 @@ For #5099, compare **deliberate human interventions per PR presented**
 on Freeside. Count actions, never sessions or minutes. Use the same
 sampling, counting, and safety rules on both sides. Only the owner judges
 the result (#5098). A populated sample, a lower count, or a passing
-fixture alone cannot establish success.
+fixture alone cannot establish success. The report in the
+[cutover rehearsal](production-walkthrough.md#rehearse-on-fixtures) comes
+from a fixture and is never a live result.
 
 ### Freeze the Sample Before Activation
 

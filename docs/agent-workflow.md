@@ -185,6 +185,8 @@ Use [format 1](https://github.com/freeasinbird/free-skills/blob/41c85dee8dd876bd
 and the [installed controls](../daemon/README.md#delegating-an-automation).
 The assignment tells standalone tools to stop. Only a protected designation,
 matching operator consent, and live admission authorize Freeside.
+[Prepare And Rehearse An Automation Cutover](production-walkthrough.md#prepare-and-rehearse-an-automation-cutover)
+covers the preparation, offline rehearsal, and open blockers.
 
 1. **Check every machine.** Inventory every install of `land-approved-prs`,
    `fix-handed-back-prs`, and `merge-cleanup`. Verify format 1 support,
