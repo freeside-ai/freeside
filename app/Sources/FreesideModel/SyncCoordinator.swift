@@ -64,9 +64,10 @@ public final class SyncCoordinator {
     package internal(set) var taskLineChangeFailure: TaskLineChangeFailure?
     @ObservationIgnored package lazy var taskLineChange = TaskLineChangeModel(coordinator: self)
     @ObservationIgnored package lazy var executionHosts = ExecutionHostsModel(coordinator: self)
-    @ObservationIgnored package lazy var automations = AutomationsModel(coordinator: self)
+    @ObservationIgnored package lazy var automations = AutomationsModel(coordinator: self, now: now)
     package private(set) var automationCommands: [Components.Schemas.ClientCommand] = []
     private let submissionDaemonID: String
+    private let now: () -> Date
     public let promptHistory: TaskPromptHistory
     public let newTaskDraft: NewTaskDraftStore
     public private(set) var cursors: SyncCursors?
@@ -265,11 +266,13 @@ public final class SyncCoordinator {
         promptHistory: TaskPromptHistory? = nil,
         newTaskDraft: NewTaskDraftStore? = nil,
         submissionAttachments: any SubmissionAttachmentStore = InMemorySubmissionAttachmentStore(),
+        now: @escaping () -> Date = { .now },
     ) {
         store = InboxStore(client: client, device: device)
         self.cache = cache
         self.submissionAttachments = submissionAttachments
         self.submissionDaemonID = submissionDaemonID
+        self.now = now
         self.promptHistory =
             promptHistory ?? TaskPromptHistory(deploymentID: submissionDaemonID, deviceID: device.deviceID)
         self.newTaskDraft =
@@ -532,7 +535,7 @@ public final class SyncCoordinator {
                 await bootstrap()
             } else {
                 publish(.fresh)
-                lastUpdatedAt = .now
+                lastUpdatedAt = now()
                 loadRowHistories()
                 settleTaskStops()
                 settleTaskCompletions()
@@ -645,7 +648,7 @@ public final class SyncCoordinator {
         let token = UUID()
         let task = Task { @MainActor [weak self] in
             guard let self else { return false }
-            defer { self.lastAttemptAt = .now }
+            defer { self.lastAttemptAt = self.now() }
             let health = await Self.readHealth(store.client)
             if let health {
                 if let incompatibility = DaemonIncompatibility.verdict(for: health, appLevel: appCompatibilityLevel) {
@@ -1180,7 +1183,7 @@ public final class SyncCoordinator {
                 cursors?.highestObservedServerRevision ?? 0, snapshot.revision)
         )
         publish(.fresh)
-        lastUpdatedAt = .now
+        lastUpdatedAt = now()
         settleTaskStops()
         settleTaskCompletions()
         settleTaskDeletions()

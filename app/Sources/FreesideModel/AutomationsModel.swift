@@ -53,6 +53,7 @@ package final class AutomationsModel {
     private typealias Status = Components.Schemas.AutomationStatus
 
     @ObservationIgnored private weak var coordinator: SyncCoordinator?
+    private let now: () -> Date
     private var snapshot: Status?
     private var validated = false
     private var ended = false
@@ -70,7 +71,10 @@ package final class AutomationsModel {
         let project: String?
     }
 
-    package init(coordinator: SyncCoordinator) { self.coordinator = coordinator }
+    package init(coordinator: SyncCoordinator, now: @escaping () -> Date = { .now }) {
+        self.coordinator = coordinator
+        self.now = now
+    }
 
     package var served: Bool { !ended && coordinator?.daemonFeatures.contains(.automations) == true }
     package var currentSource: Source? {
@@ -96,7 +100,8 @@ package final class AutomationsModel {
     package var fresh: Bool {
         guard validated, let coordinator, let currentSource, let evidence,
             evidence.as_of_revision == currentSource.revision,
-            !coordinator.isStale(), abs(evidence.read_at.timeIntervalSinceNow) < SyncCoordinator.stalenessThreshold
+            !coordinator.isStale(at: now()),
+            abs(evidence.read_at.timeIntervalSince(now())) < SyncCoordinator.stalenessThreshold
         else { return false }
         return true
     }
@@ -179,7 +184,7 @@ package final class AutomationsModel {
             snapshot = nil
             return false
         }
-        guard status.read_at.timeIntervalSinceNow < SyncCoordinator.stalenessThreshold,
+        guard status.read_at.timeIntervalSince(now()) < SyncCoordinator.stalenessThreshold,
             status.as_of_revision >= cursors.highestObservedServerRevision,
             status.read_at >= (snapshot?.read_at ?? .distantPast)
         else { return false }
@@ -206,6 +211,7 @@ package final class AutomationsModel {
             let repository = row.repository_id, repository > 0, row.control_revision > 0,
             let role = Components.Schemas.ControlAutomationPayload.rolePayload(rawValue: row.role.rawValue)
         else { return [] }
+        let time = now()
         return Action.allCases.compactMap { action in
             guard row.available_controls.contains(action),
                 let value = Components.Schemas.ControlAutomationPayload.actionPayload(rawValue: action.rawValue)
@@ -217,7 +223,7 @@ package final class AutomationsModel {
                     row.guidance.source_id == nil || row.guidance.source_hold == .clear,
                     !row.grants.isEmpty,
                     row.grants.allSatisfy({
-                        !$0.revoked && $0.action != .unknown && $0.valid_from <= Date.now && Date.now < $0.valid_until
+                        !$0.revoked && $0.action != .unknown && $0.valid_from <= time && time < $0.valid_until
                     })
                 else { return nil }
             case .reconcile, .revoke: break

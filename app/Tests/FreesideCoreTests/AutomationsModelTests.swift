@@ -101,20 +101,26 @@ private actor AutomationTransport: ClientTransport {
     }
 }
 
+@MainActor private final class TestTime {
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+}
+
 @Suite @MainActor struct AutomationsModelTests {
+    private let time = TestTime()
     private let transport = AutomationTransport()
     private let cache = InMemoryCacheStore()
 
     private func coordinator(daemon: String = "test", device: DeviceIdentity = .mock) async throws -> SyncCoordinator {
         let client = Client(serverURL: try #require(URL(string: "https://freeside.invalid")), transport: transport)
-        let sync = SyncCoordinator(client: client, device: device, cache: cache, submissionDaemonID: daemon)
+        let sync = SyncCoordinator(
+            client: client, device: device, cache: cache, submissionDaemonID: daemon, now: { time.now })
         await sync.refresh()
         return sync
     }
 
     private func fixture(_ sync: SyncCoordinator) throws -> Components.Schemas.AutomationStatus {
         let cursors = try #require(sync.cursors)
-        let date = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
+        let date = time.now
         var cleanup = AutomationFixtures.cleanup(at: date)
         cleanup.authority = .verified
         cleanup.available_controls = [.pause, .revoke, .reconcile, .unknown]
@@ -206,21 +212,39 @@ private actor AutomationTransport: ClientTransport {
     @Test func ambiguousAndExpiredEvidenceCannotAuthorize() async throws {
         let sync = try await coordinator()
         var status = try fixture(sync)
-        status.read_at = .now.addingTimeInterval(-100)
+        status.read_at = time.now.addingTimeInterval(-100)
         await transport.replace(status)
         await sync.automations.refresh()
         #expect(!sync.automations.fresh)
-        status.read_at = .now.addingTimeInterval(3600)
+        status.read_at = time.now.addingTimeInterval(3600)
         await transport.replace(status)
         await sync.automations.refresh()
         #expect(!sync.automations.fresh)
-        status.read_at = .now
+        status.read_at = time.now
         status.roles.append(status.roles[0])
         status.roles[1].authority = .superseded
         await transport.replace(status)
         await sync.automations.refresh()
         #expect(sync.automations.fresh && sync.automations.roles.count == 3)
         #expect(sync.automations.roles.allSatisfy { sync.automations.choices($0).isEmpty })
+    }
+
+    @Test func offeredControlsExpireWithTheirStatus() async throws {
+        let sync = try await coordinator()
+        let model = sync.automations
+        await transport.replace(try fixture(sync))
+        await model.refresh()
+        let row = try #require(model.roles.first)
+        let choice = try #require(model.choices(row).first)
+        #expect(model.fresh)
+        time.now += 59
+        await sync.refresh()
+        #expect(model.fresh)
+        time.now += 1
+        #expect(!sync.isStale(at: time.now))
+        #expect(!model.fresh && model.choices(row).isEmpty)
+        await model.submit(choice, for: row)
+        #expect(await transport.sent.isEmpty)
     }
 
     @Test func restoreRejectsForeignAndExtendedRequests() async throws {
