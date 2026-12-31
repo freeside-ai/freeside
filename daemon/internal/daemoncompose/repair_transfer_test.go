@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -171,7 +172,7 @@ func (l localTransfer) StartReplaceEmptyTree(_ context.Context, repo int64, ref,
 func (l localTransfer) replace(repo int64, ref, expected, msg string) error {
 	f := l.f
 	obs := *f.decision.Repair
-	if repo != 42 || ref != "refs/land/transfer/landing/11" {
+	if repo != 42 || ref != fmt.Sprintf("refs/land/transfer/landing/%d", obs.Target.PR) {
 		return domain.ErrAutomationDenied
 	}
 	if msg == "" {
@@ -188,7 +189,7 @@ func (l localTransfer) replace(repo int64, ref, expected, msg string) error {
 		obs.Commit = strings.TrimSpace(l.git("", "rev-parse", ref))
 		obs.Tree = strings.TrimSpace(l.git("", "rev-parse", ref+"^{tree}"))
 		_, obs.Message, _ = strings.Cut(l.git("", "cat-file", "commit", obs.Commit), "\n\n")
-		f.decision.RepairSlots = []engine.AutomationRelease{{Role: domain.LandApprovedPRs, Generation: 1, PR: 11, Head: obs.Target.Head, LiveHead: obs.Target.Head, To: "standalone"}}
+		f.decision.RepairSlots = []engine.AutomationRelease{{Role: domain.LandApprovedPRs, Generation: obs.Target.Generation, PR: obs.Target.PR, Head: obs.Target.Head, LiveHead: obs.Target.Head, To: "standalone"}}
 	}
 	f.decision.Repair = &obs
 	f.publish()

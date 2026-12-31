@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,19 +30,28 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-type delegationFixture struct {
-	t              *testing.T
+type authorityFixture struct {
+	database       string
 	a              *AutomationController
 	now            time.Time
-	consent        automationConsent
-	decision       automationDecision
-	handover       engine.AutomationHandover
+	trust          automationConsent
+	profile        domain.AutomationTrustProfile
 	admin, machine ed25519.PrivateKey
-	response       atomic.Pointer[automationDecision]
-	effects        atomic.Pointer[map[domain.Digest]automationAuthorization]
-	authorize      atomic.Pointer[func(*automationDecision)]
-	sent           int
-	last           domain.AutomationIntent
+	roles          sync.Map
+}
+
+type delegationFixture struct {
+	*authorityFixture
+	t         *testing.T
+	consent   automationConsent
+	decision  automationDecision
+	handover  engine.AutomationHandover
+	shared    domain.Digest
+	response  atomic.Pointer[automationDecision]
+	effects   atomic.Pointer[map[domain.Digest]automationAuthorization]
+	authorize atomic.Pointer[func(*automationDecision)]
+	sent      int
+	last      domain.AutomationIntent
 }
 
 func TestAutomationTransferBackAcrossInstallations(t *testing.T) {
@@ -193,14 +204,14 @@ func (f *delegationFixture) put(name string, v any) {
 func (f *delegationFixture) publish() {
 	f.t.Helper()
 	f.decision.Transfer = delegationID(f.t, f.handover)
-	f.decision.SharedTransfer = f.decision.Transfer
+	f.decision.SharedTransfer = cmp.Or(f.shared, f.decision.Transfer)
 	f.put("evidence/"+contentaddr.Hex(string(f.decision.Transfer)), f.handover)
 	f.put("42-"+string(f.decision.Designation.Scope.Role)+".json", f.consent)
 	d := f.decision
 	f.response.Store(&d)
 }
 
-func (f *delegationFixture) serve(c net.Conn) {
+func (h *authorityFixture) serve(c net.Conn) {
 	defer func() { _ = c.Close() }()
 	raw, err := bufio.NewReader(c).ReadBytes('\n')
 	if err != nil {
@@ -210,6 +221,11 @@ func (f *delegationFixture) serve(c net.Conn) {
 	if strictjson.Decode(raw, &q, strictjson.RejectInvalidUTF8, 4096) != nil {
 		return
 	}
+	role, ok := h.roles.Load(q.Scope.Role)
+	if !ok {
+		return
+	}
+	f := role.(*delegationFixture)
 	d := *f.response.Load()
 	d.Challenge = q
 	if effects := f.effects.Load(); effects != nil {
@@ -224,7 +240,7 @@ func (f *delegationFixture) serve(c net.Conn) {
 	if err != nil {
 		return
 	}
-	_ = json.NewEncoder(c).Encode(automationAttestation{Decision: d, Administrator: ed25519.Sign(f.admin, b), Machine: ed25519.Sign(f.machine, b)})
+	_ = json.NewEncoder(c).Encode(automationAttestation{Decision: d, Administrator: ed25519.Sign(h.admin, b), Machine: ed25519.Sign(h.machine, b)})
 }
 
 func newDelegation(t *testing.T) *delegationFixture {
@@ -241,14 +257,23 @@ func newRoleDelegation(t *testing.T, role domain.AutomationRole) *delegationFixt
 
 func newPolicyDelegation(t *testing.T, role domain.AutomationRole, policy string) *delegationFixture {
 	t.Helper()
+	f := newAuthority(t).delegate(t, role, policy)
+	f.a.transports = []automationTransport{f}
+	f.a.mint = f.mint
+	return f
+}
+
+func newAuthority(t *testing.T) *authorityFixture {
+	t.Helper()
 	ctx := t.Context()
-	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{readinessProject: storedProject(selectorRepo, 42, "main"), "alias": storedProject(selectorRepo, 42, "main")})
-	f := &delegationFixture{t: t, now: servedNow}
-	f.a = installedAutomation(st, StartOptions{StateDir: t.TempDir(), Now: func() time.Time { return f.now }, ReadinessEnvironment: "prod", StoredExecution: &StoredExecution{Launch: RunLaunch{OperatingMode: domain.ModeUnattended}}})
+	database := filepath.Join(t.TempDir(), "freeside.db")
+	st := storedDecisionStoreAt(t, database, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{readinessProject: storedProject(selectorRepo, 42, "main"), "alias": storedProject(selectorRepo, 42, "main")})
+	h := &authorityFixture{now: servedNow, database: database}
+	h.a = installedAutomation(st, StartOptions{StateDir: t.TempDir(), Now: func() time.Time { return h.now }, ReadinessEnvironment: "prod", StoredExecution: &StoredExecution{Launch: RunLaunch{OperatingMode: domain.ModeUnattended}}})
 	root, err := os.MkdirTemp("", "auth")
 	requireDelegation(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	f.a.root = root
+	h.a.root = root
 	requireDelegation(t, os.Mkdir(filepath.Join(root, "evidence"), 0o700))
 	requireDelegation(t, os.Mkdir(filepath.Join(root, "receipts"), 0o700))
 	requireDelegation(t, os.Mkdir(filepath.Join(root, "policies"), 0o700))
@@ -256,33 +281,51 @@ func newPolicyDelegation(t *testing.T, role domain.AutomationRole, policy string
 		requireDelegation(t, bindStartupProject(ctx, st, imageServed(project, selectorRepo, 42)))
 	}
 	readinessFixtureOn(t, st)
-	var profile domain.AutomationTrustProfile
 	requireDelegation(t, st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		profile, err = tx.LatestTrustProfile(ctx, selectorRepo)
+		h.profile, err = tx.LatestTrustProfile(ctx, selectorRepo)
 		return err
 	}))
 	state, err := st.ServerState(ctx)
 	requireDelegation(t, err)
-	f.consent.SyncEpoch = state.SyncEpoch
-	f.consent.Devices = []domain.DeviceID{"operator", "submit"}
-	f.consent.Administrator, f.admin, err = ed25519.GenerateKey(rand.Reader)
+	h.trust.SyncEpoch = state.SyncEpoch
+	h.trust.Devices = []domain.DeviceID{"operator", "submit"}
+	h.trust.Administrator, h.admin, err = ed25519.GenerateKey(rand.Reader)
 	requireDelegation(t, err)
-	f.consent.Machine, f.machine, err = ed25519.GenerateKey(rand.Reader)
+	h.trust.Machine, h.machine, err = ed25519.GenerateKey(rand.Reader)
 	requireDelegation(t, err)
+	h.a.runningBuild, err = ExecutableBuild()
+	requireDelegation(t, err)
+	listener, err := net.Listen("unix", filepath.Join(root, "authority.sock"))
+	requireDelegation(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			h.serve(conn)
+		}
+	}()
+	return h
+}
+
+func (a *authorityFixture) delegate(t *testing.T, role domain.AutomationRole, policy string) *delegationFixture {
+	t.Helper()
+	f := &delegationFixture{authorityFixture: a, t: t, consent: a.trust}
 	h := domain.AutomationHolder{Scope: domain.AutomationScope{Project: readinessProject, RepositoryID: 42, Role: role}, OwnerID: 7, Operator: "owner", Installation: "host", Generation: 1, AppID: 3, BotID: 4, AppInstallationID: 5}
-	build, err := ExecutableBuild()
-	requireDelegation(t, err)
-	f.a.runningBuild = build
+	build := f.a.runningBuild
 	id := delegationID(t, "policy")
 	if role == domain.MergeCleanup {
 		id = domain.Digest(contentaddr.Sum([]byte(policy)))
-		requireDelegation(t, os.WriteFile(filepath.Join(root, "policies", contentaddr.Hex(string(id))), []byte(policy), 0o600))
+		requireDelegation(t, os.WriteFile(filepath.Join(f.a.root, "policies", contentaddr.Hex(string(id))), []byte(policy), 0o600))
 	}
-	b := domain.AutomationBounds{Mode: domain.ModeUnattended, Constructor: 1, Policy: id, Lineage: id, Capabilities: id, Profile: profile.ProfileDigest, Trust: delegationID(t, store.LandingExclusions(profile, engine.AutomationControlPaths))}
+	b := domain.AutomationBounds{Mode: domain.ModeUnattended, Constructor: 1, Policy: id, Lineage: id, Capabilities: id, Profile: f.profile.ProfileDigest, Trust: delegationID(t, store.LandingExclusions(f.profile, engine.AutomationControlPaths))}
 	guidance := guidancetest.Policy(t, domain.AutomationSnapshot{Holder: h}, nil)
 	guidance.Holder, guidance.Release = domain.AutomationHolder{}, ""
 	enrollment := engine.AutomationEnrollment{Holder: h, Guidance: &guidance, Evaluator: id, Ceiling: id, Build: build, Bounds: b}
+	var err error
 	b.Capabilities, err = enrollment.CapabilityDigest()
 	requireDelegation(t, err)
 	g := domain.AutomationGrant{Holder: h, Action: domain.RetryCI, Bounds: b, ValidFrom: f.now, ValidUntil: f.now.AddDate(100, 0, 0), Uses: 3, Cost: 8, Attempts: 3, Concurrency: 1, Backoff: time.Second}
@@ -309,20 +352,7 @@ func newPolicyDelegation(t *testing.T, role domain.AutomationRole, policy string
 		Confirmed:     []domain.Digest{}, PendingApprovals: []domain.Digest{}, HandBacks: []domain.Digest{}, UnfinishedCleanup: []domain.Digest{},
 	}
 	f.publish()
-	listener, err := net.Listen("unix", filepath.Join(root, "authority.sock"))
-	requireDelegation(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			f.serve(conn)
-		}
-	}()
-	f.a.transports = []automationTransport{f}
-	f.a.mint = f.mint
+	a.roles.Store(role, f)
 	return f
 }
 
@@ -388,7 +418,13 @@ func (f *delegationFixture) observe(pr int) domain.AutomationOccurrence {
 	f.t.Helper()
 	s := f.decision.Designation.Scope
 	event := domain.AutomationEvent{Scope: s, ID: fmt.Sprintf("approval-%d", pr), PR: pr, Kind: domain.ApprovalObserved, Position: f.now.Unix(), At: f.now, Approval: &domain.AutomationLabelEvent{ActorID: 12, Head: servedTipA}}
-	ctx := f.t.Context()
+	f.record(event)
+	return domain.AutomationOccurrence{Event: event, Landing: &domain.LandingArtifact{BaseRef: "refs/heads/main", HeadRef: "refs/heads/change", Permission: "write", DeclaredScope: []string{"src/**"}, Proof: delegationID(f.t, event)}}
+}
+
+func (f *delegationFixture) record(event domain.AutomationEvent) {
+	f.t.Helper()
+	ctx, s := f.t.Context(), event.Scope
 	requireDelegation(f.t, f.a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		progress, err := tx.AutomationProgress(ctx, s)
 		if err != nil {
@@ -399,7 +435,6 @@ func (f *delegationFixture) observe(pr int) domain.AutomationOccurrence {
 		}
 		return tx.ObserveAutomation(ctx, event, &domain.AutomationProgress{Scope: s, Revision: 1, Cutoff: f.handover.Cutoff.Unix(), Through: event.Position})
 	}))
-	return domain.AutomationOccurrence{Event: event, Landing: &domain.LandingArtifact{BaseRef: "refs/heads/main", HeadRef: "refs/heads/change", Permission: "write", DeclaredScope: []string{"src/**"}, Proof: delegationID(f.t, event)}}
 }
 
 func (f *delegationFixture) queue() domain.Digest {

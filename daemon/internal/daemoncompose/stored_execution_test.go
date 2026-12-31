@@ -173,9 +173,16 @@ func storedDecisionStore(
 	t *testing.T, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
 ) *store.Store {
 	t.Helper()
+	return storedDecisionStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), projects)
+}
+
+func storedDecisionStoreAt(
+	t *testing.T, path string, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
+) *store.Store {
+	t.Helper()
 	ctx := t.Context()
 	instance := storedInstance()
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	st := storetest.Open(t, path, store.Options{})
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for section, value := range instance {
 			if _, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{

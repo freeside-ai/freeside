@@ -524,13 +524,16 @@ weighing each line.
 ## Session End
 
 Write or update the unit's decision note only when a Decision notes
-trigger or the mandatory-note list applies. Additionally: deferrals
-discovered mid-unit follow Deferral escalation below; when your PR
-merges, apply the refresh in `docs/tracker-format.md` (§refresh) to every
-open tracker that lists the unit, as one edit per tracker (Tracking Issues
-below), or note partial state on the issue. A closed tracker, including a
-completed wave's, is never reopened or mutated. No open containing tracker is
-a valid zero-work result, not an error.
+trigger or the mandatory-note list applies. Deferrals discovered mid-unit
+follow Deferral escalation below.
+
+When your PR merges, first check who holds cleanup in the base repository's
+format 1 assignment (AGENTS.md, Merge Cleanup). While cleanup is delegated,
+leave tracker edits to that holder. Otherwise apply the refresh in
+`docs/tracker-format.md` (§refresh) to every open tracker that lists the unit,
+as one edit per tracker (Tracking Issues below), or note partial state on the
+issue. A closed tracker, including a completed wave's, is never reopened or
+mutated. No open containing tracker is a valid zero-work result, not an error.
 
 For post-merge reconciliation, `scripts/trackercollect` may collect the merged
 unit's advisory forge evidence into a stamped `snapshot.json` and compact

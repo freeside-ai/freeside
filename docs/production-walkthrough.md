@@ -22,6 +22,9 @@ For a task-specific Stop exercise, follow the
 [controlled cancellation check](task-cancellation-check.md). It records runtime
 evidence separately from the walkthrough's publication and shutdown checks.
 
+To prepare the trial that hands landing and merge cleanup to the daemon,
+follow [Prepare And Rehearse An Automation Cutover](#prepare-and-rehearse-an-automation-cutover).
+
 ## An Exit Run In Order
 
 An exit run is this runbook from start to finish. The exit-run skill
@@ -1389,3 +1392,267 @@ freesided inspect task -db <root>/daemon/freeside.db -task <task-id>
 Verify the published head on both paired clients, then end the deputy
 deliberately with Ctrl-C. These are the commands only; every step between
 them is in [An Exit Run In Order](#an-exit-run-in-order).
+
+## Prepare And Rehearse An Automation Cutover
+
+This section prepares the trial that moves landing, and then merge cleanup,
+from the standalone skills to the installed daemon. Nothing here turns a duty
+on. Both stay with the skills until the owner explicitly transfers each one.
+The trial can't start yet: see
+[What Still Blocks The Trial](#what-still-blocks-the-trial).
+
+The procedures have their own homes, and this section doesn't repeat them:
+
+- **Switch or return one duty:**
+  [Delegating One Duty](agent-workflow.md#delegating-one-duty).
+- **Run the controls:**
+  [Delegating an Automation](../daemon/README.md#delegating-an-automation).
+- **Judge the result:**
+  [Measuring Landing and Cleanup Attention](performance.md#measuring-landing-and-cleanup-attention).
+
+**Installed `prod` is the only live controller.** A deputy runs only for a
+fenced rehearsal, or while `prod` is paused for a handover. Never give a
+deputy an assignment, a consent file, or an authority of its own for the live
+repository. `preflight`, `setup`, `transfer`, and `resume` need `prod`
+executing, so run `freesided execution resume` first if an exit run paused it.
+
+### Set The Pilot Policy
+
+Move one duty at a time, landing first. If cleanup has to move first, disable
+the standalone lander's cleanup step.
+
+| Setting | `land-approved-prs` | `merge-cleanup` |
+| --- | --- | --- |
+| Rules | The Landing Record in `AGENTS.md`, read from `main` | [`freeside.json`](../daemon/internal/repocleanup/testdata/freeside.json), byte for byte |
+| `Bounds.Policy` | Digest of the resolved run policy | Digest of that file |
+| Starts from | A fresh `approved` label by a person with write access | A verified merge into `main`, by anyone |
+| May write | The PR branch, the hand-back report and labels, and the merge | Child PR bases, open trackers, and the merged branch |
+| Never | Adds `approved`, or lands an excluded path | Changes an approval, or starts unblocked work |
+| Local checkouts | None | None until host maintenance is enabled |
+
+For an externally authored PR, the person responsible is the one who added
+the latest `approved` label. Read the actor and time from the PR's timeline
+and the actor's permission from the repository. The author's own standing
+doesn't matter. A hand-back goes to that PR as one comment and the two label
+changes. It creates no Freeside task, so the approver or the author has to
+pick it up ([Delegated Hand-Back and Repair](../daemon/README.md#delegated-hand-back-and-repair)).
+
+### Prepare The Private Files
+
+Keep these outside git, every workspace, and every issue. `<state>` is the
+production state directory.
+
+| File | Holds |
+| --- | --- |
+| `<state>/automation/<repository-id>-<role>.json` | The consent: `Enrollment`, `Administrator`, `Machine`, `SyncEpoch`, and `Devices` ([Independent Admission](../daemon/README.md#independent-admission)) |
+| `<state>/automation/policies/<digest-hex>` | The cleanup policy's exact bytes |
+| `<state>/automation/evidence/<digest-hex>` | Handovers, approval witnesses, and an external PR's policy text |
+| `<state>/automation/receipts/<attempt-digest-hex>` | Signed outcomes for calls that nothing else settles |
+| `<template>/` | The exit run's template for the chosen issue ([Rehearse Before The Real Run](#rehearse-before-the-real-run)) |
+
+Start each consent from this outline, one file per role. Replace every
+placeholder, and generate both keys outside the daemon.
+
+```json
+{
+  "Enrollment": {
+    "Holder": {
+      "scope": {"project": "<project>", "repository_id": 0, "role": "<role>"},
+      "owner_id": 0,
+      "operator": "<operator>",
+      "installation": "<installation>",
+      "generation": 1,
+      "app_id": 0,
+      "bot_id": 0,
+      "app_installation_id": 0
+    },
+    "Guidance": null,
+    "Evaluator": "<digest>",
+    "Build": "<digest>",
+    "Ceiling": "<digest>",
+    "Bounds": {
+      "mode": "unattended",
+      "policy": "<digest>",
+      "trust": "<digest>",
+      "profile": "<digest>",
+      "constructor": 1,
+      "lineage": "<digest>",
+      "capabilities": "<digest>"
+    },
+    "Grants": ["<digest>"]
+  },
+  "Administrator": "<base64 public key>",
+  "Machine": "<base64 public key>",
+  "SyncEpoch": "<current sync epoch>",
+  "Devices": ["<operator device>"]
+}
+```
+
+`Guidance` is `null` for a role that uses only its built-in release.
+Otherwise it holds the
+[policy fields](../daemon/README.md#enroll-and-recover-automation-guidance)
+without `holder` and `release`.
+
+**Publish only these facts:** the issue URL, the installed commit, digests,
+public revisions, generations, role states, counts, and test results. Refer to
+a private file by a name the owner chose. Never publish a path, host, account
+or device name, key, consent text, private direction, or raw `inspect` output.
+
+### Read The Installed Build
+
+After `git fetch origin`, run `python3 -I scripts/read-prod.py`. It changes
+nothing and reports the installed commit and whether `prod` serves and
+executes. A section that says `not read:` is missing evidence, not a pass.
+
+**Don't copy the digest it reports into the consent.** `FreesideDaemonDigest`
+covers the daemon before signing. The consent's `Build` is `sha256:` followed
+by the hash of the signed file that runs, from
+`shasum -a 256 <installed freesided>`. Take it after the install. A new
+install changes it, so admission then holds until the new build is admitted
+and setup has run again.
+
+An evaluator with different code is also a new Freeside release. It follows
+the reviewed release path in
+[Verify Landing Readiness Offline](../daemon/README.md#verify-landing-readiness-offline)
+or [Reproduce the Cleanup Projection](../daemon/README.md#reproduce-the-cleanup-projection):
+review it here, repeat the vectors and denial probes, admit it independently,
+and pin its digest. A guidance update can't deliver code.
+
+### Rehearse On Fixtures
+
+Both passes use temporary repositories, stores, and keys. They contact no
+forge.
+
+```sh
+DAEMON_TEST_SANDBOX=0 bash scripts/check.sh daemon test -- -count=1 -v \
+  ./internal/daemoncompose/... -run TestAutomationCutover
+FREESIDE_FREE_SKILLS_CLONE=<clone> DAEMON_TEST_SANDBOX=0 \
+  bash scripts/check.sh daemon test -- -count=1 -v \
+  ./internal/daemoncompose/... -run TestStandaloneRehearsal
+```
+
+- **The cutover pass** moves both duties to Freeside and back through one
+  history. CI runs it.
+- **The skill rehearsal** runs the real standalone scripts against the same
+  assignments. It reads free-skills commit
+  `d163a1851b2a4358d9dcf57f9d50dd682f863212` out of the named clone and never
+  changes the clone. CI skips it, so it can go stale unnoticed.
+
+Run both on the prepared build before the ready record (#5097), and record the
+build and the skill commit. If a machine that will take part has another skill
+revision installed, change the pinned commit through a PR and rehearse again.
+A skipped case proves nothing. A pass proves nothing about the live
+repository, its rules, its App, or its machines, and the attention report the
+cutover pass checks is never a live result.
+
+### Check Readiness
+
+Before the ready record, confirm each of these without a write:
+
+1. **Exit run:** the host, headroom, real configuration, recipe, and fixture
+   checks pass ([An Exit Run In Order](#an-exit-run-in-order), steps 1 to 4).
+2. **Build:** installed `prod` is the build that was rehearsed and admitted.
+3. **Skills:** every install on every machine understands format 1
+   ([Delegating One Duty](agent-workflow.md#delegating-one-duty), step 1).
+4. **Controls:** for each role, `inspect` shows `Holder` `none` and
+   `Uncertain` 0. `preflight` shows `Admission` as `unavailable`, which is
+   expected: nothing can be admitted before an assignment is published. Its
+   only hold is `independent admission unavailable`. No check the pilot uses
+   says `transport unavailable` or `installation lacks`.
+5. **Baseline:** the attention baseline is frozen and usable.
+6. **Rollback:** the build, consent, and assignment to return to are written
+   down, and the steps below were rehearsed on that build.
+
+Stop there until the owner approves the transfer.
+
+**Check again during the switch.** If Freeside already holds the other duty,
+`pause` and `drain` it first. Finish steps 1 to 3 of
+[Delegating One Duty](agent-workflow.md#delegating-one-duty) and have the
+handover signed. Then run `preflight` for the role that is moving, before
+`setup` or `transfer`. Continue only if both of these hold:
+
+- `Admission` is `verified`, there are no `Holds`, and `Next` has a value.
+- `Denied` is empty for each `inspect` check and each write that the pilot
+  policy allows. Writes the pilot doesn't use stay denied: `retry_ci`, which
+  has no installed transport, and the three local-checkout operations until
+  host maintenance is enabled.
+
+Otherwise give the duty back with step 3 of [Roll Back](#roll-back). Skip the
+`transfer`, because the daemon never took the duty over. Resume the duty it
+already held under the new handover, as in step 4 there. Keep both handovers
+in `evidence/`, since a later switch needs them.
+
+### Observe The Trial
+
+Read, in this order:
+
+1. **The assignment:** `list-ready.sh --status` and
+   `delegation-status.sh --repo <host/owner/repo>`. Both must name the same
+   object and generation.
+2. **The daemon:** `freesided automation inspect` for each role. Read `Holds`,
+   `Uncertain`, and `Unfinished`, then `Landing`, `RepositoryCleanup`, and
+   `HostCleanup`.
+3. **GitHub:** the PR's labels, timeline, and merge. When the daemon and
+   GitHub disagree, pause the role.
+
+Pause as well for a second writer, a merge or label nobody can attribute, or
+an outcome that stays `Uncertain`.
+
+### Roll Back
+
+Return one duty at a time, whichever is failing.
+
+1. `pause`, then `drain` until `Uncertain` is 0. Do this for the duty the
+   daemon keeps too, because `transfer` is refused while the other role is
+   running or has an unknown call. Settle an unknown call with signed
+   evidence, never by sending it again.
+2. Clear `Unfinished`. Either `resume` the duty until the work finishes and
+   repeat step 1, or prove each obligation complete and list it in the
+   handover's `Confirmed`. `transfer` refuses anything else. Then account for
+   pending approvals, hand-backs, and any PR out for standalone repair. Don't
+   list an episode that Freeside started as pending.
+3. Publish the assignment again with a higher generation and that duty set to
+   `standalone`. Never delete the ref. Confirm that both status scripts read
+   the new object, but start no skill yet. Then set the new generation in that
+   duty's consent file and have the handover signed.
+4. Run `preflight` to get `Next`, then `transfer`, which disables the role.
+   For the duty the daemon keeps, leave the consent alone, have the authority
+   name the new handover as its `SharedTransfer`, and `resume` it.
+5. Let the skill start only after the `transfer` succeeds.
+
+If the authority can't be reached, `prod` can't execute, or `Unfinished` can't
+be cleared, `revoke` still works while the daemon runs. Then retire the App's
+access, prove that the daemon has stopped, and publish the assignment as in
+step 3 before a skill takes over.
+
+### Where The Skills And Freeside Differ
+
+These differences are deliberate. The skill rehearsal exercises the first
+three, and the fixer account in the fourth.
+
+| Case | Standalone skills | Freeside |
+| --- | --- | --- |
+| Restoring an approval | The owner's own request to fix hand-backs also permits it, unless they opt out | Requires evidence of an explicit direction to re-approve, tied to the run, the verified head, and the label event ([§5.20](plan.md#520-automations)) |
+| Head moves during the label swap | The script notices and undoes the swap, so `approved` is briefly on the wrong head | Accepts neither that label nor any without proof of order |
+| Half-finished label swap | Stops and leaves the labels as they are | Holds the PR until a person approves again |
+| Who counts as a person | Any account with write access | A shared or fixer account needs the evidence above, and an unlisted account inventory refuses every approval |
+| Stacked child after its parent merges | Never lists it as startable | Lists it once the child is retargeted and settled |
+| Conflict repair while landing | An agent may make a dictated fix | Follows only a provable Go function rename; the rest is handed back |
+
+### What Still Blocks The Trial
+
+#5096 can't finish while these are open. Each needs an owner decision or a
+separate unit. None may be worked around.
+
+- **No independent authority.** Nothing in this repository serves
+  `authority.sock`. Until something does, setup and every effect are refused.
+- **No approval witness.** Nothing records the label event and the exact head
+  together when `approved` is added, and landing needs that proof.
+- **No host maintenance.** Installed daemons don't clean local checkouts, so
+  the trial can't show that part of cleanup on two hosts.
+- **No limit on the merge target.** `main` has no rule that limits the App to
+  one base, so `preflight` denies `merge_pr`.
+- **Unsettled fixer rule.** The Landing Record says that agents never add
+  `approved`, but the installed fixer adds it when the owner asks. The owner
+  must settle which one applies and accept the attribution risk of a shared
+  account, or keep landing off.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,9 +39,13 @@ type forgePull struct {
 
 func (p forgePull) json(repo map[string]any) map[string]any {
 	branch := func(ref string) string { return strings.TrimPrefix(ref, "refs/heads/") }
+	labels := []any{}
+	for _, name := range p.Labels {
+		labels = append(labels, map[string]any{"name": name})
+	}
 	out := map[string]any{
 		"number": p.Number, "node_id": fmt.Sprintf("PR%d", p.Number), "state": "open", "draft": false, "merged": false, "title": p.title,
-		"updated_at": p.UpdatedAt, "labels": []any{map[string]any{"name": "approved"}},
+		"updated_at": p.UpdatedAt, "labels": labels,
 		"head": map[string]any{"sha": p.HeadSHA, "ref": branch(p.HeadRef), "repo": repo}, "base": map[string]any{"ref": branch(p.BaseRef), "repo": repo},
 	}
 	if !p.Open {
@@ -63,6 +68,7 @@ type mergeForge struct {
 	reads      int
 	onRules    func(read int)
 	onMerge    func(w http.ResponseWriter, p *forgePull)
+	server     *httptest.Server
 }
 
 func newMergeForge(t *testing.T, repo string, repositoryID, ownerID int64) *mergeForge {
@@ -179,8 +185,11 @@ func (f *mergeForge) timeline(p *forgePull) any {
 
 func (f *mergeForge) bind(t *testing.T, a *AutomationController) {
 	t.Helper()
-	server := httptest.NewServer(strayrequest.Ignore(f))
-	t.Cleanup(server.Close)
+	server := f.server
+	if server == nil {
+		server = httptest.NewServer(strayrequest.Ignore(f))
+		t.Cleanup(server.Close)
+	}
 	reader := publish.NewAutomationReader(handBackReadToken{}, server.Client(), server.URL)
 	merger := publish.NewLandingMerger(handBackReadToken{}, handBackReadToken{}, server.Client(), server.URL)
 	a.reader = func() *publish.AutomationReader { return reader }
@@ -209,8 +218,17 @@ const mergeBot = 4
 
 func newMergeScene(t *testing.T) *mergeScene {
 	t.Helper()
+	s := prepareMergeScene(t, newDelegation(t), map[int]string{11: "one", 12: "two"})
+	s.run("setup")
+	s.run("resume")
+	s.connect()
+	return s
+}
+
+func prepareMergeScene(t *testing.T, f *delegationFixture, branches map[int]string, actions ...domain.AutomationAction) *mergeScene {
+	t.Helper()
 	ctx := t.Context()
-	s := &mergeScene{delegationFixture: newDelegation(t), mergeForge: newMergeForge(t, selectorRepo, 42, 7), role: "write", check: "success", replays: map[string]publish.LandingReplay{}, artifacts: reviewInstructionBlobs{}, grants: map[int]engine.LandingGrant{}, proposed: map[int][]domain.LandingTreeChange{}}
+	s := &mergeScene{delegationFixture: f, mergeForge: newMergeForge(t, selectorRepo, 42, 7), role: "write", check: "success", replays: map[string]publish.LandingReplay{}, artifacts: reviewInstructionBlobs{}, grants: map[int]engine.LandingGrant{}, proposed: map[int][]domain.LandingTreeChange{}}
 	s.onMerge = s.merged
 	work, _ := newRecipeRepo(t)
 	dir := t.TempDir()
@@ -224,9 +242,12 @@ func newMergeScene(t *testing.T) *mergeScene {
 		git("commit", "-qm", "Change "+path)
 		return git("rev-parse", "HEAD")
 	}
-	commit("one.txt", "old\n")
-	s.tip = commit("two.txt", "old\n")
-	for n, name := range map[int]string{11: "one", 12: "two"} {
+	numbers := slices.Sorted(maps.Keys(branches))
+	for _, n := range numbers {
+		s.tip = commit(branches[n]+".txt", "old\n")
+	}
+	for _, n := range numbers {
+		name := branches[n]
 		git("checkout", "-q", "-b", name, s.tip)
 		at := s.now.Add(time.Duration(n) * time.Second).Add(-time.Minute)
 		s.pulls[n] = &forgePull{title: "Land " + name, AutomationPull: publish.AutomationPull{
@@ -240,23 +261,24 @@ func newMergeScene(t *testing.T) *mergeScene {
 	first := s.decision.Grants[0]
 	first.Uses, first.Attempts, first.Cost = 100, 100, 100
 	s.decision.Grants = nil
-	for _, action := range []domain.AutomationAction{domain.UpdatePRRef, domain.MergePR} {
+	for _, action := range append([]domain.AutomationAction{domain.UpdatePRRef, domain.MergePR}, actions...) {
 		first.Action = action
 		s.decision.Grants = append(s.decision.Grants, first)
 	}
 	prepareLandingEnrollment(t, s.delegationFixture)
-	s.decision.Grants[1].Bounds = s.decision.Grants[0].Bounds
-	id, err := s.decision.Grants[1].ID()
-	landingOK(t, err)
-	s.consent.Enrollment.Grants = append(s.consent.Enrollment.Grants, id)
+	for i := range s.decision.Grants[1:] {
+		g := &s.decision.Grants[i+1]
+		g.Bounds = s.decision.Grants[0].Bounds
+		id, err := g.ID()
+		landingOK(t, err)
+		s.consent.Enrollment.Grants = append(s.consent.Enrollment.Grants, id)
+	}
 	s.decision.Snapshot.Grants = s.consent.Enrollment.Grants
 	probe := &s.decision.Probe
 	probe.Permissions["contents"], probe.Lease = "write", true
 	probe.Target, probe.TargetOnly, probe.Strict, probe.NoBypass, probe.RaceAccepted = "main", true, true, true, true
 	s.publish()
 	s.put("evidence/"+contentaddr.Hex(string(first.Bounds.Policy)), `"policy"`)
-	s.run("setup")
-	s.run("resume")
 	landingOK(t, s.a.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RecordDefaultBranchRecipe(ctx, domain.DefaultBranchRecipe{RepositoryID: 42, Branch: "main", CommitSHA: s.tip, ObservedAt: s.now, RecipeDigest: verify.RecipeDigest([]byte(testRecipe))})
 	}))
@@ -272,7 +294,6 @@ func newMergeScene(t *testing.T) *mergeScene {
 		s.grants[n] = grant
 	}
 	s.project = imageServed(s.decision.Designation.Scope.Project, selectorRepo, 42)
-	s.connect()
 	return s
 }
 
@@ -336,17 +357,15 @@ func (s *mergeScene) land(p *forgePull, actor int64) {
 
 func (s *mergeScene) listed() []publish.AutomationPull {
 	var out []publish.AutomationPull
-	for _, n := range []int{11, 12} {
-		p, ok := s.pulls[n]
-		switch {
-		case !ok:
-		case p.Open:
-			pull := p.AutomationPull
-			pull.History, pull.Labels = slices.Clone(p.History), slices.Clone(p.Labels)
-			out = append(out, pull)
-		default:
+	for _, n := range slices.Sorted(maps.Keys(s.pulls)) {
+		p := s.pulls[n]
+		if !p.Open {
 			out = append(out, publish.AutomationPull{Number: n, UpdatedAt: p.UpdatedAt})
+			continue
 		}
+		pull := p.AutomationPull
+		pull.History, pull.Labels = slices.Clone(p.History), slices.Clone(p.Labels)
+		out = append(out, pull)
 	}
 	return out
 }
@@ -365,8 +384,15 @@ func (s *mergeScene) LandingFacts(_ context.Context, _ publish.AutomationWatch, 
 		CreatedAt: at(granted.Add(-time.Hour)), Roles: []landreadiness.Role{{Login: "owner", Permission: s.role}}, OpenThreads: new(s.threads), CompletedReviews: []string{},
 		CIRuns: []landreadiness.Run{{CreatedAt: at(granted.Add(-time.Minute)), Head: head}},
 	}
+	var approver int64
 	for _, c := range p.History {
+		if c.Kind == domain.ApprovalObserved {
+			approver = c.ActorID
+		}
 		event := landreadiness.Event{Kind: "labeled", At: at(c.At), Actor: "owner", Label: "approved", Commit: "-"}
+		if c.Kind == domain.WithdrawalObserved {
+			event.Kind = "unlabeled"
+		}
 		if c.Kind == domain.HeadChangeObserved {
 			event = landreadiness.Event{Kind: "head_ref_force_pushed", At: at(c.At), Actor: "app", Label: "-", Commit: c.After}
 			facts.CIRuns = append(facts.CIRuns, landreadiness.Run{CreatedAt: at(c.At), Head: c.After})
@@ -374,7 +400,7 @@ func (s *mergeScene) LandingFacts(_ context.Context, _ publish.AutomationWatch, 
 		facts.Timeline = append(facts.Timeline, event)
 	}
 	job := publish.CheckJob{ID: 5, RunID: int64(p.Number), RunAttempt: 1, Name: "required", Status: "completed", Conclusion: s.check}
-	return publish.LandingFacts{Facts: facts, ActorID: 12, Permission: s.role, Runs: []publish.LandingRun{{ID: int64(p.Number), Workflow: 3, Number: int64(len(p.History)), Attempt: 1, Head: p.HeadSHA, BaseBranch: "main", Jobs: []publish.CheckJob{job}}}}, nil
+	return publish.LandingFacts{Facts: facts, ActorID: approver, Permission: s.role, Runs: []publish.LandingRun{{ID: int64(p.Number), Workflow: 3, Number: int64(len(p.History)), Attempt: 1, Head: p.HeadSHA, BaseBranch: "main", Jobs: []publish.CheckJob{job}}}}, nil
 }
 
 func (s *mergeScene) replay(n int) publish.LandingReplay {
@@ -442,10 +468,17 @@ func (s *mergeScene) scan() error {
 
 func (s *mergeScene) begin(n int) domain.Digest {
 	s.t.Helper()
+	id, err := s.a.Begin(s.t.Context(), s.witness(n, 12))
+	landingOK(s.t, err)
+	return id
+}
+
+func (s *mergeScene) witness(n int, actor int64) domain.AutomationOccurrence {
+	s.t.Helper()
 	ctx := s.t.Context()
 	g := s.grants[n]
 	e := g.Event
-	e.Approval = &domain.AutomationLabelEvent{ActorID: 12, Head: g.Head}
+	e.Approval = &domain.AutomationLabelEvent{ActorID: actor, Head: g.Head}
 	g.Event = e
 	s.grants[n] = g
 	s.pulls[n].seeded = true
@@ -462,9 +495,7 @@ func (s *mergeScene) begin(n int) domain.Digest {
 		progress.Revision++
 		return tx.ObserveAutomation(ctx, e, &progress)
 	}))
-	id, err := s.a.Begin(ctx, domain.AutomationOccurrence{Event: e, Landing: &domain.LandingArtifact{HeadRef: g.HeadRef, BaseRef: g.BaseRef, Proof: delegationID(s.t, record), Permission: "write", DeclaredScope: []string{"src/**"}}})
-	landingOK(s.t, err)
-	return id
+	return domain.AutomationOccurrence{Event: e, Landing: &domain.LandingArtifact{HeadRef: g.HeadRef, BaseRef: g.BaseRef, Proof: delegationID(s.t, record), Permission: "write", DeclaredScope: []string{"src/**"}}}
 }
 
 func (s *mergeScene) attempt(n int, id domain.Digest) (string, error) {
@@ -536,11 +567,15 @@ func (s *mergeScene) hold() string {
 
 func (s *mergeScene) restart() {
 	s.t.Helper()
+	s.reopen()
+	s.connect()
+	landingOK(s.t, s.a.recoverAtStart(s.t.Context()))
+}
+
+func (s *mergeScene) reopen() {
 	old := s.a
 	s.a = installedAutomation(old.st, StartOptions{Now: old.now})
 	s.a.root, s.a.mode, s.a.runningBuild, s.a.session, s.a.transports = old.root, old.mode, old.runningBuild, old.session, old.transports
-	s.connect()
-	landingOK(s.t, s.a.recoverAtStart(s.t.Context()))
 }
 
 func TestLandingMergeRechecksEveryGuarantee(t *testing.T) {

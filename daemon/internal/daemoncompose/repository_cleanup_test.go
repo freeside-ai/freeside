@@ -35,6 +35,14 @@ type cleanupPull struct {
 	head, headRef, base, merge string
 	repo                       int64
 	closed                     bool
+	at                         time.Time
+}
+
+func (p *cleanupPull) mergedAt() time.Time {
+	if p.at.IsZero() {
+		return servedNow.Add(-time.Minute)
+	}
+	return p.at
 }
 
 type cleanupIssue struct {
@@ -98,11 +106,23 @@ func upstreamGuidance(t *testing.T) store.GuidanceFetch {
 
 func newCleanupWorld(t *testing.T, policy string) *cleanupWorld {
 	t.Helper()
-	w := &cleanupWorld{delegationFixture: newPolicyDelegation(t, domain.MergeCleanup, policy), issues: map[int]*cleanupIssue{}}
 	transport, remote, _, merge, head := landingGit(t)
+	w := prepareCleanupWorld(t, newPolicyDelegation(t, domain.MergeCleanup, policy))
 	w.remote, w.head, w.remove = remote, head, transport.DeleteBranch
-	w.pulls = map[int]*cleanupPull{19: {head: head, headRef: "change", base: "main", merge: merge, repo: 42, closed: true}}
+	w.pulls[19] = &cleanupPull{head: head, headRef: "change", base: "main", merge: merge, repo: 42, closed: true}
+	w.server = httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(w.github)))
+	t.Cleanup(w.server.Close)
+	w.bind()
+	w.publish()
+	w.run("setup")
+	requireDelegation(t, w.a.st.RefreshGuidance(t.Context(), w.decision.Designation.Scope, upstreamGuidance(t), store.GuidanceUpdate{}))
+	w.run("resume")
+	return w
+}
 
+func prepareCleanupWorld(t *testing.T, f *delegationFixture) *cleanupWorld {
+	t.Helper()
+	w := &cleanupWorld{delegationFixture: f, issues: map[int]*cleanupIssue{}, pulls: map[int]*cleanupPull{}}
 	e := &w.consent.Enrollment
 	e.Evaluator, e.Guidance.Integration = cp.Release, cp.Integration
 	capabilities, err := e.CapabilityDigest()
@@ -111,14 +131,13 @@ func newCleanupWorld(t *testing.T, policy string) *cleanupWorld {
 	template := w.decision.Grants[0]
 	w.decision.Grants, w.decision.Snapshot.Grants = nil, nil
 	template.Bounds, template.Uses, template.Cost = e.Bounds, 20, 20
-	grants := map[domain.AutomationAction]domain.AutomationGrantID{}
 	for _, action := range []domain.AutomationAction{domain.RetargetPR, domain.EditTracker, domain.RemoveBranch} {
 		g := template
 		g.Action = action
-		grants[action], err = g.ID()
+		id, err := g.ID()
 		requireDelegation(t, err)
 		w.decision.Grants = append(w.decision.Grants, g)
-		w.decision.Snapshot.Grants = append(w.decision.Snapshot.Grants, grants[action])
+		w.decision.Snapshot.Grants = append(w.decision.Snapshot.Grants, id)
 	}
 	w.decision.Snapshot.Evaluator, w.decision.Snapshot.Capabilities = cp.Release, capabilities
 	e.Grants = w.decision.Snapshot.Grants
@@ -137,8 +156,10 @@ func newCleanupWorld(t *testing.T, policy string) *cleanupWorld {
 				effects, _ := tx.AutomationEffects(context.Background(), id)
 				for _, e := range effects {
 					payload, _ := domain.AutomationDigest(e)
-					if payload == d.Challenge.Payload {
-						d.Effect = &automationAuthorization{Payload: payload, Grant: grants[e.Action], Cost: 1, PR: o.Event.PR, Head: e.Head, Base: o.Event.Merge.BaseRef}
+					if payload == d.Challenge.Payload && e.Host == nil {
+						i := slices.IndexFunc(d.Grants, func(g domain.AutomationGrant) bool { return g.Action == e.Action })
+						grant, _ := d.Grants[i].ID()
+						d.Effect = &automationAuthorization{Payload: payload, Grant: grant, Cost: 1, PR: o.Event.PR, Head: e.Head, Base: o.Event.Merge.BaseRef}
 					}
 				}
 			}
@@ -146,13 +167,6 @@ func newCleanupWorld(t *testing.T, policy string) *cleanupWorld {
 		})
 	}
 	w.authorize.Store(&authorize)
-	w.server = httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(w.github)))
-	t.Cleanup(w.server.Close)
-	w.bind()
-	w.publish()
-	w.run("setup")
-	requireDelegation(t, w.a.st.RefreshGuidance(t.Context(), w.decision.Designation.Scope, upstreamGuidance(t), store.GuidanceUpdate{}))
-	w.run("resume")
 	return w
 }
 
@@ -189,7 +203,6 @@ func (w *cleanupWorld) pass() (AutomationStatus, error) {
 	w.t.Helper()
 	w.advance(2 * time.Second)
 	project := imageServed(readinessProject, selectorRepo, 42)
-	at := servedNow.Add(-time.Minute)
 	r := &ActiveResourceReconciler{
 		Store: w.a.st, Now: func() time.Time { return w.now }, automation: w.a, judgeCleanup: w.judge,
 		automationProjects: func() []ServedProject { return []ServedProject{project} },
@@ -199,7 +212,7 @@ func (w *cleanupWorld) pass() (AutomationStatus, error) {
 			var merged []publish.AutomationPull
 			for _, n := range slices.Sorted(maps.Keys(w.pulls)) {
 				if p := w.pulls[n]; p.merge != "" {
-					merged = append(merged, publish.AutomationPull{Number: n, MergedAt: &at, HeadRepositoryID: p.repo, HeadRef: "refs/heads/" + p.headRef, BaseRef: "refs/heads/" + p.base, HeadSHA: p.head, MergeCommit: p.merge})
+					merged = append(merged, publish.AutomationPull{Number: n, MergedAt: new(p.mergedAt()), HeadRepositoryID: p.repo, HeadRef: "refs/heads/" + p.headRef, BaseRef: "refs/heads/" + p.base, HeadSHA: p.head, MergeCommit: p.merge})
 				}
 			}
 			return merged, nil
@@ -241,7 +254,8 @@ func (w *cleanupWorld) pull(n int) string {
 		state = `"state":"closed","merged":false,"closed_at":"2026-11-28T11:59:00Z"`
 	}
 	if p.merge != "" {
-		state = `"state":"closed","merged":true,"merged_at":"2026-11-28T11:59:00Z","closed_at":"2026-11-28T11:59:00Z","merge_commit_sha":"` + p.merge + `"`
+		at := p.mergedAt().Format(time.RFC3339)
+		state = `"state":"closed","merged":true,"merged_at":"` + at + `","closed_at":"` + at + `","merge_commit_sha":"` + p.merge + `"`
 	}
 	return fmt.Sprintf(`{"number":%d,"node_id":"PR%d","draft":false,%s,"updated_at":"2026-11-28T11:59:30Z","labels":[],"head":{"sha":%q,"ref":%q,"repo":%s},"base":{"ref":%q,"repo":%s}}`, n, n, state, p.head, p.headRef, cleanupRepo(p.repo), p.base, cleanupRepo(42))
 }

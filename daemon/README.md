@@ -845,6 +845,9 @@ the three repository writes of
 service. A missing
 authority leaves admission unavailable. An unsupported operation cannot
 reserve or send. Keep both duties with their incumbents.
+[Rehearse On Fixtures](../docs/production-walkthrough.md#rehearse-on-fixtures)
+runs a whole handover and rollback offline, and also runs the real standalone
+scripts against it.
 
 Run the installed `freesided` against its running production control socket.
 Use the project ID, numeric repository ID, and either `land-approved-prs`
