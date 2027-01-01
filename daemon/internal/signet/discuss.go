@@ -175,7 +175,7 @@ func (s *Service) applyDiscuss(ctx context.Context, tx *store.WriteTx, command d
 			return err
 		}
 		if task.Cancellation != nil {
-			return store.ErrTaskCancellationFenced
+			return ErrTaskStopped
 		}
 	}
 	conversation := domain.Conversation{

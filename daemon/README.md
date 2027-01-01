@@ -11972,10 +11972,10 @@ any state, offers no retry (`retry`, `retry_with_capabilities`, or
 offers; an operator feedback card on a stopped task is not given `retry`. A
 card that was already open when the Stop arrived keeps showing its actions
 until the confirmation expires it. Signet refuses any retry on a stopped task's
-failure card, and any fresh decision on a current open card a confirmed Stop
-owns even before cleanup has expired it, with 400 and no recorded command; a
-stale or expired card still answers 409 with its replacement, and an accepted
-command still replays exactly.
+failure card, Discuss on any card whose task has a Stop in any state, and any
+fresh decision on a current open card a confirmed Stop owns even before cleanup
+has expired it, with 400 and no recorded command; a stale or expired card still
+answers 409 with its replacement, and an accepted command still replays exactly.
 Explicit abandonment projects `abandoned` without claiming that
 execution stopped. `freesided abandon -db <database> -task <task-id>` commits
 slot release, durable workflow closure, and card cleanup in that order, as

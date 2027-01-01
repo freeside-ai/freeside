@@ -777,3 +777,23 @@ func TestFailureRetryReplayAfterStopReturnsRecordedResult(t *testing.T) {
 		t.Fatalf("replay = %+v, want %+v", replay, first)
 	}
 }
+
+func TestDiscussOnStoppedTaskCardIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newFailureRetryFixture(t, true)
+	snap := f.putSpecificationCard(t)
+	f.stopTask(t, domain.TaskCancellationRequested)
+	revBefore, err := f.store.ServerState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const commandID = "cmd-discuss-stopped"
+	_, err = f.service.Submit(t.Context(), ClientCommand{
+		CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: snap.EntityVersion,
+		Payload: DecisionPayload{
+			ItemID: snap.Item.ID, Action: domain.ActionDiscuss, ItemVersion: snap.Item.ItemVersion,
+			Message: "Why did it fail?",
+		},
+	})
+	f.assertRefusedUnchanged(t, commandID, snap, revBefore.Revision, err)
+}
