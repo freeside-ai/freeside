@@ -2,11 +2,13 @@ package daemoncompose
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -105,6 +107,9 @@ func transientExternalFailure(err error) bool {
 		}
 		return true
 	}
+	if request, ok := err.(*url.Error); ok { //nolint:errorlint // errors.As would take one dropped connection in a wrapped join for the whole
+		return transientRequestFailure(request)
+	}
 	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
 		if cause := wrapped.Unwrap(); cause != nil {
 			return transientExternalFailure(cause)
@@ -125,6 +130,13 @@ func transientExternalFailure(err error) bool {
 			apiError.Status >= http.StatusInternalServerError
 	}
 	return false
+}
+
+func transientRequestFailure(request *url.Error) bool {
+	var unverifiedCertificate *tls.CertificateVerificationError
+	return request.Op != "parse" &&
+		!errors.Is(request, context.Canceled) &&
+		!errors.As(request, &unverifiedCertificate)
 }
 
 func janitorRegistrationFailures(faults []publish.JanitorRegistrationFault) error {

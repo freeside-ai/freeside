@@ -1,9 +1,13 @@
 package daemoncompose
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	osexec "os/exec"
 	"strings"
 	"testing"
@@ -12,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 func TestScheduledExternalFailureThresholdRecordsTheRun(t *testing.T) {
@@ -75,4 +80,110 @@ func TestScheduledFailureClassificationFailsClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScheduledDroppedConnectionCountsTowardThreshold(t *testing.T) {
+	t.Parallel()
+	for name, dropped := range map[string]error{
+		"closed before a response": droppedRequest(io.EOF),
+		"dropped mid-response":     droppedRequest(io.ErrUnexpectedEOF),
+		"HTTP/2 stream reset":      resetStreamError(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker := newScheduledFailureTracker(time.Now, nil)
+			failure := fmt.Errorf("installation janitor: %w", dropped)
+			for step, pass := range []struct {
+				err  error
+				want domain.ScheduleOccurrenceOutcome
+			}{
+				{failure, domain.OutcomeObserveFailed},
+				{failure, domain.OutcomeObserveFailed},
+				{nil, domain.OutcomeHandled},
+				{failure, domain.OutcomeObserveFailed},
+				{failure, domain.OutcomeObserveFailed},
+			} {
+				consumption, err := tracker.consumption(domain.ScheduleJanitor, pass.err)
+				if err != nil || consumption.Outcome != pass.want {
+					t.Fatalf("pass %d = outcome %s, err %v; want %s", step+1, consumption.Outcome, err, pass.want)
+				}
+			}
+			_, err := tracker.consumption(domain.ScheduleJanitor, failure)
+			var run *scheduledFailureRunError
+			if !errors.As(err, &run) || len(run.failures) != scheduledFailureThreshold {
+				t.Fatalf("error = %#v, want %d-failure run", err, scheduledFailureThreshold)
+			}
+		})
+	}
+}
+
+func TestScheduledPermanentRequestFailureStopsAtOnce(t *testing.T) {
+	t.Parallel()
+	_, malformedURL := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://[bad", nil)
+	for name, failure := range map[string]error{
+		"unverified certificate": unverifiedCertificateError(t),
+		"cancelled context":      cancelledRequestError(t),
+		"malformed URL":          malformedURL,
+		"bare EOF":               io.EOF,
+		"dropped connection joined with revoked authority": fmt.Errorf("wrapped pass: %w", errors.Join(
+			droppedRequest(io.EOF),
+			&publish.APIError{Status: http.StatusUnauthorized, RequestPath: "/app/installations"},
+		)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker := newScheduledFailureTracker(time.Now, nil)
+			_, err := tracker.consumption(domain.ScheduleJanitor, failure)
+			var run *scheduledFailureRunError
+			if !errors.As(err, &run) || len(run.failures) != 1 {
+				t.Fatalf("error = %#v, want immediate one-failure durable stop", err)
+			}
+		})
+	}
+}
+
+func droppedRequest(cause error) error {
+	return &url.Error{Op: "Get", URL: "https://api.github.com/app/installations", Err: cause}
+}
+
+func resetStreamError(t *testing.T) error {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(strayrequest.Ignore(http.HandlerFunc(
+		func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	err := failedRequest(t.Context(), t, srv.Client(), srv.URL+"/app/installations")
+	if !strings.Contains(err.Error(), "INTERNAL_ERROR") {
+		t.Fatalf("error = %v, want an HTTP/2 INTERNAL_ERROR stream reset", err)
+	}
+	return err
+}
+
+func unverifiedCertificateError(t *testing.T) error {
+	t.Helper()
+	srv := httptest.NewTLSServer(strayrequest.Ignore(http.NotFoundHandler()))
+	t.Cleanup(srv.Close)
+	return failedRequest(t.Context(), t, &http.Client{}, srv.URL+"/app/installations")
+}
+
+func cancelledRequestError(t *testing.T) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	return failedRequest(ctx, t, &http.Client{}, "http://127.0.0.1/app/installations")
+}
+
+func failedRequest(ctx context.Context, t *testing.T, client *http.Client, target string) error {
+	t.Helper()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(request)
+	if err == nil {
+		_ = response.Body.Close()
+		t.Fatalf("GET %s succeeded, want a failed request", target)
+	}
+	return err
 }
