@@ -204,7 +204,9 @@ func (tx *ReadTx) GetFindingDispositionSupersession(
 func (tx *ReadTx) ListFindingDispositionSupersessions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.FindingDispositionSupersession, error) {
-	raw, err := tx.dispositionSupersessionBodies(ctx)
+	raw, err := queryAll(ctx, tx.tx, scanDispositionSupersessionBody,
+		`SELECT body FROM finding_disposition_supersessions WHERE run_id = ?
+			ORDER BY reversing_round, finding_id, superseded_round`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list disposition supersessions %q: %w", runID, err)
 	}
@@ -214,9 +216,7 @@ func (tx *ReadTx) ListFindingDispositionSupersessions(
 		if err != nil {
 			return nil, fmt.Errorf("list disposition supersessions %q row %d: %w", runID, i+1, err)
 		}
-		if supersession.RunID == runID {
-			out = append(out, supersession)
-		}
+		out = append(out, supersession)
 	}
 	return out, nil
 }

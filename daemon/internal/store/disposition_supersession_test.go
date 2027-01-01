@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -581,5 +582,145 @@ func TestDispositionSupersessionReadsFailClosed(t *testing.T) {
 				t.Fatalf("replay over a tampered row = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func seedAutoRoutedSupersessions(
+	t *testing.T, st *store.Store, runID domain.RunID,
+) []domain.FindingDispositionSupersession {
+	t.Helper()
+	ctx := context.Background()
+	keys := []domain.PolicyKey{
+		{Key: "paths", Value: "daemon/**"},
+		{Key: "review.continue_while", Value: store.ReviewContinueWhileNewMaterialFindings},
+		{Key: "review.low_value_streak_before_attention", Value: "2"},
+		{Key: "review.hard_round_limit", Value: "25"},
+	}
+	for i := range keys {
+		keys[i].Provenance = domain.KeyProvenance{
+			Source: domain.ProvenancePreset, Digest: domain.Digest("sha256:" + strings.Repeat("a", 64)),
+		}
+	}
+	policy, err := domain.NewResolvedPolicy(runID, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversedIDs := []domain.FindingID{
+		domain.FindingID("finding-a-" + string(runID)), domain.FindingID("finding-b-" + string(runID)),
+	}
+	reversed := make([]domain.Finding, len(reversedIDs))
+	for i, id := range reversedIDs {
+		reversed[i] = adjudicationFinding(id, runID, "daemon/a.go", supersessionAt)
+		reversed[i].Severity = domain.FindingSeverityP2
+	}
+	input := driftAuditInputFor(runID, 2, domain.DriftVerdictOverHardened, reversedIDs...)
+	input.ResolvedPolicyDigest = policy.Digest
+	audit := newDriftAudit(t, input)
+	remediationID := domain.InvocationID("review-" + string(runID) + "-2")
+	supersessions := make([]domain.FindingDispositionSupersession, len(reversedIDs))
+	for i, id := range reversedIDs {
+		supersessions[i] = domain.FindingDispositionSupersession{
+			RunID: runID, ReversingRound: 2, FindingID: id, SupersededRound: 1,
+			RemediationInvocationID: remediationID, DriftAuditDigest: audit.Digest,
+			Authority: domain.DispositionSupersessionAuthority{Kind: domain.DispositionSupersessionAutoRoute},
+			CreatedAt: supersessionAt.Add(time.Hour),
+		}
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, domain.Run{
+			ID: runID, ProjectID: "project-1", SpecDigest: adjSpecDigest, PolicyDigest: policy.Digest,
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutResolvedPolicy(ctx, policy); err != nil {
+			return err
+		}
+		if err := tx.PutReviewRecord(ctx,
+			adjudicationReviewRecord(t, runID, 1, reversedIDs, supersessionAt), reversed); err != nil {
+			return err
+		}
+		if err := putDriftRound(ctx, t, tx, runID, 2); err != nil {
+			return err
+		}
+		for _, id := range reversedIDs {
+			if err := tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
+				FindingID: id, RunID: runID, Round: 1, Disposition: domain.ReviewDispositionFixed,
+				Reason: "fixed", RemediationInvocationID: remediationID, CreatedAt: supersessionAt,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := tx.PutDriftAudit(ctx, audit); err != nil {
+			return err
+		}
+		for _, supersession := range slices.Backward(supersessions) {
+			if err := tx.PutFindingDispositionSupersession(ctx, supersession); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed supersessions of %q: %v", runID, err)
+	}
+	return supersessions
+}
+
+func TestListFindingDispositionSupersessionsReadsOnlyItsRunsRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const firstRun, secondRun, emptyRun = domain.RunID("run-1"), domain.RunID("run-2"), domain.RunID("run-3")
+	path := filepath.Join(t.TempDir(), "store.db")
+	st := storetest.Open(t, path, store.Options{})
+	first := seedAutoRoutedSupersessions(t, st, firstRun)
+	second := seedAutoRoutedSupersessions(t, st, secondRun)
+	read := func(st *store.Store, runID domain.RunID) ([]domain.FindingDispositionSupersession, error) {
+		var got []domain.FindingDispositionSupersession
+		err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			got, err = tx.ListFindingDispositionSupersessions(ctx, runID)
+			return err
+		})
+		return got, err
+	}
+	requireRows := func(st *store.Store, runID domain.RunID, want []domain.FindingDispositionSupersession) {
+		t.Helper()
+		got, err := read(st, runID)
+		if err != nil {
+			t.Fatalf("list %q: %v", runID, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("list %q = %#v, want %#v", runID, got, want)
+		}
+	}
+	requireRows(st, firstRun, first)
+	requireRows(st, secondRun, second)
+	requireRows(st, emptyRun, []domain.FindingDispositionSupersession{})
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	refused := second[0]
+	refused.RemediationInvocationID = "review-elsewhere"
+	body, err := json.Marshal(refused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE finding_disposition_supersessions SET body = ?, body_digest = ?
+		WHERE finding_id = ?`, string(body), contentaddr.Sum(body), refused.FindingID); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := storetest.Open(t, path, store.Options{})
+	defer func() { _ = reopened.Close() }()
+	requireRows(reopened, firstRun, first)
+	requireRows(reopened, emptyRun, []domain.FindingDispositionSupersession{})
+	if got, err := read(reopened, secondRun); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("list %q with its own refused row = %#v, %v, want ErrParentKeyMismatch", secondRun, got, err)
 	}
 }

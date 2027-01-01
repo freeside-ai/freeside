@@ -86,15 +86,18 @@ func (tx *ReadTx) ListAllReviewRequests(ctx context.Context) ([]domain.ReviewReq
 }
 
 func (tx *ReadTx) ListReviewRequests(ctx context.Context, runID domain.RunID) ([]domain.ReviewRequestRecord, error) {
-	all, err := tx.ListAllReviewRequests(ctx)
+	ids, err := queryAll(ctx, tx.tx, scanInvocationID,
+		`SELECT invocation_id FROM review_requests WHERE run_id = ? ORDER BY round`, runID)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]domain.ReviewRequestRecord, 0)
-	for _, r := range all {
-		if r.RunID == runID {
-			result = append(result, r)
+	result := make([]domain.ReviewRequestRecord, 0, len(ids))
+	for _, id := range ids {
+		r, err := tx.GetReviewRequest(ctx, id)
+		if err != nil {
+			return nil, err
 		}
+		result = append(result, r)
 	}
 	return result, nil
 }

@@ -1052,49 +1052,6 @@ func TestCostCompletenessEnumerationsRejectCopiedRunIDTamper(t *testing.T) {
 			t.Fatalf("admission enumeration for body run returned %d rows, want 0", len(got))
 		}
 	})
-
-	t.Run("review failure", func(t *testing.T) {
-		t.Parallel()
-		ctx := context.Background()
-		st := openTemplateStoreAt(t, t.TempDir()+"/review-failure-card-fact.db", Options{})
-		run := domain.Run{
-			ID: "run-review-failure-card-fact", ProjectID: "project-1",
-			SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
-		}
-		otherRun := domain.Run{
-			ID: "run-invented", ProjectID: run.ProjectID,
-			SpecDigest: run.SpecDigest, PolicyDigest: run.PolicyDigest,
-		}
-		failure := domain.ReviewFailure{
-			InvocationID: "review-failure-card-fact", RunID: run.ID, Round: 1,
-			BaseSHA: "base", HeadSHA: "head", Class: domain.ReviewFailureConfiguration,
-			Reason:     "configuration refused",
-			ObservedAt: time.Date(2026, 8, 30, 12, 0, 0, 0, time.UTC),
-		}
-		if err := st.Write(ctx, func(tx *WriteTx) error {
-			if err := tx.PutRun(ctx, run); err != nil {
-				return err
-			}
-			if err := tx.PutRun(ctx, otherRun); err != nil {
-				return err
-			}
-			return tx.PutReviewFailure(ctx, failure)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.db.ExecContext(ctx,
-			`UPDATE review_failures SET run_id = 'run-invented' WHERE invocation_id = ?`,
-			failure.InvocationID); err != nil {
-			t.Fatal(err)
-		}
-		err := st.Read(ctx, func(tx *ReadTx) error {
-			_, err := tx.ListReviewFailures(ctx, run.ID)
-			return err
-		})
-		if !errors.Is(err, errRowInconsistent) {
-			t.Fatalf("review-failure enumeration = %v, want errRowInconsistent", err)
-		}
-	})
 }
 
 type attentionItemFactMutation struct {

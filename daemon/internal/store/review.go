@@ -212,22 +212,28 @@ func (tx *ReadTx) ListAllReviewRecords(
 	return records, nil
 }
 
+func scanInvocationID(sc scanner) (domain.InvocationID, error) {
+	var id domain.InvocationID
+	err := sc.Scan(&id)
+	return id, err
+}
+
 func (tx *ReadTx) ListReviewRecords(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewRecord, error) {
-	all, err := tx.ListAllReviewRecords(ctx)
+	ids, err := queryAll(ctx, tx.tx, scanInvocationID,
+		`SELECT invocation_id FROM review_records WHERE run_id = ? ORDER BY round`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list review records %q: %w", runID, err)
 	}
-	records := make([]domain.ReviewRecord, 0)
-	for _, record := range all {
-		if record.RunID == runID {
-			records = append(records, record)
+	records := make([]domain.ReviewRecord, 0, len(ids))
+	for _, id := range ids {
+		record, err := tx.GetReviewRecord(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("list review records %q: %w", runID, err)
 		}
+		records = append(records, record)
 	}
-	slices.SortFunc(records, func(a, b domain.ReviewRecord) int {
-		return a.Round - b.Round
-	})
 	return records, nil
 }
 
@@ -397,17 +403,12 @@ func (tx *ReadTx) ListAllFindingDispositions(
 func (tx *ReadTx) ListFindingDispositions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewDispositionRecord, error) {
-	dispositions, err := tx.ListAllFindingDispositions(ctx)
+	dispositions, err := tx.loadSelectedFindingDispositions(ctx,
+		listRunFindingDispositionsSQL, []any{runID}, "", 0)
 	if err != nil {
 		return nil, fmt.Errorf("list finding dispositions %q: %w", runID, err)
 	}
-	out := make([]domain.ReviewDispositionRecord, 0, len(dispositions))
-	for _, disposition := range dispositions {
-		if disposition.RunID == runID {
-			out = append(out, disposition)
-		}
-	}
-	return out, nil
+	return dispositions, nil
 }
 
 func (tx *ReadTx) loadFindingDispositions(
@@ -418,6 +419,20 @@ func (tx *ReadTx) loadFindingDispositions(
 
 func (tx *ReadTx) loadFindingDispositionsAtDecision(
 	ctx context.Context, boundaryRunID domain.RunID, boundaryRound int,
+) ([]domain.ReviewDispositionRecord, error) {
+	return tx.loadSelectedFindingDispositions(ctx,
+		listAllFindingDispositionsSQL, nil, boundaryRunID, boundaryRound)
+}
+
+const (
+	selectFindingDispositionsSQL = `SELECT finding_id, run_id, round, disposition,
+        reason, remediation_invocation_id, created_at, body_digest, body FROM finding_dispositions`
+	listAllFindingDispositionsSQL = selectFindingDispositionsSQL + ` ORDER BY run_id, round, finding_id`
+	listRunFindingDispositionsSQL = selectFindingDispositionsSQL + ` WHERE run_id = ? ORDER BY round, finding_id`
+)
+
+func (tx *ReadTx) loadSelectedFindingDispositions(
+	ctx context.Context, query string, args []any, boundaryRunID domain.RunID, boundaryRound int,
 ) ([]domain.ReviewDispositionRecord, error) {
 	if tx.reviewValidation.marks == nil {
 		tx.reviewValidation.marks = newReviewValidationMarks()
@@ -431,9 +446,7 @@ func (tx *ReadTx) loadFindingDispositionsAtDecision(
 		round                                                                int
 		body                                                                 []byte
 	}
-	rows, err := tx.tx.QueryContext(ctx, `SELECT finding_id, run_id, round, disposition,
-        reason, remediation_invocation_id, created_at, body_digest, body FROM finding_dispositions
-        ORDER BY run_id, round, finding_id`)
+	rows, err := tx.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -559,19 +572,19 @@ func (tx *ReadTx) ListAllReviewFailures(
 func (tx *ReadTx) ListReviewFailures(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewFailure, error) {
-	all, err := tx.ListAllReviewFailures(ctx)
+	ids, err := queryAll(ctx, tx.tx, scanInvocationID,
+		`SELECT invocation_id FROM review_failures WHERE run_id = ? ORDER BY round`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list review failures %q: %w", runID, err)
 	}
-	failures := make([]domain.ReviewFailure, 0)
-	for _, failure := range all {
-		if failure.RunID == runID {
-			failures = append(failures, failure)
+	failures := make([]domain.ReviewFailure, 0, len(ids))
+	for _, id := range ids {
+		failure, err := tx.GetReviewFailure(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("list review failures %q: %w", runID, err)
 		}
+		failures = append(failures, failure)
 	}
-	slices.SortFunc(failures, func(a, b domain.ReviewFailure) int {
-		return a.Round - b.Round
-	})
 	return failures, nil
 }
 
