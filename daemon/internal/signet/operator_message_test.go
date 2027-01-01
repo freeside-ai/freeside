@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -117,6 +119,7 @@ func newWriterMessageFixture(t *testing.T, sender *fakeWriterSender) writerMessa
 	svc := signet.NewService(f.store, options...)
 	seedWriterPrerequisites(t, f.store)
 	seedCordonedWriter(t, f.store, "run-writer", "writer-1")
+	f.service = svc
 	return writerMessageFixture{fixture: f, sender: sender, handler: signet.NewHTTPHandler(svc, testAuthorizer)}
 }
 
@@ -201,6 +204,48 @@ func TestSendWriterMessageRecordsOffersAndSettles(t *testing.T) {
 	if len(transcript.OperatorMessages) != 2 || transcript.OperatorMessages[0].CommandID != "cmd-1" ||
 		transcript.OperatorMessages[1].CommandID != "cmd-2" {
 		t.Fatalf("transcript messages = %+v", transcript.OperatorMessages)
+	}
+}
+
+func TestSendWriterMessageSettlesAfterTheClientDisconnects(t *testing.T) {
+	t.Parallel()
+	inputClosed := domain.OperatorMessageRefusalInputClosed
+	for name, tc := range map[string]struct {
+		refusal *domain.OperatorMessageRefusal
+		want    domain.OperatorMessageState
+	}{
+		"taken":   {want: domain.OperatorMessageDelivered},
+		"refused": {refusal: &inputClosed, want: domain.OperatorMessageRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, disconnect := context.WithCancel(t.Context())
+			defer disconnect()
+			f := newWriterMessageFixture(t, &fakeWriterSender{
+				answer: func(domain.OperatorMessage) (*domain.OperatorMessageRefusal, error) {
+					disconnect()
+					return tc.refusal, nil
+				},
+			})
+			command := writerMessageCommand("cmd-1", "run-writer", "writer-1", "hello")
+			if _, err := f.service.Submit(ctx, command); err != nil && !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			stored := f.messages(t, "writer-1")
+			if len(stored) != 1 || stored[0].State != tc.want || !reflect.DeepEqual(stored[0].Refusal, tc.refusal) {
+				t.Fatalf("stored = %+v, want one %s message", stored, tc.want)
+			}
+			replay, err := f.service.Submit(t.Context(), command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replay.OperatorMessage == nil || !reflect.DeepEqual(*replay.OperatorMessage, stored[0]) {
+				t.Fatalf("replay = %+v, want %+v", replay.OperatorMessage, stored[0])
+			}
+			if offers := f.sender.offered(); len(offers) != 1 {
+				t.Fatalf("offers = %+v, want one", offers)
+			}
+		})
 	}
 }
 
