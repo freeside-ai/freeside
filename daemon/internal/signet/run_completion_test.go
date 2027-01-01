@@ -336,3 +336,41 @@ func TestRunReadyAfterAReenteredRerunLeavesTheChainToTheNextCycle(t *testing.T) 
 		t.Fatalf("ready over a re-entered rerun's chain = %+v, %v; want ErrRunObservationIntegrity", snapshot.Run, err)
 	}
 }
+
+func TestReturnToAgentOnMergedReadyCardIsClosed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newCorpusFixture(t)
+	f.seedAuthIdentity(t)
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		return tx.PutDevice(ctx, domain.Device{
+			ID: "device-1", DisplayName: "Operator Mac", Status: domain.DeviceActive,
+			PairedAt: f.at, Scope: domain.DeviceScopeOperator,
+		})
+	})
+	runID := domain.RunID("run-merged-card")
+	policy := f.seedPublishedRun(t, runID, "inv-merged-card")
+	open, err := f.service.GetAttentionItem(ctx, domain.ProductionReadyItemID(runID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	completion := f.seedCompletionRecords(t, runID, policy)
+	closed, err := open.Item.ConcludeByDaemon(
+		domain.ConcludedBySupersession, completion.RecordedAt, "the pull request merged", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.ItemVersion++
+	f.seedItem(t, closed)
+
+	_, err = f.service.Submit(ctx, signet.ClientCommand{
+		CommandID: "cmd-late-return", DeviceID: "device-1", ExpectedEntityVersion: open.EntityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: open.Item.ID, Action: domain.ActionReturnToAgent,
+			ItemVersion: open.Item.ItemVersion, PRHeadSHA: open.Item.PRHeadSHA, Message: "fix the wording",
+		},
+	})
+	if _, ok := errors.AsType[*signet.ClosedItemError](err); !ok {
+		t.Fatalf("Submit on a merged card = %v, want ClosedItemError", err)
+	}
+}

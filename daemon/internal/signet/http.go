@@ -1180,6 +1180,7 @@ func isCommandAuthorityRejection(err error) bool {
 		store.ErrCodexReenrollmentNotVerified,
 		store.ErrCodexReenrollmentLeaseMismatch,
 		store.ErrCodexReenrollmentOutcomeConflict,
+		store.ErrPublicationCompleted,
 		domain.ErrTransitionCommandMismatch,
 		domain.ErrTransitionUnbacked,
 		domain.ErrProjectNotReady,
