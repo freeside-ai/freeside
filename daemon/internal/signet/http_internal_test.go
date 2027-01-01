@@ -216,6 +216,7 @@ func TestWriteCommandErrorAnswersEachDefiniteRefusalWith400(t *testing.T) {
 		ErrTaskStopped,
 		ErrRerunNeedsRevisedTrustProfile,
 		ErrHostLossStale,
+		store.ErrPublicationCompleted,
 		domain.ErrProjectNotReady,
 		ErrIssueClaimed,
 		ErrIssueClaimUnchecked,

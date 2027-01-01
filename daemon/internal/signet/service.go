@@ -354,10 +354,18 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 						command.CommandID, err)
 				}
 			}
+			if item.Status != domain.StatusOpen {
+				return fmt.Errorf("submit command %q: %w", command.CommandID,
+					&ClosedItemError{CommandID: command.CommandID, Item: item, Snapshot: snap})
+			}
+			if snap.EntityVersion != in.ExpectedEntityVersion {
+				return fmt.Errorf("submit command %q: %w", command.CommandID,
+					&StaleVersionError{CommandID: command.CommandID, Replacement: item, Snapshot: snap})
+			}
 			if (command.Action == domain.ActionReturnToAgent ||
 				(command.Action == domain.ActionApprove && strings.HasPrefix(string(item.ID), domain.PublicationContinuationItemPrefix))) && item.Subject.RunID != nil {
 				if err := tx.RequireIncompletePublication(ctx, *item.Subject.RunID); err != nil {
-					return err
+					return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 				}
 			}
 			if err := validateFailureRetry(command, item); err != nil {
@@ -368,14 +376,6 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 				if _, err := tx.OperatorFeedbackRetryParent(ctx, item); err != nil {
 					return fmt.Errorf("authenticate feedback retry: %w", err)
 				}
-			}
-			if item.Status != domain.StatusOpen {
-				return fmt.Errorf("submit command %q: %w", command.CommandID,
-					&ClosedItemError{CommandID: command.CommandID, Item: item, Snapshot: snap})
-			}
-			if snap.EntityVersion != in.ExpectedEntityVersion {
-				return fmt.Errorf("submit command %q: %w", command.CommandID,
-					&StaleVersionError{CommandID: command.CommandID, Replacement: item, Snapshot: snap})
 			}
 			if err := requireFailureRetryTaskNotStopped(ctx, tx, command, item); err != nil {
 				return fmt.Errorf("submit command %q: %w", command.CommandID, err)

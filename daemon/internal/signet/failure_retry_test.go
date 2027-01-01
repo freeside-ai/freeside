@@ -797,3 +797,46 @@ func TestDiscussOnStoppedTaskCardIsRefused(t *testing.T) {
 	})
 	f.assertRefusedUnchanged(t, commandID, snap, revBefore.Revision, err)
 }
+
+func TestFeedbackRetryOnAnsweredCardIsClosed(t *testing.T) {
+	t.Parallel()
+	f := newFailureRetryFixture(t, true)
+	invocationID := domain.OperatorFeedbackInvocationID("return-1")
+	f.seedFailureInvocation(t, invocationID, domain.StageNameImplementation, domain.ExecutionOutcomeFailed, domain.FailureCauseUnknown)
+	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID: domain.ExecutionFailureItemID(invocationID), ProjectID: "project-1",
+		Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(f.runID), RunID: &f.runID},
+		Type:    domain.AttentionExecutionFailure, Priority: domain.PriorityHigh,
+		Reason:            "feedback failed",
+		RequestedDecision: []domain.Action{domain.ActionRetry, domain.ActionDiscuss, domain.ActionStop},
+		ExecutionFailure: &domain.ExecutionFailureFacts{
+			Outcome: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseUnknown,
+			Stage: domain.StageNameImplementation, InvocationID: invocationID,
+		},
+		ItemVersion: 1, InterruptionClass: domain.InterruptionExceptional, Status: domain.StatusOpen,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.PutItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	open, err := f.service.GetAttentionItem(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(commandID string, action domain.Action) error {
+		_, err := f.service.Submit(t.Context(), ClientCommand{
+			CommandID: commandID, DeviceID: "device-1", ExpectedEntityVersion: open.EntityVersion,
+			Payload: DecisionPayload{ItemID: item.ID, Action: action, ItemVersion: open.Item.ItemVersion},
+		})
+		return err
+	}
+	if err := answer("cmd-first-answer", domain.ActionStop); err != nil {
+		t.Fatal(err)
+	}
+	err = answer("cmd-late-retry", domain.ActionRetry)
+	if _, ok := errors.AsType[*ClosedItemError](err); !ok {
+		t.Fatalf("Submit on an answered card = %v, want ClosedItemError", err)
+	}
+}
