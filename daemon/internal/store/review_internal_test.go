@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,46 +57,153 @@ func TestReviewRecordReadRevalidatesCanonicalBody(t *testing.T) {
 	}
 }
 
-func TestListReviewRecordsRejectsRunKeyOmissionTamper(t *testing.T) {
-	t.Parallel()
+const (
+	scopedFirstRun  = domain.RunID("run-scoped-first")
+	scopedSecondRun = domain.RunID("run-scoped-second")
+	scopedEmptyRun  = domain.RunID("run-scoped-empty")
+)
+
+var scopedReadAt = time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
+
+func openScopedReadStore(t *testing.T) *Store {
+	t.Helper()
 	ctx := context.Background()
-	st := openTemplateStoreAt(t, t.TempDir()+"/review-list.db", Options{})
-	first := domain.Run{ID: "run-review-list", ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}
-	second := domain.Run{ID: "run-review-list-foreign", ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}
+	st := openTemplateStoreAt(t, t.TempDir()+"/scoped-read.db", Options{})
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		for _, id := range []domain.RunID{scopedFirstRun, scopedSecondRun, scopedEmptyRun} {
+			if err := tx.PutRun(ctx, domain.Run{
+				ID: id, ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func scopedReviewRecord(
+	t *testing.T, runID domain.RunID, id domain.InvocationID, round int, findingIDs ...domain.FindingID,
+) domain.ReviewRecord {
+	t.Helper()
+	outcome := domain.ReviewClean
+	if len(findingIDs) > 0 {
+		outcome = domain.ReviewFindings
+	}
 	record, err := domain.NewReviewRecord(domain.ReviewRecord{
-		InvocationID: "review-list-1", RunID: first.ID, Round: 1,
-		Admission:           fake.RecordAdmission(domain.RoleReviewer, first.ID, "review-list-1"),
+		InvocationID: id, RunID: runID, Round: round,
+		Admission:           fake.RecordAdmission(domain.RoleReviewer, runID, id),
 		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
 		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
-		BaseSHA:             "base", HeadSHA: "head",
-		CompletedAt:        time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC),
-		CompletionEvidence: domain.Digest("sha256:" + strings.Repeat("e", 64)), Outcome: domain.ReviewClean,
+		BaseSHA:             "base", HeadSHA: fmt.Sprintf("head-%d", round), CompletedAt: scopedReadAt,
+		CompletionEvidence: domain.Digest("sha256:" + strings.Repeat("e", 64)),
+		Outcome:            outcome, FindingIDs: findingIDs,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return record
+}
+
+func requireRunScopedList[T any](
+	t *testing.T, st *Store,
+	list func(*ReadTx, context.Context, domain.RunID) ([]T, error),
+	first, second []T, addUnreadableRowToSecondRun func(),
+) {
+	t.Helper()
+	ctx := context.Background()
+	read := func(runID domain.RunID) ([]T, error) {
+		var got []T
+		err := st.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			got, err = list(tx, ctx, runID)
+			return err
+		})
+		return got, err
+	}
+	requireRows := func(runID domain.RunID, want []T) {
+		t.Helper()
+		got, err := read(runID)
+		if err != nil {
+			t.Fatalf("list %q: %v", runID, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("list %q = %#v, want %#v", runID, got, want)
+		}
+	}
+	requireRows(scopedFirstRun, first)
+	requireRows(scopedSecondRun, second)
+	requireRows(scopedEmptyRun, []T{})
+
+	addUnreadableRowToSecondRun()
+	requireRows(scopedFirstRun, first)
+	requireRows(scopedEmptyRun, []T{})
+	if got, err := read(scopedSecondRun); err == nil {
+		t.Fatalf("list %q with its own unreadable row = %#v, want an error", scopedSecondRun, got)
+	}
+}
+
+func TestListReviewRecordsReadsOnlyItsRunsRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openScopedReadStore(t)
+	first := []domain.ReviewRecord{
+		scopedReviewRecord(t, scopedFirstRun, "review-z", 1),
+		scopedReviewRecord(t, scopedFirstRun, "review-a", 2),
+	}
+	second := []domain.ReviewRecord{scopedReviewRecord(t, scopedSecondRun, "review-m", 1)}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
-		if err := tx.PutRun(ctx, first); err != nil {
-			return err
+		for _, record := range []domain.ReviewRecord{first[1], second[0], first[0]} {
+			if err := tx.PutReviewRecord(ctx, record, nil); err != nil {
+				return err
+			}
 		}
-		if err := tx.PutRun(ctx, second); err != nil {
-			return err
-		}
-		return tx.PutReviewRecord(ctx, record, nil)
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.ExecContext(ctx,
-		`UPDATE review_records SET run_id = ? WHERE invocation_id = ?`, second.ID, record.InvocationID); err != nil {
+	requireRunScopedList(t, st, (*ReadTx).ListReviewRecords, first, second, func() {
+		if _, err := st.db.ExecContext(ctx, putReviewRecordSQL,
+			"review-unreadable", scopedSecondRun, 2, "base", "head-2", domain.ReviewClean,
+			formatTime(scopedReadAt), reviewBodyDigest("not json"), "not json"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestListReviewFailuresReadsOnlyItsRunsRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openScopedReadStore(t)
+	failure := func(runID domain.RunID, id domain.InvocationID, round int) domain.ReviewFailure {
+		return domain.ReviewFailure{
+			InvocationID: id, RunID: runID, Round: round, BaseSHA: "base", HeadSHA: "head",
+			Class: domain.ReviewFailureConfiguration, Reason: "configuration refused", ObservedAt: scopedReadAt,
+		}
+	}
+	first := []domain.ReviewFailure{
+		failure(scopedFirstRun, "failure-z", 1), failure(scopedFirstRun, "failure-a", 2),
+	}
+	second := []domain.ReviewFailure{failure(scopedSecondRun, "failure-m", 1)}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		for _, failure := range []domain.ReviewFailure{first[1], second[0], first[0]} {
+			if err := tx.PutReviewFailure(ctx, failure); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	err = st.Read(ctx, func(tx *ReadTx) error {
-		_, err := tx.ListReviewRecords(ctx, first.ID)
-		return err
+	requireRunScopedList(t, st, (*ReadTx).ListReviewFailures, first, second, func() {
+		if _, err := st.db.ExecContext(ctx, putReviewFailureSQL,
+			"failure-unreadable", scopedSecondRun, 2, domain.ReviewFailureConfiguration,
+			formatTime(scopedReadAt), reviewBodyDigest("not json"), "not json"); err != nil {
+			t.Fatal(err)
+		}
 	})
-	if !errors.Is(err, errRowInconsistent) {
-		t.Fatalf("run-key omission tamper list = %v, want row inconsistency", err)
-	}
 }
 
 func TestReviewFailureReadRevalidatesCanonicalBody(t *testing.T) {

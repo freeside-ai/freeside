@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -274,49 +275,75 @@ func TestFindingDispositionReplayRejectsCopiedColumnTamper(t *testing.T) {
 	}
 }
 
-func TestListFindingDispositionsRejectsRunIDOmissionTamper(t *testing.T) {
+func TestListFindingDispositionsReadsOnlyItsRunsRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, disposition, _ := seedFindingDisposition(t)
-	otherRun := domain.Run{
-		ID: "run-other", ProjectID: "project-1",
-		SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
-	}
-	otherFinding := domain.Finding{
-		ID: "finding-other-run", RunID: otherRun.ID, Source: "codex",
-		CreatedAt: disposition.CreatedAt,
-	}
-	otherRecord, err := domain.NewReviewRecord(domain.ReviewRecord{
-		InvocationID: "review-other-1", RunID: otherRun.ID, Round: 1,
-		Admission:           fake.RecordAdmission(domain.RoleReviewer, otherRun.ID, "review-other-1"),
-		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
-		BaseSHA:             "base", HeadSHA: "head", CompletedAt: disposition.CreatedAt,
-		CompletionEvidence: domain.Digest("sha256:" + strings.Repeat("e", 64)),
-		Outcome:            domain.ReviewFindings, FindingIDs: []domain.FindingID{otherFinding.ID},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Write(ctx, func(tx *WriteTx) error {
-		if err := tx.PutRun(ctx, otherRun); err != nil {
-			return err
+	st := openScopedReadStore(t)
+	seedRun := func(runID domain.RunID, roundFindings ...[]domain.FindingID) {
+		t.Helper()
+		reviewID := func(round int) domain.InvocationID {
+			return domain.InvocationID(fmt.Sprintf("review-%s-%d", runID, round))
 		}
-		return tx.PutReviewRecord(ctx, otherRecord, []domain.Finding{otherFinding})
+		if err := st.Write(ctx, func(tx *WriteTx) error {
+			for i, ids := range roundFindings {
+				findings := make([]domain.Finding, len(ids))
+				for j, id := range ids {
+					findings[j] = domain.Finding{ID: id, RunID: runID, Source: "codex", CreatedAt: scopedReadAt}
+				}
+				if err := tx.PutReviewRecord(ctx,
+					scopedReviewRecord(t, runID, reviewID(i+1), i+1, ids...), findings); err != nil {
+					return err
+				}
+			}
+			last := len(roundFindings) + 1
+			return tx.PutReviewRecord(ctx, scopedReviewRecord(t, runID, reviewID(last), last), nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixed := func(runID domain.RunID, findingID domain.FindingID, round int) domain.ReviewDispositionRecord {
+		return domain.ReviewDispositionRecord{
+			FindingID: findingID, RunID: runID, Round: round,
+			Disposition: domain.ReviewDispositionFixed, Reason: "fixed",
+			RemediationInvocationID: domain.InvocationID(fmt.Sprintf("review-%s-%d", runID, round+1)),
+			CreatedAt:               scopedReadAt,
+		}
+	}
+	seedRun(scopedFirstRun, []domain.FindingID{"finding-b", "finding-c"}, []domain.FindingID{"finding-a"})
+	seedRun(scopedSecondRun, []domain.FindingID{"finding-d", "finding-legacy"})
+	first := []domain.ReviewDispositionRecord{
+		fixed(scopedFirstRun, "finding-b", 1),
+		fixed(scopedFirstRun, "finding-c", 1),
+		fixed(scopedFirstRun, "finding-a", 2),
+	}
+	second := []domain.ReviewDispositionRecord{fixed(scopedSecondRun, "finding-d", 1)}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		for _, disposition := range []domain.ReviewDispositionRecord{first[2], second[0], first[1], first[0]} {
+			if err := tx.PutFindingDisposition(ctx, disposition); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.ExecContext(ctx,
-		`UPDATE finding_dispositions SET run_id = ?`, otherRun.ID); err != nil {
-		t.Fatal(err)
-	}
-	err = st.Read(ctx, func(tx *ReadTx) error {
-		_, err := tx.ListFindingDispositions(ctx, disposition.RunID)
-		return err
+	requireRunScopedList(t, st, (*ReadTx).ListFindingDispositions, first, second, func() {
+		legacy := domain.ReviewDispositionRecord{
+			FindingID: "finding-legacy", RunID: scopedSecondRun, Round: 1,
+			Disposition: domain.ReviewDispositionDeclined, Reason: "legacy prose cites sha256:deadbeef",
+			CreatedAt: scopedReadAt,
+		}
+		body, err := json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.ExecContext(ctx, putFindingDispositionSQL,
+			legacy.FindingID, legacy.RunID, legacy.Round, legacy.Disposition, legacy.Reason,
+			legacy.RemediationInvocationID, formatTime(legacy.CreatedAt),
+			reviewBodyDigest(string(body)), string(body)); err != nil {
+			t.Fatal(err)
+		}
 	})
-	if !errors.Is(err, errRowInconsistent) {
-		t.Fatalf("list after run_id omission tamper = %v, want row inconsistency", err)
-	}
 }
 
 func TestGetFindingDispositionRejectsKeyOmissionTamper(t *testing.T) {
