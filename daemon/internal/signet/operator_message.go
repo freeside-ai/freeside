@@ -97,15 +97,16 @@ func (s *Service) sendOperatorMessage(
 	case err != nil:
 		return domain.OperatorMessage{}, 0, err
 	}
-	refusal, err := sender.OfferWriterMessage(context.WithoutCancel(ctx), m)
+	deliveryCtx := context.WithoutCancel(ctx)
+	refusal, err := sender.OfferWriterMessage(deliveryCtx, m)
 	if err != nil {
 		s.logger.Warn("operator message left recorded; the next start offers it again",
 			"command_id", m.CommandID, "invocation_id", m.InvocationID, "ordinal", m.Ordinal, "error", err)
 		return s.withRevision(ctx, m)
 	}
-	if err := s.store.WriteInternal(context.WithoutCancel(ctx), func(tx *store.InternalTx) error {
+	if err := s.store.WriteInternal(deliveryCtx, func(tx *store.InternalTx) error {
 		var err error
-		m, err = tx.SettleOperatorMessage(ctx, m.CommandID, refusal, s.now().UTC())
+		m, err = tx.SettleOperatorMessage(deliveryCtx, m.CommandID, refusal, s.now().UTC())
 		return err
 	}); err != nil {
 		return domain.OperatorMessage{}, 0, err
