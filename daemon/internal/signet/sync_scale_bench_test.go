@@ -7,10 +7,66 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
+
+const scaleReviewRounds = 3
+
+func seedScaleReviews(ctx context.Context, tx *store.WriteTx, runID domain.RunID, at time.Time) error {
+	finding := domain.Finding{
+		ID: domain.FindingID("finding-" + string(runID)), RunID: runID, Source: "codex_local", CreatedAt: at,
+	}
+	reviewID := func(round int) domain.InvocationID {
+		return domain.InvocationID(fmt.Sprintf("review-%s-%d", runID, round))
+	}
+	for round := 1; round <= scaleReviewRounds; round++ {
+		id, head := reviewID(round), fmt.Sprintf("head-%d", round)
+		admission := fake.RecordAdmission(domain.RoleReviewer, runID, id)
+		if err := tx.PutReviewAdmission(ctx, *admission); err != nil {
+			return err
+		}
+		if err := tx.PutReviewRequest(ctx, domain.ReviewRequestRecord{
+			InvocationID: id, RunID: runID, Round: round, BaseSHA: "base", HeadSHA: head, RequestedAt: at,
+		}); err != nil {
+			return err
+		}
+		outcome, findings, findingIDs := domain.ReviewClean, []domain.Finding(nil), []domain.FindingID(nil)
+		if round == 1 {
+			outcome, findings, findingIDs = domain.ReviewFindings,
+				[]domain.Finding{finding}, []domain.FindingID{finding.ID}
+		}
+		record, err := domain.NewReviewRecord(domain.ReviewRecord{
+			InvocationID: id, RunID: runID, Round: round, Admission: admission,
+			ConfigurationDigest: testDigest("c"), InstructionDigest: testDigest("d"),
+			BaseSHA: "base", HeadSHA: head, CompletedAt: at, CompletionEvidence: testDigest("e"),
+			Outcome: outcome, FindingIDs: findingIDs,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutReviewRecord(ctx, record, findings); err != nil {
+			return err
+		}
+	}
+	inserted, err := tx.AppendUsageObservations(ctx, reviewID(1), []exec.UsageMeasurement{{
+		Source: domain.UsageSourceAdapterTranscript, Kind: domain.UsageMeasurementBillableCost,
+		Metric: "api_cost", Unit: "usd_micros", Quantity: 1_250_000, Sequence: 1, ObservedAt: at,
+	}})
+	if err != nil {
+		return err
+	}
+	if inserted != 1 {
+		return fmt.Errorf("run %q recorded %d costs, want 1", runID, inserted)
+	}
+	return tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
+		FindingID: finding.ID, RunID: runID, Round: 1, Disposition: domain.ReviewDispositionFixed,
+		Reason: "fixed", RemediationInvocationID: reviewID(2), CreatedAt: at,
+	})
+}
 
 func seedScaleFixture(b *testing.B, count int) (*signet.Service, domain.RunID) {
 	b.Helper()
@@ -70,6 +126,9 @@ func seedScaleFixture(b *testing.B, count int) (*signet.Service, domain.RunID) {
 			if err := tx.PutAttentionItem(ctx, item); err != nil {
 				return err
 			}
+			if err := seedScaleReviews(ctx, tx, runID, start); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
@@ -91,6 +150,11 @@ func BenchmarkBootstrapAtScale(b *testing.B) {
 			if len(got.Runs) != count || len(got.Tasks) != count || len(got.AttentionItems) != count {
 				b.Fatalf("seeded counts = %d/%d/%d, want %d",
 					len(got.Runs), len(got.Tasks), len(got.AttentionItems), count)
+			}
+			for _, run := range got.Runs {
+				if run.Run.BillableCostSoFar == nil {
+					b.Fatalf("run %q has no cost", run.Run.ID)
+				}
 			}
 			for b.Loop() {
 				if _, err := service.Bootstrap(ctx); err != nil {
