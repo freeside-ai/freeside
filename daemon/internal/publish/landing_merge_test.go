@@ -1,9 +1,11 @@
 package publish
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -181,8 +183,14 @@ func TestLandingMergeSendsOneBoundRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	server.Close()
-	if err := m.Merge(t.Context(), w, token, 9, automationHead, "Land it (#9)"); !errors.Is(err, ErrLandingMergeNotSent) || f.merges.Load() != 0 {
+	var dials atomic.Int32
+	unreachable := NewLandingMerger(draftTestTokenSource{}, draftTestTokenSource{}, &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			return nil, errors.New("the forge is unreachable")
+		},
+	}}, server.URL)
+	if err := unreachable.Merge(t.Context(), w, token, 9, automationHead, "Land it (#9)"); !errors.Is(err, ErrLandingMergeNotSent) || dials.Load() != 1 || f.merges.Load() != 0 {
 		t.Fatal("an unreachable forge was not reported as unsent", err)
 	}
 }
